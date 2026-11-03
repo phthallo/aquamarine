@@ -8,7 +8,7 @@ WebMock.disable_net_connect!(allow_localhost: false)
 
 module ActiveSupport
   class TestCase
-    parallelize(workers: :number_of_processors)
+    parallelize(workers: 2)
     include ActiveJob::TestHelper
     include ActionMailer::TestHelper
 

@@ -24,6 +24,14 @@
   </div>
 </div>
 <% if @page.tags.any? %><div class="row" style="margin-bottom:12px"><% @page.tags.each { |t| %><%= tag_chip(t) %><% } %></div><% end %>
+<% props = @page.properties.except("tags", "tag") %>
+<% if props.any? %>
+  <dl class="properties">
+    <% props.each do |key, value| %>
+      <dt><%= key %></dt><dd><%= value.is_a?(Array) ? value.join(", ") : value %></dd>
+    <% end %>
+  </dl>
+<% end %>
 <article class="prose"><%= markdown(@page.body) %></article>
 <% if @page.body.blank? %><p class="empty"><%= link_to "Write something", edit_account_page_path(account, @page) %></p><% end %>
 

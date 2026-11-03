@@ -1,0 +1,13 @@
+<h1>Import</h1>
+<p class="muted" style="margin:8px 0 16px">Folders become subpages and a note with the same name as a page updates it.</p>
+<%= form_with url: account_settings_import_path(Current.account), method: :post, multipart: true, class: "stack tight", data: { turbo: false } do |f| %>
+  <div class="field">
+    <%= f.label :vault, "Vault zip" %>
+    <%= f.file_field :vault, accept: ".zip,application/zip" %>
+  </div>
+  <div class="field">
+    <%= f.label :notes, "Or Markdown files" %>
+    <%= f.file_field :notes, multiple: true, accept: ".md,text/markdown" %>
+  </div>
+  <div class="form-actions"><%= f.button "Import", class: "btn-primary" %></div>
+<% end %>

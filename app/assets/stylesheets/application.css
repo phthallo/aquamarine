@@ -262,7 +262,7 @@ button.link:hover { text-decoration: underline; }
 .field label, label.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .field .error { color: var(--danger); font-size: 13px; }
 .field .hint { font-size: 13px; }
-input[type="text"], input[type="email"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="time"], input[type="date"], input[type="datetime-local"], input[type="url"], input[type="search"], select, textarea {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
@@ -426,8 +426,28 @@ select { appearance: auto; }
 .prose a.wikilink { background: var(--accent-soft); padding: 0 3px; border-radius: 3px; }
 .prose a.wikilink.missing { background: var(--surface-2); color: var(--ink-2); }
 .prose code { background: var(--surface); padding: 1px 4px; border-radius: 3px; }
+.prose pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow-x: auto; margin: 0 0 12px; }
 .prose pre code { background: none; padding: 0; }
 .prose img { border-radius: var(--radius); }
+.prose h4, .prose h5, .prose h6 { font-size: 15px; margin: 14px 0 4px; }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+.prose del { color: var(--ink-3); }
+.prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: 2px; }
+.prose table { border-collapse: collapse; margin: 0 0 12px; font-size: 14px; display: block; overflow-x: auto; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.prose th { background: var(--surface); font-weight: 600; }
+.prose .callout { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; }
+.prose .callout p { margin: 0 0 6px; }
+.prose .callout p:last-child { margin-bottom: 0; }
+.prose .callout-title { font-weight: 600; }
+.prose .callout[data-callout="warning"], .prose .callout[data-callout="caution"], .prose .callout[data-callout="attention"] { border-color: var(--warn); background: var(--warn-bg); }
+.prose .callout[data-callout="danger"], .prose .callout[data-callout="error"], .prose .callout[data-callout="bug"], .prose .callout[data-callout="failure"], .prose .callout[data-callout="fail"], .prose .callout[data-callout="missing"] { border-color: var(--danger); background: var(--danger-bg); }
+.prose .callout[data-callout="success"], .prose .callout[data-callout="check"], .prose .callout[data-callout="done"] { border-color: var(--ok); background: var(--ok-bg); }
+.prose .callout[data-callout="quote"], .prose .callout[data-callout="cite"] { border-color: var(--line-strong); background: var(--surface); }
+.prose .footnotes { font-size: 13px; color: var(--ink-2); border-top: 1px solid var(--line); margin-top: 20px; padding-top: 8px; }
+.properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; background: var(--surface); border-radius: var(--radius); }
+.properties dt { color: var(--ink-3); }
+.properties dd { margin: 0; }
 .breadcrumbs { font-size: 13px; color: var(--ink-3); display: flex; gap: 6px; flex-wrap: wrap; }
 .breadcrumbs a { color: var(--ink-2); }
 

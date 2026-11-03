@@ -1,8 +1,25 @@
-# Small markdown renderer for page bodies: headings, lists, checkboxes,
-# emphasis, code, links, quotes and [[wikilinks]]. Output is escaped first,
-# so page bodies cannot inject markup.
+# Renders page bodies written in Obsidian-flavoured Markdown: CommonMark plus
+# tables, task lists, strikethrough, footnotes, [[wikilinks]], ![[embeds]],
+# #tags, ==highlights== and > [!type] callouts. Frontmatter is stripped here
+# and shown by the page as properties. The parser drops raw HTML, so page
+# bodies cannot inject markup.
 class MarkdownRenderer
   include ERB::Util
+
+  OPTIONS = {
+    extension: {
+      table: true, strikethrough: true, tasklist: true, autolink: true, footnotes: true,
+      wikilinks_title_after_pipe: true, front_matter_delimiter: "---"
+    },
+    render: { unsafe: false }
+  }.freeze
+  PLUGINS = { syntax_highlighter: nil }.freeze
+
+  CALLOUT = /\A\[!([a-z]+)\][+-]?[ \t]*(.*)\z/i
+  EMBED = /!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/
+  HIGHLIGHT = /==([^=\n]+)==/
+  # Obsidian tags: letters, digits, _, - and / with at least one non-digit.
+  TAG = %r{(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)}
 
   def initialize(text, account:)
     @text = text.to_s
@@ -10,88 +27,67 @@ class MarkdownRenderer
   end
 
   def to_html
-    html = +""
-    lines = @text.split("\n")
-    i = 0
-    while i < lines.size
-      line = lines[i]
-      if line.start_with?("```")
-        code = []
-        i += 1
-        while i < lines.size && !lines[i].start_with?("```")
-          code << lines[i]
-          i += 1
-        end
-        html << "<pre><code>#{h(code.join("\n"))}</code></pre>"
-      elsif (m = line.match(/\A(#{'#'}{1,3})\s+(.*)/))
-        level = m[1].size
-        html << "<h#{level}>#{inline(m[2])}</h#{level}>"
-      elsif line.match?(/\A\s*[-*]\s+\[[ xX]\]\s/)
-        items = []
-        while i < lines.size && (lm = lines[i].match(/\A\s*[-*]\s+\[([ xX])\]\s+(.*)/))
-          checked = lm[1] != " "
-          items << "<li class=\"todo\"><input type=\"checkbox\" disabled #{'checked' if checked}> #{inline(lm[2])}</li>"
-          i += 1
-        end
-        html << "<ul>#{items.join}</ul>"
-        next
-      elsif line.match?(/\A\s*[-*]\s+/)
-        items = []
-        while i < lines.size && (lm = lines[i].match(/\A\s*[-*]\s+(.*)/))
-          items << "<li>#{inline(lm[1])}</li>"
-          i += 1
-        end
-        html << "<ul>#{items.join}</ul>"
-        next
-      elsif line.match?(/\A\s*\d+\.\s+/)
-        items = []
-        while i < lines.size && (lm = lines[i].match(/\A\s*\d+\.\s+(.*)/))
-          items << "<li>#{inline(lm[1])}</li>"
-          i += 1
-        end
-        html << "<ol>#{items.join}</ol>"
-        next
-      elsif line.start_with?("> ")
-        html << "<blockquote>#{inline(line[2..])}</blockquote>"
-      elsif line.strip == "---"
-        html << "<hr>"
-      elsif line.strip.empty?
-        # paragraph break
-      else
-        para = [ line ]
-        while i + 1 < lines.size && !lines[i + 1].strip.empty? && !lines[i + 1].match?(/\A(#{'#'}{1,3}\s|\s*[-*]\s|\s*\d+\.\s|>\s|```)/)
-          i += 1
-          para << lines[i]
-        end
-        html << "<p>#{inline(para.join(' '))}</p>"
-      end
-      i += 1
-    end
-    html.html_safe
+    doc = Nokogiri::HTML5.fragment(Commonmarker.to_html(@text, options: OPTIONS, plugins: PLUGINS))
+    doc.css("a.anchor").each(&:remove)
+    doc.css("a[data-wikilink]").each { |a| wikilink(a) }
+    doc.css("blockquote").each { |quote| callout(quote) }
+    doc.xpath(".//text()[not(ancestor::code) and not(ancestor::a)]").each { |node| decorate(node) }
+    doc.css("input[type=checkbox]").each { |box| box.parent["class"] = "todo" }
+    doc.to_html.html_safe
   end
 
   private
 
-  def inline(text)
-    out = h(text)
-    out = out.gsub(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/) { wikilink($1.strip, $2) }
-    out = out.gsub(/`([^`]+)`/, '<code>\1</code>')
-    out = out.gsub(/\*\*([^*]+)\*\*/, '<strong>\1</strong>')
-    out = out.gsub(/(?<![\w*])\*([^*]+)\*(?!\w)/, '<em>\1</em>')
-    out = out.gsub(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/, '<a href="\2" rel="noopener">\1</a>')
-    out = out.gsub(/(?<![">])(https?:\/\/[^\s<]+)/, '<a href="\1" rel="noopener">\1</a>')
-    out.gsub(/(?:^|(?<=\s))#([\w-]+)/) { "<span class=\"chip tag\">#{$1}</span>" }
+  def wikilink(anchor)
+    target = URI.decode_uri_component(anchor["href"].to_s)
+    anchor.remove_attribute("data-wikilink")
+    anchor["href"] = wikilink_path(target)
+    anchor["class"] = page_for(target) ? "wikilink" : "wikilink missing"
   end
 
-  def wikilink(title, label)
-    page = @account && @account.pages.active.find_by("LOWER(title) = ?", title.downcase)
-    text = h(label.presence || title)
-    if page
+  def wikilink_path(target)
+    title, heading = target.split("#", 2)
+    title = title.strip
+    if (page = page_for(title))
       path = Rails.application.routes.url_helpers.account_page_path(@account, page)
-      "<a class=\"wikilink\" href=\"#{path}\">#{text}</a>"
+      heading.present? ? "#{path}##{heading.parameterize}" : path
     else
-      path = Rails.application.routes.url_helpers.new_account_page_path(@account, title: title)
-      "<a class=\"wikilink missing\" href=\"#{path}\">#{text}</a>"
+      Rails.application.routes.url_helpers.new_account_page_path(@account, title: title)
     end
+  end
+
+  def page_for(target)
+    return nil unless @account
+    title = target.split("#", 2).first.to_s.strip
+    @pages ||= {}
+    @pages.fetch(title.downcase) { @pages[title.downcase] = @account.pages.active.by_title_or_alias(title).first }
+  end
+
+  def callout(quote)
+    para = quote.at_css("> p") or return
+    lead = para.children.first
+    return unless lead&.text? && (m = lead.text.match(CALLOUT))
+    kind = m[1].downcase
+    title = m[2].presence || kind.capitalize
+    lead.remove
+    para.children.first&.remove if para.children.first&.name == "br"
+    para.remove if para.children.all? { |c| c.text? && c.text.strip.empty? }
+    box = quote.replace("<div class=\"callout\" data-callout=\"#{h(kind)}\"><p class=\"callout-title\">#{h(title)}</p></div>").first
+    quote.children.each { |child| box.add_child(child) }
+  end
+
+  def decorate(node)
+    text = node.text
+    return unless text.match?(EMBED) || text.match?(HIGHLIGHT) || text.match?(TAG)
+    html = h(text)
+    html = html.gsub(EMBED) { embed($1.strip, $2) }
+    html = html.gsub(HIGHLIGHT, '<mark>\1</mark>')
+    html = html.gsub(TAG) { "<span class=\"chip tag\">#{$1}</span>" }
+    node.replace(Nokogiri::HTML5.fragment(html))
+  end
+
+  def embed(target, label)
+    klass = page_for(target) ? "wikilink embed" : "wikilink embed missing"
+    "<a class=\"#{klass}\" href=\"#{h(wikilink_path(target))}\">#{h(label.presence || target)}</a>"
   end
 end

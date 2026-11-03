@@ -36,6 +36,7 @@ Rails.application.routes.draw do
     get "calendar", to: "calendar#show"
     get "report", to: "reports#show"
     get "search", to: "searches#show"
+    get "ask", to: "asks#show"
 
     resources :tasks, except: %i[index new] do
       member do
@@ -85,6 +86,8 @@ Rails.application.routes.draw do
       resources :webhooks, only: %i[index create update destroy]
       resources :members, only: %i[index create destroy]
       resource :export, only: :show
+      resource :import, only: %i[show create]
+      resource :ask, only: %i[show update]
       resources :tags, only: %i[index update destroy]
       resources :connections, only: %i[index create update destroy], param: :provider do
         member { post :sync }

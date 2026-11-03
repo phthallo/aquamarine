@@ -59,7 +59,8 @@ each platform. They sign in with an emailed code (`POST /api/v1/session`),
 keep a local copy of tasks, projects, pages and routines, and show Today,
 Inbox, Routines with the step timer, Pages and the appearance settings.
 Appearance changes save to the workspace, so the web app follows. The Android
-app registers as a share target so text from any app goes to Capture.
+app registers as a share target so text from any app goes to Capture, and
+opens `.md` files as new pages.
 
 The extension signs in with a device token from Settings > Devices and talks
 to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
@@ -92,6 +93,17 @@ The app ships as a Docker image (`Dockerfile`) and a Kamal config
 `RAILS_MASTER_KEY`. Background jobs run in Solid Queue inside the web
 process by default.
 
+## Notes and Obsidian
+
+Pages are Markdown and render what Obsidian renders: YAML frontmatter shown
+as properties (with `tags` and `aliases` applied), `[[wikilinks]]` with
+aliases and headings, `![[embeds]]`, `#tags`, `==highlights==`,
+`> [!type]` callouts, tables, task lists, footnotes and strikethrough.
+Settings > Import takes a vault zip or loose `.md` files (folders become
+parent pages) and Settings > Export writes the pages back out as a vault.
+The Android app opens `.md` files from other apps as new pages.
+
 ## AI
 
-No core path calls a model. See `docs/no-ai.md`.
+No core path calls a model. The optional Ask page uses a workspace's own
+Anthropic key and is off by default. See `docs/no-ai.md`.

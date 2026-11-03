@@ -69,3 +69,8 @@ group :development do
   # Use console on exceptions pages [https://github.com/rails/web-console]
   gem "web-console"
 end
+
+# Notes: Markdown rendering, vault zips, and the optional Ask page.
+gem "commonmarker", "~> 2.10"
+gem "rubyzip", "~> 3.7"
+gem "anthropic", "~> 2.4"

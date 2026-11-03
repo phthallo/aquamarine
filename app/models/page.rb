@@ -3,7 +3,9 @@ class Page < ApplicationRecord
   include Tracked
   include Taggable
 
-  WIKILINK = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/
+  WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/
+  FRONTMATTER = /\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\z)/m
+  PROPERTY_CLASSES = [ Date, Time ].freeze
 
   belongs_to :parent, class_name: "Page", optional: true
   has_many :children, -> { active.order(:position, :created_at) }, class_name: "Page", foreign_key: :parent_id, dependent: :nullify
@@ -27,7 +29,17 @@ class Page < ApplicationRecord
     q = "%#{sanitize_sql_like(query.to_s.strip)}%"
     where("title ILIKE :q OR body ILIKE :q", q: q)
   }
+  scope :by_title_or_alias, ->(name) {
+    where("LOWER(title) = :n OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = :n)", n: name.to_s.downcase)
+  }
+  # Ranks pages by how well the whole text matches a question.
+  scope :relevant_to, ->(question) {
+    vector = "to_tsvector('english', title || ' ' || body)"
+    where("#{vector} @@ plainto_tsquery('english', :q)", q: question)
+      .order(Arel.sql(sanitize_sql_array([ "ts_rank(#{vector}, plainto_tsquery('english', ?)) DESC", question ])))
+  }
 
+  before_validation :apply_frontmatter, if: :body_changed?
   after_save :refresh_links, if: :saved_change_to_body?
 
   def display_title
@@ -60,8 +72,32 @@ class Page < ApplicationRecord
     body.scan(WIKILINK).flatten.map(&:strip).uniq
   end
 
+  # The YAML block Obsidian keeps at the top of a note, as a hash.
+  def properties
+    match = body.match(FRONTMATTER) or return {}
+    data = YAML.safe_load(match[1], permitted_classes: PROPERTY_CLASSES)
+    data.is_a?(Hash) ? data : {}
+  rescue Psych::Exception
+    {}
+  end
+
+  def body_without_frontmatter
+    body.sub(FRONTMATTER, "")
+  end
+
+  def inline_tag_names
+    body_without_frontmatter.gsub(/```.*?```|`[^`]*`/m, "").scan(MarkdownRenderer::TAG).flatten.uniq
+  end
+
   def duplicate_from_template
     account.pages.create!(title: title, body: body, icon: icon, template: false, tag_names: tag_names)
+  end
+
+  # Rebuilds the link rows for this page; imports call it once every note exists.
+  def refresh_links
+    targets = wikilink_titles.filter_map { |t| account.pages.active.by_title_or_alias(t).first }
+    outgoing_links.where.not(target_page_id: targets.map(&:id)).destroy_all
+    targets.each { |target| outgoing_links.find_or_create_by!(target_page: target, account: account) }
   end
 
   # Expands the local date placeholders a template uses.
@@ -71,10 +107,16 @@ class Page < ApplicationRecord
 
   private
 
-  def refresh_links
-    targets = wikilink_titles.filter_map { |t| account.pages.active.find_by("LOWER(title) = ?", t.downcase) }
-    outgoing_links.where.not(target_page_id: targets.map(&:id)).destroy_all
-    targets.each { |target| outgoing_links.find_or_create_by!(target_page: target, account: account) }
+  # Tags and aliases named in the frontmatter or inline join the page's own.
+  def apply_frontmatter
+    props = properties
+    self.aliases = Array(props["aliases"] || props["alias"]).map(&:to_s).map(&:strip).reject(&:blank?).uniq
+    listed = props["tags"] || props["tag"]
+    listed = listed.to_s.split(",") unless listed.is_a?(Array)
+    names = (listed.map { _1.to_s.strip.delete_prefix("#") } + inline_tag_names).reject(&:blank?).uniq
+    return if names.empty?
+    owner = account || Current.account or return
+    self.tags = (tags.to_a + names.map { |name| owner.tags.find_or_create_by!(name: name) }).uniq
   end
 
   def parent_is_not_self_or_descendant
