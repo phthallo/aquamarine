@@ -57,6 +57,10 @@ class ScreensTest < ActionDispatch::IntegrationTest
     @focus.finish!("finished")
     get new_account_focus_session_path(a, task_id: @task.id)
     assert_response :success
+    get "/capture", params: { text: "Shared from phone" }
+    assert_redirected_to new_account_capture_path(a, text: "Shared from phone"), "shared text opens capture in the first workspace"
+    follow_redirect!
+    assert_match "Shared from phone", response.body
   end
 
   test "public screens respond" do

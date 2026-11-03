@@ -51,13 +51,21 @@ recorded responses in `test/fixtures/files/providers`.
 | Client | Directory | Build |
 |---|---|---|
 | Web | `app/` | served by Rails |
-| Linux desktop | `clients/desktop` | `npm install && npm run build` |
-| Android | `clients/android` | `./gradlew assembleDebug` |
-| Firefox and Chrome extension | `clients/extension` | load the directory unpacked |
+| Linux desktop | `clients/desktop` | `npm install && npm run build` makes `dist/Aquatic-<version>.AppImage`; `npm start` runs it from source |
+| Android | `clients/android` | `ANDROID_HOME=<sdk> ./gradlew assembleDebug` makes `app/build/outputs/apk/debug/app-debug.apk` (needs JDK 17 or newer and SDK platform 36) |
+| Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
-Every client signs in with a device token from Settings > Devices and talks
-to `/api/v1`. Changes flow through `GET /api/v1/changes?since=<cursor>`, so a
-client that has been offline catches up from where it stopped.
+The desktop and Android apps open the web app itself, so sign-in, workspaces
+and settings are the same screens. On top of that the desktop app adds a tray
+icon, a quick capture window (Ctrl+Shift+Space) and inbox notifications; the
+Android app registers as a share target so text from any app goes to Capture.
+
+The extension signs in with a device token from Settings > Devices and talks
+to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
+the inbox; the context menu and Alt+Shift+A save the current page.
+
+Clients that keep a local copy fetch `GET /api/v1/changes?since=<cursor>` so
+one that has been offline catches up from where it stopped.
 
 ## Integrations
 

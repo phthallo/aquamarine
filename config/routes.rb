@@ -13,6 +13,7 @@ Rails.application.routes.draw do
 
   resource :profile, only: %i[new create]
   resources :accounts, only: %i[index new create]
+  get "capture", to: "captures#shared"
 
   # Provider callbacks and inbound webhooks carry no account in the URL.
   namespace :integrations do

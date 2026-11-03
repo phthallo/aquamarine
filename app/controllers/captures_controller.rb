@@ -1,8 +1,16 @@
 class CapturesController < ApplicationController
-  before_action :require_account
+  before_action :require_account, except: :shared
+
+  # Text shared from another app arrives here without a workspace in the URL.
+  def shared
+    account = Current.user.accounts.order(:created_at).first
+    return redirect_to accounts_path unless account
+
+    redirect_to new_account_capture_path(account, text: params[:text])
+  end
 
   def new
-    @capture = Capture.new
+    @capture = Capture.new(text: params[:text])
   end
 
   def create
