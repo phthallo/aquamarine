@@ -2,7 +2,7 @@
 // Settings live in extension storage: server, token, account.
 const ext = globalThis.browser ?? globalThis.chrome;
 
-const AquaticApi = {
+const AquamarineApi = {
   async settings() {
     const { server = "", token = "", account = "", cursor = 0 } = await ext.storage.local.get([ "server", "token", "account", "cursor" ]);
     return { server: server.replace(/\/+$/, ""), token, account, cursor };
@@ -16,7 +16,7 @@ const AquaticApi = {
     const { server, token, account } = await this.settings();
     if (!server || !token) throw new Error("not_connected");
     const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
-    if (account) headers["X-Aquatic-Account"] = account;
+    if (account) headers["X-Aquamarine-Account"] = account;
     if (body) headers["Content-Type"] = "application/json";
     let response;
     try {
@@ -49,5 +49,5 @@ const AquaticApi = {
   }
 };
 
-globalThis.AquaticApi = AquaticApi;
+globalThis.AquamarineApi = AquamarineApi;
 globalThis.ext = ext;

@@ -1,5 +1,5 @@
 class Integrations::GoogleCalendar::Sync
-  TASK_PROPERTY = "aquatic_task_id"
+  TASK_PROPERTY = "aquamarine_task_id"
 
   def initialize(connection)
     @connection = connection
@@ -38,13 +38,13 @@ class Integrations::GoogleCalendar::Sync
   # Registers a push channel when the server is reachable over https; polling
   # covers the rest.
   def ensure_watch
-    return unless Aquatic.scheme == "https"
+    return unless Aquamarine.scheme == "https"
     expires_at = @connection.setting("channel_expires_at")&.then { Time.zone.parse(_1) }
     return if expires_at && expires_at > 1.day.from_now
 
     channel_id = SecureRandom.uuid
     token = SecureRandom.hex(16)
-    address = Rails.application.routes.url_helpers.integrations_google_calendar_notifications_url(**Aquatic.url_options)
+    address = Rails.application.routes.url_helpers.integrations_google_calendar_notifications_url(**Aquamarine.url_options)
     channel = client.watch(address, channel_id: channel_id, token: token)
     old = @connection.settings.slice("channel_id", "channel_resource_id")
     @connection.update!(settings: @connection.settings.merge(
@@ -76,7 +76,7 @@ class Integrations::GoogleCalendar::Sync
       task.update!(scheduled_at: starts, duration_minutes: [ ((ends - starts) / 60).round, 1 ].max)
       link.update!(pulled_at: Time.current)
     elsif event.extended_properties&.private&.dig(TASK_PROPERTY)
-      # Pushed by another Aquatic install of the same account; ignore.
+      # Pushed by another Aquamarine install of the same account; ignore.
     else
       calendar_event = link&.record || @account.calendar_events.new(source: "google")
       calendar_event.skip_sync = true

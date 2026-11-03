@@ -2,10 +2,10 @@
 // manifest's scripts list.
 if (typeof importScripts === "function") importScripts("api.js");
 
-const MENU_ID = "aquatic-capture";
+const MENU_ID = "aquamarine-capture";
 
 ext.runtime.onInstalled.addListener(async () => {
-  ext.contextMenus.create({ id: MENU_ID, title: "Send to Aquatic", contexts: [ "selection", "link", "page" ] });
+  ext.contextMenus.create({ id: MENU_ID, title: "Send to Aquamarine", contexts: [ "selection", "link", "page" ] });
   await scheduleSync();
 });
 
@@ -42,7 +42,7 @@ async function captureFromTab(tab, selection, link) {
   const title = (tab?.title || link || "Untitled").trim();
   const url = link || tab?.url || "";
   try {
-    await AquaticApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
+    await AquamarineApi.createTask({ title: selection ? selection.trim().slice(0, 300) : title.slice(0, 300), notes: [ selection ? title : null, url ].filter(Boolean).join("\n") });
     await setBadge("+1", "#1f7a4d");
     setTimeout(() => sync(), 1500);
   } catch (e) {
@@ -54,7 +54,7 @@ async function captureFromTab(tab, selection, link) {
 async function scheduleSync() {
   let minutes = 15;
   try {
-    const me = await AquaticApi.me();
+    const me = await AquamarineApi.me();
     minutes = Number(me.account?.preferences?.sync_interval_minutes) || 15;
   } catch {}
   await ext.alarms.clear("sync");
@@ -64,14 +64,14 @@ async function scheduleSync() {
 
 // Pulls the change feed, keeps the cursor, and shows the inbox count on the badge.
 async function sync() {
-  const { cursor } = await AquaticApi.settings();
+  const { cursor } = await AquamarineApi.settings();
   try {
-    const feed = await AquaticApi.changes(cursor);
-    const today = await AquaticApi.today();
-    await AquaticApi.save({ cursor: feed.cursor, today, syncedAt: Date.now(), error: null });
+    const feed = await AquamarineApi.changes(cursor);
+    const today = await AquamarineApi.today();
+    await AquamarineApi.save({ cursor: feed.cursor, today, syncedAt: Date.now(), error: null });
     await setBadge(today.inbox_count ? String(today.inbox_count) : "", "#2f5fd0");
   } catch (e) {
-    await AquaticApi.save({ error: e.message });
+    await AquamarineApi.save({ error: e.message });
     if (e.message !== "not_connected") await setBadge("!", "#b4232c");
   }
 }

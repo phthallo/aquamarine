@@ -82,7 +82,7 @@ class CreateWorkspace < ActiveRecord::Migration[8.1]
       t.boolean :all_day, null: false, default: false
       t.string :location
       t.string :meeting_url
-      t.string :source, null: false, default: "aquatic"
+      t.string :source, null: false, default: "aquamarine"
       t.timestamps
     end
     add_index :calendar_events, [ :account_id, :starts_at ]

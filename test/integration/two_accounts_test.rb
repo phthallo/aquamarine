@@ -4,8 +4,8 @@ require "test_helper"
 # workspace by URL, by API or by search.
 class TwoAccountsTest < ActionDispatch::IntegrationTest
   setup do
-    @ana_identity, @ana, @ana_account = create_workspace("ana@aquatic.test")
-    @ben_identity, @ben, @ben_account = create_workspace("ben@aquatic.test")
+    @ana_identity, @ana, @ana_account = create_workspace("ana@aquamarine.test")
+    @ben_identity, @ben, @ben_account = create_workspace("ben@aquamarine.test")
     @ana_task = as_account(@ana_account) { @ana_account.tasks.create!(title: "Ana secret task") }
     @ben_task = as_account(@ben_account) { @ben_account.tasks.create!(title: "Ben secret task") }
     @ben_page = as_account(@ben_account) { @ben_account.pages.create!(title: "Ben's page") }
@@ -67,7 +67,7 @@ class TwoAccountsTest < ActionDispatch::IntegrationTest
 
   test "an invited member joins without gaining the inviter's other workspaces" do
     sign_in_as(@ana_identity)
-    post account_settings_members_path(@ana_account), params: { email_address: "ben@aquatic.test" }
+    post account_settings_members_path(@ana_account), params: { email_address: "ben@aquamarine.test" }
     assert_redirected_to account_settings_members_path(@ana_account)
     assert @ana_account.reload.member?(@ben)
     sign_out

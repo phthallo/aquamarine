@@ -7,8 +7,8 @@ class DeliverWebhookJob < ApplicationJob
     payload = { event: event, account_id: webhook.account_id, record_type: record_type, record_id: record_id,
                 record: record && Api::V1::Serializer.serialize(record), sent_at: Time.current.iso8601 }
     body = payload.to_json
-    response = Faraday.post(webhook.url, body, "Content-Type" => "application/json", "X-Aquatic-Event" => event,
-      "X-Aquatic-Signature" => "sha256=#{webhook.signature_for(body)}")
+    response = Faraday.post(webhook.url, body, "Content-Type" => "application/json", "X-Aquamarine-Event" => event,
+      "X-Aquamarine-Signature" => "sha256=#{webhook.signature_for(body)}")
     webhook.update!(last_delivered_at: Time.current, last_status: response.status)
   end
 end

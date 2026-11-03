@@ -2,7 +2,7 @@ require "test_helper"
 
 class TaskTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("tess@aquatic.test")
+    _, _, @account = create_workspace("tess@aquamarine.test")
     Current.account = @account
   end
 

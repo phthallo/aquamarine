@@ -2,7 +2,7 @@ require "test_helper"
 
 class RoutineTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("rae@aquatic.test")
+    _, _, @account = create_workspace("rae@aquamarine.test")
     Current.account = @account
     @routine = @account.routines.create!(name: "Morning", days: %w[monday tuesday], steps_attributes: [
       { name: "Shower", estimated_seconds: 600, position: 0 },

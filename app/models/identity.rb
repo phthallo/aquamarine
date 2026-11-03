@@ -17,6 +17,6 @@ class Identity < ApplicationRecord
 
   # WebAuthn user handle. Stable per identity and never the email address.
   def webauthn_id
-    Digest::SHA256.hexdigest("aquatic-passkey-#{id}")[0, 64]
+    Digest::SHA256.hexdigest("aquamarine-passkey-#{id}")[0, 64]
   end
 end

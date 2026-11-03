@@ -1,7 +1,7 @@
 require "test_helper"
 
 class AccountPreferencesTest < ActiveSupport::TestCase
-  setup { _, _, @account = create_workspace("pref@aquatic.test") }
+  setup { _, _, @account = create_workspace("pref@aquamarine.test") }
 
   test "defaults apply until a value is written" do
     assert_equal "system", @account.theme

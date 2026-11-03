@@ -2,7 +2,7 @@ require "test_helper"
 
 class SettingsTest < ActionDispatch::IntegrationTest
   setup do
-    @identity, @user, @account = create_workspace("set@aquatic.test")
+    @identity, @user, @account = create_workspace("set@aquamarine.test")
     sign_in_as(@identity)
   end
 
@@ -99,11 +99,11 @@ class SettingsTest < ActionDispatch::IntegrationTest
 
   test "members: invitations go out by email and are accepted on first sign in" do
     assert_enqueued_emails 1 do
-      post account_settings_members_path(@account), params: { email_address: "friend@aquatic.test" }
+      post account_settings_members_path(@account), params: { email_address: "friend@aquamarine.test" }
     end
-    invitation = @account.invitations.find_by!(email_address: "friend@aquatic.test")
+    invitation = @account.invitations.find_by!(email_address: "friend@aquamarine.test")
     sign_out
-    friend = Identity.create!(email_address: "friend@aquatic.test")
+    friend = Identity.create!(email_address: "friend@aquamarine.test")
     sign_in_as(friend)
     post profile_path, params: { user: { name: "Friend", timezone: "UTC" } }
     assert invitation.reload.accepted_at
@@ -111,12 +111,12 @@ class SettingsTest < ActionDispatch::IntegrationTest
   end
 
   test "members cannot invite or remove unless they manage the workspace" do
-    other = Identity.create!(email_address: "other@aquatic.test")
+    other = Identity.create!(email_address: "other@aquamarine.test")
     other_user = User.create!(identity: other, name: "Other", timezone: "UTC")
     @account.add_member(other_user)
     sign_out
     sign_in_as(other)
-    post account_settings_members_path(@account), params: { email_address: "x@aquatic.test" }
+    post account_settings_members_path(@account), params: { email_address: "x@aquamarine.test" }
     assert_redirected_to account_root_path(@account)
     assert_empty @account.invitations
   end

@@ -2,8 +2,8 @@ require "test_helper"
 
 class TenantIsolationTest < ActiveSupport::TestCase
   setup do
-    _, _, @a = create_workspace("ana@aquatic.test")
-    _, _, @b = create_workspace("ben@aquatic.test")
+    _, _, @a = create_workspace("ana@aquamarine.test")
+    _, _, @b = create_workspace("ben@aquamarine.test")
   end
 
   test "records take the current account" do

@@ -1,10 +1,10 @@
 require "test_helper"
 
 class AuthModelsTest < ActiveSupport::TestCase
-  setup { @identity = Identity.create!(email_address: " Max@Aquatic.TEST ") }
+  setup { @identity = Identity.create!(email_address: " Max@Aquamarine.TEST ") }
 
   test "email addresses are normalised" do
-    assert_equal "max@aquatic.test", @identity.email_address
+    assert_equal "max@aquamarine.test", @identity.email_address
   end
 
   test "magic links are single use and expire" do
@@ -35,7 +35,7 @@ class AuthModelsTest < ActiveSupport::TestCase
   end
 
   test "passkeys register and authenticate with a sign count that moves forward" do
-    client = WebAuthn::FakeClient.new(Aquatic.origin)
+    client = WebAuthn::FakeClient.new(Aquamarine.origin)
     options = Passkey.registration_options(@identity)
     passkey = Passkey.register(@identity, client.create(challenge: options.challenge), challenge: options.challenge, name: "Laptop")
     assert_equal "Laptop", passkey.name

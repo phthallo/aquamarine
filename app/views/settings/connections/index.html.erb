@@ -33,7 +33,7 @@
       <% if connection %>
         <%= button_to "Sync now", sync_account_settings_connection_path(account, provider), class: "btn small" %>
         <%= button_to "Disconnect", account_settings_connection_path(account, provider), method: :delete, class: "btn-danger small", form: { data: { turbo_confirm: "Disconnect #{description[:name]}? Synced items stay." } } %>
-      <% elsif Aquatic.provider_configured?(provider) %>
+      <% elsif Aquamarine.provider_configured?(provider) %>
         <%= button_to "Connect", account_settings_connections_path(account, provider: provider), class: "btn-primary small" %>
       <% else %>
         <span class="chip" title="Set the provider credentials on the server">not set up on this server</span>

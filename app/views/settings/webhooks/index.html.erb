@@ -20,7 +20,7 @@
   <% if @webhooks.empty? %><p class="empty"><strong>No webhooks</strong>Each event is sent as a signed JSON POST.</p><% end %>
 </div>
 <%= form_with model: @webhook, url: account_settings_webhooks_path(account), class: "stack tight" do |f| %>
-  <div class="field"><%= f.label :url, "URL" %><%= f.url_field :url, required: true, placeholder: "https://hooks.yourserver.com/aquatic" %></div>
+  <div class="field"><%= f.label :url, "URL" %><%= f.url_field :url, required: true, placeholder: "https://hooks.yourserver.com/aquamarine" %></div>
   <div class="field">
     <span class="label">Events</span>
     <div class="choices">
@@ -34,8 +34,8 @@
 <details style="margin-top:24px">
   <summary>Payload</summary>
 <pre>POST &lt;url&gt;
-X-Aquatic-Event: task.completed
-X-Aquatic-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;
+X-Aquamarine-Event: task.completed
+X-Aquamarine-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;
 
 {"event":"task.completed","account_id":"…","occurred_at":"…","record":{…}}</pre>
 </details>

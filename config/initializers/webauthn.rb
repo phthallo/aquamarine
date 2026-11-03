@@ -1,5 +1,5 @@
 WebAuthn.configure do |config|
-  config.allowed_origins = [ Aquatic.origin ]
-  config.rp_name = "Aquatic"
-  config.rp_id = Aquatic.host
+  config.allowed_origins = [ Aquamarine.origin ]
+  config.rp_name = "Aquamarine"
+  config.rp_id = Aquamarine.host
 end

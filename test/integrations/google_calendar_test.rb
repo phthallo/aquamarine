@@ -4,7 +4,7 @@ class GoogleCalendarIntegrationTest < ActionDispatch::IntegrationTest
   EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
   setup do
-    @identity, @user, @account = create_workspace("gcal@aquatic.test")
+    @identity, @user, @account = create_workspace("gcal@aquamarine.test")
     Current.account = @account
   end
 

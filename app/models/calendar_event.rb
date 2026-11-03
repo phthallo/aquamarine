@@ -3,7 +3,7 @@ class CalendarEvent < ApplicationRecord
   include Tracked
   include Synced
 
-  SOURCES = %w[aquatic google].freeze
+  SOURCES = %w[aquamarine google].freeze
 
   belongs_to :task, optional: true
   has_many :sync_links, as: :record
@@ -13,14 +13,14 @@ class CalendarEvent < ApplicationRecord
   validate :ends_after_start
 
   scope :between, ->(from, to) { where("starts_at < ? AND ends_at > ?", to, from).order(:starts_at) }
-  scope :external, -> { where.not(source: "aquatic") }
+  scope :external, -> { where.not(source: "aquamarine") }
 
   def duration_minutes
     ((ends_at - starts_at) / 60).round
   end
 
   def external?
-    source != "aquatic"
+    source != "aquamarine"
   end
 
   private

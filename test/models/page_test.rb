@@ -2,7 +2,7 @@ require "test_helper"
 
 class PageTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("pam@aquatic.test")
+    _, _, @account = create_workspace("pam@aquamarine.test")
     Current.account = @account
   end
 

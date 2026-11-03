@@ -32,7 +32,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_02_233106) do
     t.boolean "all_day", default: false, null: false
     t.string "location"
     t.string "meeting_url"
-    t.string "source", default: "aquatic", null: false
+    t.string "source", default: "aquamarine", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"

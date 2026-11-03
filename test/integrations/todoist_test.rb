@@ -4,7 +4,7 @@ class TodoistIntegrationTest < ActionDispatch::IntegrationTest
   SYNC = "https://api.todoist.com/api/v1/sync"
 
   setup do
-    @identity, @user, @account = create_workspace("todoist@aquatic.test")
+    @identity, @user, @account = create_workspace("todoist@aquamarine.test")
     Current.account = @account
   end
 
@@ -131,7 +131,7 @@ class TodoistIntegrationTest < ActionDispatch::IntegrationTest
     with_provider(:todoist) do
       connect
       body = { event_name: "item:completed", user_id: "12345", event_data: { id: "6X7rM8997g3RQmvi" } }.to_json
-      signature = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", Aquatic.provider(:todoist)[:client_secret], body))
+      signature = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", Aquamarine.provider(:todoist)[:client_secret], body))
       post integrations_todoist_webhooks_path, params: body, headers: { "Content-Type" => "application/json", "X-Todoist-Hmac-SHA256" => signature, "X-Todoist-Delivery-ID" => "d-1" }
       assert_response :success
       post integrations_todoist_webhooks_path, params: body, headers: { "Content-Type" => "application/json", "X-Todoist-Hmac-SHA256" => "bad", "X-Todoist-Delivery-ID" => "d-2" }

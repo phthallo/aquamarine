@@ -3,7 +3,7 @@ require "test_helper"
 # Every screen renders for a workspace with data in it.
 class ScreensTest < ActionDispatch::IntegrationTest
   setup do
-    @identity, @user, @account = create_workspace("walk@aquatic.test")
+    @identity, @user, @account = create_workspace("walk@aquamarine.test")
     sign_in_as(@identity)
     as_account(@account) do
       @project = @account.projects.create!(name: "Work", keyword: "work")
@@ -67,7 +67,7 @@ class ScreensTest < ActionDispatch::IntegrationTest
     sign_out
     get new_session_path
     assert_response :success
-    get new_session_magic_link_path(email: "x@aquatic.test")
+    get new_session_magic_link_path(email: "x@aquamarine.test")
     assert_response :success
     get root_path
     assert_response :success

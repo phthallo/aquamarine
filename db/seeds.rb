@@ -2,7 +2,7 @@
 # content. Safe to run twice. Production deployments have nothing to seed.
 return unless Rails.env.development?
 
-identity = Identity.find_or_create_by!(email_address: "sam@aquatic.test")
+identity = Identity.find_or_create_by!(email_address: "sam@aquamarine.test")
 user = identity.user || User.create!(identity: identity, name: "Sam", timezone: "Europe/London")
 account = user.accounts.first || begin
   account = Account.create!(name: "Sam's workspace", timezone: "Europe/London", onboarded_at: Time.current)

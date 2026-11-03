@@ -4,6 +4,6 @@
 Rails.application.config.middleware.insert_before 0, Rack::Cors do
   allow do
     origins "*"
-    resource "/api/*", headers: :any, methods: %i[get post patch put delete options], expose: %w[X-Aquatic-Cursor], credentials: false
+    resource "/api/*", headers: :any, methods: %i[get post patch put delete options], expose: %w[X-Aquamarine-Cursor], credentials: false
   end
 end

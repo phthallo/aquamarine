@@ -1,6 +1,6 @@
-# AI use in Aquatic
+# AI use in Aquamarine
 
-Aquatic makes no calls to a language model or any other AI service. There is
+Aquamarine makes no calls to a language model or any other AI service. There is
 no AI dependency in the Gemfile, no model key in the configuration and no
 network call to an AI provider anywhere in the code.
 

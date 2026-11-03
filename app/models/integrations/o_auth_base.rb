@@ -4,11 +4,11 @@ class Integrations::OAuthBase
   end
 
   def credentials
-    Aquatic.provider(provider) or raise Integrations::Error, "#{provider} is not configured on this server."
+    Aquamarine.provider(provider) or raise Integrations::Error, "#{provider} is not configured on this server."
   end
 
   def redirect_uri
-    Rails.application.routes.url_helpers.integrations_callback_url(provider: provider, **Aquatic.url_options)
+    Rails.application.routes.url_helpers.integrations_callback_url(provider: provider, **Aquamarine.url_options)
   end
 
   def pkce_challenge(verifier)

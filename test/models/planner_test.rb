@@ -2,7 +2,7 @@ require "test_helper"
 
 class PlannerTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("pat@aquatic.test")
+    _, _, @account = create_workspace("pat@aquamarine.test")
     Current.account = @account
     @date = Time.zone.today + 1
   end

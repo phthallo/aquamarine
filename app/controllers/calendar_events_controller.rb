@@ -2,7 +2,7 @@ class CalendarEventsController < ApplicationController
   before_action :require_account
 
   def create
-    event = Current.account.calendar_events.create!(event_params.merge(source: "aquatic"))
+    event = Current.account.calendar_events.create!(event_params.merge(source: "aquamarine"))
     redirect_to account_calendar_path(Current.account, date: event.starts_at.to_date)
   rescue ActiveRecord::RecordInvalid => e
     redirect_to account_calendar_path(Current.account), alert: e.record.errors.full_messages.to_sentence

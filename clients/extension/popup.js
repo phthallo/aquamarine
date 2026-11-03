@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 async function init() {
-  const settings = await AquaticApi.settings();
+  const settings = await AquamarineApi.settings();
   if (!settings.server || !settings.token) {
     $("connect").hidden = false;
     $("open-options").addEventListener("click", () => ext.runtime.openOptionsPage());
@@ -11,7 +11,7 @@ async function init() {
   $("open").href = settings.server;
 
   const stored = await ext.storage.local.get([ "today", "me" ]);
-  if (stored.me) AquaticApi.applyPreferences(document.documentElement, stored.me.account?.preferences);
+  if (stored.me) AquamarineApi.applyPreferences(document.documentElement, stored.me.account?.preferences);
   if (stored.today) renderToday(stored.today);
 
   refresh();
@@ -21,7 +21,7 @@ async function init() {
     const text = $("text").value.trim();
     if (!text) return;
     await withStatus("Adding", async () => {
-      const result = await AquaticApi.capture(text);
+      const result = await AquamarineApi.capture(text);
       $("text").value = "";
       const n = result.tasks.length;
       return n === 1 ? "Added" : `Added ${n}`;
@@ -33,7 +33,7 @@ async function init() {
     const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) return;
     await withStatus("Saving", async () => {
-      await AquaticApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url });
+      await AquamarineApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url });
       return "Saved";
     });
     refresh();
@@ -42,10 +42,10 @@ async function init() {
 
 async function refresh() {
   try {
-    const [ me, today ] = await Promise.all([ AquaticApi.me(), AquaticApi.today() ]);
-    AquaticApi.applyPreferences(document.documentElement, me.account?.preferences);
-    await AquaticApi.save({ me, today, cursor: me.cursor });
-    $("open").href = `${(await AquaticApi.settings()).server}/${me.account.id}/today`;
+    const [ me, today ] = await Promise.all([ AquamarineApi.me(), AquamarineApi.today() ]);
+    AquamarineApi.applyPreferences(document.documentElement, me.account?.preferences);
+    await AquamarineApi.save({ me, today, cursor: me.cursor });
+    $("open").href = `${(await AquamarineApi.settings()).server}/${me.account.id}/today`;
     renderToday(today);
     setStatus("", "");
   } catch (e) {
@@ -70,7 +70,7 @@ function renderToday(today) {
     box.addEventListener("change", async () => {
       li.classList.toggle("done", box.checked);
       try {
-        await (box.checked ? AquaticApi.complete(task.id) : AquaticApi.reopen(task.id));
+        await (box.checked ? AquamarineApi.complete(task.id) : AquamarineApi.reopen(task.id));
       } catch (e) {
         box.checked = !box.checked;
         li.classList.toggle("done", box.checked);

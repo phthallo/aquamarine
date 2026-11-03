@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 async function init() {
-  const settings = await AquaticApi.settings();
+  const settings = await AquamarineApi.settings();
   $("server").value = settings.server;
   $("token").value = settings.token;
   if (settings.server && settings.token) await loadAccounts(settings.account);
@@ -15,9 +15,9 @@ async function init() {
     try {
       const granted = await ext.permissions.request({ origins: [ `${new URL(server).origin}/*` ] });
       if (!granted) return setStatus("Allow access to the server to continue", "error");
-      await AquaticApi.save({ server, token, account, cursor: 0 });
-      const me = await AquaticApi.me();
-      await AquaticApi.save({ me, account: me.account.id });
+      await AquamarineApi.save({ server, token, account, cursor: 0 });
+      const me = await AquamarineApi.me();
+      await AquamarineApi.save({ me, account: me.account.id });
       await loadAccounts(me.account.id);
       await ext.runtime.sendMessage({ type: "reschedule" });
       setStatus(`Connected as ${me.user.name}`, "ok");
@@ -29,8 +29,8 @@ async function init() {
 
 async function loadAccounts(selected) {
   try {
-    const me = await AquaticApi.me();
-    AquaticApi.applyPreferences(document.documentElement, me.account?.preferences);
+    const me = await AquamarineApi.me();
+    AquamarineApi.applyPreferences(document.documentElement, me.account?.preferences);
     const select = $("account");
     select.replaceChildren(...me.accounts.map((a) => {
       const option = document.createElement("option");
@@ -41,7 +41,7 @@ async function loadAccounts(selected) {
     }));
     $("account-label").hidden = me.accounts.length < 2;
     select.addEventListener("change", async () => {
-      await AquaticApi.save({ account: select.value, cursor: 0 });
+      await AquamarineApi.save({ account: select.value, cursor: 0 });
       await ext.runtime.sendMessage({ type: "reschedule" });
     });
   } catch {}

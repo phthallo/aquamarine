@@ -2,9 +2,9 @@ require "test_helper"
 
 class WebhookTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("hook@aquatic.test")
+    _, _, @account = create_workspace("hook@aquamarine.test")
     Current.account = @account
-    @webhook = @account.webhooks.create!(url: "https://hooks.example.test/aquatic", events: %w[task.created task.completed])
+    @webhook = @account.webhooks.create!(url: "https://hooks.example.test/aquamarine", events: %w[task.created task.completed])
   end
 
   test "only known events are accepted" do
@@ -30,8 +30,8 @@ class WebhookTest < ActiveSupport::TestCase
     sent = nil
     stub_request(:post, @webhook.url).with { |req| sent = req; true }.to_return(status: 204)
     DeliverWebhookJob.perform_now(@webhook, "task.created", "Task", task.id)
-    assert_equal "task.created", sent.headers["X-Aquatic-Event"]
-    assert_equal "sha256=#{@webhook.signature_for(sent.body)}", sent.headers["X-Aquatic-Signature"]
+    assert_equal "task.created", sent.headers["X-Aquamarine-Event"]
+    assert_equal "sha256=#{@webhook.signature_for(sent.body)}", sent.headers["X-Aquamarine-Signature"]
     assert_equal "Signed", JSON.parse(sent.body).dig("record", "title")
     assert_equal 204, @webhook.reload.last_status
   end

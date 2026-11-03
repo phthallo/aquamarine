@@ -25,16 +25,22 @@ Updated 2026-11-02.
 - Browser extension (Firefox and Chrome, MV3): loaded unpacked in headless
   Chromium, connected with a device token, captured a task that the server
   parsed (duration and project), popup follows the workspace theme.
-- Linux desktop (Electron): built `Aquatic-0.1.0.AppImage` and launched it;
-  walked setup, sign-in, quick capture from source with screenshots.
-- Android (Hotwire Native): `app-debug.apk` built from source with AGP 9.5.
+- Linux desktop and Android: one Flutter app in `clients/aquamarine` (replaces the
+  earlier Electron and Hotwire Native shells). Sign-in with an emailed code,
+  workspace choice, Today, Inbox, Routines with the step timer, Pages,
+  appearance settings saved to the workspace, share-to-capture on Android,
+  snapshot on disk and change-feed sync. 12 Dart tests against an in-memory
+  server; analyzer clean.
 - Sync between clients: a task captured in the extension appeared on the
   desktop app's Today, and one captured on the desktop appeared in the
   extension popup, through the shared backend.
 
 ## Not done
 
-- Android app run on an emulator with screenshots.
+- Android APK built and run on the emulator with screenshots (in progress;
+  the Gradle build needs the NDK installed in the SDK).
+- Linux desktop build of the Flutter app: needs clang and GTK 3 headers on
+  this machine (`sudo dnf install -y clang cmake ninja-build gtk3-devel`).
 - Live round trips with Slack, Google and Todoist need provider app
   credentials, which this environment does not have.
 - Final design review of each screen against the design skills and the

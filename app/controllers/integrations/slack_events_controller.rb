@@ -13,13 +13,13 @@ class Integrations::SlackEventsController < Integrations::InboundController
   def command
     InboundEvent.receive!("slack", { "type" => "slash_command", "command" => params.to_unsafe_h.slice("team_id", "user_id", "text", "channel_id", "response_url", "trigger_id") },
       external_id: params[:trigger_id])
-    render json: { response_type: "ephemeral", text: "Added to your Aquatic inbox." }
+    render json: { response_type: "ephemeral", text: "Added to your Aquamarine inbox." }
   end
 
   private
 
   def verify_signature
-    secret = Aquatic.provider(:slack)&.dig(:signing_secret) or return reject
+    secret = Aquamarine.provider(:slack)&.dig(:signing_secret) or return reject
     timestamp = request.headers["X-Slack-Request-Timestamp"].to_s
     return reject if timestamp.blank? || (Time.now.to_i - timestamp.to_i).abs > 300
     expected = "v0=" + OpenSSL::HMAC.hexdigest("SHA256", secret, "v0:#{timestamp}:#{raw_body}")

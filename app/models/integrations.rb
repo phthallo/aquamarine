@@ -27,7 +27,7 @@ module Integrations
       name: "Todoist",
       summary: "Tasks and projects sync both ways.",
       settings: {
-        "push_tasks" => { label: "Send new Aquatic tasks to Todoist", type: :boolean, default: true }
+        "push_tasks" => { label: "Send new Aquamarine tasks to Todoist", type: :boolean, default: true }
       }
     }
   }.freeze

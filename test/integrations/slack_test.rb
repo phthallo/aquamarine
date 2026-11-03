@@ -2,7 +2,7 @@ require "test_helper"
 
 class SlackIntegrationTest < ActionDispatch::IntegrationTest
   setup do
-    @identity, @user, @account = create_workspace("slack@aquatic.test")
+    @identity, @user, @account = create_workspace("slack@aquamarine.test")
     Current.account = @account
   end
 
@@ -145,7 +145,7 @@ class SlackIntegrationTest < ActionDispatch::IntegrationTest
   test "a slash command adds to the inbox" do
     connect
     with_provider(:slack) do
-      body = { command: "/aquatic", text: "Buy stamps tomorrow", team_id: "T0TEAM", user_id: "U0USER", trigger_id: "Tr0001" }.to_query
+      body = { command: "/aquamarine", text: "Buy stamps tomorrow", team_id: "T0TEAM", user_id: "U0USER", trigger_id: "Tr0001" }.to_query
       post integrations_slack_commands_path, params: body, headers: signed_headers(body).merge("Content-Type" => "application/x-www-form-urlencoded")
       assert_response :success
       assert_equal "ephemeral", json["response_type"]
@@ -169,7 +169,7 @@ class SlackIntegrationTest < ActionDispatch::IntegrationTest
 
   def signed_headers(body, at: Time.now)
     ts = at.to_i.to_s
-    secret = Aquatic.provider(:slack)[:signing_secret]
+    secret = Aquamarine.provider(:slack)[:signing_secret]
     { "Content-Type" => "application/json", "X-Slack-Request-Timestamp" => ts,
       "X-Slack-Signature" => "v0=" + OpenSSL::HMAC.hexdigest("SHA256", secret, "v0:#{ts}:#{body}") }
   end

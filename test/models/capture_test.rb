@@ -2,7 +2,7 @@ require "test_helper"
 
 class CaptureTest < ActiveSupport::TestCase
   setup do
-    _, _, @account = create_workspace("cap@aquatic.test")
+    _, _, @account = create_workspace("cap@aquamarine.test")
     Current.account = @account
     @work = @account.projects.create!(name: "Work", keyword: "work")
     @today = Date.new(2026, 11, 3) # a Tuesday

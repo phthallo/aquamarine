@@ -2,7 +2,7 @@ require "test_helper"
 
 class ApiTest < ActionDispatch::IntegrationTest
   setup do
-    @identity, @user, @account = create_workspace("api@aquatic.test")
+    @identity, @user, @account = create_workspace("api@aquamarine.test")
     @headers = device_headers(@identity, @account)
   end
 
@@ -16,7 +16,7 @@ class ApiTest < ActionDispatch::IntegrationTest
   test "me returns the user, the workspace preferences and a cursor" do
     get api_v1_me_path, headers: @headers
     assert_response :success
-    assert_equal "api@aquatic.test", json.dig("user", "email_address")
+    assert_equal "api@aquamarine.test", json.dig("user", "email_address")
     assert_equal "system", json.dig("account", "preferences", "theme")
     assert json.key?("cursor")
   end
@@ -33,7 +33,7 @@ class ApiTest < ActionDispatch::IntegrationTest
   end
 
   test "a user with one workspace needs no account header" do
-    get api_v1_me_path, headers: @headers.except("X-Aquatic-Account")
+    get api_v1_me_path, headers: @headers.except("X-Aquamarine-Account")
     assert_equal @account.id, json.dig("account", "id")
   end
 
@@ -120,10 +120,10 @@ class ApiTest < ActionDispatch::IntegrationTest
 
   test "native clients sign in with an emailed code and get a device token" do
     assert_enqueued_emails 1 do
-      post code_api_v1_session_path, params: { email_address: "phone@aquatic.test" }
+      post code_api_v1_session_path, params: { email_address: "phone@aquamarine.test" }
     end
     assert_response :accepted
-    code = Identity.find_by(email_address: "phone@aquatic.test").magic_links.last.code
+    code = Identity.find_by(email_address: "phone@aquamarine.test").magic_links.last.code
 
     post api_v1_session_path, params: { code: "WRONG" }
     assert_response :unauthorized

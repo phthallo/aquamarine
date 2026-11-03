@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Aquatic",
+  "name": "Aquamarine",
   "version": "0.1.0",
-  "description": "Send pages, links and notes to your Aquatic inbox and see today's plan.",
+  "description": "Send pages, links and notes to your Aquamarine inbox and see today's plan.",
   "icons": { "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
   "action": {
-    "default_title": "Aquatic",
+    "default_title": "Aquamarine",
     "default_popup": "popup.html",
     "default_icon": { "48": "icons/icon-48.png" }
   },
@@ -19,10 +19,10 @@
   "commands": {
     "capture-page": {
       "suggested_key": { "default": "Alt+Shift+A" },
-      "description": "Send this page to Aquatic"
+      "description": "Send this page to Aquamarine"
     }
   },
   "browser_specific_settings": {
-    "gecko": { "id": "extension@aquatic.app", "strict_min_version": "121.0" }
+    "gecko": { "id": "extension@aquamarine.app", "strict_min_version": "121.0" }
   }
 }

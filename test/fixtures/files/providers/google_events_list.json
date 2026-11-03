@@ -1,7 +1,7 @@
 {
   "kind": "calendar#events",
   "etag": "\"p33c9bsv6ft8fo0o\"",
-  "summary": "sam@aquatic.test",
+  "summary": "sam@aquamarine.test",
   "updated": "2026-11-02T18:04:11.123Z",
   "timeZone": "Europe/London",
   "accessRole": "owner",
@@ -39,10 +39,10 @@
       "etag": "\"3461838382000006\"",
       "id": "evt_from_other_install",
       "status": "confirmed",
-      "summary": "Pushed by Aquatic elsewhere",
+      "summary": "Pushed by Aquamarine elsewhere",
       "start": { "dateTime": "2026-11-05T09:00:00Z" },
       "end": { "dateTime": "2026-11-05T09:30:00Z" },
-      "extendedProperties": { "private": { "aquatic_task_id": "00000000-0000-0000-0000-000000000000" } }
+      "extendedProperties": { "private": { "aquamarine_task_id": "00000000-0000-0000-0000-000000000000" } }
     }
   ]
 }

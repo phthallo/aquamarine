@@ -3,10 +3,10 @@ require "test_helper"
 class SignInFlowTest < ActionDispatch::IntegrationTest
   test "a new address gets a magic link and lands in onboarding" do
     assert_enqueued_emails 1 do
-      post session_path, params: { email_address: "new@aquatic.test" }
+      post session_path, params: { email_address: "new@aquamarine.test" }
     end
-    assert_redirected_to new_session_magic_link_path(email: "new@aquatic.test")
-    identity = Identity.find_by!(email_address: "new@aquatic.test")
+    assert_redirected_to new_session_magic_link_path(email: "new@aquamarine.test")
+    identity = Identity.find_by!(email_address: "new@aquamarine.test")
 
     post session_magic_link_path, params: { code: identity.magic_links.last.code, email: identity.email_address }
     assert_redirected_to accounts_path
@@ -40,7 +40,7 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   end
 
   test "the emailed link signs in too" do
-    identity, = create_workspace("link@aquatic.test")
+    identity, = create_workspace("link@aquamarine.test")
     link = identity.magic_links.create!
     get magic_link_code_session_path(link.code)
     assert_redirected_to accounts_path
@@ -48,7 +48,7 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   end
 
   test "a bad or reused code is rejected" do
-    identity, = create_workspace("bad@aquatic.test")
+    identity, = create_workspace("bad@aquamarine.test")
     link = identity.magic_links.create!
     post session_magic_link_path, params: { code: "WRONG000" }
     assert_redirected_to new_session_magic_link_path
@@ -65,7 +65,7 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   end
 
   test "sign out ends the browser session" do
-    identity, _, account = create_workspace("out@aquatic.test")
+    identity, _, account = create_workspace("out@aquamarine.test")
     session_record = sign_in_as(identity)
     get account_today_path(account)
     assert_response :success
@@ -77,14 +77,14 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   end
 
   test "signed out visitors are sent to sign in and back after" do
-    _, _, account = create_workspace("back@aquatic.test")
+    _, _, account = create_workspace("back@aquamarine.test")
     get account_inbox_path(account)
     assert_redirected_to new_session_path
   end
 
   test "passkey sign in" do
-    identity, _, account = create_workspace("key@aquatic.test")
-    client = WebAuthn::FakeClient.new(Aquatic.origin)
+    identity, _, account = create_workspace("key@aquamarine.test")
+    client = WebAuthn::FakeClient.new(Aquamarine.origin)
     sign_in_as(identity)
 
     post options_account_settings_passkeys_path(account), as: :json
@@ -107,8 +107,8 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   end
 
   test "a passkey signed against a stale challenge is refused" do
-    identity, _, _ = create_workspace("nokey@aquatic.test")
-    client = WebAuthn::FakeClient.new(Aquatic.origin)
+    identity, _, _ = create_workspace("nokey@aquamarine.test")
+    client = WebAuthn::FakeClient.new(Aquamarine.origin)
     options = Passkey.registration_options(identity)
     Passkey.register(identity, client.create(challenge: options.challenge), challenge: options.challenge)
 

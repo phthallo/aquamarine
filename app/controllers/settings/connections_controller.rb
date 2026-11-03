@@ -9,7 +9,7 @@ class Settings::ConnectionsController < Settings::BaseController
   def create
     provider = params.require(:provider)
     return redirect_to account_settings_connections_path(Current.account), alert: "Unknown provider." unless Integrations::PROVIDERS.include?(provider)
-    unless Aquatic.provider_configured?(provider)
+    unless Aquamarine.provider_configured?(provider)
       return redirect_to account_settings_connections_path(Current.account), alert: "#{Integrations.describe(provider)[:name]} is not configured on this server."
     end
 

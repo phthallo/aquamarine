@@ -10,7 +10,7 @@ class Integrations::TodoistWebhooksController < Integrations::InboundController
   private
 
   def verify_signature
-    secret = Aquatic.provider(:todoist)&.dig(:client_secret) or return reject
+    secret = Aquamarine.provider(:todoist)&.dig(:client_secret) or return reject
     expected = Base64.strict_encode64(OpenSSL::HMAC.digest("SHA256", secret, raw_body))
     reject unless ActiveSupport::SecurityUtils.secure_compare(expected, request.headers["X-Todoist-Hmac-SHA256"].to_s)
   end

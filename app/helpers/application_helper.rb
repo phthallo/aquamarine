@@ -1,6 +1,6 @@
 module ApplicationHelper
   def page_title(text)
-    content_for(:title) { "#{text} · Aquatic" }
+    content_for(:title) { "#{text} · Aquamarine" }
     text
   end
 

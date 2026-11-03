@@ -18,11 +18,5 @@
 .env
 .env.*
 !.env.example
-/clients/desktop/node_modules
-/clients/desktop/dist
-/clients/android/.gradle
-/clients/android/build
-/clients/android/app/build
-/clients/android/local.properties
 /clients/extension/dist
 /screenshots/*.png

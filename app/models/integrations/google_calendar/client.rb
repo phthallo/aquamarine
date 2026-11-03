@@ -8,7 +8,7 @@ class Integrations::GoogleCalendar::Client
   def service
     @service ||= Google::Apis::CalendarV3::CalendarService.new.tap do |s|
       s.authorization = Signet::OAuth2::Client.new(access_token: @connection.access_token)
-      s.client_options.application_name = "Aquatic"
+      s.client_options.application_name = "Aquamarine"
     end
   end
 

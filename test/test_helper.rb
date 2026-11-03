@@ -13,9 +13,9 @@ module ActiveSupport
     include ActionMailer::TestHelper
 
     PROVIDER_ENV = {
-      "slack" => %w[AQUATIC_SLACK_CLIENT_ID AQUATIC_SLACK_CLIENT_SECRET AQUATIC_SLACK_SIGNING_SECRET],
-      "google_calendar" => %w[AQUATIC_GOOGLE_CALENDAR_CLIENT_ID AQUATIC_GOOGLE_CALENDAR_CLIENT_SECRET],
-      "todoist" => %w[AQUATIC_TODOIST_CLIENT_ID AQUATIC_TODOIST_CLIENT_SECRET]
+      "slack" => %w[AQUAMARINE_SLACK_CLIENT_ID AQUAMARINE_SLACK_CLIENT_SECRET AQUAMARINE_SLACK_SIGNING_SECRET],
+      "google_calendar" => %w[AQUAMARINE_GOOGLE_CALENDAR_CLIENT_ID AQUAMARINE_GOOGLE_CALENDAR_CLIENT_SECRET],
+      "todoist" => %w[AQUAMARINE_TODOIST_CLIENT_ID AQUAMARINE_TODOIST_CLIENT_SECRET]
     }.freeze
 
     # Identity + user + owned workspace, onboarded, ready for scoped records.
@@ -70,7 +70,7 @@ class ActionDispatch::IntegrationTest
 
   def device_headers(identity, account = nil)
     token = identity.sessions.create!(kind: "device", name: "Test device").token
-    { "Authorization" => "Bearer #{token}", "X-Aquatic-Account" => account&.id, "Accept" => "application/json" }.compact
+    { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => account&.id, "Accept" => "application/json" }.compact
   end
 
   def json

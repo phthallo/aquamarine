@@ -1,7 +1,7 @@
 class ApplicationController < ActionController::Base
   include Authentication
 
-  allow_browser versions: :modern, unless: -> { request.format.json? || request.user_agent.to_s.include?("Aquatic") }
+  allow_browser versions: :modern, unless: -> { request.format.json? }
   stale_when_importmap_changes
 
   before_action :require_profile

@@ -1,4 +1,4 @@
-# Aquatic
+# Aquamarine
 
 A hosted workspace for tasks, pages, calendar and routines. One Rails backend
 serves the web app, the Linux desktop app, the Android app and the browser
@@ -15,11 +15,11 @@ bin/rails server
 ```
 
 `bin/setup` creates the database and seeds a demo workspace for
-`sam@aquatic.test` in development. Sign in by requesting a code for that
+`sam@aquamarine.test` in development. Sign in by requesting a code for that
 address; in development the email is printed in the server log.
 
 Magic links and passkeys are the only sign-in methods. Passkeys need the site
-to be served from the host named in `AQUATIC_HOST` (browsers refuse them on a
+to be served from the host named in `AQUAMARINE_HOST` (browsers refuse them on a
 mismatched origin).
 
 ## Configuration
@@ -51,14 +51,15 @@ recorded responses in `test/fixtures/files/providers`.
 | Client | Directory | Build |
 |---|---|---|
 | Web | `app/` | served by Rails |
-| Linux desktop | `clients/desktop` | `npm install && npm run build` makes `dist/Aquatic-<version>.AppImage`; `npm start` runs it from source |
-| Android | `clients/android` | `ANDROID_HOME=<sdk> ./gradlew assembleDebug` makes `app/build/outputs/apk/debug/app-debug.apk` (needs JDK 17 or newer and SDK platform 36) |
+| Linux desktop and Android | `clients/aquamarine` | Flutter. `flutter build linux` makes `build/linux/x64/release/bundle/aquamarine`; `flutter build apk` makes `build/app/outputs/flutter-apk/app-release.apk` (needs the Flutter SDK, clang and GTK 3 headers for Linux, JDK 17 or newer and SDK platform 36 for Android) |
 | Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
-The desktop and Android apps open the web app itself, so sign-in, workspaces
-and settings are the same screens. On top of that the desktop app adds a tray
-icon, a quick capture window (Ctrl+Shift+Space) and inbox notifications; the
-Android app registers as a share target so text from any app goes to Capture.
+The desktop and Android apps are one Flutter codebase compiled natively for
+each platform. They sign in with an emailed code (`POST /api/v1/session`),
+keep a local copy of tasks, projects, pages and routines, and show Today,
+Inbox, Routines with the step timer, Pages and the appearance settings.
+Appearance changes save to the workspace, so the web app follows. The Android
+app registers as a share target so text from any app goes to Capture.
 
 The extension signs in with a device token from Settings > Devices and talks
 to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
@@ -74,7 +75,7 @@ Each provider has an OAuth class (connect, refresh, revoke) and a Sync class
 provider's API allows, checked against the official docs, are in
 `docs/research/providers.md`.
 
-- Slack: react to a message with the chosen emoji or use `/aquatic` to capture
+- Slack: react to a message with the chosen emoji or use `/aquamarine` to capture
   it as a task. Done tasks reply in the thread. The daily plan can post to a
   channel.
 - Google Calendar: events appear on the calendar; scheduled tasks become
