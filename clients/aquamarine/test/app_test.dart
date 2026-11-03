@@ -1,0 +1,73 @@
+import 'package:aquamarine/main.dart';
+import 'package:aquamarine/store.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_server.dart';
+
+void main() {
+  testWidgets('first run: server, email, code, then today', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final server = FakeServer();
+    server.addTask('Write the notes', status: 'planned', scheduledAt: '2026-11-02T10:00:00Z', minutes: 45);
+    final store = Store(await SharedPreferences.getInstance(), client: server.client);
+    await tester.pumpWidget(AquamarineApp(store: store));
+
+    expect(find.text('Server'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'http://test');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sign in'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'sam@aquamarine.test');
+    await tester.tap(find.text('Email me a code'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Check your email'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), server.lastCode!);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Today'), findsWidgets);
+    expect(find.text('Write the notes'), findsWidgets);
+    expect(find.textContaining('45 min'), findsWidgets);
+    store.dispose();
+  });
+
+  testWidgets('capture adds to the inbox and the badge', (tester) async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test', 'token': 'tok', 'account': 'acct-1'});
+    final server = FakeServer()..token = 'tok';
+    final store = Store(await SharedPreferences.getInstance(), client: server.client)..start();
+    await tester.pumpWidget(AquamarineApp(store: store));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Call the dentist');
+    await tester.tap(find.text('Add to inbox'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Inbox'));
+    await tester.pumpAndSettle();
+    expect(find.text('Call the dentist'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget, reason: 'the inbox badge shows the count');
+    store.dispose();
+  });
+
+  testWidgets('the theme follows the workspace accent', (tester) async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test', 'token': 'tok', 'account': 'acct-1'});
+    final server = FakeServer()..token = 'tok';
+    server.preferences['accent'] = 'rose';
+    server.preferences['theme'] = 'dark';
+    final store = Store(await SharedPreferences.getInstance(), client: server.client)..start();
+    await tester.pumpWidget(AquamarineApp(store: store));
+    await tester.pumpAndSettle();
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.dark);
+    expect(app.darkTheme!.colorScheme.primary, isNot(app.theme!.colorScheme.primary));
+    expect(app.theme!.colorScheme.primary, const Color(0xFFBF3A5A));
+    store.dispose();
+  });
+}

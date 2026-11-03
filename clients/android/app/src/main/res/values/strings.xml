@@ -1,8 +1,0 @@
-<resources>
-    <string name="app_name">Aquatic</string>
-    <string name="setup_server">Server</string>
-    <string name="setup_hint">https://aquatic.example.com</string>
-    <string name="setup_invalid">Enter an address that starts with http</string>
-    <string name="setup_continue">Continue</string>
-    <string name="share_not_set_up">Open Aquatic and add your server first</string>
-</resources>

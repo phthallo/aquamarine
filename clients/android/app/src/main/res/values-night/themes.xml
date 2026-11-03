@@ -1,6 +1,0 @@
-<resources>
-    <style name="Theme.Aquatic" parent="Theme.Material3.DayNight.NoActionBar">
-        <item name="colorPrimary">#7F9FF0</item>
-        <item name="android:windowLightStatusBar">false</item>
-    </style>
-</resources>
