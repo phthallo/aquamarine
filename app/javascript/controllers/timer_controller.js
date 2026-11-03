@@ -33,7 +33,7 @@ export default class extends Controller {
     this.clockTarget.classList.toggle("over", over)
     if (this.hasFillTarget) {
       const ratio = Math.max(0, Math.min(1, remaining / this.totalSecondsValue))
-      this.fillTarget.style.width = `${ratio * 100}%`
+      this.fillTarget.style.transform = `scaleX(${ratio})`
       this.barTarget.classList.toggle("over", over)
     }
     document.title = `${over ? "+" : ""}${this.format(Math.abs(remaining))} · ${this.title}`

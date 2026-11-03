@@ -83,7 +83,11 @@ module ApplicationHelper
   end
 
   def timezone_options
-    ActiveSupport::TimeZone.all.map { |tz| [ tz.to_s, tz.name ] }
+    ActiveSupport::TimeZone.all.group_by { |tz| tz.tzinfo.name }.map do |identifier, zones|
+      city = identifier.split("/").last.tr("_", " ")
+      zone = zones.find { |tz| tz.name == city } || zones.first
+      [ zone.to_s, identifier ]
+    end
   end
 
   def weekday_names

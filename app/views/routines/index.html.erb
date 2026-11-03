@@ -7,12 +7,11 @@
 <div class="list section">
   <% @routines.each do |routine| %>
     <% run = routine.running_run %>
-    <div class="routine-pill c-<%= routine.color %>" style="border-left:3px solid var(--c)">
+    <div class="routine-pill c-<%= routine.color %>">
       <span>
         <%= routine.icon %> <%= link_to routine.name, account_routine_path(account, routine) %>
         <small class="muted">
-          <%= pluralize(routine.steps.size, "step") %>, <%= fmt_seconds_short(routine.predicted_seconds) %><%= ", by #{routine.finish_by.strftime('%H:%M')}" if routine.finish_by %><%= ", #{routine.days.map { |d| d[0, 3].capitalize }.join(' ')}" if routine.days.any? %>
-          <% if (s = routine.streak(@today)) > 1 %>, <%= s %> days in a row<% end %>
+          <%= pluralize(routine.steps.size, "step") %>, <%= fmt_seconds_short(routine.predicted_seconds) %><%= ", by #{routine.finish_by.strftime('%H:%M')}" if routine.finish_by %><%= ", #{routine.days.map { |d| d[0, 3].capitalize }.join(' ')}" if routine.days.any? %><% if (s = routine.streak(@today)) > 1 %>, <%= s %> days in a row<% end %>
         </small>
       </span>
       <% if run %>
