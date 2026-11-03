@@ -1,0 +1,115 @@
+require "test_helper"
+
+class ApiTest < ActionDispatch::IntegrationTest
+  setup do
+    @identity, @user, @account = create_workspace("api@aquatic.test")
+    @headers = device_headers(@identity, @account)
+  end
+
+  test "requests without a token are refused" do
+    get api_v1_me_path, headers: { "Accept" => "application/json" }
+    assert_response :unauthorized
+    get api_v1_me_path, headers: { "Authorization" => "Bearer nope" }
+    assert_response :unauthorized
+  end
+
+  test "me returns the user, the workspace preferences and a cursor" do
+    get api_v1_me_path, headers: @headers
+    assert_response :success
+    assert_equal "api@aquatic.test", json.dig("user", "email_address")
+    assert_equal "system", json.dig("account", "preferences", "theme")
+    assert json.key?("cursor")
+  end
+
+  test "a user with one workspace needs no account header" do
+    get api_v1_me_path, headers: @headers.except("X-Aquatic-Account")
+    assert_equal @account.id, json.dig("account", "id")
+  end
+
+  test "tasks round trip and every write shows in the change feed" do
+    get api_v1_changes_path, headers: @headers, params: { since: 0 }
+    cursor = json["cursor"]
+
+    post api_v1_tasks_path, headers: @headers, params: { title: "From the extension", tags: %w[web], due_on: "2026-11-05", priority: 2 }
+    assert_response :created
+    id = json["id"]
+    assert_equal [ "web" ], json["tags"]
+
+    patch api_v1_task_path(id), headers: @headers, params: { scheduled_at: "2026-11-05T10:00:00Z", duration_minutes: 20 }
+    assert_equal "planned", json["status"]
+    assert_equal "2026-11-05T10:20:00.000Z", json["scheduled_end"]
+
+    post complete_api_v1_task_path(id), headers: @headers
+    assert_equal "done", json["status"]
+    post reopen_api_v1_task_path(id), headers: @headers
+    assert_equal "planned", json["status"]
+
+    get api_v1_changes_path, headers: @headers, params: { since: cursor }
+    actions = json["changes"].select { _1["record_id"] == id }.map { _1["action"] }
+    assert_equal [ "created", "updated", "updated", "updated" ], actions
+    assert_equal "From the extension", json["changes"].last.dig("record", "title")
+    assert_equal false, json["more"]
+
+    delete api_v1_task_path(id), headers: @headers
+    assert_response :no_content
+    get api_v1_changes_path, headers: @headers, params: { since: cursor }
+    deleted = json["changes"].find { _1["record_id"] == id && _1["action"] == "deleted" }
+    assert_nil deleted["record"]
+  end
+
+  test "invalid writes return the error" do
+    post api_v1_tasks_path, headers: @headers, params: { title: "" }
+    assert_response :unprocessable_entity
+    assert_match(/Title/, json["error"])
+  end
+
+  test "captures create tasks" do
+    post api_v1_captures_path, headers: @headers, params: { text: "- Milk\n- Eggs 10m", source: "android" }
+    assert_response :created
+    assert_equal 2, @account.tasks.count
+  end
+
+  test "pages list, show and update" do
+    page = as_account(@account) { @account.pages.create!(title: "Notes", body: "hello") }
+    get api_v1_pages_path, headers: @headers
+    assert_equal [ "Notes" ], json.map { _1["title"] }
+    assert_nil json.first["body"]
+    patch api_v1_page_path(page), headers: @headers, params: { body: "changed" }
+    assert_equal "changed", json["body"]
+    get api_v1_pages_path, headers: @headers, params: { q: "nothing" }
+    assert_empty json
+  end
+
+  test "routines run from the api with time prediction" do
+    routine = as_account(@account) { @account.routines.create!(name: "Evening", steps_attributes: [ { name: "Tidy", estimated_seconds: 300 }, { name: "Read", estimated_seconds: 600 } ]) }
+    get api_v1_routines_path, headers: @headers
+    assert_equal 900, json.first["predicted_seconds"]
+
+    post api_v1_routine_runs_path(routine), headers: @headers, params: { finish_by: 10.minutes.from_now.iso8601 }
+    assert_response :created
+    run_id = json["id"]
+    predicted = json["steps"].map { _1["predicted_seconds"] }
+    assert_in_delta 200, predicted[0], 2
+    assert_in_delta 400, predicted[1], 2
+    assert json["predicted_finish_at"]
+
+    post advance_api_v1_routine_run_path(routine, run_id), headers: @headers
+    assert_equal "done", json["steps"].first["outcome"]
+    assert_equal json["steps"].last["id"], json["current_step_run_id"]
+    post abandon_api_v1_routine_run_path(routine, run_id), headers: @headers
+    assert_equal "abandoned", json["status"]
+  end
+
+  test "today returns the plan for the day" do
+    as_account(@account) { @account.tasks.create!(title: "Now", scheduled_at: Time.zone.now.change(hour: 9)) }
+    get api_v1_today_path, headers: @headers
+    assert_response :success
+    assert_includes response.body, "Now"
+  end
+
+  test "a browser session works for the api too" do
+    sign_in_as(@identity)
+    get api_v1_me_path, headers: { "Accept" => "application/json" }
+    assert_response :success
+  end
+end

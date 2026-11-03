@@ -1,0 +1,10 @@
+<h1>Export</h1>
+<p class="muted" style="margin:8px 0 16px">One JSON file with every page, task, project, event, focus session and routine in <%= Current.account.name %>.</p>
+<%= link_to "Download JSON", account_settings_export_path(Current.account, format: :json), class: "btn-primary", data: { turbo: false } %>
+<hr>
+<h2>API</h2>
+<p class="muted" style="margin:8px 0">Scripts and other apps use a device token from <%= link_to "Devices", account_settings_devices_path(Current.account) %> as a bearer token.</p>
+<pre>curl -H "Authorization: Bearer &lt;token&gt;" \
+     -H "X-Aquatic-Account: <%= Current.account.id %>" \
+     <%= Aquatic.url_options[:host] ? api_v1_tasks_url : api_v1_tasks_path %></pre>
+<p class="muted">Endpoints: /api/v1/me, /tasks, /projects, /pages, /captures, /routines, /routine_runs, /today, /changes?since=&lt;cursor&gt;.</p>

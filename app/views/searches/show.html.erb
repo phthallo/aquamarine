@@ -1,0 +1,30 @@
+<% page_title "Search" %>
+<% content_for :main_class, "narrow" %>
+<% account = Current.account %>
+<%= form_with url: account_search_path(account), method: :get, class: "inline-form", style: "margin-bottom:24px" do |f| %>
+  <%= f.label :q, "Search", class: "sr-only" %>
+  <%= f.search_field :q, value: @query, placeholder: "Search", autofocus: true, autocomplete: "off" %>
+  <%= f.button "Search", class: "btn" %>
+<% end %>
+<% if @query.present? %>
+  <% total = @pages.size + @tasks.size + @projects.size + @routines.size %>
+  <% if total.zero? %>
+    <p class="empty"><strong>Nothing matches “<%= @query %>”</strong></p>
+  <% end %>
+  <% if @pages.any? %>
+    <section class="section"><h2>Pages <span class="count"><%= @pages.size %></span></h2>
+      <div class="page-tree"><% @pages.each { |p| %><%= link_to "#{p.icon} #{p.display_title}".strip, account_page_path(account, p) %><% } %></div></section>
+  <% end %>
+  <% if @tasks.any? %>
+    <section class="section"><h2>Tasks <span class="count"><%= @tasks.size %></span></h2>
+      <div class="list"><% @tasks.each { |t| %><%= render "tasks/row", task: t %><% } %></div></section>
+  <% end %>
+  <% if @projects.any? %>
+    <section class="section"><h2>Projects</h2>
+      <div class="list"><% @projects.each { |p| %><div class="project-row c-<%= p.color %>"><span class="dot"></span><%= link_to p.name, account_project_path(account, p) %></div><% } %></div></section>
+  <% end %>
+  <% if @routines.any? %>
+    <section class="section"><h2>Routines</h2>
+      <div class="page-tree"><% @routines.each { |r| %><%= link_to "#{r.icon} #{r.name}".strip, account_routine_path(account, r) %><% } %></div></section>
+  <% end %>
+<% end %>

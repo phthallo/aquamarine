@@ -1,0 +1,7 @@
+class MagicLinkMailer < ApplicationMailer
+  def sign_in(magic_link)
+    @magic_link = magic_link
+    @url = magic_link_code_session_url(code: magic_link.code)
+    mail to: magic_link.identity.email_address, subject: "Your Aquatic sign-in code: #{magic_link.code}"
+  end
+end

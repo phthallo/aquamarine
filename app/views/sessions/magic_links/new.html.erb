@@ -1,0 +1,12 @@
+<% page_title "Enter the code" %>
+<h1>Check your email</h1>
+<p class="muted" style="margin-top:4px">The code sent to <%= @email %> works for 15 minutes.</p>
+<%= form_with url: session_magic_link_path, class: "stack tight", style: "margin-top:16px" do |f| %>
+  <%= f.hidden_field :email, value: @email %>
+  <div class="field">
+    <%= f.label :code, "Code" %>
+    <%= f.text_field :code, required: true, autofocus: true, autocomplete: "one-time-code", inputmode: "text", pattern: "[A-Za-z0-9]{8}", style: "font-family:var(--font-mono);font-size:20px;letter-spacing:0.2em;text-transform:uppercase" %>
+  </div>
+  <%= f.button "Sign in", class: "btn-primary" %>
+<% end %>
+<p style="margin-top:16px"><%= link_to "Use a different email", new_session_path %></p>

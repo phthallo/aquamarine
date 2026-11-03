@@ -1,0 +1,43 @@
+<h1>Integrations</h1>
+<% account = Current.account %>
+<% @providers.each do |provider, description, connection| %>
+  <div class="provider">
+    <div>
+      <h3><%= description[:name] %>
+        <% if connection %>
+          <span class="chip <%= connection.connected? ? 'ok' : 'danger' %>"><%= connection.status %></span>
+        <% end %>
+      </h3>
+      <p class="muted" style="margin-top:4px"><%= description[:summary] %></p>
+      <% if connection %>
+        <p class="hint" style="margin-top:4px">
+          <% if connection.setting("team_name") %><%= connection.setting("team_name") %>. <% end %>
+          <% if connection.last_synced_at %>Synced <%= fmt_date(connection.last_synced_at.to_date) %> <%= fmt_time(connection.last_synced_at) %>.<% else %>Not synced yet.<% end %>
+          <% if connection.last_error.present? %><span class="prio p3"><%= connection.last_error %></span><% end %>
+        </p>
+        <% if description[:settings].any? %>
+          <%= form_with url: account_settings_connection_path(account, provider), method: :patch, class: "stack tight", style: "margin-top:10px" do |f| %>
+            <% description[:settings].each do |key, spec| %>
+              <% if spec[:type] == :boolean %>
+                <label class="check"><%= hidden_field_tag "settings[#{key}]", "0", id: nil %><%= check_box_tag "settings[#{key}]", "1", connection.setting(key).to_s == "1" || connection.setting(key) == true, id: "cs_#{provider}_#{key}" %> <%= spec[:label] %></label>
+              <% else %>
+                <div class="field" style="margin:0;max-width:280px"><%= label_tag "cs_#{provider}_#{key}", spec[:label] %><%= text_field_tag "settings[#{key}]", connection.setting(key) || spec[:default], id: "cs_#{provider}_#{key}" %></div>
+              <% end %>
+            <% end %>
+            <div><%= f.button "Save", class: "btn-quiet small" %></div>
+          <% end %>
+        <% end %>
+      <% end %>
+    </div>
+    <div class="stack tight" style="align-items:flex-end">
+      <% if connection %>
+        <%= button_to "Sync now", sync_account_settings_connection_path(account, provider), class: "btn small" %>
+        <%= button_to "Disconnect", account_settings_connection_path(account, provider), method: :delete, class: "btn-danger small", form: { data: { turbo_confirm: "Disconnect #{description[:name]}? Synced items stay." } } %>
+      <% elsif Aquatic.provider_configured?(provider) %>
+        <%= button_to "Connect", account_settings_connections_path(account, provider: provider), class: "btn-primary small" %>
+      <% else %>
+        <span class="chip" title="Set the provider credentials on the server">not set up on this server</span>
+      <% end %>
+    </div>
+  </div>
+<% end %>

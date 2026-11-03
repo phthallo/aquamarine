@@ -1,0 +1,9 @@
+<div class="row" data-steps-target="row" style="flex-wrap:nowrap;align-items:center">
+  <%= s.hidden_field :id if s.object.persisted? %>
+  <%= s.hidden_field :_destroy, value: "0", data: { steps_target: "destroy" } %>
+  <%= s.text_field :icon, maxlength: 8, placeholder: "◦", style: "width:56px", "aria-label": "Icon" %>
+  <%= s.text_field :name, placeholder: "Step", maxlength: 120, "aria-label": "Step name" %>
+  <%= s.number_field :estimated_minutes, value: (s.object.estimated_seconds / 60.0).round(1), min: 0.5, step: 0.5, style: "width:80px", "aria-label": "Minutes", title: "Minutes" %>
+  <label class="check" title="Can be skipped when behind"><%= s.check_box :optional %> opt.</label>
+  <button type="button" class="icon-btn" data-action="steps#remove" aria-label="Remove step">×</button>
+</div>

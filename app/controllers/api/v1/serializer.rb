@@ -1,0 +1,37 @@
+module Api::V1::Serializer
+  module_function
+
+  def serialize(record)
+    case record
+    when Task
+      record.slice(:id, :title, :notes, :status, :priority, :duration_minutes, :due_on, :scheduled_at, :recurrence, :board_column,
+        :project_id, :parent_id, :page_id, :completed_at, :paused_at, :position, :created_at, :updated_at)
+        .merge(tags: record.tags.map(&:name), scheduled_end: record.scheduled_end)
+    when Project then record.slice(:id, :name, :color, :keyword, :position, :archived_at, :updated_at)
+    when Page then record.slice(:id, :title, :icon, :body, :parent_id, :template, :favorite, :archived_at, :updated_at).merge(tags: record.tags.map(&:name))
+    when CalendarEvent then record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
+    when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome)
+    when Routine
+      record.slice(:id, :name, :icon, :color, :finish_by, :days, :archived_at, :updated_at).merge(
+        predicted_seconds: record.predicted_seconds,
+        steps: record.steps.map { |s| s.slice(:id, :name, :icon, :estimated_seconds, :optional, :position).merge(predicted_seconds: s.predicted_seconds) }
+      )
+    when RoutineStep then record.slice(:id, :routine_id, :name, :icon, :estimated_seconds, :optional, :position)
+    when RoutineRun
+      now = Time.current
+      record.slice(:id, :routine_id, :started_at, :finished_at, :target_finish_at, :status).merge(
+        predicted_finish_at: record.running? ? record.predicted_finish_at(now) : nil,
+        behind_seconds: record.running? ? record.behind_seconds(now) : nil,
+        current_step_run_id: record.current_step_run&.id,
+        steps: record.step_runs.map do |s|
+          { id: s.id, step_id: s.routine_step_id, name: s.name, icon: s.icon, optional: s.optional, position: s.position,
+            predicted_seconds: s.predicted_seconds, started_at: s.started_at, ended_at: s.ended_at, outcome: s.outcome,
+            elapsed_seconds: s.elapsed_seconds(now) }
+        end
+      )
+    when Tag then record.slice(:id, :name, :color)
+    when Notification then record.slice(:id, :kind, :title, :body, :path, :read_at, :created_at)
+    else record.respond_to?(:attributes) ? record.attributes : record
+    end
+  end
+end

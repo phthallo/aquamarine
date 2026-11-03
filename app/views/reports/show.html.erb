@@ -1,0 +1,57 @@
+<% page_title "Report" %>
+<% account = Current.account %>
+<% r = @report %>
+<div class="topbar">
+  <h1>Week of <%= r.week.start.strftime("%-d %B") %></h1>
+  <div class="actions">
+    <%= link_to "‹", account_report_path(account, date: r.week.previous), class: "btn-quiet", "aria-label": "Previous week" %>
+    <%= link_to "This week", account_report_path(account), class: "btn-quiet" %>
+    <%= link_to "›", account_report_path(account, date: r.week.next), class: "btn-quiet", "aria-label": "Next week" %>
+  </div>
+</div>
+<% if r.empty? %>
+  <p class="empty"><strong>Nothing recorded this week</strong>Focus sessions, finished tasks and routine runs show up here.</p>
+<% else %>
+  <div class="stats section">
+    <div class="stat"><div class="v"><%= fmt_minutes(r.focus_minutes) %></div><div class="l">focused</div></div>
+    <div class="stat"><div class="v"><%= r.flow_sessions.size %></div><div class="l">flow sessions (25 min+)</div></div>
+    <div class="stat"><div class="v"><%= r.completed_tasks.size %></div><div class="l">tasks done</div></div>
+    <div class="stat"><div class="v"><%= r.flow_efficiency %>%</div><div class="l">of work hours in flow</div></div>
+    <div class="stat"><div class="v"><%= r.routine_runs.count %></div><div class="l">routines finished</div></div>
+  </div>
+  <section class="section">
+    <h2>By day</h2>
+    <% max = [ r.by_day.map { |(_, m, _, _)| m }.max, 1 ].max %>
+    <div class="bars">
+      <% r.by_day.each do |(date, minutes, flows, done)| %>
+        <div class="bar <%= 'peak' if date == r.peak_day %>" title="<%= fmt_minutes(minutes) %> focused, <%= done %> done">
+          <span><%= minutes.positive? ? fmt_minutes(minutes) : "" %></span>
+          <i style="height:<%= (minutes / max.to_f * 100).round %>%"></i>
+          <span><%= date.strftime("%a") %></span>
+        </div>
+      <% end %>
+    </div>
+  </section>
+  <div class="grid-2">
+    <% if r.by_project.any? %>
+      <section class="section">
+        <h2>By project</h2>
+        <table>
+          <% r.by_project.each do |(name, minutes, count)| %>
+            <tr><td><%= name %></td><td><%= fmt_minutes(minutes) %></td><td class="muted"><%= pluralize(count, "task") %></td></tr>
+          <% end %>
+        </table>
+      </section>
+    <% end %>
+    <% if r.routine_runs.any? %>
+      <section class="section">
+        <h2>Routines</h2>
+        <table>
+          <% r.routine_runs.each do |run| %>
+            <tr><td><%= run.routine.icon %> <%= run.routine.name %></td><td><%= fmt_date(run.finished_at.to_date) %></td><td class="muted"><%= fmt_seconds_short(run.actual_seconds) %></td></tr>
+          <% end %>
+        </table>
+      </section>
+    <% end %>
+  </div>
+<% end %>

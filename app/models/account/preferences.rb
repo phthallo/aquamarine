@@ -1,0 +1,91 @@
+# Every user-facing choice lives here and is editable in settings at runtime.
+module Account::Preferences
+  extend ActiveSupport::Concern
+
+  THEMES = %w[system light dark].freeze
+  ACCENTS = %w[blue teal green amber rose violet gray].freeze
+  FONTS = %w[sans serif mono].freeze
+  DENSITIES = %w[comfortable compact].freeze
+  START_PAGES = %w[today inbox calendar pages routines].freeze
+  WEEK_STARTS = %w[monday sunday].freeze
+  TIME_FORMATS = %w[24h 12h].freeze
+
+  DEFAULTS = {
+    "theme" => "system",
+    "accent" => "blue",
+    "font" => "sans",
+    "density" => "comfortable",
+    "start_page" => "today",
+    "timezone" => "UTC",
+    "week_start" => "monday",
+    "time_format" => "24h",
+    "work_start" => "09:00",
+    "work_end" => "17:00",
+    "work_days" => %w[monday tuesday wednesday thursday friday],
+    "focus_minutes" => 25,
+    "break_minutes" => 5,
+    "default_task_minutes" => 30,
+    "inbox_zero_required" => false,
+    "daily_report_email" => false,
+    "weekly_report_email" => true,
+    "routine_reminders" => true,
+    "routine_halfway_cue" => true,
+    "sync_interval_minutes" => 15,
+    "sidebar_sections" => %w[inbox today calendar projects pages routines report],
+    "custom_css" => ""
+  }.freeze
+
+  BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue].freeze
+  INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes].freeze
+  LISTS = %w[work_days sidebar_sections].freeze
+
+  included do
+    validates :theme, inclusion: { in: THEMES }
+    validates :accent, inclusion: { in: ACCENTS }
+    validates :font, inclusion: { in: FONTS }
+    validates :density, inclusion: { in: DENSITIES }
+    validates :start_page, inclusion: { in: START_PAGES }
+    validates :week_start, inclusion: { in: WEEK_STARTS }
+    validates :time_format, inclusion: { in: TIME_FORMATS }
+    validates :timezone, inclusion: { in: ActiveSupport::TimeZone.all.map(&:name) + ActiveSupport::TimeZone::MAPPING.values }
+    validates :work_start, :work_end, format: { with: /\A\d{2}:\d{2}\z/ }
+    validates :focus_minutes, :default_task_minutes, numericality: { in: 5..240 }
+    validates :break_minutes, numericality: { in: 0..60 }
+    validates :sync_interval_minutes, numericality: { in: 5..120 }
+    validates :custom_css, length: { maximum: 20_000 }
+  end
+
+  DEFAULTS.each_key do |key|
+    define_method(key) { preference(key) }
+    define_method("#{key}=") { |value| write_preference(key, value) }
+  end
+
+  def preference(key)
+    value = preferences.fetch(key.to_s) { DEFAULTS.fetch(key.to_s) }
+    cast_preference(key.to_s, value)
+  end
+
+  def write_preference(key, value)
+    self.preferences = preferences.merge(key.to_s => cast_preference(key.to_s, value))
+  end
+
+  def work_window(date)
+    tz = ActiveSupport::TimeZone[timezone]
+    [ tz.parse("#{date} #{work_start}"), tz.parse("#{date} #{work_end}") ]
+  end
+
+  def work_day?(date)
+    work_days.include?(date.strftime("%A").downcase)
+  end
+
+  private
+
+  def cast_preference(key, value)
+    case
+    when BOOLEANS.include?(key) then ActiveModel::Type::Boolean.new.cast(value) || false
+    when INTEGERS.include?(key) then value.to_i
+    when LISTS.include?(key) then Array(value).map(&:to_s).reject(&:blank?)
+    else value.to_s
+    end
+  end
+end

@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "messages": [
+    {
+      "type": "message",
+      "user": "U0OTHER",
+      "text": "Book the venue for the offsite",
+      "ts": "1762170000.000300"
+    }
+  ],
+  "has_more": false
+}

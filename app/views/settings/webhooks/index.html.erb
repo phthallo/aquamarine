@@ -1,0 +1,41 @@
+<h1>Webhooks</h1>
+<% account = Current.account %>
+<div class="list" style="margin:16px 0">
+  <% @webhooks.each do |w| %>
+    <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div class="row between">
+        <code style="word-break:break-all"><%= w.url %></code>
+        <span class="row">
+          <%= button_to w.enabled ? "Disable" : "Enable", account_settings_webhook_path(account, w), method: :patch, class: "btn-quiet small" %>
+          <%= button_to "Remove", account_settings_webhook_path(account, w), method: :delete, class: "btn-danger small" %>
+        </span>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <% unless w.enabled %><span class="chip">disabled</span><% end %>
+        <% w.events.each { |e| %><span class="chip"><%= e %></span><% } %>
+      </div>
+      <details style="margin-top:6px"><summary>Secret</summary><div class="token" style="margin-top:6px"><%= w.secret %></div></details>
+    </div>
+  <% end %>
+  <% if @webhooks.empty? %><p class="empty"><strong>No webhooks</strong>Each event is sent as a signed JSON POST.</p><% end %>
+</div>
+<%= form_with model: @webhook, url: account_settings_webhooks_path(account), class: "stack tight" do |f| %>
+  <div class="field"><%= f.label :url, "URL" %><%= f.url_field :url, required: true, placeholder: "https://hooks.yourserver.com/aquatic" %></div>
+  <div class="field">
+    <span class="label">Events</span>
+    <div class="choices">
+      <% Webhook::EVENTS.each do |e| %>
+        <label><%= check_box_tag "webhook[events][]", e, @webhook.events.include?(e), id: "ev_#{e.tr('.', '_')}" %><%= e %></label>
+      <% end %>
+    </div>
+  </div>
+  <div class="form-actions"><%= f.button "Add webhook", class: "btn-primary" %></div>
+<% end %>
+<details style="margin-top:24px">
+  <summary>Payload</summary>
+<pre>POST &lt;url&gt;
+X-Aquatic-Event: task.completed
+X-Aquatic-Signature: sha256=&lt;hex HMAC of the body with the secret&gt;
+
+{"event":"task.completed","account_id":"…","occurred_at":"…","record":{…}}</pre>
+</details>

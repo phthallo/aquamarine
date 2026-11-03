@@ -1,0 +1,6 @@
+<dialog class="palette" data-controller="palette" data-palette-url-value="<%= account_search_path(Current.account, format: :json) %>" data-shortcuts-target="palette">
+  <label class="sr-only" for="palette-input">Search</label>
+  <input id="palette-input" type="search" placeholder="Search pages, tasks, projects" autocomplete="off"
+         data-palette-target="input" data-action="input->palette#search keydown->palette#keydown">
+  <ul data-palette-target="results"></ul>
+</dialog>

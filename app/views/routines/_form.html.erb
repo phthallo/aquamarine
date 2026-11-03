@@ -1,0 +1,60 @@
+<% account = Current.account %>
+<%= form_with model: routine, url: routine.persisted? ? account_routine_path(account, routine) : account_routines_path(account), class: "stack tight" do |f| %>
+  <% if routine.errors.any? %><p class="flash alert"><%= routine.errors.full_messages.to_sentence %></p><% end %>
+  <div class="row">
+    <div class="field" style="width:70px"><%= f.label :icon %><%= f.text_field :icon, maxlength: 8, placeholder: "☀" %></div>
+    <div class="field" style="flex:1"><%= f.label :name %><%= f.text_field :name, required: true, maxlength: 80, autofocus: routine.new_record? %></div>
+  </div>
+  <div class="form-grid">
+    <div class="field">
+      <%= f.label :finish_by, "Finish by" %>
+      <%= f.time_field :finish_by, value: routine.finish_by&.strftime("%H:%M") %>
+      <p class="hint">Optional. Used to pace a run that starts late.</p>
+    </div>
+    <div class="field">
+      <span class="label">Colour</span>
+      <div class="choices swatches">
+        <% Tag::COLORS.each do |c| %>
+          <label class="c-<%= c %>"><%= f.radio_button :color, c, checked: routine.color == c, "aria-label": c.capitalize %><span class="dot"></span></label>
+        <% end %>
+      </div>
+    </div>
+  </div>
+  <div class="field">
+    <span class="label">Days</span>
+    <div class="choices">
+      <% Routine::DAYS.each do |day| %>
+        <label><%= check_box_tag "routine[days][]", day, routine.days.include?(day), id: "rd_#{day}" %><%= day[0, 3].capitalize %></label>
+      <% end %>
+      <%= hidden_field_tag "routine[days][]", "" %>
+    </div>
+  </div>
+  <div class="row">
+    <label class="check"><%= f.check_box :halfway_cue %> Halfway cue</label>
+    <label class="check"><%= f.check_box :sound %> Sound</label>
+  </div>
+
+  <h2 style="margin-top:12px">Steps</h2>
+  <div class="stack tight" data-controller="steps">
+    <div class="form-grid" style="grid-template-columns:60px 1fr 90px auto auto"></div>
+    <div data-steps-target="list">
+      <%= f.fields_for :steps do |s| %>
+        <%= render "routines/step_fields", s: s %>
+      <% end %>
+    </div>
+    <template data-steps-target="template">
+      <%= f.fields_for :steps, RoutineStep.new, child_index: "NEW_INDEX" do |s| %>
+        <%= render "routines/step_fields", s: s %>
+      <% end %>
+    </template>
+    <button type="button" class="btn small" data-action="steps#add">Add step</button>
+  </div>
+
+  <div class="form-actions">
+    <%= f.button "Save", class: "btn-primary" %>
+    <%= link_to "Cancel", routine.persisted? ? account_routine_path(account, routine) : account_routines_path(account), class: "btn-quiet" %>
+    <% if routine.persisted? %>
+      <%= button_to "Delete routine", account_routine_path(account, routine), method: :delete, class: "btn-danger", style: "margin-left:auto", form: { data: { turbo_confirm: "Delete #{routine.name} and its history?" } } %>
+    <% end %>
+  </div>
+<% end %>

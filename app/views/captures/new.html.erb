@@ -1,0 +1,14 @@
+<% page_title "Capture" %>
+<% content_for :main_class, "narrow" %>
+<div class="topbar"><h1>Capture</h1></div>
+<%= form_with url: account_captures_path(Current.account), scope: :capture, class: "stack tight" do |f| %>
+  <div class="field">
+    <%= f.label :text, "One task per line", class: "sr-only" %>
+    <%= f.text_area :text, rows: 8, autofocus: true, required: true, placeholder: "Send the invoice friday 20m #work !!\nBook dentist\n- buy stamps" %>
+  </div>
+  <p class="hint">Dates, durations (20m, 1h), priority (!, !!, !!!) and #project or #tag are read from each line.</p>
+  <div class="form-actions">
+    <%= f.button "Add to inbox", class: "btn-primary" %>
+    <%= link_to "Cancel", account_inbox_path(Current.account), class: "btn-quiet" %>
+  </div>
+<% end %>

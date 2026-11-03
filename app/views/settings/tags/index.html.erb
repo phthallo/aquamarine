@@ -1,0 +1,19 @@
+<h1>Tags</h1>
+<% account = Current.account %>
+<div class="list" style="margin-top:16px">
+  <% @tags.each do |t| %>
+    <div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <%= form_with url: account_settings_tag_path(account, t), method: :patch, class: "inline-form" do |f| %>
+        <%= f.label "tag[name]", "Name", class: "sr-only" %>
+        <%= f.text_field "tag[name]", value: t.name, maxlength: 40, style: "width:180px" %>
+        <%= f.select "tag[color]", Tag::COLORS.map { |c| [ c.capitalize, c ] }, { selected: t.color }, style: "width:auto", "aria-label": "Colour" %>
+        <%= f.button "Save", class: "btn-quiet small" %>
+      <% end %>
+      <span class="row">
+        <span class="muted"><%= pluralize(t.uses, "use") %></span>
+        <%= button_to "Delete", account_settings_tag_path(account, t), method: :delete, class: "btn-danger small", form: { data: { turbo_confirm: "Delete ##{t.name} from #{t.uses} items?" } } %>
+      </span>
+    </div>
+  <% end %>
+  <% if @tags.empty? %><p class="empty"><strong>No tags</strong>Add #tags to tasks and pages and they appear here.</p><% end %>
+</div>

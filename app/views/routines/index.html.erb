@@ -1,0 +1,36 @@
+<% page_title "Routines" %>
+<% account = Current.account %>
+<div class="topbar">
+  <h1>Routines</h1>
+  <div class="actions"><%= link_to "New routine", new_account_routine_path(account), class: "btn-primary" %></div>
+</div>
+<div class="list section">
+  <% @routines.each do |routine| %>
+    <% run = routine.running_run %>
+    <div class="routine-pill c-<%= routine.color %>" style="border-left:3px solid var(--c)">
+      <span>
+        <%= routine.icon %> <%= link_to routine.name, account_routine_path(account, routine) %>
+        <small class="muted">
+          <%= pluralize(routine.steps.size, "step") %>, <%= fmt_seconds_short(routine.predicted_seconds) %><%= ", by #{routine.finish_by.strftime('%H:%M')}" if routine.finish_by %><%= ", #{routine.days.map { |d| d[0, 3].capitalize }.join(' ')}" if routine.days.any? %>
+          <% if (s = routine.streak(@today)) > 1 %>, <%= s %> days in a row<% end %>
+        </small>
+      </span>
+      <% if run %>
+        <%= link_to "Continue", account_routine_run_path(account, routine, run), class: "btn-primary small" %>
+      <% else %>
+        <%= link_to "Start", new_account_routine_run_path(account, routine), class: "btn small" %>
+      <% end %>
+    </div>
+  <% end %>
+  <% if @routines.empty? %><p class="empty"><strong>No routines yet</strong>A routine is a list of steps with a time each. It learns how long you take.</p><% end %>
+</div>
+<% if @archived.any? %>
+  <details>
+    <summary><%= @archived.size %> archived</summary>
+    <div class="list" style="margin-top:8px">
+      <% @archived.each do |r| %>
+        <div class="row between" style="padding:4px 0"><%= link_to r.name, account_routine_path(account, r) %><%= button_to "Restore", restore_account_routine_path(account, r), class: "btn-quiet small" %></div>
+      <% end %>
+    </div>
+  </details>
+<% end %>

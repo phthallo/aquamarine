@@ -1,0 +1,22 @@
+<% return_to = local_assigns[:return_to] || request.fullpath %>
+<%= tag.div id: dom_id(task), class: "task #{'done' if task.done?} #{'paused' if task.paused?}", draggable: local_assigns[:draggable], data: { id: task.id } do %>
+  <% if task.done? %>
+    <%= button_to reopen_account_task_path(Current.account, task, return_to: return_to), class: "check-btn on", title: "Reopen", "aria-label": "Reopen", form: { style: "display:contents" } do %>✓<% end %>
+  <% else %>
+    <%= button_to complete_account_task_path(Current.account, task, return_to: return_to), class: "check-btn", title: "Done", "aria-label": "Done", form: { style: "display:contents" } do %>✓<% end %>
+  <% end %>
+  <div class="title">
+    <%= link_to task.title, account_task_path(Current.account, task) %>
+    <%= priority_mark(task) %>
+    <% if (progress = task.subtask_progress) %><span class="subcount"><%= progress.join("/") %></span><% end %>
+    <% if task.recurrence %><span class="chip" title="Repeats <%= task.recurrence %>">↻</span><% end %>
+    <% if task.paused? %><span class="chip warn">Paused</span><% end %>
+    <%= project_chip(task.project) unless local_assigns[:hide_project] %>
+    <% task.tags.each { |t| %><%= tag_chip(t) %><% } %>
+  </div>
+  <div class="meta">
+    <% if task.scheduled_at %><span><%= fmt_date(task.scheduled_at.to_date) %> <%= fmt_time(task.scheduled_at) %></span>
+    <% elsif task.due_on %><span class="<%= 'prio p3' if task.due_on < Time.zone.today && !task.done? %>"><%= fmt_date(task.due_on) %></span><% end %>
+    <span><%= fmt_minutes(task.effective_duration) %></span>
+  </div>
+<% end %>

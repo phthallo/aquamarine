@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" <%= tag.attributes(account_theme_attributes) %>>
+  <head>
+    <title><%= content_for(:title) || "Aquatic" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="application-name" content="Aquatic">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="color-scheme" content="light dark">
+    <%= csrf_meta_tags %>
+    <%= csp_meta_tag %>
+    <%= yield :head %>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/icon.png">
+    <%= stylesheet_link_tag :app, "data-turbo-track": "reload" %>
+    <% if Current.account&.custom_css.present? %>
+      <style><%= Current.account.custom_css.gsub("</", "<\\/").html_safe %></style>
+    <% end %>
+    <%= javascript_importmap_tags %>
+  </head>
+  <body data-controller="shortcuts" data-shortcuts-account-value="<%= Current.account&.id %>">
+    <% if Current.account %>
+      <%= turbo_stream_from Current.account, "changes" %>
+      <div class="shell">
+        <%= render "layouts/sidebar" %>
+        <main class="main <%= content_for(:main_class) %>" id="main">
+          <button type="button" class="menu-toggle" data-action="shortcuts#toggleSidebar" aria-label="Menu" aria-controls="sidebar">☰</button>
+          <%= flashes %>
+          <%= content_for?(:content) ? yield(:content) : yield %>
+        </main>
+      </div>
+      <%= render "layouts/palette" %>
+      <%= render "layouts/shortcuts" %>
+    <% else %>
+      <main class="main narrow">
+        <%= flashes %>
+        <%= yield %>
+      </main>
+    <% end %>
+  </body>
+</html>

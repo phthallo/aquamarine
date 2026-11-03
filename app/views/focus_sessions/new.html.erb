@@ -1,0 +1,39 @@
+<% page_title "Focus" %>
+<% content_for :main_class, "narrow" %>
+<% account = Current.account %>
+<div class="topbar"><h1>Focus</h1></div>
+<%= form_with url: account_focus_sessions_path(account), class: "stack" do |f| %>
+  <% if @task %>
+    <div class="next-up">
+      <h2>Next</h2>
+      <div class="big"><%= @task.title %></div>
+      <div class="row" style="margin-top:8px">
+        <span class="muted"><%= fmt_minutes(@task.effective_duration) %></span>
+        <%= project_chip(@task.project) %>
+      </div>
+      <%= hidden_field_tag :task_id, @task.id %>
+    </div>
+  <% else %>
+    <p class="empty"><strong>No task picked</strong>The timer runs on its own.</p>
+  <% end %>
+  <div class="row">
+    <label class="label" for="minutes">Minutes</label>
+    <input type="number" id="minutes" name="minutes" min="1" max="240" value="<%= @task&.effective_duration || account.focus_minutes %>" style="width:90px">
+    <%= f.button "Start", class: "btn-primary big" %>
+  </div>
+<% end %>
+<% others = @queue.reject { |t| t == @task } %>
+<% if others.any? %>
+  <section class="section" style="margin-top:24px">
+    <h2>Or start with</h2>
+    <div class="list">
+      <% others.each do |task| %>
+        <div class="task">
+          <%= button_to "▶", account_focus_sessions_path(account, task_id: task.id), class: "icon-btn", title: "Start", "aria-label": "Start #{task.title}" %>
+          <span class="title"><%= link_to task.title, account_task_path(account, task) %><%= project_chip(task.project) %></span>
+          <span class="meta"><%= fmt_minutes(task.effective_duration) %></span>
+        </div>
+      <% end %>
+    </div>
+  </section>
+<% end %>

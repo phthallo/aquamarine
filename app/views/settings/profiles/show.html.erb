@@ -1,0 +1,25 @@
+<h1>Profile</h1>
+<%= form_with url: account_settings_profile_path(@account), method: :patch, class: "stack tight", style: "margin-top:16px" do |f| %>
+  <%= f.fields_for :user, @user do |u| %>
+    <div class="field"><%= u.label :name %><%= u.text_field :name, required: true, maxlength: 80 %></div>
+    <div class="field"><%= u.label :timezone %><%= u.select :timezone, timezone_options %></div>
+  <% end %>
+  <div class="field">
+    <label class="label">Email</label>
+    <p><%= Current.identity.email_address %></p>
+  </div>
+  <% if Current.membership.manager? %>
+    <%= f.fields_for :account, @account do |a| %>
+      <div class="field"><%= a.label :name, "Workspace name" %><%= a.text_field :name, required: true, maxlength: 100 %></div>
+    <% end %>
+  <% end %>
+  <div class="form-actions"><%= f.button "Save", class: "btn-primary" %></div>
+<% end %>
+<% if Current.membership.owner? %>
+  <hr>
+  <details>
+    <summary>Delete workspace</summary>
+    <p class="muted" style="margin:8px 0">Everything in <%= @account.name %> is removed for every member. Export first.</p>
+    <%= button_to "Delete #{@account.name}", account_delete_path(@account), method: :delete, class: "btn-danger", form: { data: { turbo_confirm: "Delete #{@account.name} and everything in it?" } } %>
+  </details>
+<% end %>

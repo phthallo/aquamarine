@@ -1,0 +1,42 @@
+<% page_title @task ? @task.title : "Focus" %>
+<% content_for :main_class, "wide" %>
+<% account = Current.account %>
+<div class="focus" data-controller="timer" data-timer-started-at-value="<%= @focus.started_at.iso8601 %>" data-timer-total-seconds-value="<%= @focus.planned_minutes * 60 %>" data-timer-cues-value="true" data-time-format="<%= account.time_format %>">
+  <% if @task %>
+    <div class="task-name"><%= @task.title %></div>
+    <% if @task.subtasks.open.any? %>
+      <div class="muted">Next: <%= @task.subtasks.open.ordered.first.title %></div>
+    <% end %>
+  <% else %>
+    <div class="task-name muted">Focus</div>
+  <% end %>
+  <div class="clock" data-timer-target="clock" aria-live="off"><%= fmt_seconds(@focus.planned_minutes * 60) %></div>
+  <div class="bar" data-timer-target="bar"><div data-timer-target="fill"></div></div>
+  <div class="controls">
+    <%= button_to "+5", account_focus_session_path(account, @focus, delta: 5), method: :patch, class: "btn" %>
+    <%= button_to "-5", account_focus_session_path(account, @focus, delta: -5), method: :patch, class: "btn" %>
+    <% if @task %>
+      <%= button_to "Done", finish_account_focus_session_path(account, @focus, outcome: "finished", then: "done"), class: "btn-primary big" %>
+      <%= button_to "Pause task", finish_account_focus_session_path(account, @focus, outcome: "stopped", then: "pause"), class: "btn" %>
+    <% end %>
+    <%= button_to "Stop", finish_account_focus_session_path(account, @focus, outcome: "stopped"), class: "btn-quiet" %>
+  </div>
+  <% if @task && @task.subtasks.any? %>
+    <div class="side">
+      <div class="list">
+        <% @task.subtasks.ordered.each do |sub| %>
+          <%= render "tasks/row", task: sub, hide_project: true, return_to: request.path %>
+        <% end %>
+      </div>
+      <div style="margin-top:8px"><%= render "tasks/quick_form", hidden: { parent_id: @task.id, project_id: @task.project_id }, placeholder: "Add a subtask" %></div>
+    </div>
+  <% end %>
+  <% if @queue.any? %>
+    <details class="side">
+      <summary>Up next</summary>
+      <ul class="stack tight" style="margin-top:8px">
+        <% @queue.each do |t| %><li class="muted"><%= t.title %>, <%= fmt_minutes(t.effective_duration) %></li><% end %>
+      </ul>
+    </details>
+  <% end %>
+</div>

@@ -1,0 +1,4 @@
+<% page_title @page.template ? "New template" : "New page" %>
+<% content_for :main_class, "narrow" %>
+<% @page.title = params[:title] if params[:title].present? && @page.title.blank? %>
+<%= render "pages/form", page: @page %>

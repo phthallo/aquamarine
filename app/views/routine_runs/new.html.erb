@@ -1,0 +1,31 @@
+<% page_title "Start #{@routine.name}" %>
+<% content_for :main_class, "narrow" %>
+<% account = Current.account %>
+<div class="topbar"><h1><%= @routine.icon %> <%= @routine.name %></h1></div>
+<% predicted = @routine.predicted_seconds %>
+<% required = @routine.required_predicted_seconds %>
+<div class="stack">
+  <div class="card soft" data-controller="clock" data-clock-seconds-value="<%= predicted %>">
+    <div class="row between"><span>Predicted</span><strong><%= fmt_seconds_short(predicted) %></strong></div>
+    <div class="row between"><span>Starting now, done by</span><strong data-clock-target="out"></strong></div>
+    <% if required < predicted %><div class="row between"><span>Skipping optional steps</span><strong><%= fmt_seconds_short(required) %></strong></div><% end %>
+  </div>
+  <%= form_with url: account_routine_runs_path(account, @routine), class: "stack tight" do |f| %>
+    <%= hidden_field_tag :mode, "now" %>
+    <%= f.button "Start now", class: "btn-primary big", style: "width:100%" %>
+  <% end %>
+  <%= form_with url: account_routine_runs_path(account, @routine), class: "stack tight" do |f| %>
+    <%= hidden_field_tag :mode, "finish_by" %>
+    <div class="row">
+      <label class="label" for="finish_by">Finish by</label>
+      <input type="time" id="finish_by" name="finish_by" value="<%= @default_finish&.strftime('%H:%M') %>" required style="width:130px">
+      <%= f.button "Start paced", class: "btn" %>
+    </div>
+    <p class="hint">Step times stretch or shrink to end at that time.</p>
+  <% end %>
+  <div class="steps">
+    <% @routine.steps.each do |step| %>
+      <div class="step"><span><%= step.icon %></span><span><%= step.name %><% if step.optional %> <span class="muted">optional</span><% end %></span><span class="secs"><%= fmt_seconds_short(step.predicted_seconds) %></span></div>
+    <% end %>
+  </div>
+</div>

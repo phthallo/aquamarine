@@ -1,0 +1,377 @@
+# This file is auto-generated from the current state of the database. Instead
+# of editing this file, please use the migrations feature of Active Record to
+# incrementally modify your database, and then regenerate this schema definition.
+#
+# This file is the source Rails uses to define your schema when running `bin/rails
+# db:schema:load`. When creating a new database, `bin/rails db:schema:load` tends to
+# be faster and is potentially less error prone than running all of your
+# migrations from scratch. Old migrations may fail to apply correctly if those
+# migrations use external dependencies or application code.
+#
+# It's strongly recommended that you check this file into your version control system.
+
+ActiveRecord::Schema[8.1].define(version: 2026_11_02_233106) do
+  # These are extensions that must be enabled in order to support this database
+  enable_extension "pg_catalog.plpgsql"
+  enable_extension "pgcrypto"
+
+  create_table "accounts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "name", null: false
+    t.jsonb "preferences", default: {}, null: false
+    t.datetime "onboarded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  create_table "calendar_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "task_id"
+    t.string "title", null: false
+    t.datetime "starts_at", null: false
+    t.datetime "ends_at", null: false
+    t.boolean "all_day", default: false, null: false
+    t.string "location"
+    t.string "meeting_url"
+    t.string "source", default: "aquatic", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"
+    t.index ["task_id"], name: "index_calendar_events_on_task_id"
+  end
+
+  create_table "captures", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.text "text", null: false
+    t.string "source", default: "web", null: false
+    t.integer "task_count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+  end
+
+  create_table "changes", force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "record_type", null: false
+    t.uuid "record_id", null: false
+    t.string "action", null: false
+    t.datetime "created_at", null: false
+    t.index ["account_id", "id"], name: "index_changes_on_account_id_and_id"
+  end
+
+  create_table "connections", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "provider", null: false
+    t.string "status", default: "connected", null: false
+    t.text "access_token"
+    t.text "refresh_token"
+    t.datetime "expires_at"
+    t.string "scopes"
+    t.string "external_account_id"
+    t.string "external_account_name"
+    t.jsonb "settings", default: {}, null: false
+    t.string "sync_cursor"
+    t.datetime "last_synced_at"
+    t.string "last_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.text "secondary_token"
+    t.index ["account_id", "provider"], name: "index_connections_on_account_id_and_provider", unique: true
+  end
+
+  create_table "focus_sessions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "task_id"
+    t.datetime "started_at", null: false
+    t.datetime "ended_at"
+    t.integer "planned_minutes", default: 25, null: false
+    t.string "outcome"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "started_at"], name: "index_focus_sessions_on_account_id_and_started_at"
+    t.index ["task_id"], name: "index_focus_sessions_on_task_id"
+  end
+
+  create_table "identities", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "email_address", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["email_address"], name: "index_identities_on_email_address", unique: true
+  end
+
+  create_table "inbound_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "provider", null: false
+    t.string "external_id"
+    t.jsonb "payload", default: {}, null: false
+    t.datetime "processed_at"
+    t.string "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["provider", "external_id"], name: "index_inbound_events_on_provider_and_external_id", unique: true, where: "(external_id IS NOT NULL)"
+  end
+
+  create_table "invitations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "email_address", null: false
+    t.string "token", null: false
+    t.datetime "accepted_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_invitations_on_account_id"
+    t.index ["token"], name: "index_invitations_on_token", unique: true
+  end
+
+  create_table "magic_links", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_id", null: false
+    t.string "code", null: false
+    t.string "purpose", default: "sign_in", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["code"], name: "index_magic_links_on_code", unique: true
+    t.index ["identity_id"], name: "index_magic_links_on_identity_id"
+  end
+
+  create_table "memberships", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.uuid "account_id", null: false
+    t.integer "role", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_memberships_on_account_id"
+    t.index ["user_id", "account_id"], name: "index_memberships_on_user_id_and_account_id", unique: true
+    t.index ["user_id"], name: "index_memberships_on_user_id"
+  end
+
+  create_table "notifications", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "kind", null: false
+    t.string "title", null: false
+    t.string "body"
+    t.string "path"
+    t.datetime "read_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "created_at"], name: "index_notifications_on_account_id_and_created_at"
+  end
+
+  create_table "page_links", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "source_page_id", null: false
+    t.uuid "target_page_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["source_page_id", "target_page_id"], name: "index_page_links_on_source_page_id_and_target_page_id", unique: true
+    t.index ["source_page_id"], name: "index_page_links_on_source_page_id"
+    t.index ["target_page_id"], name: "index_page_links_on_target_page_id"
+  end
+
+  create_table "pages", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "parent_id"
+    t.string "title", default: "", null: false
+    t.text "body", default: "", null: false
+    t.string "icon"
+    t.boolean "template", default: false, null: false
+    t.boolean "favorite", default: false, null: false
+    t.integer "position", default: 0, null: false
+    t.datetime "archived_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "parent_id", "position"], name: "index_pages_on_account_id_and_parent_id_and_position"
+    t.index ["account_id", "updated_at"], name: "index_pages_on_account_id_and_updated_at"
+    t.index ["parent_id"], name: "index_pages_on_parent_id"
+  end
+
+  create_table "passkeys", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_id", null: false
+    t.string "external_id", null: false
+    t.text "public_key", null: false
+    t.bigint "sign_count", default: 0, null: false
+    t.string "name"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["external_id"], name: "index_passkeys_on_external_id", unique: true
+    t.index ["identity_id"], name: "index_passkeys_on_identity_id"
+  end
+
+  create_table "projects", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "name", null: false
+    t.string "color", default: "blue", null: false
+    t.string "keyword"
+    t.integer "position", default: 0, null: false
+    t.datetime "archived_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "position"], name: "index_projects_on_account_id_and_position"
+  end
+
+  create_table "routine_runs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "routine_id", null: false
+    t.datetime "started_at", null: false
+    t.datetime "finished_at"
+    t.datetime "target_finish_at"
+    t.string "status", default: "running", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["routine_id", "started_at"], name: "index_routine_runs_on_routine_id_and_started_at"
+    t.index ["routine_id"], name: "index_routine_runs_on_routine_id"
+  end
+
+  create_table "routine_step_runs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "routine_run_id", null: false
+    t.uuid "routine_step_id", null: false
+    t.integer "position", default: 0, null: false
+    t.integer "predicted_seconds", default: 0, null: false
+    t.datetime "started_at"
+    t.datetime "ended_at"
+    t.integer "paused_seconds", default: 0, null: false
+    t.string "outcome"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["routine_run_id"], name: "index_routine_step_runs_on_routine_run_id"
+    t.index ["routine_step_id", "ended_at"], name: "index_routine_step_runs_on_routine_step_id_and_ended_at"
+    t.index ["routine_step_id"], name: "index_routine_step_runs_on_routine_step_id"
+  end
+
+  create_table "routine_steps", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "routine_id", null: false
+    t.string "name", null: false
+    t.string "icon"
+    t.integer "estimated_seconds", default: 300, null: false
+    t.boolean "optional", default: false, null: false
+    t.integer "position", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["routine_id", "position"], name: "index_routine_steps_on_routine_id_and_position"
+    t.index ["routine_id"], name: "index_routine_steps_on_routine_id"
+  end
+
+  create_table "routines", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "name", null: false
+    t.string "icon"
+    t.string "color", default: "blue", null: false
+    t.time "finish_by"
+    t.string "days", default: [], null: false, array: true
+    t.integer "position", default: 0, null: false
+    t.boolean "halfway_cue", default: true, null: false
+    t.boolean "sound", default: true, null: false
+    t.datetime "archived_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "position"], name: "index_routines_on_account_id_and_position"
+  end
+
+  create_table "sessions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_id", null: false
+    t.string "token", null: false
+    t.string "kind", default: "browser", null: false
+    t.string "name"
+    t.string "user_agent"
+    t.string "ip_address"
+    t.datetime "last_used_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["identity_id"], name: "index_sessions_on_identity_id"
+    t.index ["token"], name: "index_sessions_on_token", unique: true
+  end
+
+  create_table "sync_links", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "connection_id", null: false
+    t.string "record_type", null: false
+    t.uuid "record_id", null: false
+    t.string "external_id", null: false
+    t.string "external_version"
+    t.datetime "pushed_at"
+    t.datetime "pulled_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["connection_id", "external_id"], name: "index_sync_links_on_connection_id_and_external_id", unique: true
+    t.index ["connection_id"], name: "index_sync_links_on_connection_id"
+    t.index ["record_type", "record_id", "connection_id"], name: "idx_on_record_type_record_id_connection_id_ae46f4ad4c", unique: true
+    t.index ["record_type", "record_id"], name: "index_sync_links_on_record"
+  end
+
+  create_table "taggings", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "tag_id", null: false
+    t.string "taggable_type", null: false
+    t.uuid "taggable_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["tag_id", "taggable_type", "taggable_id"], name: "index_taggings_on_tag_id_and_taggable_type_and_taggable_id", unique: true
+    t.index ["tag_id"], name: "index_taggings_on_tag_id"
+    t.index ["taggable_type", "taggable_id"], name: "index_taggings_on_taggable"
+  end
+
+  create_table "tags", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "name", null: false
+    t.string "color", default: "gray", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "name"], name: "index_tags_on_account_id_and_name", unique: true
+  end
+
+  create_table "tasks", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "project_id"
+    t.uuid "parent_id"
+    t.uuid "page_id"
+    t.string "title", null: false
+    t.text "notes", default: "", null: false
+    t.string "status", default: "inbox", null: false
+    t.integer "priority", default: 0, null: false
+    t.integer "duration_minutes"
+    t.date "due_on"
+    t.datetime "scheduled_at"
+    t.string "recurrence"
+    t.integer "position", default: 0, null: false
+    t.integer "board_column", default: 0, null: false
+    t.datetime "completed_at"
+    t.datetime "paused_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "due_on"], name: "index_tasks_on_account_id_and_due_on"
+    t.index ["account_id", "scheduled_at"], name: "index_tasks_on_account_id_and_scheduled_at"
+    t.index ["account_id", "status", "position"], name: "index_tasks_on_account_id_and_status_and_position"
+    t.index ["page_id"], name: "index_tasks_on_page_id"
+    t.index ["parent_id"], name: "index_tasks_on_parent_id"
+    t.index ["project_id"], name: "index_tasks_on_project_id"
+  end
+
+  create_table "users", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_id", null: false
+    t.string "name", null: false
+    t.string "timezone", default: "UTC", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["identity_id"], name: "index_users_on_identity_id", unique: true
+  end
+
+  create_table "webhooks", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "url", null: false
+    t.string "secret", null: false
+    t.string "events", default: [], null: false, array: true
+    t.boolean "enabled", default: true, null: false
+    t.datetime "last_delivered_at"
+    t.integer "last_status"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_webhooks_on_account_id"
+  end
+
+  add_foreign_key "invitations", "accounts"
+  add_foreign_key "magic_links", "identities"
+  add_foreign_key "memberships", "accounts"
+  add_foreign_key "memberships", "users"
+  add_foreign_key "passkeys", "identities"
+  add_foreign_key "sessions", "identities"
+  add_foreign_key "users", "identities"
+end

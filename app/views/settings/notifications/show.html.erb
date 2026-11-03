@@ -1,0 +1,12 @@
+<h1>Notifications</h1>
+<%= form_with model: @account, url: account_settings_notifications_path(@account), method: :patch, class: "stack tight", style: "margin-top:16px" do |f| %>
+  <label class="check"><%= f.check_box :daily_report_email, checked: @account.daily_report_email %> Email tomorrow's plan at the end of the workday</label>
+  <label class="check"><%= f.check_box :weekly_report_email, checked: @account.weekly_report_email %> Email the weekly report on Sunday</label>
+  <label class="check"><%= f.check_box :routine_reminders, checked: @account.routine_reminders %> Remind me when a routine has to start to finish on time</label>
+  <label class="check"><%= f.check_box :routine_halfway_cue, checked: @account.routine_halfway_cue %> Halfway cue during routine steps</label>
+  <div class="field" style="max-width:240px;margin-top:12px">
+    <%= f.label :sync_interval_minutes, "Sync integrations every" %>
+    <div class="row"><%= f.number_field :sync_interval_minutes, min: 5, max: 120, value: @account.sync_interval_minutes, style: "width:90px" %> <span>minutes</span></div>
+  </div>
+  <div class="form-actions"><%= f.button "Save", class: "btn-primary" %></div>
+<% end %>

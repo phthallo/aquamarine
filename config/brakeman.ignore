@@ -1,0 +1,16 @@
+{
+  "ignored_warnings": [
+    {
+      "fingerprint": "1eee533dfd22b85b3b608b42a2e510a9af2a9b9b74f64050e8418aa09d41ec5d",
+      "note": "Per-workspace custom CSS is written by the workspace's own members and rendered only for them. The closing tag is neutralised before output; SettingsTest covers the break-out case."
+    },
+    {
+      "fingerprint": "231de1c4aa3ef1ddc86e2d9152bb97a5cfdf78c5298473c3e2ae2e1448c19f37",
+      "note": "The WebAuthn credential is a nested JSON document passed to the webauthn gem for verification, not assigned to a model."
+    },
+    {
+      "fingerprint": "361658f3a3f7a35c4e9ae0efc474aafe01b3e650c7ed3787d889c304d3f30b2a",
+      "note": "The WebAuthn credential is a nested JSON document passed to the webauthn gem for verification, not assigned to a model."
+    }
+  ]
+}

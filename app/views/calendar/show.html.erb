@@ -1,0 +1,90 @@
+<% page_title "Calendar" %>
+<% content_for :main_class, "wide" %>
+<% account = Current.account %>
+<% hours = @week.hours %>
+<% hour_height = 48 %>
+<% today = Time.zone.today %>
+<div class="topbar">
+  <h1><%= @week.to_s %></h1>
+  <div class="actions">
+    <%= link_to "‹", account_calendar_path(account, date: @week.previous), class: "btn-quiet", "aria-label": "Previous week" %>
+    <%= link_to "This week", account_calendar_path(account), class: "btn-quiet" %>
+    <%= link_to "›", account_calendar_path(account, date: @week.next), class: "btn-quiet", "aria-label": "Next week" %>
+    <span data-controller="dialog">
+      <button class="btn" data-action="dialog#open">New event</button>
+      <dialog data-dialog-target="dialog">
+        <h2>New event</h2>
+        <%= form_with url: account_calendar_events_path(account), scope: :calendar_event, class: "stack tight", style: "margin-top:12px" do |f| %>
+          <div class="field"><%= f.label :title %><%= f.text_field :title, required: true, maxlength: 300 %></div>
+          <div class="form-grid">
+            <div class="field"><%= f.label :starts_at, "Starts" %><%= f.datetime_local_field :starts_at, required: true, value: today.strftime("%Y-%m-%dT#{account.work_start}") %></div>
+            <div class="field"><%= f.label :ends_at, "Ends" %><%= f.datetime_local_field :ends_at, required: true, value: today.strftime("%Y-%m-%dT#{(account.work_start.to_i + 1).to_s.rjust(2, '0')}:00") %></div>
+          </div>
+          <div class="field"><%= f.label :meeting_url, "Meeting link" %><%= f.url_field :meeting_url, placeholder: "https://meet.google.com/abc-defg-hij" %></div>
+          <label class="check"><%= f.check_box :all_day %> All day</label>
+          <div class="form-actions">
+            <%= f.button "Add", class: "btn-primary" %>
+            <button type="button" class="btn-quiet" data-action="dialog#close">Cancel</button>
+          </div>
+        <% end %>
+      </dialog>
+    </span>
+  </div>
+</div>
+
+<div class="week-wrap" data-controller="calendar" data-calendar-hour-height-value="<%= hour_height %>" data-calendar-first-hour-value="<%= hours.first %>" data-calendar-account-value="<%= account.id %>">
+  <div class="week">
+    <div class="head"></div>
+    <% @week.days.each do |day| %>
+      <div class="head <%= 'today' if day.date == today %>"><%= day.date.strftime("%a") %><small><%= day.date.strftime("%-d") %></small></div>
+    <% end %>
+    <div class="gutter"></div>
+    <% @week.days.each do |day| %>
+      <div class="allday">
+        <% day.events.select(&:all_day).each do |event| %>
+          <div class="block event" title="<%= event.title %>"><%= event.title %></div>
+        <% end %>
+        <% day.due_tasks.each do |task| %>
+          <div class="block" draggable="true" data-task-id="<%= task.id %>" title="Due: <%= task.title %>"><%= link_to task.title, account_task_path(account, task) %></div>
+        <% end %>
+      </div>
+    <% end %>
+    <div class="gutter">
+      <% hours.each do |h| %><div class="hour" style="height:<%= hour_height %>px;border:0"><%= h.to_s.rjust(2, "0") %></div><% end %>
+    </div>
+    <% @week.days.each do |day| %>
+      <div class="col <%= 'today' if day.date == today %>" data-calendar-target="col" data-date="<%= day.date %>" style="height:<%= hours.size * hour_height %>px">
+        <% hours.each do |_| %><div class="hour"></div><% end %>
+        <% items = day.events.reject(&:all_day).map { |e| [ e, e.starts_at, e.ends_at ] } + day.scheduled_tasks.map { |t| [ t, t.scheduled_at, t.scheduled_end ] } %>
+        <% calendar_lanes(items).each do |(item, lane, lanes)| %>
+          <% at = (item.is_a?(CalendarEvent) ? item.starts_at : item.scheduled_at).in_time_zone %>
+          <% minutes = item.is_a?(CalendarEvent) ? item.duration_minutes : item.effective_duration %>
+          <% top = ((at.hour + at.min / 60.0) - hours.first) * hour_height %>
+          <% height = [ minutes / 60.0 * hour_height, 18 ].max %>
+          <% lane_style = lanes > 1 ? "left:calc(#{lane * 100.0 / lanes}% + 3px);width:calc(#{100.0 / lanes}% - 6px);" : "" %>
+          <% if item.is_a?(CalendarEvent) %>
+            <div class="block event" style="top:<%= top.round %>px;height:<%= height.round %>px;<%= lane_style %>" draggable="<%= item.external? ? 'false' : 'true' %>" data-event-id="<%= item.id %>" data-duration="<%= minutes %>" title="<%= item.title %>">
+              <span class="n"><%= item.title %></span><span class="t"><%= fmt_time(at) %></span>
+            </div>
+          <% else %>
+            <div class="block <%= 'done' if item.done? %>" style="top:<%= top.round %>px;height:<%= height.round %>px;<%= lane_style %>" draggable="true" data-task-id="<%= item.id %>" title="<%= item.title %>">
+              <span class="n"><%= link_to item.title, account_task_path(account, item) %></span><span class="t"><%= fmt_time(at) %></span>
+            </div>
+          <% end %>
+        <% end %>
+      </div>
+    <% end %>
+  </div>
+</div>
+
+<% unscheduled = account.tasks.roots.open.unscheduled.ordered.limit(20) %>
+<% if unscheduled.any? %>
+  <section class="section" style="margin-top:16px">
+    <h2>Drag onto a day <span class="count"><%= unscheduled.size %></span></h2>
+    <div class="unscheduled">
+      <% unscheduled.each do |task| %>
+        <div class="kcard" draggable="true" data-task-id="<%= task.id %>"><%= link_to task.title, account_task_path(account, task) %> <span class="muted"><%= fmt_minutes(task.effective_duration) %></span></div>
+      <% end %>
+    </div>
+  </section>
+<% end %>

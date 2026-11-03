@@ -1,0 +1,24 @@
+<%= form_with model: project, url: project.persisted? ? account_project_path(Current.account, project) : account_projects_path(Current.account), class: "stack tight" do |f| %>
+  <% if project.errors.any? %><p class="flash alert"><%= project.errors.full_messages.to_sentence %></p><% end %>
+  <div class="field"><%= f.label :name %><%= f.text_field :name, required: true, maxlength: 80, autofocus: true %></div>
+  <div class="field">
+    <span class="label">Colour</span>
+    <div class="choices swatches">
+      <% Project::COLORS.each do |c| %>
+        <label class="c-<%= c %>"><%= f.radio_button :color, c, checked: project.color == c, "aria-label": c.capitalize %><span class="dot"></span></label>
+      <% end %>
+    </div>
+  </div>
+  <div class="field">
+    <%= f.label :keyword, "Capture keyword" %>
+    <%= f.text_field :keyword, placeholder: "work", maxlength: 40 %>
+    <p class="hint">Lines captured with #<%= project.keyword.presence || "keyword" %> go into this project.</p>
+  </div>
+  <div class="form-actions">
+    <%= f.button "Save", class: "btn-primary" %>
+    <%= link_to "Cancel", project.persisted? ? account_project_path(Current.account, project) : account_projects_path(Current.account), class: "btn-quiet" %>
+    <% if project.persisted? %>
+      <%= button_to "Delete project", account_project_path(Current.account, project), method: :delete, class: "btn-danger", style: "margin-left:auto", form: { data: { turbo_confirm: "Delete #{project.name}? Its tasks go back to the inbox." } } %>
+    <% end %>
+  </div>
+<% end %>

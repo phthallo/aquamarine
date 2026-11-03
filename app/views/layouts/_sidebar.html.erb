@@ -1,0 +1,28 @@
+<% account = Current.account %>
+<% sections = account.sidebar_sections %>
+<% unread = account.notifications.unread.count %>
+<aside class="sidebar" id="sidebar" data-shortcuts-target="sidebar">
+  <div class="brand">
+    <%= link_to account.name, account_start_path(account) %>
+    <%= link_to "Capture", new_account_capture_path(account), class: "btn small", title: "Capture (c)" %>
+  </div>
+  <nav aria-label="Workspace">
+    <%= nav_link "Today", account_today_path(account) if sections.include?("today") %>
+    <%= nav_link "Inbox", account_inbox_path(account), count: account.tasks.roots.inbox.count if sections.include?("inbox") %>
+    <%= nav_link "Calendar", account_calendar_path(account) if sections.include?("calendar") %>
+    <%= nav_link "Projects", account_projects_path(account) if sections.include?("projects") %>
+    <%= nav_link "Pages", account_pages_path(account) if sections.include?("pages") %>
+    <%= nav_link "Routines", account_routines_path(account) if sections.include?("routines") %>
+    <%= nav_link "Focus", new_account_focus_session_path(account) %>
+    <%= nav_link "Report", account_report_path(account) if sections.include?("report") %>
+  </nav>
+  <div class="foot">
+    <%= nav_link "Notifications", account_notifications_path(account), count: unread %>
+    <%= nav_link "Search", account_search_path(account) %>
+    <%= nav_link "Settings", account_settings_path(account) %>
+    <% if Current.user.accounts.many? %>
+      <%= link_to "Switch workspace", accounts_path %>
+    <% end %>
+    <%= button_to "Sign out", session_path, method: :delete, class: "btn-quiet small", form: { style: "display:contents" } %>
+  </div>
+</aside>

@@ -1,0 +1,13 @@
+<h2><%= @day.date.strftime("%A %-d %B") %></h2>
+<p><%= @day.done_tasks.size %> tasks done, <%= @day.focus_minutes %> minutes in focus sessions.</p>
+<% if @day.done_tasks.any? %>
+  <ul>
+    <% @day.done_tasks.each do |task| %>
+      <li><%= task.title %><%= " (#{task.project.name})" if task.project %></li>
+    <% end %>
+  </ul>
+<% end %>
+<% if @day.overdue_tasks.any? || @day.due_tasks.open.any? %>
+  <p>Still open: <%= (@day.overdue_tasks.to_a + @day.due_tasks.open.to_a).map(&:title).join(", ") %>.</p>
+<% end %>
+<p><%= link_to "Open today", account_today_url(@account) %></p>
