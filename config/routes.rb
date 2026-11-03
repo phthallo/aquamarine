@@ -94,6 +94,9 @@ Rails.application.routes.draw do
 
   namespace :api do
     namespace :v1 do
+      resource :session, only: %i[create destroy] do
+        post :code
+      end
       get "me", to: "me#show"
       get "changes", to: "changes#index"
       resources :tasks, only: %i[index show create update destroy] do

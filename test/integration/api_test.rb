@@ -107,6 +107,42 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "Now"
   end
 
+  test "native clients sign in with an emailed code and get a device token" do
+    assert_enqueued_emails 1 do
+      post code_api_v1_session_path, params: { email_address: "phone@aquatic.test" }
+    end
+    assert_response :accepted
+    code = Identity.find_by(email_address: "phone@aquatic.test").magic_links.last.code
+
+    post api_v1_session_path, params: { code: "WRONG" }
+    assert_response :unauthorized
+
+    post api_v1_session_path, params: { code: code, device_name: "Pixel" }
+    assert_response :created
+    token = json["token"]
+    assert_nil json["user"], "a new address has no profile yet"
+    assert_equal [], json["accounts"]
+    assert_equal "Pixel", Session.find_by(token: token).name
+
+    get api_v1_me_path, headers: { "Authorization" => "Bearer #{token}" }
+    assert_response :forbidden, "no profile yet"
+
+    post api_v1_session_path, params: { code: code }
+    assert_response :unauthorized, "a code works once"
+
+    delete api_v1_session_path, headers: { "Authorization" => "Bearer #{token}" }
+    assert_response :no_content
+    assert_nil Session.find_by(token: token)
+  end
+
+  test "an existing user signing in from a phone gets their workspaces" do
+    link = @identity.magic_links.create!
+    post api_v1_session_path, params: { code: link.code }
+    assert_response :created
+    assert_equal @user.id, json.dig("user", "id")
+    assert_equal [ @account.id ], json["accounts"].map { _1["id"] }
+  end
+
   test "a browser session works for the api too" do
     sign_in_as(@identity)
     get api_v1_me_path, headers: { "Accept" => "application/json" }
