@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="system" data-accent="blue">
+<head>
+  <meta charset="utf-8">
+  <title>Aquatic</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main id="app" hidden>
+    <form id="capture" class="capture">
+      <label for="text" class="sr-only">Add to inbox</label>
+      <textarea id="text" rows="2" placeholder="Add to inbox" autofocus></textarea>
+      <div class="capture-actions">
+        <button type="button" id="save-page" class="btn">Save this page</button>
+        <button type="submit" class="btn btn-primary">Add</button>
+      </div>
+    </form>
+
+    <section id="today-section">
+      <h2>Today</h2>
+      <ul id="today" class="tasks"></ul>
+      <p id="today-empty" class="empty" hidden>Nothing scheduled</p>
+    </section>
+
+    <footer>
+      <span id="status"></span>
+      <a id="open" href="#" target="_blank">Open Aquatic</a>
+    </footer>
+  </main>
+
+  <main id="connect" hidden>
+    <h2>Connect to Aquatic</h2>
+    <p>Add the server address and a device token from Settings &gt; Devices.</p>
+    <button type="button" id="open-options" class="btn btn-primary">Set up</button>
+  </main>
+
+  <script src="api.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

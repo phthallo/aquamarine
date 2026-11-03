@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Aquatic",
+  "version": "0.1.0",
+  "description": "Send pages, links and notes to your Aquatic inbox and see today's plan.",
+  "icons": { "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "action": {
+    "default_title": "Aquatic",
+    "default_popup": "popup.html",
+    "default_icon": { "48": "icons/icon-48.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": false },
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [ "api.js", "background.js" ]
+  },
+  "permissions": [ "storage", "alarms", "contextMenus", "activeTab" ],
+  "optional_host_permissions": [ "http://*/*", "https://*/*" ],
+  "commands": {
+    "capture-page": {
+      "suggested_key": { "default": "Alt+Shift+A" },
+      "description": "Send this page to Aquatic"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": { "id": "extension@aquatic.app", "strict_min_version": "121.0" }
+  }
+}

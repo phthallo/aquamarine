@@ -1,0 +1,53 @@
+// Shared by the popup, the options page and the background worker.
+// Settings live in extension storage: server, token, account.
+const ext = globalThis.browser ?? globalThis.chrome;
+
+const AquaticApi = {
+  async settings() {
+    const { server = "", token = "", account = "", cursor = 0 } = await ext.storage.local.get([ "server", "token", "account", "cursor" ]);
+    return { server: server.replace(/\/+$/, ""), token, account, cursor };
+  },
+
+  async save(values) {
+    await ext.storage.local.set(values);
+  },
+
+  async request(method, path, body) {
+    const { server, token, account } = await this.settings();
+    if (!server || !token) throw new Error("not_connected");
+    const headers = { Accept: "application/json", Authorization: `Bearer ${token}` };
+    if (account) headers["X-Aquatic-Account"] = account;
+    if (body) headers["Content-Type"] = "application/json";
+    let response;
+    try {
+      response = await fetch(`${server}/api/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    } catch {
+      throw new Error("unreachable");
+    }
+    if (response.status === 401) throw new Error("unauthorized");
+    if (response.status === 204) return null;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `http_${response.status}`);
+    return data;
+  },
+
+  me() { return this.request("GET", "/me"); },
+  today() { return this.request("GET", "/today"); },
+  capture(text, source = "extension") { return this.request("POST", "/captures", { text, source }); },
+  createTask(attrs) { return this.request("POST", "/tasks", attrs); },
+  complete(id) { return this.request("POST", `/tasks/${id}/complete`); },
+  reopen(id) { return this.request("POST", `/tasks/${id}/reopen`); },
+  changes(since) { return this.request("GET", `/changes?since=${since}`); },
+
+  // Applies the workspace's theme and accent so the popup matches the web app.
+  applyPreferences(root, preferences) {
+    if (!preferences) return;
+    root.dataset.theme = preferences.theme || "system";
+    root.dataset.accent = preferences.accent || "blue";
+    root.dataset.font = preferences.font || "sans";
+    root.dataset.density = preferences.density || "comfortable";
+  }
+};
+
+globalThis.AquaticApi = AquaticApi;
+globalThis.ext = ext;

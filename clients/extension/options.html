@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="system" data-accent="blue">
+<head>
+  <meta charset="utf-8">
+  <title>Aquatic settings</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    body { width: auto; max-width: 420px; }
+    form { display: grid; gap: 12px; }
+    label { display: grid; gap: 4px; font-weight: 500; }
+    input { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+    input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    select { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+    .actions { display: flex; align-items: center; gap: 10px; }
+  </style>
+</head>
+<body>
+  <main>
+    <form id="form">
+      <label>Server
+        <input id="server" type="url" placeholder="https://aquatic.example.com" required>
+      </label>
+      <label>Device token
+        <input id="token" type="password" autocomplete="off" required>
+      </label>
+      <p>Make a token in Aquatic under Settings &gt; Devices.</p>
+      <label id="account-label" hidden>Workspace
+        <select id="account"></select>
+      </label>
+      <div class="actions">
+        <button type="submit" class="btn btn-primary">Connect</button>
+        <span id="status"></span>
+      </div>
+    </form>
+  </main>
+  <script src="api.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

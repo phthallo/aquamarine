@@ -1,0 +1,119 @@
+const $ = (id) => document.getElementById(id);
+
+async function init() {
+  const settings = await AquaticApi.settings();
+  if (!settings.server || !settings.token) {
+    $("connect").hidden = false;
+    $("open-options").addEventListener("click", () => ext.runtime.openOptionsPage());
+    return;
+  }
+  $("app").hidden = false;
+  $("open").href = settings.server;
+
+  const stored = await ext.storage.local.get([ "today", "me" ]);
+  if (stored.me) AquaticApi.applyPreferences(document.documentElement, stored.me.account?.preferences);
+  if (stored.today) renderToday(stored.today);
+
+  refresh();
+
+  $("capture").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = $("text").value.trim();
+    if (!text) return;
+    await withStatus("Adding", async () => {
+      const result = await AquaticApi.capture(text);
+      $("text").value = "";
+      const n = result.tasks.length;
+      return n === 1 ? "Added" : `Added ${n}`;
+    });
+    refresh();
+  });
+
+  $("save-page").addEventListener("click", async () => {
+    const [ tab ] = await ext.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url) return;
+    await withStatus("Saving", async () => {
+      await AquaticApi.createTask({ title: (tab.title || tab.url).slice(0, 300), notes: tab.url });
+      return "Saved";
+    });
+    refresh();
+  });
+}
+
+async function refresh() {
+  try {
+    const [ me, today ] = await Promise.all([ AquaticApi.me(), AquaticApi.today() ]);
+    AquaticApi.applyPreferences(document.documentElement, me.account?.preferences);
+    await AquaticApi.save({ me, today, cursor: me.cursor });
+    $("open").href = `${(await AquaticApi.settings()).server}/${me.account.id}/today`;
+    renderToday(today);
+    setStatus("", "");
+  } catch (e) {
+    setStatus(describe(e), "error");
+  }
+}
+
+function renderToday(today) {
+  const list = $("today");
+  list.replaceChildren();
+  const items = [ ...today.overdue.map((t) => [ t, "overdue" ]), ...today.scheduled.map((t) => [ t, "" ]), ...today.due.map((t) => [ t, "" ]) ];
+  const seen = new Set();
+  for (const [ task, kind ] of items) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    const li = document.createElement("li");
+    li.className = [ kind, task.status === "done" ? "done" : "" ].join(" ").trim();
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = task.status === "done";
+    box.setAttribute("aria-label", `Done: ${task.title}`);
+    box.addEventListener("change", async () => {
+      li.classList.toggle("done", box.checked);
+      try {
+        await (box.checked ? AquaticApi.complete(task.id) : AquaticApi.reopen(task.id));
+      } catch (e) {
+        box.checked = !box.checked;
+        li.classList.toggle("done", box.checked);
+        setStatus(describe(e), "error");
+      }
+    });
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = task.title;
+    const time = document.createElement("span");
+    time.className = "time";
+    time.textContent = kind === "overdue" ? "overdue" : task.scheduled_at ? formatTime(task.scheduled_at) : "";
+    li.append(box, title, time);
+    list.append(li);
+  }
+  $("today-empty").hidden = items.length > 0;
+}
+
+function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+async function withStatus(working, fn) {
+  setStatus(working, "");
+  try {
+    setStatus(await fn(), "ok");
+  } catch (e) {
+    setStatus(describe(e), "error");
+  }
+}
+
+function setStatus(text, kind) {
+  $("status").textContent = text;
+  $("status").className = kind;
+}
+
+function describe(error) {
+  switch (error.message) {
+    case "unreachable": return "Can't reach the server";
+    case "unauthorized": return "Token rejected. Check Settings > Devices";
+    case "not_connected": return "Not connected";
+    default: return error.message;
+  }
+}
+
+init();
