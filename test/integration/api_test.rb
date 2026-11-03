@@ -21,6 +21,17 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert json.key?("cursor")
   end
 
+  test "a native client updates appearance preferences" do
+    patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "dark", accent: "rose", time_format: "12h", custom_css: "body{}" } }
+    assert_response :success
+    assert_equal "dark", json.dig("account", "preferences", "theme")
+    assert_equal "rose", @account.reload.accent
+    assert_equal "", @account.custom_css, "only appearance and time preferences come from the app"
+
+    patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "neon" } }
+    assert_response :unprocessable_entity
+  end
+
   test "a user with one workspace needs no account header" do
     get api_v1_me_path, headers: @headers.except("X-Aquatic-Account")
     assert_equal @account.id, json.dig("account", "id")

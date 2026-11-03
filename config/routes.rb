@@ -98,6 +98,7 @@ Rails.application.routes.draw do
         post :code
       end
       get "me", to: "me#show"
+      patch "me", to: "me#update"
       get "changes", to: "changes#index"
       resources :tasks, only: %i[index show create update destroy] do
         member { post :complete; post :reopen }
