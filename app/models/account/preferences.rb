@@ -32,10 +32,12 @@ module Account::Preferences
     "routine_halfway_cue" => true,
     "sync_interval_minutes" => 15,
     "sidebar_sections" => %w[inbox today calendar projects pages routines report],
-    "custom_css" => ""
+    "custom_css" => "",
+    "ai_enabled" => false,
+    "ai_model" => "claude-opus-5-5"
   }.freeze
 
-  BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue].freeze
+  BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled].freeze
   INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes].freeze
   LISTS = %w[work_days sidebar_sections].freeze
 
@@ -53,6 +55,13 @@ module Account::Preferences
     validates :break_minutes, numericality: { in: 0..60 }
     validates :sync_interval_minutes, numericality: { in: 5..120 }
     validates :custom_css, length: { maximum: 20_000 }
+    validates :ai_model, format: { with: /\A[\w.-]+\z/ }, length: { maximum: 80 }
+    encrypts :ai_api_key
+  end
+
+  # Ask is only offered once the workspace switched it on and added a key.
+  def ai_ready?
+    ai_enabled && ai_api_key.present?
   end
 
   DEFAULTS.each_key do |key|

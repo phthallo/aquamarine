@@ -19,6 +19,7 @@
   <div class="foot">
     <%= nav_link "Notifications", account_notifications_path(account), count: unread %>
     <%= nav_link "Search", account_search_path(account) %>
+    <%= nav_link "Ask", account_ask_path(account) if account.ai_ready? %>
     <%= nav_link "Settings", account_settings_path(account) %>
     <% if Current.user.accounts.many? %>
       <%= link_to "Switch workspace", accounts_path %>

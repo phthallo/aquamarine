@@ -1,8 +1,8 @@
 # AI use in Aquamarine
 
-Aquamarine makes no calls to a language model or any other AI service. There is
-no AI dependency in the Gemfile, no model key in the configuration and no
-network call to an AI provider anywhere in the code.
+No core path calls a language model. Creating, saving, syncing, planning and
+rendering never touch an AI service, and the app works fully with no model
+key configured.
 
 Features that other products hand to a model are done with plain rules:
 
@@ -15,7 +15,12 @@ Features that other products hand to a model are done with plain rules:
 - Planning (`Planner`): tasks fill the free gaps in the work window in
   priority and due date order.
 
-If a deployment wants AI help later, the only sensible places are optional
-and off by default: suggesting a tag for a captured task, or summarising a
-page. Either would be a per-workspace setting, would run only when switched
-on, and would never be on the path that creates, saves or syncs anything.
+## The one optional feature: Ask
+
+Settings > Ask lets a workspace add its own Anthropic API key and switch on
+an Ask page that answers questions from the workspace's pages. It is off by
+default, the key is stored encrypted per workspace and is never read
+anywhere else, and the only call to the model (`NoteQuery`) happens when
+someone submits a question on that page. The pages sent with the question
+are chosen by a Postgres full-text search, not by the model. Nothing is
+cached, logged or sent in the background.
