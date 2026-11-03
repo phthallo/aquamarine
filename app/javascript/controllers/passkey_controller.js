@@ -7,10 +7,7 @@ export default class extends Controller {
   static values = { optionsUrl: String, submitUrl: String, mode: String }
 
   connect() {
-    if (!window.PublicKeyCredential) {
-      this.buttonTargets.forEach((b) => (b.hidden = true))
-      if (this.hasStatusTarget) this.statusTarget.textContent = "This browser has no passkey support."
-    }
+    if (!window.PublicKeyCredential) this.element.hidden = true
   }
 
   async run(event) {

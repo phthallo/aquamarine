@@ -1,10 +1,11 @@
 <% page_title "Sign in" %>
 <h1>Sign in</h1>
-<div class="stack" style="margin-top:16px"
-     data-controller="passkey" data-passkey-mode-value="signin"
-     data-passkey-options-url-value="<%= passkey_options_session_path %>" data-passkey-submit-url-value="<%= session_passkey_path %>">
-  <button class="btn-primary" data-passkey-target="button" data-action="passkey#run">Use a passkey</button>
-  <p class="hint" data-passkey-target="status" aria-live="polite"></p>
+<div class="stack" style="margin-top:16px">
+  <div class="stack tight" data-controller="passkey" data-passkey-mode-value="signin"
+       data-passkey-options-url-value="<%= passkey_options_session_path %>" data-passkey-submit-url-value="<%= session_passkey_path %>">
+    <button class="btn-primary" data-passkey-target="button" data-action="passkey#run">Use a passkey</button>
+    <p class="hint" data-passkey-target="status" aria-live="polite"></p>
+  </div>
   <%= form_with url: session_path, class: "stack tight" do |f| %>
     <div class="field">
       <%= f.label :email_address, "Email" %>
