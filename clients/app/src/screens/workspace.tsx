@@ -1,0 +1,524 @@
+import { createSignal, createMemo, createEffect, onCleanup, For, Show, type JSX } from "solid-js";
+import { render as mount, Dynamic } from "solid-js/web";
+import { useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import { attempt } from "../dom.js";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
+import { WIDGETS, widgetByKind, WidgetIcon, widgetTitle, pickRecord, type View } from "./widgets";
+import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
+
+// JSON with sorted keys, so a layout read back from the server (which does
+// not keep key order) compares equal to the one in memory.
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+const TAB_NAMES: Record<string, string> = { today: "Today", inbox: "Inbox", tasks: "Tasks", routines: "Routines", pages: "Pages", settings: "Settings" };
+// The band along each edge of a pane that splits it on a drop, as a share
+// of the pane; the rest of the pane adds a tab. Below `SMALL` the band is
+// too thin to aim for and the preview is a line on the edge instead.
+const EDGE = 0.2;
+const SMALL = 100;
+const SAVE_DELAY = 400;
+
+type Zone = Side | "center";
+
+// Where a drop at (x, y) over `rect` lands: left, right, top, bottom or center.
+export function zoneAt(rect: DOMRect, x: number, y: number): Zone {
+  const px = (x - rect.left) / rect.width;
+  const py = (y - rect.top) / rect.height;
+  if (px < EDGE) return "left";
+  if (px > 1 - EDGE) return "right";
+  if (py < EDGE) return "top";
+  if (py > 1 - EDGE) return "bottom";
+  return "center";
+}
+
+export interface Workspace {
+  el: HTMLElement;
+  main: HTMLElement;
+  readonly layout: Layout;
+  readonly activeTab: Tab;
+  setRoute(path: string): void;
+  setTabFilter(filter: unknown): void;
+  setTabRoute(path: string): void;
+  openTab(path: string, extra?: Record<string, unknown>): void;
+  closeActive(): void;
+  update(): void;
+  shortcut(e: KeyboardEvent): boolean;
+  dispose(): void;
+}
+
+// The content column: a tree of splits around the main view, each leaf a
+// stack of widget tabs, with the whole arrangement saved as the workspace's
+// `layout` preference. The shell builds screens; this module decides where
+// they go and which tab they belong to. Dropping on a leaf's edge splits
+// it; dropping on its middle adds a tab.
+export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = false }: { onTabChange: () => void; restoreTab?: boolean }): Workspace {
+  const main = document.createElement("div");
+  main.className = "main";
+  const el = document.createElement("div");
+  el.className = "workspace";
+  let layout = normalizeLayout(store.preferences.layout);
+  // Edits not yet on the server; a sync must not overwrite them.
+  let dirty = false;
+  // Before the first sync the layout is a placeholder and must not be saved
+  // over the real one.
+  let synced = store.me != null;
+  // Until the first route is reported with a saved layout in hand, the
+  // saved active tab wins over the shell's default route.
+  let restore = restoreTab;
+  const [route, setRouteSignal] = createSignal("");
+  // Bumped when the tree changes shape (the panes are rebuilt) and when
+  // only tabs, titles or the active tab changed.
+  const [structure, setStructure] = createSignal(1);
+  const [tick, setTick] = createSignal(0);
+  const [trayOpen, setTrayOpen] = createSignal(false);
+  // The tab button of each widget, to refocus after a keyboard move.
+  const tabEls = new WeakMap<Widget, HTMLElement>();
+
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  function save() {
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!synced) return;
+      const snapshot = JSON.parse(JSON.stringify(layout));
+      dirty = false;
+      attempt(() => store.updatePreferences({ layout: snapshot }));
+    }, SAVE_DELAY);
+  }
+
+  function changed({ structure: shape = false } = {}) {
+    save();
+    if (shape) setStructure((n) => n + 1);
+    setTick((n) => n + 1);
+  }
+
+  // What the active tab shows, for widgets that follow the open note.
+  const view = (): View => {
+    const [head, id] = route().split("/");
+    return { route: route(), pageId: head === "page" && id !== "new" ? id : null };
+  };
+
+  const tools = {
+    openTab: (path: string, extra: Record<string, unknown> = {}) => {
+      openTabIn(layout, path, extra);
+      changed();
+      onTabChange();
+    },
+    save
+  };
+
+  // A horizontal list of tabs as a drop target: the insertion point comes
+  // from the pointer against each tab's middle and is marked on that tab.
+  function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void) {
+    const indexAt = (e: MouseEvent) => {
+      const items = [...list.querySelectorAll(selector)];
+      const i = items.findIndex((t) => { const r = t.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
+      return i < 0 ? items.length : i;
+    };
+    const clear = () => { for (const t of list.querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after"); };
+    onCleanup(dropTarget(list, {
+      accepts,
+      over: (p, e) => {
+        clear();
+        const i = indexAt(e);
+        const items = list.querySelectorAll(selector);
+        (items[i] || items[items.length - 1])?.classList.add(items[i] ? "drop-before" : "drop-after");
+      },
+      leave: clear,
+      drop: (p, e) => drop(p, indexAt(e))
+    }));
+  }
+
+  // The main view's tab strip takes a tab to reorder, a note to open, and a
+  // widget that has a route.
+  function acceptsTab(p: Payload) {
+    return p.type === "tab" || p.type === "page" || (p.type === "widget" && !!routeFor(widgetOf(p)));
+  }
+  function dropOnTabs(p: Payload, at: number) {
+    if (p.type === "tab") {
+      moveTab(layout, p.index, at);
+      changed();
+    } else if (p.type === "page") {
+      openTabIn(layout, `page/${p.page_id}`);
+      changed();
+      onTabChange();
+    } else if (p.type === "widget") {
+      const widget = widgetOf(p);
+      const route = routeFor(widget);
+      if (!widget || !route) return;
+      removeWidget(layout, p.leaf, p.index);
+      openTabIn(layout, route, widget.kind === "tasks" && widget.filter ? { filter: widget.filter as Record<string, unknown> } : {});
+      changed({ structure: true });
+      onTabChange();
+    }
+  }
+
+  const widgetOf = (p: Payload): Widget | undefined => (p.type === "widget" ? p.leaf?.widgets[p.index] : undefined);
+  function routeFor(widget: Widget | undefined) {
+    if (!widget) return null;
+    if (widget.kind === "note" && widget.page_id) return `page/${widget.page_id}`;
+    if (widget.kind === "tasks") return `tasks/${widget.view || "list"}`;
+    return null;
+  }
+  function widgetFromRoute(tab: Tab | undefined): Widget | null {
+    if (!tab) return null;
+    const [head, id] = tab.route.split("/");
+    if (head === "page" && id && id !== "new") return { kind: "note", page_id: id };
+    if (head === "tasks") return { kind: "tasks", view: id || "list", ...(tab.filter ? { filter: tab.filter } : {}) };
+    return null;
+  }
+
+  // What a drop would add: a widget record, or null when the payload has
+  // no widget form. A tray kind that needs a record is resolved on drop.
+  function widgetFor(p: Payload): Widget | null {
+    if (p.type === "widget") return widgetOf(p) || null;
+    if (p.type === "page") return { kind: "note", page_id: p.page_id };
+    if (p.type === "task") return { kind: "task", task_id: p.task_id || "pending" };
+    if (p.type === "tab") return widgetFromRoute(layout.tabs[p.index]);
+    if (p.type === "kind") return widgetByKind(p.kind) ? { kind: p.kind } : null;
+    return null;
+  }
+  // `reorder` is the leaf's own tab list, where a widget may move within its leaf.
+  function accepts(node: LayoutNode, zone: Zone, p: Payload, reorder = false) {
+    // A sync during the drag may have replaced the tree the payload points into.
+    if (p.type === "widget" && !leaves(layout).includes(p.leaf)) return false;
+    if (node.type === "main" && zone === "center") return p.type === "page" || (p.type === "widget" && !!routeFor(widgetOf(p)));
+    if (p.type === "widget" && zone === "center" && p.leaf === node && !reorder) return false;
+    // Splitting a leaf with its only widget on its own edge changes nothing.
+    if (p.type === "widget" && zone !== "center" && p.leaf === node && node.type === "leaf" && node.widgets.length === 1) return false;
+    return !!widgetFor(p);
+  }
+  async function drop(node: LayoutNode, zone: Zone, p: Payload, at?: number) {
+    if (!accepts(node, zone, p, at != null)) return;
+    if (node.type === "main" && zone === "center") return dropOnTabs(p, layout.tabs.length);
+    const target: Target = zone === "center" ? { leaf: node as LeafNode, at } : { node, side: zone };
+    await place(p, target);
+  }
+  async function place(p: Payload, target: Target) {
+    if (p.type === "widget") {
+      moveWidget(layout, p.leaf, p.index, target);
+    } else {
+      const widget = widgetFor(p);
+      if (!widget) return;
+      if (p.type === "task" && !p.task_id) return;
+      if (p.type === "kind") {
+        const needs = widgetByKind(p.kind)?.needs;
+        if (needs) {
+          const picked = await pickRecord(store, needs);
+          if (!picked) return;
+          Object.assign(widget, picked);
+        }
+      }
+      if (p.type === "tab") closeTabIn(layout, p.index);
+      if (target.leaf) addWidget(layout, target.leaf, widget, target.at);
+      else dockWidget(layout, widget, target.node, target.side);
+    }
+    changed({ structure: true });
+    if (p.type === "tab") onTabChange();
+  }
+
+  function tabName(tab: Tab) {
+    const [head, id] = tab.route.split("/");
+    if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
+    if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
+    if (head === "tasks") {
+      const tag = tab.filter?.tag;
+      return tag ? `#${tag}` : tab.filter?.from ? String(tab.filter.from) : TAB_NAMES.tasks;
+    }
+    return TAB_NAMES[head] || head;
+  }
+
+  function activate(i: number) {
+    if (i === layout.active) return;
+    layout.active = i;
+    changed();
+    onTabChange();
+  }
+
+  function closeTab(i: number) {
+    closeTabIn(layout, i);
+    changed();
+    onTabChange();
+  }
+
+  // A click on a tray tile rebuilds the strip before the event reaches the
+  // document, so the target is checked against the strip it was in.
+  function onDocumentClick(e: MouseEvent) {
+    if (trayOpen() && !(e.target as Element).closest?.(".tabs")) setTrayOpen(false);
+  }
+  document.addEventListener("click", onDocumentClick);
+
+  function Tabs() {
+    const s = useStore(store);
+    return (
+      <div class="tabs">
+        <div class="tab-list" role="tablist" ref={(list) => listTarget(list, ".tab", acceptsTab, dropOnTabs)}>
+          <For each={(tick(), layout.tabs)}>{(tab, i) => (
+            <button
+              class="tab"
+              role="tab"
+              aria-selected={(tick(), i() === layout.active) ? "true" : "false"}
+              onClick={() => activate(i())}
+              onAuxClick={(e) => { if (e.button === 1) closeTab(i()); }}
+              {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
+            >
+              <span class="label">{(tick(), s(), tabName(tab))}</span>
+              <span class="close" role="button" aria-label="Close tab" onClick={(e) => { e.stopPropagation(); closeTab(i()); }}>×</span>
+            </button>
+          )}</For>
+        </div>
+        <button class="icon-btn" aria-label="New tab" title="New tab (Ctrl T)" onClick={() => tools.openTab(store.pref("start_page") || "today")}>+</button>
+        <span class="spacer" />
+        <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}>▣</button>
+        <div class="tray" hidden={!trayOpen()}>
+          <Show when={trayOpen()}>
+            <For each={WIDGETS}>{(def) => (
+              <button
+                class="widget-tile"
+                title="Drag anywhere, or click to add on the right"
+                onClick={() => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" })}
+                {...draggable({ type: "kind", kind: def.kind }, def.name)}
+              ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
+            )}</For>
+          </Show>
+        </div>
+      </div>
+    );
+  }
+
+  // A node's body as a drop target. The pointer's place over it picks the
+  // zone, and an overlay previews the half the new leaf would take, or the
+  // whole body for a tab.
+  function dropBody(node: LayoutNode, body: HTMLElement) {
+    const overlay = document.createElement("div");
+    overlay.className = "drop-overlay";
+    overlay.hidden = true;
+    body.append(overlay);
+    let zone: Zone | null = null;
+    onCleanup(dropTarget(body, {
+      accepts: (p) => !!widgetFor(p) || (node.type === "main" && p.type === "page"),
+      over: (p, e) => {
+        const rect = body.getBoundingClientRect();
+        zone = zoneAt(rect, e.clientX, e.clientY);
+        // The main view's middle only takes what can be a tab; a widget
+        // dropped there docks on the right, as a click in the tray does.
+        if (node.type === "main" && zone === "center" && !accepts(node, zone, p)) zone = "right";
+        if (!accepts(node, zone, p)) { zone = null; overlay.hidden = true; return; }
+        overlay.hidden = false;
+        overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
+      },
+      leave: () => { zone = null; overlay.hidden = true; },
+      drop: (p) => { if (zone) drop(node, zone, p); }
+    }));
+  }
+
+  // The grid template for a split. Shares are scaled to sum to 1: fr
+  // tracks below 1 in total leave the rest of the row empty. A plain `fr`
+  // track cannot shrink below its content, so each is a minmax and the leaf
+  // scrolls instead.
+  function tracks(split: SplitNode) {
+    const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
+    return split.sizes.map((s) => `minmax(0, ${Number((s / total).toFixed(4))}fr)`).join(" auto ");
+  }
+
+  function Node(props: { node: LayoutNode }): JSX.Element {
+    const node = props.node;
+    if (node.type === "main") {
+      return (
+        <div class="leaf main-leaf">
+          <Tabs />
+          <div class="leaf-body" ref={(body) => dropBody(node, body)}>{main}</div>
+        </div>
+      );
+    }
+    if (node.type === "leaf") return <Leaf leaf={node} />;
+    const parts: JSX.Element[] = [];
+    node.children.forEach((child, i) => {
+      if (i) {
+        parts.push(
+          <div
+            class={`divider ${node.dir === "row" ? "v" : "h"}`}
+            role="separator"
+            aria-orientation={node.dir === "row" ? "vertical" : "horizontal"}
+            onPointerDown={(e) => startResize(e, node, i - 1, i)}
+          />
+        );
+      }
+      parts.push(<Node node={child} />);
+    });
+    return (
+      <div class="split" data-dir={node.dir} style={{ [node.dir === "row" ? "grid-template-columns" : "grid-template-rows"]: tracks(node) }}>{parts}</div>
+    );
+  }
+
+  function Leaf(props: { leaf: LeafNode }) {
+    const leaf = props.leaf;
+    const s = useStore(store);
+    const widget = leaf.widgets[leaf.active];
+    const def = widgetByKind(widget.kind);
+    return (
+      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} data-kind={widget.kind}>
+        <header class="leaf-head">
+          <div class="wtabs" role="tablist" ref={(tabs) => listTarget(tabs, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
+            <For each={leaf.widgets}>{(w, index) => (
+              <button
+                class="wtab"
+                role="tab"
+                aria-selected={index() === leaf.active ? "true" : "false"}
+                title="Drag to move. Shift+arrows dock it to an edge of the screen."
+                ref={(b) => tabEls.set(w, b)}
+                onClick={() => { if (leaf.active !== index()) { leaf.active = index(); changed({ structure: true }); } }}
+                onKeyDown={(e) => widgetKeys(e, leaf, index())}
+                {...draggable({ type: "widget", leaf, index: index() }, () => widgetTitle(store, w))}
+              >
+                <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
+                <span class="close" role="button" aria-label="Remove" title="Remove" onClick={(e) => { e.stopPropagation(); removeWidget(layout, leaf, index()); changed({ structure: true }); }}>×</span>
+              </button>
+            )}</For>
+          </div>
+        </header>
+        <div class="leaf-body" ref={(body) => dropBody(leaf, body)}>
+          <Show when={def} fallback={<div class="empty">Unknown widget</div>}>{(d) => <Dynamic component={d().component} store={store} nav={nav} config={widget} view={view} tools={tools} />}</Show>
+        </div>
+      </section>
+    );
+  }
+
+  // Arrow keys on a widget tab walk the widget tabs; with Shift they dock
+  // the widget to that edge of the screen, as a leaf of its own.
+  function widgetKeys(e: KeyboardEvent, leaf: LeafNode, index: number) {
+    const side = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as Record<string, Side>)[e.key];
+    if (!side) return;
+    e.preventDefault();
+    if (!e.shiftKey) {
+      const tabs = [...el.querySelectorAll<HTMLElement>(".wtab")];
+      const step = side === "top" || side === "left" ? -1 : 1;
+      tabs[(tabs.indexOf(e.currentTarget as HTMLElement) + step + tabs.length) % tabs.length]?.focus();
+      return;
+    }
+    const widget = moveWidget(layout, leaf, index, { node: layout.root, side });
+    changed({ structure: true });
+    if (widget) tabEls.get(widget)?.focus();
+  }
+
+  // Drags the divider between children `a` and `b` of a split.
+  function startResize(e: PointerEvent, split: SplitNode, a: number, b: number) {
+    e.preventDefault();
+    const divider = e.currentTarget as HTMLElement;
+    const splitEl = divider.parentElement!;
+    const row = split.dir === "row";
+    const total = row ? splitEl.clientWidth : splitEl.clientHeight;
+    const start = { x: e.clientX, y: e.clientY, a: split.sizes[a], b: split.sizes[b] };
+    divider.setPointerCapture(e.pointerId);
+    divider.classList.add("dragging");
+    const move = (ev: PointerEvent) => {
+      if (!total) return;
+      const delta = (row ? ev.clientX - start.x : ev.clientY - start.y) / total;
+      split.sizes[a] = start.a;
+      split.sizes[b] = start.b;
+      resizeSplit(layout, split, a, delta);
+      splitEl.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
+    };
+    const up = () => {
+      divider.classList.remove("dragging");
+      divider.removeEventListener("pointermove", move);
+      divider.removeEventListener("pointerup", up);
+      divider.removeEventListener("pointercancel", up);
+      save();
+    };
+    divider.addEventListener("pointermove", move);
+    divider.addEventListener("pointerup", up);
+    divider.addEventListener("pointercancel", up);
+  }
+
+  const dispose = mount(() => {
+    // The whole tree is rebuilt when its shape changes, as the saved
+    // layout is plain data without signals of its own.
+    const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
+    createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
+    return <>{tree()}</>;
+  }, el);
+  bridgeTaskDrag(el);
+
+  return {
+    el,
+    main,
+    get layout() { return layout; },
+    get activeTab() { return layout.tabs[layout.active]; },
+    // The shell reports where the active tab went.
+    setRoute(path) {
+      setRouteSignal(path);
+      const tab = layout.tabs[layout.active];
+      if (restore && synced) {
+        restore = false;
+        if (tab.route !== path) {
+          nav.go(tab.route);
+          return;
+        }
+      }
+      if (tab.route !== path) {
+        tab.route = path;
+        delete tab.filter;
+        save();
+      }
+      setTick((n) => n + 1);
+    },
+    // A tab with a local filter reports its edits here instead of through the hash.
+    setTabFilter(filter) {
+      layout.tabs[layout.active].filter = filter as Record<string, unknown>;
+      save();
+      setTick((n) => n + 1);
+    },
+    setTabRoute(path) {
+      setRouteSignal(path);
+      layout.tabs[layout.active].route = path;
+      save();
+      setTick((n) => n + 1);
+    },
+    openTab: tools.openTab,
+    closeActive: () => closeTab(layout.active),
+    update() {
+      const fromServer = normalizeLayout(store.preferences.layout);
+      if (!synced && store.me) {
+        // First sync: take the saved layout and put the open route in its active tab.
+        synced = true;
+        dirty = false;
+        layout = fromServer;
+        const tab = layout.tabs[layout.active];
+        const current = route();
+        if (current && tab.route !== current) {
+          if (restore) {
+            nav.go(tab.route);
+          } else {
+            tab.route = current;
+            delete tab.filter;
+            save();
+          }
+        }
+        restore = false;
+        setStructure((n) => n + 1);
+      } else if (!dirty && stable(fromServer) !== stable(layout)) {
+        layout = fromServer;
+        setStructure((n) => n + 1);
+      }
+      setTick((n) => n + 1);
+    },
+    shortcut(e) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key === "t") { e.preventDefault(); tools.openTab(store.pref("start_page") || "today"); return true; }
+      if (mod && e.key === "w") { e.preventDefault(); closeTab(layout.active); return true; }
+      if (mod && e.key === "Tab") { e.preventDefault(); activate((layout.active + (e.shiftKey ? -1 : 1) + layout.tabs.length) % layout.tabs.length); return true; }
+      return false;
+    },
+    dispose() {
+      clearTimeout(saveTimer);
+      document.removeEventListener("click", onDocumentClick);
+      dispose();
+    }
+  };
+}

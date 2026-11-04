@@ -2,9 +2,9 @@
 import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { workspace } from "../src/screens/workspace.js";
-import { leaves } from "../src/layout.js";
-import { begin } from "../src/dnd.js";
+import { workspace } from "../src/screens/workspace";
+import { leaves } from "../src/layout";
+import { begin } from "../src/dnd";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // jsdom has no layout, so the pointer is "over" whatever element the move

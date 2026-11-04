@@ -2,9 +2,9 @@
 import { it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { workspace } from "../src/screens/workspace.js";
-import { leaves } from "../src/layout.js";
-import { begin } from "../src/dnd.js";
+import { workspace } from "../src/screens/workspace";
+import { leaves } from "../src/layout";
+import { begin } from "../src/dnd";
 
 const pointer = (type, x, y) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
 // jsdom has no pointer capture; the divider asks for it on resize.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeLayout, leaves, mainNode, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout.js";
+import { normalizeLayout, leaves, mainNode, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout";
 
 const kinds = (layout) => leaves(layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 

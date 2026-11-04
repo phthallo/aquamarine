@@ -31,7 +31,7 @@ Tick a step when it is merged.
       `app/javascript/views` into the client as TypeScript.
 - [x] Task editor and shared fields.
 - [x] Pages (reader, editor, outline, links), Routines, Settings.
-- [ ] Workspace: layout tree, panes, widgets, drag and drop.
+- [x] Workspace: layout tree, panes, widgets, drag and drop.
 - [ ] Remove `dom.js` and the last `.js` sources; extension copies
       `preference_fields` from the client instead of `app/javascript`.
 

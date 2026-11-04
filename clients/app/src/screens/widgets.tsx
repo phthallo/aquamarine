@@ -1,0 +1,358 @@
+import { createSignal, createEffect, createMemo, For, Show, type Component } from "solid-js";
+import { render as mount } from "solid-js/web";
+import { useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import type { Page, Task } from "../types";
+import type { Widget } from "../layout";
+import { attempt } from "../dom.js";
+import { fmtRelative, isoDate } from "../format.js";
+import { render, outline, linkTargets } from "../markdown.js";
+import { TaskRow } from "./tasks";
+import { TaskViews } from "./views";
+import { taskDay, type ViewId } from "../views/task_views";
+import { Dialog, DialogContent } from "~/ui/dialog";
+import { Button } from "~/ui/button";
+
+// What the active tab shows, for widgets that follow the open note.
+export interface View {
+  route: string;
+  pageId: string | null;
+}
+
+export interface WidgetTools {
+  openTab(path: string, extra?: Record<string, unknown>): void;
+  save(): void;
+}
+
+export interface WidgetProps {
+  store: Store;
+  nav: Nav;
+  config: Widget;
+  view: () => View;
+  tools: WidgetTools;
+}
+
+export interface WidgetDef {
+  kind: string;
+  name: string;
+  // The widget's Lucide icon as SVG path data (ISC licence).
+  icon: string;
+  // A record the person picks when adding the widget.
+  needs?: "page" | "task" | "routine";
+  component: Component<WidgetProps>;
+}
+
+// Widgets for the panes around the main view. Each takes the store, the
+// shell's nav, the widget's saved config and `view`, a function returning
+// what the active tab shows.
+export const WIDGETS: WidgetDef[] = [
+  { kind: "toc", name: "Table of contents", icon: "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13", component: TocWidget },
+  { kind: "links", name: "Links", icon: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", component: LinksWidget },
+  { kind: "tags", name: "Tags", icon: "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42zM7.5 7.5h.01", component: TagsWidget },
+  { kind: "calendar", name: "Calendar", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", component: CalendarWidget },
+  { kind: "tasks", name: "Task list", icon: "M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8", component: TasksWidget },
+  { kind: "note", name: "Note", icon: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8", needs: "page", component: NoteWidget },
+  { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
+  { kind: "routine", name: "Routine", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", needs: "routine", component: RoutineWidget },
+  { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", component: CountsWidget },
+  { kind: "recent", name: "Recent pages", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget }
+];
+
+export function widgetByKind(kind: string) {
+  return WIDGETS.find((w) => w.kind === kind) || null;
+}
+
+export function WidgetIcon(props: { def: WidgetDef }) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={props.def.icon} /></svg>;
+}
+
+// The title shown in a widget's header: the record's name where one is picked.
+export function widgetTitle(store: Store, widget: Widget) {
+  const def = widgetByKind(widget.kind);
+  if (!def) return widget.kind;
+  if (def.needs === "page") return store.pages.get(widget.page_id!)?.title || def.name;
+  if (def.needs === "task") return store.tasks.get(widget.task_id!)?.title || def.name;
+  if (def.needs === "routine") return store.routines.get(widget.routine_id!)?.name || def.name;
+  return def.name;
+}
+
+// Asks which page, task or routine a widget shows. Resolves with the
+// config fields to save, or null.
+export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Promise<Partial<Widget> | null> {
+  const items = needs === "page" ? (store.pageList as Page[]).map((p) => ({ id: p.id, label: p.title, field: "page_id" as const }))
+    : needs === "task" ? (store.openTasks as Task[]).map((t) => ({ id: t.id, label: t.title, field: "task_id" as const }))
+    : store.routineList.map((r) => ({ id: r.id, label: r.name, field: "routine_id" as const }));
+  return new Promise((resolve) => {
+    const dispose = mount(() => {
+      const [query, setQuery] = createSignal("");
+      const shown = createMemo(() => {
+        const q = query().trim().toLowerCase();
+        return items.filter((i) => !q || i.label.toLowerCase().includes(q)).slice(0, 12);
+      });
+      const close = (value: Partial<Widget> | null) => {
+        queueMicrotask(dispose);
+        resolve(value);
+      };
+      return (
+        <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
+          <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0" closeButton={false}>
+            <input type="search" placeholder="Search" aria-label="Search" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
+            <ul>
+              <For each={shown()} fallback={<li class="none">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i) => (
+                <li onClick={() => close({ [i.field]: i.id })}>{i.label}</li>
+              )}</For>
+            </ul>
+          </DialogContent>
+        </Dialog>
+      );
+    }, document.createElement("div"));
+  });
+}
+
+const Empty = (props: { text: string }) => <div class="empty">{props.text}</div>;
+
+// Loads the page body once so the outline and links can read it. The
+// store's change event re-runs whatever reads the page.
+function ensureBody(store: Store, page: Page | null) {
+  if (!page || page.body != null || page.loading) return;
+  page.loading = true;
+  attempt(() => store.loadPage(page.id));
+}
+
+function useActivePage(props: WidgetProps) {
+  const store = useStore(props.store);
+  const page = () => {
+    const id = props.view().pageId;
+    return id ? (store().pages.get(id) as Page | undefined) || null : null;
+  };
+  createEffect(() => ensureBody(props.store, page()));
+  return { store, page };
+}
+
+function TocWidget(props: WidgetProps) {
+  const { page } = useActivePage(props);
+  const heads = () => { const p = page(); return p?.body == null ? [] : outline(p.body); };
+  function jump(e: MouseEvent, index: number) {
+    e.preventDefault();
+    document.querySelectorAll(".workspace .main .doc .prose h1, .workspace .main .doc .prose h2, .workspace .main .doc .prose h3")[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  return (
+    <div class="widget-body">
+      <Show when={page()} fallback={<Empty text="No note open." />}>{(p) => (
+        <Show when={heads().length} fallback={<Empty text={p().body == null ? "Loading" : "No headings yet."} />}>
+          <nav class="toc">
+            <For each={heads()}>{(h, i) => <a href="#" class={`l${h.level}`} onClick={(e) => jump(e, i())}>{h.text}</a>}</For>
+          </nav>
+        </Show>
+      )}</Show>
+    </div>
+  );
+}
+
+const targetsOf = (p: Page) => (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase())));
+
+function LinksWidget(props: WidgetProps) {
+  const { store, page } = useActivePage(props);
+  const out = () => { const p = page()!; return p.body != null ? [...linkTargets(p.body)] : (p.links || []).map((t) => t.toLowerCase()); };
+  const back = () => {
+    const p = page()!;
+    const title = p.title.trim().toLowerCase();
+    return ([...store().pages.values()] as Page[]).filter((q) => q.id !== p.id && targetsOf(q).has(title)).sort((a, b) => a.title.localeCompare(b.title));
+  };
+  const Link = (p: { label: string; target: Page | null }) => (
+    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }}>{p.target?.title || p.label}</a>
+  );
+  return (
+    <div class="widget-body">
+      <Show when={page()} fallback={<Empty text="No note open." />}>
+        <h3>Links out {out().length}</h3>
+        <For each={out()} fallback={<Empty text="None" />}>{(t) => <Link label={t} target={store().pageByTitle(t) as Page | null} />}</For>
+        <h3>Linked from {back().length}</h3>
+        <For each={back()} fallback={<Empty text="None" />}>{(p) => <Link label={p.title} target={p} />}</For>
+      </Show>
+    </div>
+  );
+}
+
+function TagsWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const counts = createMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of store().tasks.values()) for (const name of t.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
+    for (const p of store().pages.values() as Iterable<Page>) for (const name of p.tags || []) counts.set(name, (counts.get(name) || 0) + 1);
+    return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
+  });
+  return (
+    <div class="widget-body">
+      <Show when={counts().length} fallback={<Empty text="No tags yet." />}>
+        <div class="tag-cloud">
+          <For each={counts()}>{([name, n]) => (
+            <button class="tag" onClick={() => props.tools.openTab("tasks/list", { filter: { tag: name } })}>#{name}<span class="count">{n}</span></button>
+          )}</For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+function shiftMonth(month: string, by: number) {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(y, m - 1 + by, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function CalendarWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const today = () => store().today?.date || isoDate(new Date());
+  const [month, setMonth] = createSignal(today().slice(0, 7));
+  const weekStart = () => (store().pref("week_start") === "sunday" ? 0 : 1);
+  const first = () => { const [y, m] = month().split("-").map(Number); return new Date(y, m - 1, 1); };
+  const busy = createMemo(() => {
+    const days = new Set<string>();
+    for (const t of store().tasks.values()) if (t.status !== "done") { const d = taskDay(t, store().pref("timezone")); if (d) days.add(d); }
+    return days;
+  });
+  const cells = () => {
+    const [y, m] = month().split("-").map(Number);
+    const lead = (first().getDay() - weekStart() + 7) % 7;
+    const days = new Date(y, m, 0).getDate();
+    const out: (string | null)[] = Array.from({ length: lead }, () => null);
+    for (let d = 1; d <= days; d++) out.push(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+    return out;
+  };
+  const names = () => (weekStart() === 0 ? ["S", "M", "T", "W", "T", "F", "S"] : ["M", "T", "W", "T", "F", "S", "S"]);
+  return (
+    <div class="widget-body">
+      <div class="cal-head">
+        <button class="icon-btn" aria-label="Back" onClick={() => setMonth(shiftMonth(month(), -1))}>‹</button>
+        <span>{first().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span>
+        <button class="icon-btn" aria-label="Forward" onClick={() => setMonth(shiftMonth(month(), 1))}>›</button>
+      </div>
+      <div class="cal-grid">
+        <For each={names()}>{(n) => <span class="dow">{n}</span>}</For>
+        <For each={cells()}>{(ymd) => (
+          <Show when={ymd} fallback={<span />}>
+            <button
+              class={[ymd === today() ? "today" : "", busy().has(ymd!) ? "busy" : ""].join(" ").trim()}
+              onClick={() => props.tools.openTab("tasks/list", { filter: { from: ymd, to: ymd } })}
+            >{Number(ymd!.slice(8))}</button>
+          </Show>
+        )}</For>
+      </div>
+    </div>
+  );
+}
+
+function TasksWidget(props: WidgetProps) {
+  return (
+    <div class="widget-body tasks">
+      <div class="compact-views">
+        <TaskViews
+          store={props.store}
+          nav={props.nav}
+          initial={props.config.view || "list"}
+          scope="local"
+          compact
+          filter={props.config.filter}
+          onFilter={(filter) => { props.config.filter = filter; props.tools.save(); }}
+          onView={(view: ViewId) => { props.config.view = view; props.tools.save(); }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function NoteWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const page = () => (store().pages.get(props.config.page_id!) as Page | undefined) || null;
+  createEffect(() => ensureBody(props.store, page()));
+  function click(e: MouseEvent) {
+    const link = (e.target as HTMLElement).closest("a");
+    if (!link || link.dataset.wiki == null) return;
+    e.preventDefault();
+    const target = store().pageByTitle(link.dataset.wiki) as Page | null;
+    target ? props.nav.page(target.id) : props.nav.newPage(link.dataset.wiki);
+  }
+  return (
+    <div class="widget-body">
+      <Show when={page()} fallback={<Empty text="This note was deleted." />}>{(p) => (
+        <>
+          <Show when={p().body != null} fallback={<Empty text="Loading" />}>
+            <Show when={p().body!.trim()} fallback={<Empty text="Empty note." />}>
+              <div class="prose" innerHTML={render(p().body!, { exists: (t) => store().pageByTitle(t) != null })} onClick={click} />
+            </Show>
+          </Show>
+          <a class="open" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p().id); }}>Open</a>
+        </>
+      )}</Show>
+    </div>
+  );
+}
+
+function TaskWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const task = () => store().tasks.get(props.config.task_id!) || null;
+  return (
+    <div class="widget-body">
+      <Show when={task()} fallback={<Empty text="This task is done or was deleted." />}>{(t) => <TaskRow store={props.store} task={t()} showDue />}</Show>
+    </div>
+  );
+}
+
+function RoutineWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const routine = () => store().routines.get(props.config.routine_id!) || null;
+  return (
+    <div class="widget-body">
+      <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
+        <>
+          <ol class="steps">
+            <For each={(r().steps || []) as { icon?: string; name: string }[]}>{(s) => <li>{s.icon ? `${s.icon} ` : ""}{s.name}</li>}</For>
+          </ol>
+          <Button size="sm" onClick={() => props.nav.routine(r().id)}>Start</Button>
+        </>
+      )}</Show>
+    </div>
+  );
+}
+
+function fmtPrev(ymd: string) {
+  const d = new Date(`${ymd}T00:00:00`);
+  d.setDate(d.getDate() - 1);
+  return isoDate(d);
+}
+
+function CountsWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const today = () => store().today?.date || isoDate(new Date());
+  const open = () => store().openTasks;
+  const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
+  const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;
+  const Count = (p: { n: number; label: string; route: string; filter?: Record<string, unknown> }) => (
+    <button class="count" onClick={() => props.tools.openTab(p.route, p.filter ? { filter: p.filter } : {})}><b>{p.n}</b>{p.label}</button>
+  );
+  return (
+    <div class="widget-body">
+      <div class="counts">
+        <Count n={store().inbox.length} label="Inbox" route="inbox" />
+        <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
+        <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
+        <Count n={open().length} label="Open" route="tasks/list" />
+        <Count n={store().pageList.length} label="Pages" route="pages" />
+      </div>
+    </div>
+  );
+}
+
+function RecentWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const pages = () => (store().pageList as Page[]).slice(0, 8);
+  return (
+    <div class="widget-body">
+      <For each={pages()} fallback={<Empty text="No pages yet." />}>{(p) => (
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
+      )}</For>
+    </div>
+  );
+}

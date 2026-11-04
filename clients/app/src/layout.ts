@@ -3,47 +3,80 @@
 // saved as the `layout` preference, changed only through these functions
 // so every client reads the same shape. Nodes are passed by reference;
 // the tree is small enough that parents are found by walking it.
-//
-// node = { type: "split", dir: "row" | "col", children: [node], sizes: [fraction] }
-//      | { type: "main" }
-//      | { type: "leaf", widgets: [widget], active: 0 }
+
+export interface Widget {
+  kind: string;
+  page_id?: string;
+  task_id?: string;
+  routine_id?: string;
+  view?: string;
+  filter?: unknown;
+}
+
+export interface Tab {
+  route: string;
+  filter?: Record<string, unknown>;
+}
+
+export interface MainNode { type: "main" }
+export interface LeafNode { type: "leaf"; widgets: Widget[]; active: number }
+export interface SplitNode { type: "split"; dir: "row" | "col"; children: LayoutNode[]; sizes: number[] }
+export type LayoutNode = MainNode | LeafNode | SplitNode;
+
+export interface Layout {
+  tabs: Tab[];
+  active: number;
+  root: LayoutNode;
+}
+
+export type Side = "left" | "right" | "top" | "bottom";
+
+// Where a widget goes: a place in a leaf's tab row, or a side of a node to split.
+export type Target =
+  | { leaf: LeafNode; at?: number | null; node?: undefined; side?: undefined }
+  | { node: LayoutNode; side: Side; leaf?: undefined; at?: undefined };
 
 const MIN_SHARE = 0.08;
 // A leaf docked on the edge of a whole row of panes takes this much of it
 // at most; dropped on a single pane it takes half of that pane.
 const DOCK_SHARE = 0.3;
 
-export function emptyLayout() {
+export function emptyLayout(): Layout {
   return { tabs: [{ route: "today" }], active: 0, root: { type: "main" } };
 }
 
-export function normalizeLayout(raw) {
+export function normalizeLayout(raw: unknown): Layout {
   const out = emptyLayout();
   if (!raw || typeof raw !== "object") return out;
-  if (Array.isArray(raw.tabs) && raw.tabs.length) {
-    out.tabs = raw.tabs.filter((t) => t && typeof t.route === "string").map((t) => ({ route: t.route, ...(t.filter ? { filter: t.filter } : {}) }));
+  const data = raw as Record<string, any>;
+  if (Array.isArray(data.tabs) && data.tabs.length) {
+    out.tabs = data.tabs.filter((t: any) => t && typeof t.route === "string").map((t: any) => ({ route: t.route, ...(t.filter ? { filter: t.filter } : {}) }));
     if (!out.tabs.length) out.tabs = [{ route: "today" }];
   }
-  out.active = Math.min(Math.max(0, Number(raw.active) || 0), out.tabs.length - 1);
-  const root = raw.root ? normalizeNode(raw.root) : raw.panes ? fromPanes(raw.panes) : null;
+  out.active = Math.min(Math.max(0, Number(data.active) || 0), out.tabs.length - 1);
+  const root = data.root ? normalizeNode(data.root) : data.panes ? fromPanes(data.panes) : null;
   if (root && countMain(root) === 1) out.root = root;
   return out;
 }
 
-function normalizeNode(raw) {
+function normalizeWidgets(raw: unknown): Widget[] {
+  return (Array.isArray(raw) ? raw : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
+}
+
+function normalizeNode(raw: any): LayoutNode | null {
   if (!raw || typeof raw !== "object") return null;
   if (raw.type === "main") return { type: "main" };
   if (raw.type === "leaf") {
     // Older layouts could hide a leaf; those leaves are dropped.
     if (raw.hidden === true) return null;
-    const widgets = (Array.isArray(raw.widgets) ? raw.widgets : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
+    const widgets = normalizeWidgets(raw.widgets);
     if (!widgets.length) return null;
     return { type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) };
   }
   if (raw.type === "split" && Array.isArray(raw.children)) {
-    const children = [];
-    const sizes = [];
-    raw.children.forEach((c, i) => {
+    const children: LayoutNode[] = [];
+    const sizes: number[] = [];
+    raw.children.forEach((c: unknown, i: number) => {
       const node = normalizeNode(c);
       if (!node) return;
       children.push(node);
@@ -57,40 +90,40 @@ function normalizeNode(raw) {
 }
 
 // Layouts saved before the tree: widgets docked on four sides of the main view.
-function fromPanes(panes) {
-  const leaf = (side) => {
+function fromPanes(panes: Record<string, any>): LayoutNode {
+  const leaf = (side: string): LeafNode | null => {
     const pane = panes[side];
-    const widgets = (Array.isArray(pane?.widgets) ? pane.widgets : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
+    const widgets = normalizeWidgets(pane?.widgets);
     if (!widgets.length || pane.hidden) return null;
     return { type: "leaf", widgets, active: 0 };
   };
-  const part = (side, across) => Math.min(0.4, Math.max(MIN_SHARE, (Number(panes[side]?.size) || 240) / across));
-  let node = { type: "main" };
+  const part = (side: string, across: number) => Math.min(0.4, Math.max(MIN_SHARE, (Number(panes[side]?.size) || 240) / across));
+  let node: LayoutNode = { type: "main" };
   const top = leaf("top");
   const bottom = leaf("bottom");
   if (top || bottom) {
-    node = { type: "split", dir: "col", children: [top, node, bottom].filter(Boolean), sizes: share([top ? part("top", 800) : 0, 1, bottom ? part("bottom", 800) : 0].filter(Boolean)) };
+    node = { type: "split", dir: "col", children: [top, node, bottom].filter(Boolean) as LayoutNode[], sizes: share([top ? part("top", 800) : 0, 1, bottom ? part("bottom", 800) : 0].filter(Boolean)) };
   }
   const left = leaf("left");
   const right = leaf("right");
   if (left || right) {
-    node = { type: "split", dir: "row", children: [left, node, right].filter(Boolean), sizes: share([left ? part("left", 1200) : 0, 1, right ? part("right", 1200) : 0].filter(Boolean)) };
+    node = { type: "split", dir: "row", children: [left, node, right].filter(Boolean) as LayoutNode[], sizes: share([left ? part("left", 1200) : 0, 1, right ? part("right", 1200) : 0].filter(Boolean)) };
   }
   return node;
 }
 
-function share(sizes) {
+function share(sizes: number[]) {
   const total = sizes.reduce((a, b) => a + b, 0) || 1;
   return sizes.map((s) => s / total);
 }
 
-function countMain(node) {
+function countMain(node: LayoutNode): number {
   if (node.type === "main") return 1;
   if (node.type === "split") return node.children.reduce((n, c) => n + countMain(c), 0);
   return 0;
 }
 
-export function parentOf(layout, node, from = layout.root) {
+export function parentOf(layout: Layout, node: LayoutNode, from: LayoutNode = layout.root): SplitNode | null {
   if (from.type !== "split") return null;
   if (from.children.includes(node)) return from;
   for (const c of from.children) {
@@ -101,21 +134,21 @@ export function parentOf(layout, node, from = layout.root) {
 }
 
 // Every leaf and the main view, in reading order.
-export function leaves(layout, node = layout.root, out = []) {
+export function leaves(layout: Layout, node: LayoutNode = layout.root, out: (LeafNode | MainNode)[] = []): (LeafNode | MainNode)[] {
   if (node.type === "split") node.children.forEach((c) => leaves(layout, c, out));
   else out.push(node);
   return out;
 }
 
-export function mainNode(layout) {
-  return leaves(layout).find((n) => n.type === "main");
+export function mainNode(layout: Layout): MainNode {
+  return leaves(layout).find((n) => n.type === "main") as MainNode;
 }
 
 // Splits `node` on `side`, giving half of its space to a new leaf holding
 // `widget`. A split in the same direction gains a sibling of DOCK_SHARE
 // instead of a nested split. Returns the new leaf.
-export function dockWidget(layout, widget, node, side) {
-  const leaf = { type: "leaf", widgets: [widget], active: 0 };
+export function dockWidget(layout: Layout, widget: Widget, node: LayoutNode, side: Side): LeafNode {
+  const leaf: LeafNode = { type: "leaf", widgets: [widget], active: 0 };
   const dir = side === "left" || side === "right" ? "row" : "col";
   const before = side === "left" || side === "top";
   const parent = parentOf(layout, node);
@@ -133,14 +166,14 @@ export function dockWidget(layout, widget, node, side) {
     parent.sizes.splice(before ? i : i + 1, 0, take);
     return leaf;
   }
-  const split = { type: "split", dir, children: before ? [leaf, node] : [node, leaf], sizes: [0.5, 0.5] };
+  const split: SplitNode = { type: "split", dir, children: before ? [leaf, node] : [node, leaf], sizes: [0.5, 0.5] };
   if (parent) parent.children[parent.children.indexOf(node)] = split;
   else layout.root = split;
   return leaf;
 }
 
 // Adds a widget as a tab of `leaf` at `at` (the end when omitted) and shows it.
-export function addWidget(layout, leaf, widget, at) {
+export function addWidget(layout: Layout, leaf: LeafNode, widget: Widget, at?: number | null) {
   const i = at == null ? leaf.widgets.length : Math.min(Math.max(0, at), leaf.widgets.length);
   leaf.widgets.splice(i, 0, widget);
   leaf.active = i;
@@ -149,14 +182,14 @@ export function addWidget(layout, leaf, widget, at) {
 
 // Takes a widget out of its leaf; an emptied leaf leaves the tree and a
 // split left with one child collapses into it.
-export function removeWidget(layout, leaf, index) {
+export function removeWidget(layout: Layout, leaf: LeafNode, index: number) {
   const [widget] = leaf.widgets.splice(index, 1);
   if (!leaf.widgets.length) removeNode(layout, leaf);
   else leaf.active = Math.min(leaf.active, leaf.widgets.length - 1);
   return widget;
 }
 
-function removeNode(layout, node) {
+function removeNode(layout: Layout, node: LayoutNode) {
   const parent = parentOf(layout, node);
   if (!parent) return;
   const i = parent.children.indexOf(node);
@@ -173,7 +206,7 @@ function removeNode(layout, node) {
 }
 
 // Moves a widget into `leaf` at `at`, or splits `node` on `side` with it.
-export function moveWidget(layout, from, index, target) {
+export function moveWidget(layout: Layout, from: LeafNode, index: number, target: Target): Widget | null {
   const widget = from.widgets[index];
   if (!widget) return null;
   if (target.leaf === from) {
@@ -190,14 +223,14 @@ export function moveWidget(layout, from, index, target) {
 }
 
 // Moves the divider after child `a` of a split by a share of the split's size.
-export function resizeSplit(layout, split, a, delta) {
+export function resizeSplit(layout: Layout, split: SplitNode, a: number, delta: number) {
   const d = Math.max(MIN_SHARE - split.sizes[a], Math.min(split.sizes[a + 1] - MIN_SHARE, delta));
   split.sizes[a] += d;
   split.sizes[a + 1] -= d;
   return split;
 }
 
-export function moveTab(layout, from, to) {
+export function moveTab(layout: Layout, from: number, to: number) {
   const tabs = layout.tabs;
   if (from === to || from < 0 || from >= tabs.length) return layout;
   const active = tabs[layout.active];
@@ -207,13 +240,13 @@ export function moveTab(layout, from, to) {
   return layout;
 }
 
-export function openTab(layout, route, extra = {}) {
+export function openTab(layout: Layout, route: string, extra: Partial<Tab> = {}) {
   layout.tabs.push({ route, ...extra });
   layout.active = layout.tabs.length - 1;
   return layout;
 }
 
-export function closeTab(layout, index) {
+export function closeTab(layout: Layout, index: number) {
   if (layout.tabs.length === 1) {
     layout.tabs[0] = { route: "today" };
     layout.active = 0;

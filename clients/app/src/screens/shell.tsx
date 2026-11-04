@@ -15,8 +15,8 @@ import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
-import { workspace } from "./workspace.js";
-import { draggable } from "../dnd.js";
+import { workspace } from "./workspace";
+import { draggable } from "../dnd";
 
 // What the shell builds into the active tab. Screens still ported from the
 // old DOM code keep this contract; Solid screens mount under it.

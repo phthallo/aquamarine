@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtTime, fmtMinutes, fmtDay } from "../format.js";
 import { attempt } from "../dom.js";
-import { draggable } from "../dnd.js";
+import { draggable } from "../dnd";
 import { taskEditor } from "./task_editor";
 
 // One task row with a check button. Clicking the row opens the task sheet.
