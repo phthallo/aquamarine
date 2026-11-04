@@ -165,6 +165,14 @@ Updated 2026-11-04.
   `MCP::Client::HTTP` session against the app through WebMock: connect,
   list tools, create a task, read a note, and get refused on a write
   without the scope.
+- API reference (2026-11-04): `docs/extensions/api.md` lists every scope,
+  every client API method with its scope, arguments and return value, the
+  registrations, and every MCP tool and resource. `bin/rails
+  extensions:docs` writes it from `spec.json`, `ApiScope` and
+  `McpWorkspace`; a Rails test fails when the file is stale, when the spec's
+  scopes differ from the server's, or when an MCP tool names an unknown
+  scope. The client host refuses to load when the spec names a method it
+  has no handler for.
 
 ## Feature inventory (2026-11-03)
 

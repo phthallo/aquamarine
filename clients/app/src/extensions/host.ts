@@ -466,7 +466,8 @@ export class ExtensionHost extends EventTarget {
   }
 }
 
-// One handler per method in spec.json; `this` is the host.
+// One handler per method in spec.json; `this` is the host. The check after
+// the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
   "notes.get"(ext, [id]) { return this.fetchPage(ext, str(id, "id")); },
@@ -539,3 +540,7 @@ const HANDLERS: Record<string, Handler> = {
     return JSON.parse(json);
   }
 };
+
+for (const name of Object.keys(METHOD_SCOPES)) {
+  if (!(name in HANDLERS)) throw new Error(`spec.json names ${name} but the host has no handler for it`);
+}
