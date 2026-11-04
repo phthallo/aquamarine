@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store.js";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace.js";
+import { leaves } from "../src/layout.js";
 import { startDrag, endDrag, TYPE } from "../src/dnd.js";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +22,8 @@ const pages = [
   { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], tags: [], updated_at: "2026-11-02T00:00:00Z" }
 ];
 const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: ["trip"] }];
+const leaf = (...widgets) => ({ type: "leaf", widgets, active: 0 });
+const kinds = (ws) => leaves(ws.layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 
 async function setup(layout) {
   const server = fakeServer({ tasks, pages, preferences: layout ? { layout } : {} });
@@ -32,29 +35,39 @@ async function setup(layout) {
 }
 
 describe("workspace", () => {
-  it("docks widgets on each side and follows the open note", async () => {
+  it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
-      panes: { left: { widgets: [{ kind: "toc" }] }, right: { widgets: [{ kind: "links" }] }, top: { widgets: [{ kind: "counts" }] }, bottom: { widgets: [{ kind: "recent" }] } }
+      root: { type: "split", dir: "row", children: [leaf({ kind: "toc" }), { type: "split", dir: "col", children: [leaf({ kind: "counts" }), { type: "main" }, leaf({ kind: "recent" })], sizes: [1, 4, 1] }, leaf({ kind: "links" })], sizes: [1, 3, 1] }
     });
-    expect([...ws.el.querySelectorAll(".pane:not([hidden])")].map((p) => p.className)).toEqual(["pane left", "pane top", "pane bottom", "pane right"]);
-    expect(ws.el.style.gridTemplateColumns).toBe("260px auto minmax(0, 1fr) auto 260px");
-    expect(ws.el.querySelector(".pane.left .empty").textContent).toBe("No note open.");
+    const root = ws.el.firstElementChild;
+    expect(root.dataset.dir).toBe("row");
+    expect(root.style.gridTemplateColumns).toBe("minmax(0, 0.2fr) auto minmax(0, 0.6fr) auto minmax(0, 0.2fr)");
+    expect([...root.children].map((c) => c.className)).toEqual(["leaf", "divider v", "split", "divider v", "leaf"]);
+    expect(root.children[2].dataset.dir).toBe("col");
+    expect(root.children[2].style.gridTemplateRows).toBe(`minmax(0, ${1 / 6}fr) auto minmax(0, ${4 / 6}fr) auto minmax(0, ${1 / 6}fr)`);
+    expect(ws.el.querySelector(".leaf .empty").textContent).toBe("No note open.");
+    expect(ws.el.classList.contains("has-toc")).toBe(true);
     ws.setRoute("page/p1");
     await wait(20);
-    expect([...ws.el.querySelectorAll(".pane.left .toc a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
-    expect([...ws.el.querySelectorAll(".pane.right a")].map((a) => a.textContent)).toEqual(["Packing", "Packing"]);
-    expect(ws.el.querySelector(".pane.bottom .recent span").textContent).toBe("Packing");
+    expect([...ws.el.querySelectorAll('[data-kind="toc"] .toc a')].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
+    expect([...ws.el.querySelectorAll('[data-kind="links"] a')].map((a) => a.textContent)).toEqual(["Packing", "Packing"]);
+    expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
   });
 
-  it("keeps the layout as a preference when a widget moves or a pane resizes", async () => {
-    const { store, ws } = await setup({ panes: { left: { widgets: [{ kind: "tags" }], size: 300 } } });
-    expect(ws.el.style.gridTemplateColumns).toBe("300px auto minmax(0, 1fr)");
-    ws.el.querySelector(".widget [aria-label=Remove]").click();
-    expect(ws.el.querySelector(".pane.left").hidden).toBe(true);
-    expect(ws.el.style.gridTemplateColumns).toBe("minmax(0, 1fr)");
+  it("keeps the layout as a preference when a widget is removed or a leaf hidden", async () => {
+    const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
+    ws.el.querySelector('.leaf [aria-label="Hide"]').click();
+    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe("minmax(0, 0.4fr) auto minmax(0, 0.3fr)");
+    ws.el.querySelector('.leaf [aria-label="Remove"]').click();
+    expect(ws.el.firstElementChild.className).toBe("leaf main-leaf");
     await wait(450);
-    expect(store.preferences.layout.panes.left.widgets).toEqual([]);
-    expect(store.preferences.layout.panes.left.size).toBe(300);
+    const saved = store.preferences.layout.root;
+    expect(saved.children).toEqual([{ type: "leaf", widgets: [{ kind: "tags" }], active: 0, hidden: true }, { type: "main" }]);
+    expect(saved.sizes[0]).toBeCloseTo(0.3 / 0.7);
+    ws.el.querySelector('[aria-label="Widgets"]').click();
+    ws.el.querySelector(".tray .chip-btn[title]") && [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Show Tags").click();
+    expect(kinds(ws)).toEqual(["tags", "main"]);
+    expect(ws.el.firstElementChild.className).toBe("split");
   });
 
   it("opens, switches and closes tabs, reporting each change", async () => {
@@ -99,44 +112,54 @@ describe("workspace", () => {
     expect(ws.layout.tabs[0].route).toBe("today");
   });
 
-  it("moves a widget by drag, docks a dragged page, and turns a tab into a widget", async () => {
-    const { store, ws } = await setup({ panes: { left: { widgets: [{ kind: "tags" }, { kind: "counts" }] } }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
+  it("splits on an edge drop and stacks as a tab on a middle drop", async () => {
+    const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
     ws.setRoute("today");
-    const header = ws.el.querySelector(".pane.left .widget header");
-    header.dispatchEvent(dragEvent("dragstart"));
-    const right = ws.el.querySelector(".drop-edges .zone.right");
+    // The tags widget tab, dropped on the main view's right edge.
+    const tab = ws.el.querySelector(".leaf .wtab");
+    tab.dispatchEvent(dragEvent("dragstart"));
+    const right = ws.el.querySelector(".main-leaf .zone.right");
     right.dispatchEvent(dragEvent("dragover"));
     expect(right.classList.contains("over")).toBe(true);
     right.dispatchEvent(dragEvent("drop"));
-    header.dispatchEvent(dragEvent("dragend"));
-    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts"]);
-    expect(ws.layout.panes.right.widgets.map((w) => w.kind)).toEqual(["tags"]);
+    tab.dispatchEvent(dragEvent("dragend"));
+    expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
+    expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
 
+    // A page from the sidebar, dropped in the middle of the counts leaf.
     startDrag(dragEvent("dragstart"), { type: "page", page_id: "p1" });
-    ws.el.querySelector(".pane.left").dispatchEvent(dragEvent("drop"));
+    ws.el.querySelector('[data-kind="counts"] .zone.center').dispatchEvent(dragEvent("drop"));
     endDrag();
-    expect(ws.layout.panes.left.widgets).toEqual([{ kind: "counts" }, { kind: "note", page_id: "p1" }]);
+    expect(kinds(ws)).toEqual(["counts+note", "main", "tags"]);
+    expect(ws.el.querySelector('[data-kind="note"] .wtab[aria-selected="true"] .title').textContent).toBe("Trip");
 
+    // The Packing tab, dropped below the main view.
     ws.el.querySelectorAll(".tab")[1].dispatchEvent(dragEvent("dragstart"));
-    ws.el.querySelector(".drop-edges .zone.bottom").dispatchEvent(dragEvent("drop"));
+    ws.el.querySelector(".main-leaf .zone.bottom").dispatchEvent(dragEvent("drop"));
     endDrag();
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
-    expect(ws.layout.panes.bottom.widgets).toEqual([{ kind: "note", page_id: "p2" }]);
+    expect(kinds(ws)).toEqual(["counts+note", "main", "note", "tags"]);
+    expect(ws.layout.root.children[1].dir).toBe("col");
+
+    // A note widget dropped in the middle of the main view opens as a tab.
+    const note = [...ws.el.querySelectorAll(".wtab")].find((t) => t.textContent.startsWith("Trip"));
+    note.dispatchEvent(dragEvent("dragstart"));
+    ws.el.querySelector(".main-leaf .zone.center").dispatchEvent(dragEvent("drop"));
+    endDrag();
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "page/p1"]);
+    expect(kinds(ws)).toEqual(["counts", "main", "note", "tags"]);
     await wait(450);
-    expect(store.preferences.layout.panes.bottom.widgets).toEqual([{ kind: "note", page_id: "p2" }]);
+    expect(store.preferences.layout.root.children[1].children[1]).toEqual({ type: "leaf", widgets: [{ kind: "note", page_id: "p2" }], active: 0 });
   });
 
-  it("moves a widget with Shift+arrows along its pane and across sides", async () => {
-    const { ws } = await setup({ panes: { left: { widgets: [{ kind: "tags" }, { kind: "counts" }] } } });
+  it("docks a widget to a screen edge with Shift+arrows", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
     document.body.append(ws.el);
-    const key = (header, k, shift = true) => header.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
-    key(ws.el.querySelector(".pane.left .widget header"), "ArrowDown");
-    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts", "tags"]);
-    key(ws.el.querySelectorAll(".pane.left .widget header")[1], "ArrowRight");
-    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts"]);
-    expect(ws.layout.panes.right.widgets.map((w) => w.kind)).toEqual(["tags"]);
-    expect(document.activeElement).toBe(ws.el.querySelector(".pane.right .widget header"));
+    ws.el.querySelector(".wtab").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
+    expect(ws.layout.root.dir).toBe("col");
+    expect(document.activeElement.textContent).toBe("Tags×");
     ws.el.remove();
   });
 
@@ -144,10 +167,9 @@ describe("workspace", () => {
     const { ws } = await setup();
     ws.setRoute("today");
     ws.el.querySelector('[aria-label="Widgets"]').click();
-    const chip = [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Recent pages");
-    chip.click();
+    [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Recent pages").click();
     await wait(10);
-    expect(ws.layout.panes.right.widgets).toEqual([{ kind: "recent" }]);
+    expect(kinds(ws)).toEqual(["main", "recent"]);
   });
 
   it("opens the saved active tab when the layout is already synced", async () => {

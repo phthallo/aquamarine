@@ -71,23 +71,25 @@ Updated 2026-11-03.
   show the same filtered set. A view opened as a pane or another tab keeps
   a local filter of its own. Vitest covers the matching rules and both
   scopes; Rails tests cover the preference; screenshots on web and desktop.
-- Panes and widgets (web `/app` and desktop): the content column is the
-  active screen with panes docked left, top, bottom and right. Each pane
-  stacks widgets: table of contents, links (out and linked from, following
-  the open note), tags, calendar (a dot per day with open tasks, click to
-  filter), task list (a task view with its own local filter), a single
-  note, a single task, a routine, counts and recent pages. Layout is by
-  drag and drop: a widget's header drags to another pane or onto a drop
-  zone at an edge of the screen; a page in the sidebar, a task row, a
-  tab or a chip from the widget tray on the tab strip drops the same way
-  and becomes a widget; a note or task-list widget drops on the tab
-  strip to become a tab; tabs drag to reorder. Shift+arrows on a widget
-  header move it by keyboard. The tray also hides and shows each side;
-  the divider between a pane and the screen drags to resize. Saved per
-  workspace as the `layout` preference. Vitest covers the layout model and the workspace;
-  screenshots of Today with panes on all four sides and a note with the
-  table of contents and links panes at 1200 and 1600, light and dark, on
-  both clients.
+- Panes and widgets (web `/app` and desktop): the content column is a
+  tree of splits around the main view, every pane a stack of widget tabs:
+  table of contents, links (out and linked from, following the open
+  note), tags, calendar (a dot per day with open tasks, click to filter),
+  task list (a task view with its own local filter), a single note, a
+  single task, a routine, counts and recent pages. Layout is by drag and
+  drop, as in Obsidian: while anything is dragged, every pane and the
+  main view show five drop zones; an edge splits that pane, the middle
+  adds a tab to it, and the tab row of a pane takes a drop at a position.
+  A widget tab, a page in the sidebar, a task row, a main-view tab or a
+  chip from the widget tray all drop the same way; a note or task-list
+  widget dropped on the main view's tab strip or middle becomes a tab;
+  tabs drag to reorder. Shift+arrows on a widget tab dock it to an edge
+  of the screen. Each pane hides from its header and returns from the
+  tray; dividers drag to resize. Layouts saved with the earlier four
+  fixed panes are read into the tree. Saved per workspace as the `layout`
+  preference. Vitest covers the layout model and the workspace;
+  screenshots of a note with panes on three sides and of a drag in
+  progress at 1200 and 1600, light and dark.
 - Shared fields: tags, category and a date come from one module
   (`clients/app/src/screens/fields.js`) in both the task editor (the date
   is the due date) and the note editor, with the workspace's tags and
