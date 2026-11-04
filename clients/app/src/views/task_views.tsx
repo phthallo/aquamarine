@@ -480,7 +480,7 @@ function wallClock(d: Date, tz?: string) {
   return { year: o.year, month: o.month, day: o.day, hour: o.hour % 24, minute: o.minute };
 }
 
-function dayOf(d: Date, tz?: string) {
+export function dayOf(d: Date, tz?: string) {
   const w = wallClock(d, tz);
   return `${w.year}-${two(w.month)}-${two(w.day)}`;
 }

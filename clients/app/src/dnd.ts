@@ -14,6 +14,8 @@ export type Payload =
   | { type: "task"; task_id: string | null }
   | { type: "tab"; index: number }
   | { type: "routine"; routine_id: string }
+  // A card on the Today dashboard, by its place in the saved list.
+  | { type: "card"; index: number }
   // A route without a tab yet, with the filter a task list opens with.
   | { type: "route"; route: string; filter?: Record<string, unknown> };
 

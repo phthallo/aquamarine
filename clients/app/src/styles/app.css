@@ -365,6 +365,43 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .event .time { width: 58px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .event .bar { width: 3px; align-self: stretch; background: var(--accent); border-radius: 2px; }
 
+/* Today dashboard */
+.page:has(> .dashboard) { max-width: 1080px; }
+.dashboard { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.dashboard > .empty { grid-column: 1 / -1; }
+.card { grid-column: span 1; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); padding: 12px 16px 14px; min-width: 0; position: relative; }
+.card.wide { grid-column: 1 / -1; }
+.card > header { display: flex; align-items: center; gap: 4px; min-height: 28px; margin-bottom: 6px; }
+.card > header h2 { font-size: 13px; color: var(--ink-2); font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-tools { display: flex; gap: 2px; }
+.card .handle { cursor: grab; margin-left: -8px; }
+.card-body { max-height: 420px; overflow: auto; }
+.card .widget-body { padding: 0; overflow: visible; }
+.card .next-up { border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
+.dashboard.editing .card { border-style: dashed; }
+.dashboard.editing .card-body { pointer-events: none; opacity: 0.7; }
+.card.drop-before::before, .card.drop-after::before { content: ""; position: absolute; background: var(--accent); border-radius: 2px; }
+.card:not(.wide).drop-before::before { left: -8px; top: 0; bottom: 0; width: 3px; }
+.card:not(.wide).drop-after::before { right: -8px; top: 0; bottom: 0; width: 3px; }
+.card.wide.drop-before::before { top: -8px; left: 0; right: 0; height: 3px; }
+.card.wide.drop-after::before { bottom: -8px; left: 0; right: 0; height: 3px; }
+.card-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.summary .progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.summary .big { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.summary .big .of { font-size: 14px; font-weight: 400; color: var(--ink-2); }
+.summary .progress { height: 6px; border-radius: 3px; background: var(--surface-2); margin: 8px 0 12px; overflow: hidden; }
+.summary .progress span { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width 300ms var(--ease-out); }
+.summary .counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.summary .count { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px 10px; text-align: left; font: inherit; font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+.summary .count:disabled { cursor: default; }
+.summary .count:not(:disabled):hover { border-color: var(--accent); }
+.summary .count b { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.summary .count.warn b { color: var(--warn); }
+@media (max-width: 720px) {
+  .dashboard { grid-template-columns: minmax(0, 1fr); }
+  .summary .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
    blocks are buttons and an empty slot takes a press or a drag. */
 .week button.block { border: 0; font: inherit; text-align: left; cursor: pointer; }
