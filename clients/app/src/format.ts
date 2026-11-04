@@ -40,7 +40,16 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function fmtDate(d: Date) {
-  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return `${DAYS[d.getDay()]} ${fmtDayMonth(d)}`;
+}
+
+export function fmtWeekday(d: Date) {
+  return DAYS[d.getDay()];
+}
+
+// "2 Nov"
+export function fmtDayMonth(d: Date) {
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
 // "2026-11-01" -> "1 Nov"; today and tomorrow are named. `todayYmd` is the

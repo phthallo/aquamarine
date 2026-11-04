@@ -159,6 +159,72 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "Now"
   end
 
+  test "calendar returns events and tasks per day for a range" do
+    as_account(@account) do
+      @account.calendar_events.create!(title: "Standup", starts_at: Time.zone.parse("2026-11-03 09:00"), ends_at: Time.zone.parse("2026-11-03 09:15"), source: "aquamarine")
+      @account.calendar_events.create!(title: "Next week", starts_at: Time.zone.parse("2026-11-10 09:00"), ends_at: Time.zone.parse("2026-11-10 10:00"), source: "aquamarine")
+      @account.tasks.create!(title: "Write report", scheduled_at: Time.zone.parse("2026-11-04 14:00"))
+      @account.tasks.create!(title: "Pay rent", due_on: Date.new(2026, 11, 5))
+    end
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-11-02", to: "2026-11-08" }
+    assert_response :success
+    assert_equal "2026-11-02", json["from"]
+    assert_equal "2026-11-08", json["to"]
+    assert_equal 7, json["days"].size
+    assert_equal (8..18).to_a, json["hours"]
+    by_date = json["days"].index_by { _1["date"] }
+    assert_equal [ "Standup" ], by_date["2026-11-03"]["events"].map { _1["title"] }
+    assert_equal [ "Write report" ], by_date["2026-11-04"]["scheduled"].map { _1["title"] }
+    assert_equal [ "Pay rent" ], by_date["2026-11-05"]["due"].map { _1["title"] }
+    assert_empty by_date["2026-11-02"]["events"]
+
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-11-10", to: "2026-11-10" }
+    assert_equal 1, json["days"].size
+    assert_equal [ "Next week" ], json["days"].first["events"].map { _1["title"] }
+
+    get api_v1_calendar_path, headers: @headers
+    assert_equal 7, json["days"].size
+    assert_equal Time.zone.today.beginning_of_week(:monday).to_s, json["from"]
+
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-01-01", to: "2026-12-31" }
+    assert_equal 31, json["days"].size
+
+    get api_v1_calendar_path, headers: @headers, params: { from: "yesterday" }
+    assert_response :bad_request
+  end
+
+  test "calendar events round trip" do
+    post api_v1_calendar_events_path, headers: @headers, params: { title: "Dentist", starts_at: "2026-11-06T10:00:00Z", ends_at: "2026-11-06T10:30:00Z", location: "High St", meeting_url: "https://meet.example/abc" }
+    assert_response :created
+    id = json["id"]
+    assert_equal "aquamarine", json["source"]
+    assert_equal "High St", json["location"]
+    assert_equal "2026-11-06T10:30:00.000Z", json["ends_at"]
+
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { title: "Dentist (moved)", starts_at: "2026-11-06T11:00:00Z", ends_at: "2026-11-06T11:30:00Z", all_day: true }
+    assert_response :success
+    assert_equal "Dentist (moved)", json["title"]
+    assert_equal true, json["all_day"]
+
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { ends_at: "2026-11-06T09:00:00Z" }
+    assert_response :unprocessable_entity
+    assert_match(/after the start/, json["error"])
+
+    post api_v1_calendar_events_path, headers: @headers, params: { starts_at: "2026-11-06T10:00:00Z", ends_at: "2026-11-06T10:30:00Z" }
+    assert_response :unprocessable_entity
+
+    _, _, other = create_workspace("other@aquamarine.test")
+    stranger = as_account(other) { other.calendar_events.create!(title: "Private", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine") }
+    patch api_v1_calendar_event_path(stranger), headers: @headers, params: { title: "Mine now" }
+    assert_response :not_found
+    delete api_v1_calendar_event_path(stranger), headers: @headers
+    assert_response :not_found
+
+    delete api_v1_calendar_event_path(id), headers: @headers
+    assert_response :no_content
+    assert_nil CalendarEvent.find_by(id: id)
+  end
+
   test "native clients sign in with an emailed code and get a device token" do
     assert_enqueued_emails 1 do
       post code_api_v1_session_path, params: { email_address: "phone@aquamarine.test" }

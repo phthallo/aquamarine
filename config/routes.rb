@@ -124,6 +124,8 @@ Rails.application.routes.draw do
         end
       end
       resource :today, only: :show
+      resource :calendar, only: :show, controller: "calendar"
+      resources :calendar_events, only: %i[create update destroy]
     end
   end
 

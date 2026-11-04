@@ -1,4 +1,4 @@
-import type { Change, Me, Page, Parsed, Project, Routine, Task, Today } from "./types";
+import type { Calendar, CalendarEvent, Change, Me, Page, Parsed, Project, Routine, Task, Today } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -112,6 +112,11 @@ export class Api {
   me() { return this.get<Me>("/me"); }
   updatePreferences(preferences: Record<string, unknown>) { return this.patch<Me>("/me", { preferences }); }
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
+  // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31.
+  calendar(from: string, to: string) { return this.get<Calendar>("/calendar", { from, to }); }
+  createEvent(attrs: Partial<CalendarEvent>) { return this.post<CalendarEvent>("/calendar_events", attrs); }
+  updateEvent(id: string, attrs: Partial<CalendarEvent>) { return this.patch<CalendarEvent>(`/calendar_events/${id}`, attrs); }
+  deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
 
   // Records

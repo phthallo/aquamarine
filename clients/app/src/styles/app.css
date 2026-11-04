@@ -278,6 +278,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .event .time { width: 58px; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .event .bar { width: 3px; align-self: stretch; background: var(--accent); border-radius: 2px; }
 
+/* Calendar: the week grid itself comes from the Rails stylesheet; here the
+   blocks are buttons and an empty slot takes a click. */
+.week button.block { border: 0; font: inherit; text-align: left; cursor: pointer; }
+.week .col { cursor: cell; }
+.week .block.event:hover { background: var(--accent-soft); }
+.week .allday button.block { width: 100%; }
+
 /* Routine run */
 .focus { text-align: center; padding-top: 24px; }
 .focus .step-icon { font-size: 40px; }
@@ -359,9 +366,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .settings .row label { font-size: 14px; }
 .settings .row .hint { font-size: 12px; color: var(--ink-3); }
 .settings .row select { min-width: 140px; }
-.settings .segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.settings .segment button { border: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
-.settings .segment button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); }
+.segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.segment button { border: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.segment button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); }
 .settings .swatches { display: flex; gap: 6px; }
 .settings .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .settings .swatch[aria-pressed="true"] { border-color: var(--ink); }

@@ -7,6 +7,7 @@ import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
 import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
+import { calendarScreen } from "./calendar";
 import { routinesScreen, routineRunScreen } from "./routines";
 import { pagesScreen, pageScreen } from "./pages";
 import { settingsScreen } from "./settings";
@@ -50,6 +51,7 @@ const NAV: [string, string, string][] = [
   ["today", "Today", "◐"],
   ["inbox", "Inbox", "▤"],
   ["tasks", "Tasks", "▦"],
+  ["calendar", "Calendar", "▣"],
   ["routines", "Routines", "◷"],
   ["pages", "Pages", "▭"]
 ];
@@ -116,7 +118,7 @@ export function Shell(props: { store: Store }) {
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
+      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
     };
     return (builders[head] || todayScreen)(s, nav);
   }
@@ -151,7 +153,7 @@ export function Shell(props: { store: Store }) {
     } else if (mod && e.key === "r") {
       e.preventDefault();
       s.refresh();
-    } else if (mod && e.key >= "1" && e.key <= "4") {
+    } else if (mod && e.key >= "1" && e.key <= String(NAV.length)) {
       e.preventDefault();
       nav.go(NAV[Number(e.key) - 1][0]);
     }

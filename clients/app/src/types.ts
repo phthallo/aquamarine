@@ -41,9 +41,33 @@ export interface CalendarEvent {
   id: string;
   title: string;
   starts_at: string;
+  ends_at: string;
   all_day?: boolean;
   location?: string | null;
+  meeting_url?: string | null;
+  // "aquamarine" for events made here; anything else came from a connected calendar.
+  source?: string;
+  task_id?: string | null;
+  updated_at?: string;
   [key: string]: unknown;
+}
+
+// One day of the calendar endpoint: events, tasks scheduled that day and
+// unscheduled tasks due that day.
+export interface CalendarDay {
+  date: string;
+  events: CalendarEvent[];
+  scheduled: Task[];
+  due: Task[];
+}
+
+export interface Calendar {
+  from: string;
+  to: string;
+  today: string;
+  // The workday's hours with one on each side, as the grid shows them.
+  hours: number[];
+  days: CalendarDay[];
 }
 
 // What the today endpoint answers for one date.

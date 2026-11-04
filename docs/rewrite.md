@@ -40,7 +40,7 @@ Tick a step when it is merged.
 Each needs API endpoints first, then the screen.
 
 - [ ] Projects: create, update, archive, restore, reorder.
-- [ ] Calendar (day and week) and calendar events.
+- [x] Calendar (day and week) and calendar events.
 - [ ] Focus sessions.
 - [ ] Notifications.
 - [ ] Search, Report, Ask.
