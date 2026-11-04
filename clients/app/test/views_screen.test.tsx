@@ -2,10 +2,11 @@
 import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { viewsScreen } from "../src/screens/views.js";
+import { viewsScreen } from "../src/screens/views";
+import type { Nav } from "../src/screens/shell";
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const nav = { task() {}, newTask() {}, capture() {}, replace() {} };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const nav = { task() {}, newTask() {}, capture() {}, replace() {} } as unknown as Nav;
 const tasks = [
   { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: ["home"] },
   { id: "t2", title: "Write report", status: "inbox", position: 2, tags: ["work"] }
@@ -18,9 +19,9 @@ async function setup() {
   return { server, store };
 }
 
-const titles = (el) => [...el.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
-const pickTag = (el, tag) => {
-  const select = el.querySelector('select[aria-label="Tag"]');
+const titles = (el: HTMLElement) => [...el.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
+const pickTag = (el: HTMLElement, tag: string) => {
+  const select = el.querySelector<HTMLSelectElement>('select[aria-label="Tag"]')!;
   select.value = tag;
   select.dispatchEvent(new Event("change"));
 };
@@ -33,7 +34,7 @@ describe("views screen filters", () => {
     pickTag(main.el, "home");
     expect(titles(main.el)).toEqual(["Buy milk"]);
     await wait(450);
-    expect(store.preferences.task_filter.tag).toBe("home");
+    expect((store.preferences.task_filter as { tag: string }).tag).toBe("home");
     expect(viewsScreen(store, nav, "list").filter.tag).toBe("home");
   });
 

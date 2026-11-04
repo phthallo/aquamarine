@@ -1,9 +1,9 @@
 import { h, replace, attempt, dialog } from "../dom.js";
 import { fmtRelative, isoDate } from "../format.js";
 import { render, outline, linkTargets } from "../markdown.js";
-import { taskRow } from "./tasks.js";
-import { viewsScreen } from "./views.js";
-import { taskDay } from "views/task_views";
+import { taskRow } from "./tasks";
+import { viewsScreen } from "./views";
+import { taskDay } from "../views/task_views";
 
 // Widgets for the panes around the main view. Each takes the store, the
 // shell's nav, the widget's saved config and `view`, a function returning

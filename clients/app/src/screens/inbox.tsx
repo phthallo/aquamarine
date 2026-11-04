@@ -1,13 +1,15 @@
 import { For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
 import { Button } from "~/ui/button";
-import { taskRow } from "./tasks.js";
-import { section } from "./today.js";
+import { TaskRow } from "./tasks";
+import { Section } from "./today";
 
-export function Inbox(props: { store: any; nav: { capture(): void } }) {
+export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
   const store = useStore(props.store);
-  const inbox = () => store().inbox as any[];
-  const planned = () => (store().openTasks as any[]).filter((t) => t.status === "planned");
+  const inbox = () => store().inbox;
+  const planned = () => store().openTasks.filter((t) => t.status === "planned");
   return (
     <>
       <header>
@@ -16,16 +18,16 @@ export function Inbox(props: { store: any; nav: { capture(): void } }) {
           <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button>
         </div>
       </header>
-      <Show when={inbox().length} fallback={<div class="empty">Inbox is empty</div>}>
-        <For each={inbox()}>{(t) => taskRow(props.store, t, { showDue: true })}</For>
-      </Show>
+      <For each={inbox()} fallback={<div class="empty">Inbox is empty</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
       <Show when={planned().length}>
-        {section("Planned", planned().map((t) => taskRow(props.store, t, { showDue: true })), planned().length)}
+        <Section title="Planned" count={planned().length}>
+          <For each={planned()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
+        </Section>
       </Show>
     </>
   );
 }
 
-export function inboxScreen(store: any, nav: { capture(): void }) {
+export function inboxScreen(store: Store, nav: Nav) {
   return mountScreen(() => <Inbox store={store} nav={nav} />);
 }

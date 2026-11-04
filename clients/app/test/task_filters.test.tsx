@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
-import { EMPTY_FILTER, normalizeFilter, filterActive, filterTasks, filterBar, tagNames } from "views/task_filters";
+import { describe, it, expect, afterEach } from "vitest";
+import { render, cleanup } from "@solidjs/testing-library";
+import { EMPTY_FILTER, normalizeFilter, filterActive, filterTasks, FilterBar, tagNames, type TaskFilter } from "../src/views/task_filters";
+import type { Task } from "../src/types";
 
-const task = (over = {}) => ({ id: over.id || "t", title: "Task", status: "inbox", priority: 0, tags: [], ...over });
+afterEach(cleanup);
+
+const task = (over: Partial<Task> = {}): Task => ({ id: over.id || "t", title: "Task", status: "inbox", priority: 0, tags: [], ...over });
 const tasks = [
   task({ id: "a", title: "Pay rent", due_on: "2026-11-01", priority: 3, tags: ["home"] }),
   task({ id: "b", title: "Write report", scheduled_at: "2026-11-05T09:30:00Z", project_id: "p1", tags: ["work"], notes: "quarterly numbers" }),
   task({ id: "c", title: "Someday", priority: 1 }),
   task({ id: "d", title: "Finished", status: "done", tags: ["home"] })
 ];
-const ids = (list) => list.map((t) => t.id);
+const ids = (list: Task[]) => list.map((t) => t.id);
 
 describe("filterTasks", () => {
   it("hides done tasks by default and shows them on request", () => {
@@ -43,15 +47,15 @@ describe("filterTasks", () => {
 
 describe("filterBar", () => {
   it("reports every change with the whole filter and clears", () => {
-    const changes = [];
-    const bar = filterBar({ tag: "home" }, { projects: [{ id: "p1", name: "Work" }], tags: ["home", "work"], onChange: (f) => changes.push(f) });
+    const changes: TaskFilter[] = [];
+    const bar = render(() => <FilterBar filter={{ tag: "home" }} projects={[{ id: "p1", name: "Work" }]} tags={["home", "work"]} onChange={(f) => changes.push(f)} />).container.firstElementChild!;
     expect(bar.classList.contains("active")).toBe(true);
-    const status = bar.querySelector('select[aria-label="Status"]');
+    const status = bar.querySelector<HTMLSelectElement>('select[aria-label="Status"]')!;
     status.value = "done";
     status.dispatchEvent(new Event("change"));
     expect(changes.at(-1)).toEqual({ ...EMPTY_FILTER, tag: "home", status: "done" });
-    bar.querySelector("button").click();
+    bar.querySelector("button")!.click();
     expect(changes.at(-1)).toEqual(EMPTY_FILTER);
-    expect(filterBar(EMPTY_FILTER, { onChange() {} }).querySelector("button")).toBeNull();
+    expect(render(() => <FilterBar filter={EMPTY_FILTER} onChange={() => {}} />).container.querySelector("button")).toBeNull();
   });
 });

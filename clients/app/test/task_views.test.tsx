@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { render, cleanup } from "@solidjs/testing-library";
 import {
-  VIEW_IDS, renderTaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, dayLabel
-} from "views/task_views";
+  VIEW_IDS, TaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, dayLabel, type ViewOptions
+} from "../src/views/task_views";
+import type { Task } from "../src/types";
+
+afterEach(cleanup);
+
+// Mounted in the document, since Solid's click handlers run from it.
+function renderTaskView(view: string, tasks: Task[], options: ViewOptions = {}) {
+  return render(() => <TaskView view={view} tasks={tasks} {...options} />).container.firstElementChild as HTMLElement;
+}
+
+const q = (node: Element, selector: string) => node.querySelector<HTMLElement>(selector)!;
 
 const today = "2026-11-03";
-const task = (over = {}) => ({ id: over.id || "t", title: "Task", status: "inbox", priority: 0, board_column: 0, tags: [], ...over });
+const task = (over: Partial<Task> = {}): Task => ({ id: over.id || "t", title: "Task", status: "inbox", priority: 0, board_column: 0, tags: [], ...over });
 const tasks = [
   task({ id: "a", title: "Overdue one", due_on: "2026-11-01", priority: 3 }),
   task({ id: "b", title: "Due today", due_on: today, duration_minutes: 20 }),
@@ -60,8 +71,8 @@ describe("moves", () => {
   it("moves a due date, or a scheduled time keeping its clock time", () => {
     expect(moveToDay(task({ due_on: today }), "2026-11-10")).toEqual({ due_on: "2026-11-10" });
     const moved = moveToDay(task({ scheduled_at: "2026-11-05T09:30:00" }), "2026-11-10");
-    expect(new Date(moved.scheduled_at).getHours()).toBe(9);
-    expect(new Date(moved.scheduled_at).getDate()).toBe(10);
+    expect(new Date(moved.scheduled_at!).getHours()).toBe(9);
+    expect(new Date(moved.scheduled_at!).getDate()).toBe(10);
     expect(moved.due_on).toBeNull();
   });
 
@@ -72,9 +83,9 @@ describe("moves", () => {
     const moved = moveToDay(t, "2026-11-10", "Asia/Tokyo");
     expect(moved.scheduled_at).toBe("2026-11-09T23:30:00.000Z");
     const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
-    expect(node.querySelector(".vmeta span").textContent).toBe("Tomorrow 08:30");
+    expect(q(node, ".vmeta span").textContent).toBe("Tomorrow 08:30");
     const fallback = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" });
-    expect(fallback.querySelector(".vcard .vtitle").textContent).toBe("Task");
+    expect(q(fallback, ".vcard .vtitle").textContent).toBe("Task");
   });
 
   it("completes on the Done column and reopens when leaving it", () => {
@@ -105,23 +116,23 @@ describe("rendering", () => {
   });
 
   it("wires the open and toggle callbacks and marks cards draggable only when moves are allowed", () => {
-    const opened = [];
-    const toggled = [];
+    const opened: string[] = [];
+    const toggled: string[] = [];
     const node = renderTaskView("list", tasks, { today, projects, onOpen: (t) => opened.push(t.id), onToggle: (t) => toggled.push(t.id) });
-    const first = node.querySelector(".vcard");
+    const first = q(node, ".vcard");
     first.click();
-    first.querySelector(".check-btn").click();
+    q(first, ".check-btn").click();
     expect(opened).toEqual(["a"]);
     expect(toggled).toEqual(["a"]);
     expect(first.getAttribute("draggable")).toBeNull();
     const movable = renderTaskView("list", tasks, { today, projects, onMove: () => {} });
-    expect(movable.querySelector(".vcard").getAttribute("draggable")).toBe("true");
+    expect(q(movable, ".vcard").getAttribute("draggable")).toBe("true");
   });
 
   it("adds a task placed where the click was, in every view", () => {
-    const added = [];
-    const render = (view, extra = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });
-    const plus = (node, n) => node.querySelectorAll(".vadd")[n].click();
+    const added: Partial<Task>[] = [];
+    const render = (view: string, extra: ViewOptions = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });
+    const plus = (node: HTMLElement, n: number) => (node.querySelectorAll(".vadd")[n] as HTMLElement).click();
 
     plus(render("kanban"), 2);
     plus(render("grid"), 0);
@@ -132,7 +143,7 @@ describe("rendering", () => {
     plus(render("workload"), 2);
     plus(render("matrix"), 0);
     plus(render("list"), 0);
-    render("calendar", { anchor: today }).querySelector(".vcal-day.today").click();
+    q(render("calendar", { anchor: today }), ".vcal-day.today").click();
     expect(added).toEqual([
       { board_column: 2 }, { project_id: "p1" }, { due_on: "2026-11-04" },
       { due_on: today }, { due_on: "2026-11-04" }, { due_on: "2026-11-09" }, { due_on: "2026-12-01" }, {},
@@ -141,22 +152,22 @@ describe("rendering", () => {
 
     added.length = 0;
     const kanban = render("kanban");
-    kanban.querySelector(".vcard").click();
-    kanban.querySelectorAll(".vcards")[1].querySelector(".vnone").click();
-    kanban.querySelectorAll(".vcards")[0].click();
+    q(kanban, ".vcard").click();
+    q(kanban.querySelectorAll(".vcards")[1], ".vnone").click();
+    (kanban.querySelectorAll(".vcards")[0] as HTMLElement).click();
     expect(added).toEqual([{ board_column: 1 }, { board_column: 0 }]);
     expect(renderTaskView("kanban", tasks, { today, projects }).querySelector(".vadd")).toBeNull();
     expect(renderTaskView("list", [], { today, projects, onAdd: () => {} }).querySelectorAll(".vadd").length).toBe(1);
   });
 
   it("shows the month around the anchor and navigates", () => {
-    const seen = [];
+    const seen: string[] = [];
     const node = renderTaskView("calendar", tasks, { today, anchor: "2026-11-15", projects, onNavigate: (d) => seen.push(d) });
-    expect(node.querySelector(".vnav .range").textContent).toBe("November 2026");
+    expect(q(node, ".vnav .range").textContent).toBe("November 2026");
     expect(node.querySelectorAll(".vcal-day").length).toBe(42);
-    expect(node.querySelector(".vcal-day.today .n").textContent).toBe("3");
-    node.querySelector(".vnav button[aria-label=Forward]").click();
-    node.querySelector(".vnav button[aria-label=Back]").click();
+    expect(q(node, ".vcal-day.today .n").textContent).toBe("3");
+    q(node, ".vnav button[aria-label=Forward]").click();
+    q(node, ".vnav button[aria-label=Back]").click();
     expect(seen).toEqual(["2026-12-01", "2026-10-01"]);
   });
 });

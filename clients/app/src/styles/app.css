@@ -376,9 +376,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .settings .unit input { color: var(--ink); }
 
 /* Capture and palette dialogs */
-dialog.capture { width: min(100%, 520px); padding: 16px; }
-dialog.capture textarea { width: 100%; min-height: 72px; font-size: 15px; resize: vertical; }
-dialog.capture .hint { font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+.capture textarea { width: 100%; min-height: 72px; font-size: 15px; resize: vertical; }
+.capture .hint { font-size: 12px; color: var(--ink-3); }
 
 .palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; font-size: 16px; background: none; outline: none; color: var(--ink); border-radius: 0; }
 .palette ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }

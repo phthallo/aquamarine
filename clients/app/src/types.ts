@@ -9,9 +9,39 @@ export interface Task {
   parent_id?: string | null;
   project_id?: string | null;
   tags: string[];
+  notes?: string | null;
+  location?: string | null;
+  category?: string | null;
+  priority?: number;
+  board_column?: number;
+  due_on?: string | null;
+  scheduled_at?: string | null;
+  duration_minutes?: number | null;
+  completed_at?: string | null;
   created_at?: string;
   updated_at?: string;
   [key: string]: unknown;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  starts_at: string;
+  all_day?: boolean;
+  location?: string | null;
+  [key: string]: unknown;
+}
+
+// What the today endpoint answers for one date.
+export interface Today {
+  date: string;
+  scheduled: Task[];
+  due: Task[];
+  overdue: Task[];
+  events: CalendarEvent[];
+  routines: (Routine & { finish_by?: string | null })[];
+  inbox_count: number;
+  next_task: Task | null;
 }
 
 export interface Project {
@@ -63,4 +93,3 @@ export interface Change {
   action: "create" | "update" | "destroy";
 }
 
-export type Today = Record<string, unknown>;

@@ -1,0 +1,525 @@
+import { For, Show, type JSX } from "solid-js";
+import type { Task, Project } from "../types";
+
+// Task views. Every view turns the same task records (the API's JSON shape)
+// into markup; the screen supplies the callbacks that open a task, toggle
+// it done, move it, or move the date range.
+//
+// Days and clock times follow the workspace timezone when one is given, so
+// a task scheduled at 18:00 reads 18:00 everywhere.
+
+export type ViewId = "list" | "kanban" | "grid" | "planner" | "skyline" | "stream" | "workload" | "matrix" | "calendar";
+
+export const VIEWS: { id: ViewId; name: string }[] = [
+  { id: "list", name: "List" }, { id: "kanban", name: "Kanban" }, { id: "grid", name: "Grid" }, { id: "planner", name: "Planner" },
+  { id: "skyline", name: "Skyline" }, { id: "stream", name: "Stream" }, { id: "workload", name: "Workload" }, { id: "matrix", name: "Matrix" },
+  { id: "calendar", name: "Calendar" }
+];
+
+export const VIEW_IDS: string[] = VIEWS.map((v) => v.id);
+
+export const isViewId = (id: unknown): id is ViewId => typeof id === "string" && VIEW_IDS.includes(id);
+
+export type Patch = Partial<Task>;
+
+export interface ViewOptions {
+  today?: string;
+  timezone?: string;
+  anchor?: string | null;
+  projects?: Project[];
+  weekStart?: string;
+  timeFormat?: string;
+  onOpen?: (task: Task) => void;
+  onToggle?: (task: Task) => void;
+  onMove?: (task: Task, patch: Patch) => void;
+  onAdd?: (patch: Patch) => void;
+  onNavigate?: (day: string) => void;
+}
+
+interface Ctx {
+  tz: string | undefined;
+  today: string;
+  anchor: string;
+  projects: Project[];
+  weekStart: "monday" | "sunday";
+  timeFormat: string;
+  onOpen?: (task: Task) => void;
+  onToggle?: (task: Task) => void;
+  onMove?: (task: Task, patch: Patch) => void;
+  onAdd?: (patch: Patch) => void;
+  onNavigate?: (day: string) => void;
+}
+
+const COLUMNS = ["Backlog", "Next", "Doing", "Done"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WORKLOAD: [string, number][] = [["XS", 15], ["S", 30], ["M", 60], ["L", 120], ["XL", Infinity]];
+
+export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
+  const ctx = (): Ctx => {
+    const tz = validTimezone(props.timezone);
+    const today = props.today || dayOf(new Date(), tz);
+    return {
+      tz,
+      today,
+      anchor: props.anchor || today,
+      projects: props.projects || [],
+      weekStart: props.weekStart === "sunday" ? "sunday" : "monday",
+      timeFormat: props.timeFormat || "24h",
+      onOpen: props.onOpen,
+      onToggle: props.onToggle,
+      onMove: props.onMove,
+      onAdd: props.onAdd,
+      onNavigate: props.onNavigate
+    };
+  };
+  const id = () => (isViewId(props.view) ? props.view : "list");
+  const roots = () => props.tasks.filter((t) => t.parent_id == null);
+  return <div class={`view view-${id()}`}>{RENDER[id()](roots(), ctx())}</div>;
+}
+
+// Views -------------------------------------------------------------------
+
+const RENDER: Record<ViewId, (tasks: Task[], ctx: Ctx) => JSX.Element> = { list, kanban, grid, planner, skyline, stream, workload, matrix, calendar };
+
+function list(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const weekEnd = endOfWeek(ctx.today, ctx.weekStart);
+  const tomorrow = addDays(ctx.today, 1);
+  const groups: [string, (d: string | null) => boolean, (() => Patch) | null][] = [
+    ["Overdue", (d) => d != null && d < ctx.today, null],
+    ["Today", (d) => d === ctx.today, () => ({ due_on: ctx.today })],
+    ["This week", (d) => d != null && d <= weekEnd, () => ({ due_on: tomorrow <= weekEnd ? tomorrow : ctx.today })],
+    ["Later", (d) => d != null, () => ({ due_on: addDays(weekEnd, 1) })],
+    ["No date", () => true, () => ({})]
+  ];
+  const sections: JSX.Element[] = [];
+  let rest = open;
+  for (const [name, test, add] of groups) {
+    const hit = rest.filter((t) => test(taskDay(t, ctx.tz)));
+    rest = rest.filter((t) => !hit.includes(t));
+    if (hit.length) sections.push(group(name, hit, ctx, add));
+  }
+  // With nothing open there is still one place to add a task.
+  if (!sections.length) sections.push(group("No date", [], ctx, groups[4][2]));
+  const done = recentlyDone(tasks, 20);
+  if (done.length) sections.push(group("Done", done, ctx, null));
+  return <div class="vlist">{sections}</div>;
+}
+
+function kanban(tasks: Task[], ctx: Ctx) {
+  return board(COLUMNS.map((name, n) => {
+    const cards = byPosition(tasks.filter((t) => (t.board_column ?? 0) === n));
+    return column(name, cards, ctx, () => ({ board_column: n }));
+  }));
+}
+
+// Columns share the width equally; the count is a CSS variable so the
+// stylesheet can give each the same fraction and switch to a scrolling
+// strip on narrow screens.
+function board(columns: JSX.Element[], className = "") {
+  return <div class={`vboard ${className}`.trim()} style={{ "--cols": String(columns.length) }}>{columns}</div>;
+}
+
+function grid(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const groups: [string, Task[], () => Patch][] = ctx.projects.map((p) => [p.name, open.filter((t) => t.project_id === p.id), () => ({ project_id: p.id })]);
+  groups.push(["No project", open.filter((t) => !ctx.projects.some((p) => p.id === t.project_id)), () => ({ project_id: null })]);
+  return <div class="vgrid">{groups.map(([name, cards, patch]) => column(name, cards, ctx, patch))}</div>;
+}
+
+function planner(tasks: Task[], ctx: Ctx) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(ctx.anchor, i));
+  const range = `${dayLabel(days[0], ctx.today)} to ${dayLabel(days[6], ctx.today)}`;
+  return (
+    <>
+      {nav(ctx, range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7))}
+      {board(days.map((day) => {
+        const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
+        const head = <span class={day === ctx.today ? "today" : ""}>{DAYS[parseYmd(day).getDay()]} <b>{parseYmd(day).getDate()}</b></span>;
+        return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { showDay: false });
+      }), "days")}
+    </>
+  );
+}
+
+function skyline(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const names = ["Today", "This week", "This month", "This year", "Someday"];
+  // Where a task made in each column starts: today, tomorrow, after this
+  // week, next month (unless that is next year), and no date.
+  const december = parseYmd(ctx.today).getMonth() === 11;
+  const days = [ctx.today, addDays(ctx.today, 1), addDays(endOfWeek(ctx.today, ctx.weekStart), 1), december ? null : nextMonth(ctx.today), null];
+  return board(names.map((name, i) =>
+    column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, { showDay: i > 0 }, () => (days[i] ? { due_on: days[i] } : {}))));
+}
+
+function stream(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const missed = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d < ctx.today; });
+  const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d != null && d >= ctx.today; });
+  return board([
+    column("Missed", missed, ctx, null),
+    column("Upcoming", upcoming, ctx, null, {}, () => ({ due_on: ctx.today })),
+    column("Completed", recentlyDone(tasks, 30), ctx, null, { showDay: false })
+  ]);
+}
+
+function workload(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const buckets = [...WORKLOAD.map(([size]) => size), "Unsized"];
+  return board(buckets.map((size, i) => {
+    const cards = open.filter((t) => workloadBucket(t) === i);
+    const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
+    const head = <span>{size}<Show when={total}><small>{minutes(total)}</small></Show></span>;
+    const sized = WORKLOAD[i] && (WORKLOAD[i][1] === Infinity ? 240 : WORKLOAD[i][1]);
+    return column(head, cards, ctx, null, {}, () => (sized ? { duration_minutes: sized } : {}));
+  }));
+}
+
+function matrix(tasks: Task[], ctx: Ctx) {
+  const open = sortByDay(tasks.filter(notDone), ctx.tz);
+  const cells: [string, boolean, boolean][] = [
+    ["Urgent and important", true, true], ["Important", true, false],
+    ["Urgent", false, true], ["Neither", false, false]
+  ];
+  return (
+    <div class="vmatrix">
+      {cells.map(([name, important, urgent]) => {
+        const cards = open.filter((t) => isImportant(t) === important && isUrgent(t, ctx.today, ctx.tz) === urgent);
+        return column(name, cards, ctx, (t) => matrixPatch(t, important, urgent, ctx));
+      })}
+    </div>
+  );
+}
+
+function calendar(tasks: Task[], ctx: Ctx) {
+  const first = ctx.anchor.slice(0, 8) + "01";
+  const d = parseYmd(first);
+  const prev = ymd(new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  const next = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  const startDow = ctx.weekStart === "sunday" ? 0 : 1;
+  const lead = (d.getDay() - startDow + 7) % 7;
+  const start = addDays(first, -lead);
+  const cells = Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  const byDay = new Map<string, Task[]>();
+  for (const t of sortByDay(tasks, ctx.tz)) {
+    const day = taskDay(t, ctx.tz);
+    if (day) byDay.set(day, [...(byDay.get(day) || []), t]);
+  }
+  return (
+    <>
+      {nav(ctx, `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`, prev, next)}
+      <div class="vcal">
+        {Array.from({ length: 7 }, (_, i) => <div class="vcal-head">{DAYS[(startDow + i) % 7]}</div>)}
+        {cells.map((day) => (
+          <div
+            class={["vcal-day", day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ").trim()}
+            onClick={ctx.onAdd ? (e) => { if (!(e.target as Element).closest(".vcard")) ctx.onAdd!({ due_on: day }); } : undefined}
+            {...dropZone(ctx, (t) => moveToDay(t, day, ctx.tz))}
+          >
+            <div class="n">{parseYmd(day).getDate()}</div>
+            {(byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// Pieces ------------------------------------------------------------------
+
+interface CardOptions { showDay?: boolean; compact?: boolean }
+type PatchFor = (task: Task) => Patch;
+
+// `patch` moves a dropped task into the column; `add` gives the fields a
+// task made here starts with. A column that takes drops takes new tasks
+// the same way unless told otherwise.
+function column(head: JSX.Element, cards: Task[], ctx: Ctx, patch: PatchFor | null, cardOptions?: CardOptions, add: (() => Patch) | null = patch && (() => patch({} as Task))) {
+  const addable = Boolean(ctx.onAdd && add);
+  return (
+    <section class="vcol" {...(patch ? dropZone(ctx, patch) : {})}>
+      <h2>{typeof head === "string" ? <span>{head}</span> : head}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
+      <div class={addable ? "vcards addable" : "vcards"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
+        <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx, cardOptions)}</For>
+      </div>
+    </section>
+  );
+}
+
+function group(name: string, cards: Task[], ctx: Ctx, add: (() => Patch) | null) {
+  const addable = Boolean(ctx.onAdd && add);
+  return (
+    <section class={addable ? "vgroup addable" : "vgroup"} onClick={addable ? addOnEmptySpace(ctx, add!) : undefined}>
+      <h2>{name}<span class="count">{cards.length}</span>{addButton(ctx, add)}</h2>
+      <For each={cards} fallback={<div class="vnone" />}>{(t) => card(t, ctx)}</For>
+    </section>
+  );
+}
+
+function addButton(ctx: Ctx, add: (() => Patch) | null) {
+  if (!ctx.onAdd || !add) return null;
+  return <button class="vadd" type="button" aria-label="Add task" onClick={() => ctx.onAdd!(add())}>+</button>;
+}
+
+// Clicking the empty part of a column, not a card, also adds a task there.
+function addOnEmptySpace(ctx: Ctx, add: () => Patch) {
+  return (e: MouseEvent) => {
+    const target = e.target as Element;
+    if (target === e.currentTarget || target.classList.contains("vnone")) ctx.onAdd!(add());
+  };
+}
+
+function nav(ctx: Ctx, label: string, back: string, forward: string) {
+  const go = (to: string) => ctx.onNavigate?.(to);
+  return (
+    <div class="vnav">
+      <button class="btn-quiet" type="button" aria-label="Back" onClick={() => go(back)}>‹</button>
+      <button class="btn-quiet" type="button" onClick={() => go(ctx.today)}>Today</button>
+      <button class="btn-quiet" type="button" aria-label="Forward" onClick={() => go(forward)}>›</button>
+      <span class="range">{label}</span>
+    </div>
+  );
+}
+
+function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOptions = {}) {
+  const done = isDone(task);
+  const day = taskDay(task, ctx.tz);
+  const project = ctx.projects.find((p) => p.id === task.project_id);
+  const meta: JSX.Element[] = [];
+  if (showDay && day) {
+    const late = !done && day < ctx.today;
+    meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${time(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
+  }
+  if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
+  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()}>{project.name}</span>);
+  if (!compact) for (const tag of task.tags || []) meta.push(<span class="chip tag">{tag}</span>);
+  const priority = task.priority || 0;
+  const movable = Boolean(ctx.onMove);
+
+  return (
+    <div
+      class={["vcard", done ? "done" : "", compact ? "compact" : ""].join(" ").trim()}
+      draggable={movable ? true : undefined}
+      data-id={task.id}
+      onClick={() => ctx.onOpen?.(task)}
+      onDragStart={movable ? (e) => {
+        dragged = task;
+        e.currentTarget.classList.add("dragging");
+        e.dataTransfer!.effectAllowed = "move";
+        e.dataTransfer!.setData("text/plain", task.id);
+        // Lets the app's panes take the card as a task widget.
+        e.dataTransfer!.setData("application/x-aquamarine-task", task.id);
+      } : undefined}
+      onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
+    >
+      <button type="button" class={done ? "check-btn on" : "check-btn"} aria-label={done ? "Reopen" : "Done"} onClick={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }}>✓</button>
+      <div class="vbody">
+        <div class="vtitle">
+          {task.title}
+          <Show when={priority >= 2}><span class={priority === 3 ? "prio p3" : "prio"}>{"!".repeat(priority - 1)}</span></Show>
+        </div>
+        <Show when={meta.length}><div class="vmeta">{meta}</div></Show>
+      </div>
+    </div>
+  );
+}
+
+let dragged: Task | null = null;
+
+function dropZone(ctx: Ctx, patchFor: PatchFor) {
+  if (!ctx.onMove) return {};
+  return {
+    onDragOver: (e: DragEvent) => {
+      if (!dragged) return;
+      e.preventDefault();
+      (e.currentTarget as Element).classList.add("over");
+    },
+    onDragLeave: (e: DragEvent) => {
+      const node = e.currentTarget as Element;
+      if (!node.contains(e.relatedTarget as Node | null)) node.classList.remove("over");
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      (e.currentTarget as Element).classList.remove("over");
+      const task = dragged;
+      dragged = null;
+      const patch = task && patchFor(task);
+      if (task && patch) ctx.onMove!(task, patch);
+    }
+  };
+}
+
+// Buckets and patches -----------------------------------------------------
+
+// The day a task belongs to: its due date, else the day it is scheduled on.
+export function taskDay(task: Task, tz?: string): string | null {
+  if (task.due_on) return task.due_on;
+  if (task.scheduled_at) {
+    const d = new Date(task.scheduled_at);
+    if (!Number.isNaN(d.getTime())) return dayOf(d, tz);
+  }
+  return null;
+}
+
+export function isUrgent(task: Task, today: string, tz?: string) {
+  const day = taskDay(task, tz);
+  return day != null && day <= addDays(today, 2);
+}
+
+export function isImportant(task: Task) {
+  return (task.priority || 0) >= 2;
+}
+
+// 0 today or overdue, 1 this week, 2 this month, 3 this year, 4 later or no date.
+export function skylineBucket(task: Task, today: string, weekStart = "monday", tz?: string) {
+  const day = taskDay(task, tz);
+  if (day == null) return 4;
+  if (day <= today) return 0;
+  if (day <= endOfWeek(today, weekStart)) return 1;
+  if (day.slice(0, 7) === today.slice(0, 7)) return 2;
+  if (day.slice(0, 4) === today.slice(0, 4)) return 3;
+  return 4;
+}
+
+// 0 XS (15 min or less), 1 S, 2 M, 3 L, 4 XL, 5 unsized.
+export function workloadBucket(task: Task) {
+  const m = task.duration_minutes;
+  if (!m) return 5;
+  return WORKLOAD.findIndex(([, max]) => m <= max);
+}
+
+// Moves a task to a day, keeping its clock time when it is scheduled.
+export function moveToDay(task: Task, day: string, tz?: string): Patch {
+  if (task.scheduled_at) {
+    const at = new Date(task.scheduled_at);
+    const { hour, minute } = wallClock(at, tz);
+    return { scheduled_at: instant(day, hour, minute, tz).toISOString(), due_on: task.due_on ? day : null };
+  }
+  return { due_on: day };
+}
+
+function matrixPatch(task: Task, important: boolean, urgent: boolean, ctx: Ctx): Patch {
+  const patch: Patch = { priority: important ? Math.max(task.priority || 0, 2) : Math.min(task.priority || 0, 1) };
+  const urgentNow = isUrgent(task, ctx.today, ctx.tz);
+  if (urgent && !urgentNow) Object.assign(patch, moveToDay(task, ctx.today, ctx.tz));
+  if (!urgent && urgentNow) Object.assign(patch, moveToDay(task, addDays(ctx.today, 7), ctx.tz));
+  return patch;
+}
+
+export type MoveStep = ["complete"] | ["reopen"] | ["update", Patch];
+
+// The API calls a move needs: the Done column completes, leaving it reopens.
+export function planMove(task: Task, patch: Patch): MoveStep[] {
+  if (patch.board_column === 3 && !isDone(task)) return [["complete"]];
+  if (isDone(task) && patch.board_column != null && patch.board_column < 3) return [["reopen"], ["update", patch]];
+  return [["update", patch]];
+}
+
+// Dates and text ----------------------------------------------------------
+
+export function ymd(d: Date) {
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+export function parseYmd(s: string) {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function nextMonth(s: string) {
+  const d = parseYmd(s);
+  return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+}
+
+export function addDays(s: string, n: number) {
+  const d = parseYmd(s);
+  d.setDate(d.getDate() + n);
+  return ymd(d);
+}
+
+export function endOfWeek(today: string, weekStart: string) {
+  const dow = parseYmd(today).getDay();
+  const last = weekStart === "sunday" ? 6 : 0;
+  return addDays(today, (last - dow + 7) % 7);
+}
+
+export function dayLabel(day: string, today: string) {
+  if (day === today) return "Today";
+  if (day === addDays(today, 1)) return "Tomorrow";
+  if (day === addDays(today, -1)) return "Yesterday";
+  const d = parseYmd(day);
+  const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return day.slice(0, 4) === today.slice(0, 4) ? base : `${base} ${d.getFullYear()}`;
+}
+
+function validTimezone(tz?: string) {
+  if (!tz) return undefined;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: tz });
+    return tz;
+  } catch {
+    return undefined;
+  }
+}
+
+// Wall clock of an instant in a timezone (the browser's when tz is unset).
+function wallClock(d: Date, tz?: string) {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const o: Record<string, number> = {};
+  for (const p of f.formatToParts(d)) o[p.type] = Number(p.value);
+  return { year: o.year, month: o.month, day: o.day, hour: o.hour % 24, minute: o.minute };
+}
+
+function dayOf(d: Date, tz?: string) {
+  const w = wallClock(d, tz);
+  return `${w.year}-${two(w.month)}-${two(w.day)}`;
+}
+
+// The instant whose wall clock in tz is the given day and time.
+function instant(day: string, hour: number, minute: number, tz?: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  const guess = Date.UTC(y, m - 1, d, hour, minute);
+  const w = wallClock(new Date(guess), tz);
+  const seen = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute);
+  return new Date(guess - (seen - guess));
+}
+
+function time(iso: string, timeFormat: string, tz?: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const { hour, minute } = wallClock(d, tz);
+  if (timeFormat === "12h") return `${hour % 12 || 12}:${two(minute)} ${hour < 12 ? "am" : "pm"}`;
+  return `${two(hour)}:${two(minute)}`;
+}
+
+function minutes(m: number) {
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${h} h ${rest} min` : `${h} h`;
+}
+
+function two(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+const isDone = (t: Task) => t.status === "done";
+const notDone = (t: Task) => t.status !== "done";
+
+function recentlyDone(tasks: Task[], limit: number) {
+  return tasks.filter(isDone).sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || "")).slice(0, limit);
+}
+
+function byPosition(tasks: Task[]) {
+  return [...tasks].sort((a, b) => (a.position || 0) - (b.position || 0) || (a.created_at || "").localeCompare(b.created_at || ""));
+}
+
+function sortByDay(tasks: Task[], tz?: string) {
+  return [...tasks].sort((a, b) => {
+    const da = taskDay(a, tz) || "9999";
+    const db = taskDay(b, tz) || "9999";
+    return da.localeCompare(db) || (a.scheduled_at || "").localeCompare(b.scheduled_at || "") || (a.position || 0) - (b.position || 0);
+  });
+}

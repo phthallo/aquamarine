@@ -6,14 +6,14 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { replace } from "../dom.js";
 import { fmtRelative } from "../format.js";
-import { todayScreen } from "./today.js";
+import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
 import { routinesScreen, routineRunScreen } from "./routines.js";
 import { pagesScreen, pageScreen } from "./pages.js";
 import { settingsScreen } from "./settings.js";
-import { captureDialog, taskSheet } from "./tasks.js";
+import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor.js";
-import { viewsScreen } from "./views.js";
+import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace.js";
 import { draggable } from "../dnd.js";
@@ -46,8 +46,6 @@ interface PaletteItem {
   run: () => void;
 }
 
-// The views screen is still untyped; its options are typed here until it is ported.
-const views = viewsScreen as (store: Store, nav: Nav, view?: string, options?: Record<string, unknown>) => Screen;
 
 const NAV: [string, string, string][] = [
   ["today", "Today", "◐"],
@@ -104,14 +102,14 @@ export function Shell(props: { store: Store }) {
     const [head, id] = path.split("/");
     if (head === "routines" && id) return routineRunScreen(s, nav, id);
     if (head === "tasks" && tab?.filter) {
-      return views(s, nav, id, {
+      return viewsScreen(s, nav, id, {
         scope: "local",
         filter: tab.filter,
-        onFilter: (filter: unknown) => ws.setTabFilter(filter),
-        onView: (view: string) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
+        onFilter: (filter) => ws.setTabFilter(filter),
+        onView: (view) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
       });
     }
-    if (head === "tasks") return views(s, nav, id);
+    if (head === "tasks") return viewsScreen(s, nav, id);
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;

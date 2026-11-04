@@ -1,0 +1,89 @@
+import { For, Show } from "solid-js";
+import type { Task, Project } from "../types";
+import { taskDay } from "./task_views";
+
+// A filter is a plain object, so the global one can be saved as a
+// workspace preference and a local one can live in the pane or tab it was
+// set on.
+
+export interface TaskFilter {
+  status: string;
+  tag: string;
+  project_id: string;
+  from: string;
+  to: string;
+  priority: string;
+  text: string;
+}
+
+export const EMPTY_FILTER: Readonly<TaskFilter> = Object.freeze({ status: "open", tag: "", project_id: "", from: "", to: "", priority: "", text: "" });
+
+const KEYS = Object.keys(EMPTY_FILTER) as (keyof TaskFilter)[];
+const STATUSES: [string, string][] = [["open", "Open"], ["all", "All"], ["inbox", "Inbox"], ["planned", "Planned"], ["done", "Done"]];
+const PRIORITIES: [string, string][] = [["", "Any priority"], ["1", "Low and up"], ["2", "Medium and up"], ["3", "High"]];
+
+export function normalizeFilter(filter: unknown): TaskFilter {
+  const out: TaskFilter = { ...EMPTY_FILTER };
+  const given = (filter && typeof filter === "object" ? filter : {}) as Record<string, unknown>;
+  for (const key of KEYS) if (given[key] != null) out[key] = String(given[key]);
+  if (!STATUSES.some(([id]) => id === out.status)) out.status = "open";
+  return out;
+}
+
+export function filterActive(filter: unknown) {
+  const f = normalizeFilter(filter);
+  return KEYS.some((key) => f[key] !== EMPTY_FILTER[key]);
+}
+
+export function filterTasks(tasks: Task[], filter: unknown, tz?: string) {
+  const f = normalizeFilter(filter);
+  const text = f.text.trim().toLowerCase();
+  const priority = Number(f.priority) || 0;
+  return tasks.filter((t) => {
+    if (f.status === "open" ? t.status === "done" : f.status !== "all" && t.status !== f.status) return false;
+    if (f.tag && !(t.tags || []).includes(f.tag)) return false;
+    if (f.project_id && t.project_id !== f.project_id) return false;
+    if (priority && (t.priority || 0) < priority) return false;
+    if (f.from || f.to) {
+      const day = taskDay(t, tz);
+      if (!day || (f.from && day < f.from) || (f.to && day > f.to)) return false;
+    }
+    if (text && !haystack(t).includes(text)) return false;
+    return true;
+  });
+}
+
+function haystack(t: Task) {
+  return [t.title, t.notes, t.location, t.category, ...(t.tags || [])].filter(Boolean).join("\n").toLowerCase();
+}
+
+export function tagNames(tasks: Task[]) {
+  const names = new Set<string>();
+  for (const t of tasks) for (const name of t.tags || []) names.add(name);
+  return [...names].sort();
+}
+
+// The bar of controls. `onChange` gets the whole filter after every edit.
+export function FilterBar(props: { filter: unknown; projects?: Project[]; tags?: string[]; onChange: (filter: TaskFilter) => void }) {
+  const f = () => normalizeFilter(props.filter);
+  const change = (key: keyof TaskFilter) => (e: Event) => props.onChange({ ...f(), [key]: (e.currentTarget as HTMLInputElement | HTMLSelectElement).value });
+  const select = (key: keyof TaskFilter, options: () => [string, string][], label: string) => (
+    <select aria-label={label} value={f()[key]} onChange={change(key)}>
+      <For each={options()}>{([value, name]) => <option value={value} selected={f()[key] === value}>{name}</option>}</For>
+    </select>
+  );
+  return (
+    <div class={filterActive(f()) ? "vfilter active" : "vfilter"}>
+      <input type="search" placeholder="Search" aria-label="Search tasks" value={f().text} onInput={change("text")} />
+      {select("status", () => STATUSES, "Status")}
+      {select("tag", () => [["", "Any tag"], ...(props.tags || []).map((t): [string, string] => [t, `#${t}`])], "Tag")}
+      {select("project_id", () => [["", "Any project"], ...(props.projects || []).map((p): [string, string] => [p.id, p.name])], "Project")}
+      {select("priority", () => PRIORITIES, "Priority")}
+      <input type="date" aria-label="From" value={f().from} onChange={change("from")} />
+      <input type="date" aria-label="To" value={f().to} onChange={change("to")} />
+      <Show when={filterActive(f())}>
+        <button class="btn-quiet small" type="button" onClick={() => props.onChange({ ...EMPTY_FILTER })}>Clear</button>
+      </Show>
+    </div>
+  );
+}

@@ -1,0 +1,124 @@
+import { createSignal, onCleanup, For, Show } from "solid-js";
+import { mountScreen, useStore } from "../solid";
+import type { Store } from "../store";
+import type { Nav } from "./shell";
+import type { Task } from "../types";
+import { attempt } from "../dom.js";
+import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
+import { normalizeFilter, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+
+// Every task in one of the views. The chosen view is a workspace
+// preference, so the web app opens the same one.
+//
+// The main Tasks tab filters with the workspace's global filter, saved as
+// a preference. A screen with `scope: "local"` (a pane or another tab)
+// keeps its own filter, reports it through `onFilter`, and leaves the
+// global one alone. `compact` drops the heading and view switcher for panes.
+export interface TaskViewsOptions {
+  scope?: "global" | "local";
+  title?: string;
+  filter?: unknown;
+  onFilter?: (filter: TaskFilter) => void;
+  onView?: (view: ViewId) => void;
+  compact?: boolean;
+}
+
+export interface TaskViewsApi {
+  readonly filter: TaskFilter;
+  readonly view: ViewId;
+}
+
+const SAVE_DELAY = 400;
+
+export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref?: (api: TaskViewsApi) => void } & TaskViewsOptions) {
+  const store = useStore(props.store);
+  const scope = () => props.scope || "global";
+  const [view, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));
+  const [anchor, setAnchor] = createSignal<string | null>(null);
+  const [local, setLocal] = createSignal(normalizeFilter(props.filter));
+  // The global filter as edited here until the preference catches up.
+  const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
+  const filter = () => (scope() === "global" ? normalizeFilter(unsaved() ?? store().preferences.task_filter) : local());
+
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  function saveGlobal(next: TaskFilter) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => attempt(async () => {
+      await props.store.updatePreferences({ task_filter: next });
+      if (unsaved() === next) setUnsaved(null);
+    }), SAVE_DELAY);
+  }
+  onCleanup(() => clearTimeout(saveTimer));
+
+  function setFilter(next: TaskFilter) {
+    if (scope() === "global") {
+      setUnsaved(next);
+      saveGlobal(next);
+    } else {
+      setLocal(next);
+      props.onFilter?.(next);
+    }
+  }
+
+  function pick(id: ViewId) {
+    setView(id);
+    if (scope() === "global") {
+      props.nav.replace(`tasks/${id}`);
+      if (props.store.pref("task_view") !== id) attempt(() => props.store.updatePreferences({ task_view: id }));
+    } else {
+      props.onView?.(id);
+    }
+  }
+
+  async function move(task: Task, patch: Patch) {
+    for (const step of planMove(task, patch)) {
+      if (step[0] === "complete") await props.store.completeTask(task.id);
+      else if (step[0] === "reopen") await props.store.reopenTask(task.id);
+      else await props.store.updateTask(task.id, step[1]);
+    }
+  }
+
+  props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
+
+  const tasks = () => [...store().tasks.values()];
+  const projects = () => [...store().projects.values()];
+  return (
+    <>
+      <Show when={!props.compact}>
+        <header>
+          <h1>{props.title || "Tasks"}</h1>
+          <div class="actions">
+            <button class="btn small" onClick={() => props.nav.newTask({})}>New task</button>
+            <button class="btn small" onClick={() => props.nav.capture()}>Capture</button>
+          </div>
+        </header>
+        <div class="vswitch">
+          <For each={VIEWS}>{(v) => <button type="button" aria-pressed={v.id === view() ? "true" : "false"} onClick={() => pick(v.id)}>{v.name}</button>}</For>
+        </div>
+      </Show>
+      <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
+      <TaskView
+        view={view()}
+        tasks={filterTasks(tasks(), filter(), store().pref("timezone"))}
+        today={store().today?.date}
+        timezone={store().pref("timezone")}
+        anchor={anchor()}
+        projects={projects()}
+        weekStart={store().pref("week_start")}
+        timeFormat={store().timeFormat}
+        onOpen={(task) => props.nav.task(task.id)}
+        onToggle={(task) => attempt(() => (task.status === "done" ? props.store.reopenTask(task.id) : props.store.completeTask(task.id)))}
+        onMove={(task, patch) => attempt(() => move(task, patch))}
+        onAdd={(patch) => props.nav.newTask(patch)}
+        onNavigate={setAnchor}
+      />
+    </>
+  );
+}
+
+// For the shell and the panes still built from the old screen contract.
+export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
+  let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list" };
+  const screen = mountScreen(() => <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />, options.compact ? "compact-views" : "page wide");
+  return { ...screen, get filter() { return api.filter; }, get view() { return api.view; } };
+}
