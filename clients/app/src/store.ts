@@ -213,6 +213,25 @@ export class Store extends EventTarget {
     this.chooseWorkspace(account.id);
   }
 
+  // Deletes the current workspace and moves to another, or to the
+  // workspace chooser when none is left.
+  async deleteWorkspace() {
+    const id = this.accountId;
+    if (!id) return;
+    await this.api.deleteWorkspace(id);
+    this.stop();
+    this.accounts = this.accounts.filter((a) => a.id !== id);
+    this.me = null;
+    this.write("account", null);
+    this.write("cursor", 0);
+    this._api = null;
+    this._generation++;
+    this.syncing = false;
+    this.clearRecords();
+    if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
+    else this.changed();
+  }
+
   takeAccounts(result: SignInResult) {
     this.accounts = result.accounts || [];
     if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);

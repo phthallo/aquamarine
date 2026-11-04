@@ -599,4 +599,22 @@ class ApiTest < ActionDispatch::IntegrationTest
     get api_v1_tasks_path, headers: device_headers(friend_identity, spare)
     assert_response :not_found
   end
+
+  test "only the owner deletes a workspace, and everything in it goes" do
+    member_identity, member, _ = create_workspace("member@aquamarine.test")
+    @account.add_member(member)
+    as_account(@account) { @account.tasks.create!(title: "Gone with it") }
+
+    delete api_v1_account_path(@account), headers: device_headers(member_identity, @account)
+    assert_response :forbidden
+    assert Account.exists?(@account.id)
+
+    delete api_v1_account_path(@account), headers: @headers
+    assert_response :no_content
+    assert_not Account.exists?(@account.id)
+    assert_equal 0, Task.where(account_id: @account.id).count
+
+    get api_v1_me_path, headers: device_headers(@identity)
+    assert_response :forbidden
+  end
 end

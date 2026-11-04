@@ -46,6 +46,10 @@ export function Settings(props: { store: Store }) {
   async function signOut() {
     if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) props.store.signOut();
   }
+  async function deleteWorkspace() {
+    const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { action: "Delete workspace", danger: true });
+    if (ok) await attempt(() => props.store.deleteWorkspace());
+  }
   return (
     <>
       <header><h1>Settings</h1></header>
@@ -126,6 +130,9 @@ export function Settings(props: { store: Store }) {
         <h2>Account</h2>
         <Row label={`Signed in as ${store().userName}`}>
           <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
+        </Row>
+        <Row label="Delete this workspace" hint="Only the owner can. Tasks, pages and members go with it.">
+          <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
         </Row>
       </div>
     </>

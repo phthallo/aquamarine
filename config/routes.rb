@@ -46,7 +46,7 @@ Rails.application.routes.draw do
       end
       resource :onboarding, only: %i[show update]
       resource :profile, only: :create
-      resources :accounts, only: :create
+      resources :accounts, only: %i[create destroy]
       get "me", to: "me#show"
       patch "me", to: "me#update"
       get "changes", to: "changes#index"

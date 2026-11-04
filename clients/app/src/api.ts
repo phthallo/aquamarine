@@ -124,6 +124,8 @@ export class Api {
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
+  // Owner only; every record in the workspace goes with it.
+  deleteWorkspace(id: string) { return this.delete(`/accounts/${id}`); }
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }

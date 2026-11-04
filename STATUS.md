@@ -170,8 +170,6 @@ Out of scope (reason):
 - Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
   scripts (no plugin runtime; notes stay plain Markdown).
 - Map view (a task's location is free text, not coordinates).
-- Deleting a workspace: the Rails settings page that offered it is gone
-  and the API has no account destroy yet.
 - Dysperse's AI Sidekick, voice capture and email forwarding (no AI on
   core paths; no inbound mail).
 
