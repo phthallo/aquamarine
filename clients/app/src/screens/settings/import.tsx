@@ -29,7 +29,7 @@ export function Import(props: { store: Store }) {
     setBusy(false);
   }
   return (
-    <Row label="Vault zip or Markdown files" hint="Folders become subpages and a note with the same name as a page updates it.">
+    <Row label="Markdown zip or files" hint="Folders become subpages and a note with the same name as a page updates it.">
       <input ref={input} type="file" accept=".zip,.md,application/zip,text/markdown" multiple hidden onChange={chosen} />
       <Button size="sm" variant="outline" disabled={busy()} onClick={() => input.click()}>{busy() ? "Importing" : "Choose files"}</Button>
     </Row>

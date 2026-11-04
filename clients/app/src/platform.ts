@@ -43,7 +43,7 @@ export interface DirEntry {
   isDirectory: boolean;
 }
 
-// Access to a folder on disk for the local vault. Every method takes
+// Access to a folder on disk for the workspace folder. Every method takes
 // absolute paths.
 export interface LocalFs {
   readText(path: string): Promise<string>;
@@ -53,7 +53,7 @@ export interface LocalFs {
   remove(path: string): Promise<void>;
   // Calls `fn` after the folder changes settle. Returns the unwatch.
   watch?(path: string, fn: () => void): () => void;
-  pickFolder?(): Promise<string | null>;
+  pickFolder?(title: string): Promise<string | null>;
 }
 
 // The folder access, or null in a browser.
@@ -72,9 +72,9 @@ export function localFs(): LocalFs | null {
       fs().then((m) => m.watch(path, fn, { recursive: true, delayMs: 1500 })).then((un) => { if (gone) un(); else stop = un; }).catch(() => {});
       return () => { gone = true; stop?.(); };
     },
-    pickFolder: async () => {
+    pickFolder: async (title) => {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      return open({ directory: true, multiple: false, title: "Choose the vault folder" });
+      return open({ directory: true, multiple: false, title });
     }
   };
 }

@@ -146,8 +146,9 @@ export class ExtensionHost extends EventTarget {
       this.account = this.store.accountId;
       for (const id of [...this.running.keys()]) this.stop(id);
       for (const id of this.installed.keys()) this.errors.delete(id);
-      this.startEnabled();
-      this.changed();
+      this.rescan();
+    } else if (this.loaded && this.folder !== this.scanned) {
+      this.rescan();
     }
     if (this.changeQueued) return;
     this.changeQueued = true;
@@ -180,8 +181,10 @@ export class ExtensionHost extends EventTarget {
 
   // An enabled extension whose folder is gone is disabled so its token is
   // revoked; one whose manifest now asks for more than it was granted waits
-  // to be enabled again.
+  // to be enabled again. While a desktop workspace has no folder yet its
+  // folder extensions are unknown, so nothing starts and nothing is disabled.
   private startEnabled() {
+    if (this.fs && this.store.vault?.available && !this.store.vault.enabled) return;
     for (const id of this.list(this.enabledKey)) {
       if (!this.installed.has(id)) { this.disable(id); continue; }
       if (!this.store.read(this.key("ext_token", id))) { this.errors.set(id, "Enable it again to give it a token."); continue; }
@@ -189,11 +192,15 @@ export class ExtensionHost extends EventTarget {
     }
   }
 
-  // Extensions unpacked into the vault folder: <vault>/.aquamarine/extensions/<name>/.
+  // The extensions folder last scanned, so a workspace switch or a newly
+  // chosen workspace folder brings in that folder's extensions.
+  private scanned: string | null = null;
+
+  // Extensions unpacked into the workspace folder: <folder>/.aquamarine/extensions/<name>/.
   async scanFolder() {
-    const vault = this.store.vault;
-    if (!this.fs || !vault?.enabled) return;
-    const dir = `${vault.path}/${FOLDER}`;
+    const dir = this.folder;
+    this.scanned = dir;
+    if (!dir || !this.fs) return;
     let entries;
     try { entries = await this.fs.readDir(dir); } catch { return; }
     for (const entry of entries) {
@@ -256,7 +263,7 @@ export class ExtensionHost extends EventTarget {
     const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", base).href)).json());
     if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
     const current = this.installed.get(manifest.id);
-    if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the vault folder`);
+    if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
     this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code }));
@@ -271,7 +278,7 @@ export class ExtensionHost extends EventTarget {
   async uninstall(id: string) {
     const ext = this.installed.get(id);
     if (!ext) return;
-    if (ext.source === "folder") throw new Error("Remove its folder from the vault to uninstall it");
+    if (ext.source === "folder") throw new Error("Remove its folder from the extensions folder to uninstall it");
     await this.disable(id);
     this.installed.delete(id);
     this.errors.delete(id);

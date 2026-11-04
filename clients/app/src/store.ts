@@ -315,6 +315,8 @@ export class Store extends EventTarget {
     globalThis.addEventListener?.("offline", this._onOffline);
   }
 
+  // Changes with every workspace or session change.
+  get generation() { return this._generation; }
   // True when the workspace or session changed since `generation` was read.
   stale(generation: number) { return generation !== this._generation; }
 

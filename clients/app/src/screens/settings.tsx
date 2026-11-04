@@ -67,8 +67,9 @@ export function Settings(props: { store: Store }) {
     const v = vault();
     return v.error ? v.error : v.busy ? "Writing" : v.mirroredAt ? `Mirrored ${fmtRelative(v.mirroredAt.toISOString())}` : "Not mirrored yet";
   };
+  // The old folder keeps its files; the workspace mirrors into the new one.
   async function chooseVault() {
-    const path = await vault().fs.pickFolder();
+    const path = await vault().fs.pickFolder("Choose the workspace folder");
     if (path) await attempt(() => vault().open(path));
   }
   async function signOut() {
@@ -138,25 +139,16 @@ export function Settings(props: { store: Store }) {
                   </div>
                 </Row>
               </div>
-              <Show when={vault()?.available}>
+              <Show when={vault()?.enabled}>
                 <div class="group">
-                  <h2>Local vault</h2>
-                  <Show
-                    when={vault().enabled}
-                    fallback={
-                      <Row label="Folder" hint="Markdown files that open as an Obsidian vault. Edits there sync back.">
-                        <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
-                      </Row>
-                    }
-                  >
-                    <Row label="Folder" hint={vaultStatus()}>
-                      <div class="row">
-                        <span class="muted">{vault().path}</span>
-                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Mirror now</Button>
-                        <Button size="sm" variant="outline" onClick={() => vault().close()}>Stop</Button>
-                      </div>
-                    </Row>
-                  </Show>
+                  <h2>Workspace folder</h2>
+                  <Row label="Folder" hint={vaultStatus()}>
+                    <div class="row">
+                      <span class="muted">{vault().path}</span>
+                      <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Mirror now</Button>
+                      <Button size="sm" variant="outline" onClick={chooseVault}>Change folder</Button>
+                    </div>
+                  </Row>
                 </div>
               </Show>
               <div class="group">

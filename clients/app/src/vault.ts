@@ -27,8 +27,12 @@ const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 
 interface IndexEntry { path: string; hash: string; updated_at?: string }
-// `sections` is the hash of the sections.json last written.
-interface Index { pages: Record<string, IndexEntry>; sections?: string }
+// `account` is the workspace the folder belongs to; `sections` is the hash
+// of the sections.json last written.
+interface Index { pages: Record<string, IndexEntry>; account?: string; sections?: string }
+
+const LEGACY_PATH_KEY = "vault_path";
+const pathKey = (account: string) => `vault_path:${account}`;
 interface SectionEntry { id?: string; name?: string; items?: string[] }
 
 export function fileName(title: string | null | undefined) {
@@ -118,44 +122,81 @@ export class Vault extends EventTarget {
   }
 
   get available() { return this.fs != null; }
-  get path() { return this.store.read("vault_path"); }
   get enabled() { return this.available && this.path != null; }
 
-  async open(path: string) {
-    this.store.write("vault_path", path);
-    this.cached = null;
-    await this.fs!.mkdir(path);
-    this.changed();
-    await this.run();
-    this.watch();
+  // Each workspace has its own folder. A path saved before that, under the
+  // one shared key, goes to the workspace open when it is first read.
+  get path() {
+    const account = this.store.accountId;
+    if (!account) return null;
+    const legacy = this.store.read(LEGACY_PATH_KEY);
+    if (legacy != null) {
+      if (this.store.read(pathKey(account)) == null) this.store.write(pathKey(account), legacy);
+      this.store.write(LEGACY_PATH_KEY, null);
+    }
+    return this.store.read(pathKey(account));
   }
 
-  close() {
-    this.unwatch?.();
-    this.unwatch = null;
-    this.store.write("vault_path", null);
+  // Uses `path` as this workspace's folder, making it when it is missing.
+  // A folder another workspace mirrors into is refused, since mirroring
+  // this one there would remove that workspace's notes.
+  async open(path: string) {
+    const account = this.store.accountId;
+    if (!account) throw new Error("Open a workspace first");
+    const owner = await this.ownerOf(path);
+    if (owner && owner !== account) throw new Error("That folder belongs to another workspace. Choose a different one.");
+    await this.fs!.mkdir(path);
+    this.store.write(pathKey(account), path);
+    this.follow();
+    this.changed();
+    await this.run();
+  }
+
+  // The workspace id a folder's index names, if it has one.
+  private async ownerOf(path: string) {
+    try {
+      return (JSON.parse(await this.fs!.readText(`${path}/${META}/index.json`)) as Index).account ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Points the index cache and the watcher at the open workspace's folder,
+  // at launch, after a workspace switch or for a new folder.
+  follow() {
+    const path = this.path;
+    if (path === this.root) return;
+    this.root = path;
     this.cached = null;
     this.error = null;
     this.mirroredAt = null;
-    this.changed();
+    this.watch();
   }
 
   // Called on every store change; coalesces into one run after the current.
   schedule() {
-    if (!this.enabled || this.store.syncing) return;
+    if (!this.enabled) { this.follow(); return; }
+    if (this.store.syncing) return;
     if (this.busy) { this.queued = true; return; }
     this.run();
   }
 
   // Pull first so an edit in the folder is not overwritten by the mirror.
+  // A workspace switch during the run stops it before it writes anything
+  // more, so one workspace's records never land in another's folder.
   async run() {
     if (!this.enabled || this.busy) return;
+    this.follow();
     this.busy = true;
     this.error = null;
+    const generation = this.store.generation;
     try {
+      const index = await this.index();
+      if (index.account !== this.store.accountId) throw new Error("This folder belongs to another workspace. Choose a different one in Settings.");
       await this.adoptIds();
       await this.pull();
-      await this.mirror();
+      if (this.store.stale(generation)) return;
+      await this.mirror(generation);
       this.mirroredAt = new Date();
     } catch (e) {
       this.error = (e as Error)?.message || String(e);
@@ -168,14 +209,17 @@ export class Vault extends EventTarget {
 
   watch() {
     this.unwatch?.();
-    this.unwatch = this.fs?.watch?.(this.path!, () => this.schedule()) || null;
+    this.unwatch = this.root ? this.fs?.watch?.(this.root, () => this.schedule()) || null : null;
   }
 
   changed() { this.dispatchEvent(new Event("change")); }
 
   // Files -------------------------------------------------------------------
 
-  file(rel: string) { return rel ? `${this.path}/${rel}` : this.path!; }
+  // The folder this run works in, fixed when it starts.
+  private root: string | null = null;
+
+  file(rel: string) { return rel ? `${this.root}/${rel}` : this.root!; }
 
   async index(): Promise<Index> {
     if (this.cached) return this.cached;
@@ -185,6 +229,7 @@ export class Vault extends EventTarget {
       this.cached = { pages: {} };
     }
     this.cached!.pages ||= {};
+    this.cached!.account ??= this.store.accountId ?? undefined;
     return this.cached!;
   }
 
@@ -216,7 +261,7 @@ export class Vault extends EventTarget {
 
   // Store → folder ----------------------------------------------------------
 
-  async mirror() {
+  async mirror(generation = this.store.generation) {
     const store = this.store;
     const index = await this.index();
     const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
@@ -224,6 +269,7 @@ export class Vault extends EventTarget {
     for (const page of pages.values()) {
       if (page.body != null || !isNote(page)) continue;
       const full = await store.api.page(page.id);
+      if (store.stale(generation)) return;
       store.pages.set(page.id, { ...page, ...full });
       pages.set(page.id, store.pages.get(page.id)!);
     }
@@ -237,6 +283,7 @@ export class Vault extends EventTarget {
       await this.put(path, text, old?.path === path ? old : null);
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at };
     }
+    if (store.stale(generation)) return;
     for (const [id, old] of Object.entries(index.pages)) {
       if (!next[id]) await this.fs!.remove(this.file(old.path));
     }

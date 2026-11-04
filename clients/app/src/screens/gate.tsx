@@ -8,6 +8,7 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { attempt } from "../notify";
 import { openExternal } from "../platform";
+import { fileName } from "../vault";
 
 // Screens before the workspace: server address, sign-in, first-run profile
 // and workspace choice.
@@ -371,6 +372,54 @@ export function NewWorkspaceDialog(props: { store: Store; open: boolean; onOpenC
         <NewWorkspaceForm store={props.store} onDone={() => props.onOpenChange(false)} />
       </DialogContent>
     </Dialog>
+  );
+}
+
+// On desktop every workspace mirrors into a folder of its own, chosen before
+// the app opens: a new folder named after the workspace inside a chosen
+// location, or an existing folder used as it is.
+export function WorkspaceFolder(props: { store: Store }) {
+  const store = useStore(props.store);
+  const [mode, setMode] = createSignal<"new" | "existing">("new");
+  const [picked, setPicked] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const name = () => store().accounts.find((a) => a.id === store().accountId)?.name || store().workspaceName || "Workspace";
+  const path = () => {
+    const base = picked();
+    if (!base) return null;
+    return mode() === "new" ? `${base.replace(/[\\/]+$/, "")}/${fileName(name())}` : base;
+  };
+  async function pick() {
+    const title = mode() === "new" ? "Choose where to make the workspace folder" : "Choose the workspace folder";
+    const chosen = await props.store.vault.fs.pickFolder(title);
+    if (chosen) setPicked(chosen);
+  }
+  function switchMode(next: "new" | "existing") {
+    setMode(next);
+    setPicked(null);
+  }
+  async function save() {
+    const target = path();
+    if (!target) return;
+    setBusy(true);
+    await attempt(() => props.store.vault.open(target));
+    setBusy(false);
+  }
+  return (
+    <Gate>
+      <h1>Choose a folder for {name()}</h1>
+      <div class="brand">Notes are kept here as Markdown files. Edits made in the folder sync back.</div>
+      <div class="stack tight">
+        <div class="row" role="radiogroup" aria-label="Folder">
+          <Button size="sm" variant={mode() === "new" ? "default" : "outline"} role="radio" aria-checked={mode() === "new"} onClick={() => switchMode("new")}>New folder</Button>
+          <Button size="sm" variant={mode() === "existing" ? "default" : "outline"} role="radio" aria-checked={mode() === "existing"} onClick={() => switchMode("existing")}>Existing folder</Button>
+        </div>
+        <Button variant="outline" onClick={pick}>{mode() === "new" ? "Choose location" : "Choose folder"}</Button>
+        <Show when={path()}>{(p) => <div class="muted folder-path">{p()}</div>}</Show>
+        <Button onClick={save} disabled={busy() || !path()}>Continue</Button>
+      </div>
+      <div class="row"><Button variant="ghost" size="sm" onClick={() => props.store.signOut()}>Sign out</Button></div>
+    </Gate>
   );
 }
 

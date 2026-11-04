@@ -120,6 +120,32 @@ describe("install, enable, disable, uninstall", () => {
     expect(host2.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true });
   });
 
+  it("loads the extensions of the open workspace's folder after a switch", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const folders: Record<string, string> = { a1: "/w1", a2: "/w2" };
+    store.vault = { available: true, get enabled() { return true; }, get path() { return folders[store.accountId!]; } };
+    const files = new Map<string, string>();
+    for (const [dir, id] of [["/w1", "one"], ["/w2", "two"]]) {
+      files.set(`${dir}/.aquamarine/extensions/${id}/manifest.json`, JSON.stringify({ ...MANIFEST, id, name: id }));
+      files.set(`${dir}/.aquamarine/extensions/${id}/main.js`, "");
+    }
+    const fs = {
+      readText: async (p: string) => { if (!files.has(p)) throw new Error(`No such file: ${p}`); return files.get(p)!; },
+      readDir: async (p: string) => [...new Set([...files.keys()].filter((f) => f.startsWith(p + "/")).map((f) => f.slice(p.length + 1).split("/")[0]))].map((name) => ({ name, isDirectory: true })),
+      writeText: async () => {}, mkdir: async () => {}, remove: async () => {}
+    };
+    const host = new ExtensionHost(store, { fs, fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await host.load();
+    expect(host.states().map((s) => s.id)).toEqual(["one"]);
+
+    store.switchWorkspace("a2");
+    await settle();
+    await settle();
+    expect(host.states().map((s) => s.id)).toEqual(["two"]);
+  });
+
   it("refuses an index entry whose manifest claims another id", async () => {
     const { host } = await workspace();
     await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "" })).rejects.toThrow(/lists other but its manifest says word-count/);

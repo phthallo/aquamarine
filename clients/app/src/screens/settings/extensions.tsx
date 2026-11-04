@@ -52,10 +52,10 @@ export function Extensions(props: { store: Store }) {
   return (
     <div class="group" id="extensions">
       <h2>Extensions</h2>
-      <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the vault folder."><span /></Row>}>{(state) => (
+      <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the extensions folder."><span /></Row>}>{(state) => (
         <Row
           label={`${state.manifest.name} ${state.manifest.version}`}
-          hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the vault folder" : null, state.error].filter(Boolean).join(" · ")}
+          hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
         >
           <div class="row">
             <Show when={state.enabled} fallback={<Button size="sm" onClick={() => enable(state)}>Enable</Button>}>
@@ -89,7 +89,7 @@ export function Extensions(props: { store: Store }) {
           </div>
         </Show>
       </Row>
-      <Show when={host()?.folder}>{(folder) => <Row label="Vault folder" hint="Unpacked extensions here load on start."><span class="muted">{folder()}</span></Row>}</Show>
+      <Show when={host()?.folder}>{(folder) => <Row label="Extensions folder" hint="Unpacked extensions here load on start."><span class="muted">{folder()}</span></Row>}</Show>
     </div>
   );
 }

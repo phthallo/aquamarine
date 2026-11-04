@@ -20,7 +20,7 @@ export function Export(props: { store: Store }) {
       <Row label="Everything as JSON" hint="Every page, task, project, event, focus session and routine in one file.">
         <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("json")}>{busy() === "json" ? "Preparing" : "Download"}</Button>
       </Row>
-      <Row label="Pages as a vault" hint="A zip of Markdown files that opens in Obsidian, one folder per page with subpages.">
+      <Row label="Pages as Markdown" hint="A zip of Markdown files that opens in Obsidian, one folder per page with subpages.">
         <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("zip")}>{busy() === "zip" ? "Preparing" : "Download"}</Button>
       </Row>
     </>

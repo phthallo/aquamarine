@@ -147,4 +147,16 @@ describe("vault", () => {
     expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages[id].path).toBe("Lists.md");
     expect(fs.files.get("/v/Lists.md")).toContain("Socks\n");
   });
+
+  it("gives each workspace its own folder and refuses another workspace's", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const before = new Map(fs.files);
+    store.write("account", "a2");
+    expect(vault.path).toBe(null);
+    await expect(vault.open("/v")).rejects.toThrow("another workspace");
+    expect(fs.files).toEqual(before);
+    store.write("account", "a1");
+    expect(vault.path).toBe("/v");
+  });
 });
