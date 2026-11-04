@@ -25,12 +25,14 @@ class ApiTest < ActionDispatch::IntegrationTest
     patch api_v1_me_path, headers: @headers, params: { preferences: {
       theme: "dark", accent: "rose", time_format: "12h", task_view: "kanban", work_start: "08:30",
       work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}",
-      task_filter: { status: "all", tag: "work", from: "2026-11-01", other: "dropped" }
+      task_filter: { status: "all", tag: "work", from: "2026-11-01", other: "dropped" },
+      layout: { tabs: [ { route: "today" } ], panes: { left: { widgets: [ { kind: "toc" } ], size: 240 } } }
     } }
     assert_response :success
     assert_equal "dark", json.dig("account", "preferences", "theme")
     assert_equal "kanban", json.dig("account", "preferences", "task_view")
     assert_equal({ "status" => "all", "tag" => "work", "from" => "2026-11-01" }, json.dig("account", "preferences", "task_filter"))
+    assert_equal [ { "kind" => "toc" } ], json.dig("account", "preferences", "layout", "panes", "left", "widgets")
     @account.reload
     assert_equal "rose", @account.accent
     assert_equal "08:30", @account.work_start

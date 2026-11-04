@@ -7,9 +7,10 @@ import { normalizeFilter, filterTasks, filterBar, tagNames, redrawKeepingSearch 
 //
 // The main Tasks tab filters with the workspace's global filter, saved as
 // a preference. A screen opened with `scope: "local"` (a pane or another
-// tab) keeps its own filter and leaves the global one alone.
-export function viewsScreen(store, nav, initial, { scope = "global", title = "Tasks", filter: initialFilter } = {}) {
-  const el = h("div.page.wide");
+// tab) keeps its own filter, reports it through `onFilter`, and leaves the
+// global one alone. `compact` drops the heading and view switcher for panes.
+export function viewsScreen(store, nav, initial, { scope = "global", title = "Tasks", filter: initialFilter, onFilter, compact = false } = {}) {
+  const el = h(compact ? "div.compact-views" : "div.page.wide");
   let view = VIEW_IDS.includes(initial) ? initial : store.pref("task_view");
   let anchor = null;
   let local = normalizeFilter(initialFilter);
@@ -27,6 +28,7 @@ export function viewsScreen(store, nav, initial, { scope = "global", title = "Ta
       saveGlobal(next);
     } else {
       local = next;
+      onFilter?.(next);
     }
     draw();
   }
@@ -47,11 +49,11 @@ export function viewsScreen(store, nav, initial, { scope = "global", title = "Ta
       onNavigate: (to) => { anchor = to; draw(); }
     });
     redrawKeepingSearch(el, () => replace(el,
-      h("header", [h("h1", title), h("div.actions", [
+      compact ? null : h("header", [h("h1", title), h("div.actions", [
         h("button.btn.small", { onclick: () => nav.newTask({}) }, "New task"),
         h("button.btn.small", { onclick: () => nav.capture() }, "Capture")
       ])]),
-      h("div.vswitch", VIEWS.map((v) => h("button", { type: "button", "aria-pressed": v.id === view ? "true" : "false", onclick: () => pick(v.id) }, v.name))),
+      compact ? null : h("div.vswitch", VIEWS.map((v) => h("button", { type: "button", "aria-pressed": v.id === view ? "true" : "false", onclick: () => pick(v.id) }, v.name))),
       filterBar(filter(), { projects: [...store.projects.values()], tags: tagNames(tasks), onChange: setFilter }),
       body
     ));

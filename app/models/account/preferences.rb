@@ -37,15 +37,18 @@ module Account::Preferences
     "custom_css" => "",
     "ai_enabled" => false,
     "ai_model" => "claude-opus-5-5",
-    "task_filter" => {}
+    "task_filter" => {},
+    "layout" => {}
   }.freeze
 
   BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled].freeze
   INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes].freeze
   LISTS = %w[work_days sidebar_sections].freeze
-  # The global task filter: string fields read by the shared task views.
+  # Hash preferences the clients edit in place: the global task filter
+  # (string fields read by the shared task views) and the pane layout, whose
+  # shape the clients own.
   TASK_FILTER_KEYS = %w[status tag project_id from to priority text].freeze
-  HASHES = { "task_filter" => TASK_FILTER_KEYS }.freeze
+  HASHES = { "task_filter" => TASK_FILTER_KEYS, "layout" => nil }.freeze
 
   included do
     validates :theme, inclusion: { in: THEMES }
@@ -63,6 +66,7 @@ module Account::Preferences
     validates :sync_interval_minutes, numericality: { in: 5..120 }
     validates :custom_css, length: { maximum: 20_000 }
     validates :ai_model, format: { with: /\A[\w.-]+\z/ }, length: { maximum: 80 }
+    validate { errors.add(:layout, "is too large") if layout.to_json.bytesize > 50_000 }
     encrypts :ai_api_key
   end
 
@@ -101,7 +105,9 @@ module Account::Preferences
     when BOOLEANS.include?(key) then ActiveModel::Type::Boolean.new.cast(value) || false
     when INTEGERS.include?(key) then value.to_i
     when LISTS.include?(key) then Array(value).map(&:to_s).reject(&:blank?)
-    when HASHES.key?(key) then value.to_h.slice(*HASHES[key]).transform_values { |v| v.to_s.first(200) }
+    when HASHES.key?(key)
+      hash = value.respond_to?(:to_h) ? value.to_h : {}
+      HASHES[key] ? hash.slice(*HASHES[key]).transform_values { |v| v.to_s.first(200) } : hash
     else value.to_s
     end
   end

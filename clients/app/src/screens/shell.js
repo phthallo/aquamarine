@@ -9,6 +9,7 @@ import { captureDialog, taskSheet } from "./tasks.js";
 import { taskEditor } from "./task_editor.js";
 import { viewsScreen } from "./views.js";
 import { newWorkspace } from "./gate.js";
+import { workspace } from "./workspace.js";
 
 const NAV = [
   ["today", "Today", "◐"],
@@ -18,8 +19,9 @@ const NAV = [
   ["pages", "Pages", "▭"]
 ];
 
-// The signed-in app: sidebar on the left, one screen in the content column,
-// routed by the URL hash so back and forward work.
+// The signed-in app: sidebar on the left and the workspace (tabs, panes and
+// the active tab's screen) in the content column, routed by the URL hash so
+// back and forward work. The hash is always the active tab's route.
 export function shell(store) {
   const side = h("aside.side");
   const content = h("main.content");
@@ -44,14 +46,25 @@ export function shell(store) {
       if (route === "page/new") navigate(true);
       else nav.go("page/new");
     },
-    capture: () => captureDialog(store)
+    capture: () => captureDialog(store),
+    openTab: (path, extra) => ws.openTab(path, extra)
   };
   let pendingTitle = null;
+  const ws = workspace(store, nav, { onTabChange });
+  content.append(ws.el);
 
-  function build(path) {
+  // The active tab moved: show its route, rebuilding when the hash already
+  // matches (two tabs can share a route with different filters).
+  function onTabChange() {
+    const tab = ws.activeTab;
+    if (tab.route === route) navigate(true);
+    else location.hash = `#/${tab.route}`;
+  }
+
+  function build(path, tab) {
     const [head, id] = path.split("/");
     if (head === "routines" && id) return routineRunScreen(store, nav, id);
-    if (head === "tasks") return viewsScreen(store, nav, id);
+    if (head === "tasks") return tab?.filter ? viewsScreen(store, nav, id, { scope: "local", filter: tab.filter }) : viewsScreen(store, nav, id);
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;
@@ -78,9 +91,10 @@ export function shell(store) {
     if (next === route && screen && !force) return;
     screen?.dispose?.();
     route = next;
-    screen = build(route);
-    replace(content, screen.el);
-    content.scrollTop = 0;
+    ws.setRoute(route);
+    screen = build(route, ws.activeTab);
+    replace(ws.main, screen.el);
+    ws.main.scrollTop = 0;
     drawSide();
   }
 
@@ -169,6 +183,7 @@ export function shell(store) {
   function keydown(e) {
     if (document.querySelector("dialog[open]")) return;
     if (screen?.shortcut?.(e)) return;
+    if (ws.shortcut(e)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && (e.key === "k" || e.key === "p")) {
       e.preventDefault();
@@ -194,6 +209,7 @@ export function shell(store) {
     el,
     update() {
       screen?.update?.();
+      ws.update();
       drawSide();
     },
     dispose() {

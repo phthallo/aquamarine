@@ -71,6 +71,19 @@ Updated 2026-11-03.
   show the same filtered set. A view opened as a pane or another tab keeps
   a local filter of its own. Vitest covers the matching rules and both
   scopes; Rails tests cover the preference; screenshots on web and desktop.
+- Panes and widgets (web `/app` and desktop): the content column is the
+  active screen with panes docked left, top, bottom and right. Each pane
+  stacks widgets: table of contents, links (out and linked from, following
+  the open note), tags, calendar (a dot per day with open tasks, click to
+  filter), task list (a task view with its own local filter), a single
+  note, a single task, a routine, counts and recent pages. The layout
+  button on the tab strip adds a widget to a side and hides or shows each
+  side; a widget's header moves or removes it; the divider between a pane
+  and the screen drags to resize. Saved per workspace as the `layout`
+  preference. Vitest covers the layout model and the workspace;
+  screenshots of Today with panes on all four sides and a note with the
+  table of contents and links panes at 1200 and 1600, light and dark, on
+  both clients.
 
 ## Feature inventory (2026-11-03)
 

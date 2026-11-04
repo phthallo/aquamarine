@@ -5,8 +5,13 @@ class Api::V1::MeController < Api::V1::BaseController
 
   # Every preference the web settings edit, so native clients can edit them too.
   def update
+    raw = params.fetch(:preferences, {})
     scalars = Account::Preferences::DEFAULTS.keys - Account::Preferences::LISTS - Account::Preferences::HASHES.keys
-    prefs = params.fetch(:preferences, {}).permit(*scalars, Account::Preferences::LISTS.index_with { [] }, Account::Preferences::HASHES)
+    prefs = raw.permit(*scalars, Account::Preferences::LISTS.index_with { [] }).to_h
+    # Hash preferences are the workspace's own data with a client-defined
+    # shape (nested arrays for the layout), so they pass through whole and
+    # the model trims them.
+    Account::Preferences::HASHES.each_key { |key| prefs[key] = raw[key].to_unsafe_h if raw[key].respond_to?(:to_unsafe_h) }
     prefs.each { |key, value| account.write_preference(key, value) }
     account.save!
     render json: payload

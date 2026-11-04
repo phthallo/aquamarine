@@ -17,7 +17,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada" },
-    account: { id: "a1", name: "Personal", preferences: { theme: "system", time_format: "24h" } },
+    account: { id: "a1", name: "Personal", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     cursor: state.cursor
   };
@@ -65,7 +65,10 @@ export function fakeServer(options = {}) {
       return json(page, 201);
     }
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
-    if (pageMatch && method === "GET") return json({ ...state.pages.find((p) => p.id === pageMatch[1]), body: "# Hello\n\nSee [[Other]]" });
+    if (pageMatch && method === "GET") {
+      const page = state.pages.find((p) => p.id === pageMatch[1]);
+      return json({ ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
+    }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
       Object.assign(page, body);
