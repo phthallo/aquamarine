@@ -8,9 +8,9 @@ import { replace } from "../dom.js";
 import { fmtRelative } from "../format.js";
 import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
-import { routinesScreen, routineRunScreen } from "./routines.js";
-import { pagesScreen, pageScreen } from "./pages.js";
-import { settingsScreen } from "./settings.js";
+import { routinesScreen, routineRunScreen } from "./routines";
+import { pagesScreen, pageScreen } from "./pages";
+import { settingsScreen } from "./settings";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -113,13 +113,7 @@ export function Shell(props: { store: Store }) {
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;
-      const made = pageScreen(s, nav, null);
-      if (title) {
-        const input = made.el.querySelector(".title-input") as HTMLInputElement;
-        input.value = title;
-        input.dispatchEvent(new Event("input"));
-      }
-      return made;
+      return pageScreen(s, nav, null, title || undefined);
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {

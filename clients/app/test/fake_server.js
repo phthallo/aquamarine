@@ -78,6 +78,36 @@ export function fakeServer(options = {}) {
       return json(page);
     }
     if (path === "/routines") return json(state.routines);
+    const routineMatch = path.match(/^\/routines\/([^/]+)(?:\/runs(?:\/([^/]+)(?:\/(advance|defer|abandon))?)?)?$/);
+    if (routineMatch) {
+      const routine = state.routines.find((r) => r.id === routineMatch[1]);
+      const [, , runId, action] = routineMatch;
+      if (!runId && !path.endsWith("/runs")) return json({ ...routine, running_run_id: state.run?.status === "running" ? state.run.id : null });
+      if (!runId) {
+        state.run = {
+          id: "run1", status: "running", target_finish_at: body.finish_by || null,
+          steps: (routine.steps || []).map((s, i) => ({ id: `s${i + 1}`, name: s.name, predicted_seconds: s.predicted_seconds || 60, outcome: null, started_at: i === 0 ? new Date().toISOString() : null })),
+          current_step_run_id: "s1"
+        };
+        return json(state.run, 201);
+      }
+      const run = state.run;
+      if (action === "advance") {
+        const step = run.steps.find((s) => s.id === run.current_step_run_id);
+        step.outcome = body.outcome;
+        step.elapsed_seconds = 5;
+        const next = run.steps.find((s) => !s.outcome);
+        run.current_step_run_id = next?.id || null;
+        if (!next) run.status = "finished";
+      } else if (action === "defer") {
+        const step = run.steps.find((s) => s.id === run.current_step_run_id);
+        run.steps = [...run.steps.filter((s) => s !== step), step];
+        run.current_step_run_id = run.steps.find((s) => !s.outcome).id;
+      } else if (action === "abandon") {
+        run.status = "abandoned";
+      }
+      return json(run);
+    }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));
       return json({ cursor: state.cursor, changes: state.changes.filter((c) => c.id > since), more: false });

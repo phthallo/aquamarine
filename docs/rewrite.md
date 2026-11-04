@@ -30,7 +30,7 @@ Tick a step when it is merged.
 - [x] Today, Inbox, Tasks with the task views and filters moved from
       `app/javascript/views` into the client as TypeScript.
 - [x] Task editor and shared fields.
-- [ ] Pages (reader, editor, outline, links), Routines, Settings.
+- [x] Pages (reader, editor, outline, links), Routines, Settings.
 - [ ] Workspace: layout tree, panes, widgets, drag and drop.
 - [ ] Remove `dom.js` and the last `.js` sources; extension copies
       `preference_fields` from the client instead of `app/javascript`.
