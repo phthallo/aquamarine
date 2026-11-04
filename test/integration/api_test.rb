@@ -348,6 +348,13 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "Dentist (moved)", json["title"]
     assert_equal true, json["all_day"]
 
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { tags: [ "Health", "errands" ] }
+    assert_equal %w[errands health], json["tags"].sort
+    @account.calendar_events.create!(title: "Untagged", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine")
+    get api_v1_calendar_events_path, headers: @headers, params: { tag: "health" }
+    assert_equal [ id ], json.map { _1["id"] }
+    assert_equal %w[errands health], json.first["tags"].sort
+
     patch api_v1_calendar_event_path(id), headers: @headers, params: { ends_at: "2026-11-06T09:00:00Z" }
     assert_response :unprocessable_entity
     assert_match(/after the start/, json["error"])

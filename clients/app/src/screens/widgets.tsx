@@ -11,6 +11,7 @@ import { fmtRelative, isoDate } from "../format";
 import { render, outline, linkTargets } from "../markdown";
 import { TaskRow } from "./tasks";
 import { TaskViews } from "./views";
+import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -189,7 +190,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
-            <button class="tag" onClick={() => props.tools.openTab("tasks/list", { filter: { tag: name } })} {...draggable({ type: "route", route: "tasks/list", filter: { tag: name } }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
+            <button class="tag" onClick={() => props.tools.openTab(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>

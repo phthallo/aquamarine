@@ -31,7 +31,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           <Show when={p.favorite}><span class="star" title="Favorite">★</span></Show>
           <Show when={p.tags?.length}>
             <span class="tags">
-              <For each={p.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
+              <For each={p.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag={tag}>{tag}</span>}</For>
             </span>
           </Show>
           <span class="when">{fmtRelative(p.updated_at)}</span>

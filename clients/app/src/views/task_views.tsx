@@ -302,7 +302,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()}>{project.name}</span>);
-  if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])}>{tag}</span>);
+  if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const priority = task.priority || 0;
   const movable = Boolean(ctx.onMove);
 

@@ -14,6 +14,7 @@ import { Notifications } from "./notifications";
 import { Search as SearchScreen } from "./search";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { screenFor } from "./routes";
+import { tagRoute } from "./tag";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -191,9 +192,20 @@ export function Shell(props: { store: Store }) {
     }
   }
 
+  // Tag chips sit inside rows and cards that open on click, so the chip is
+  // caught in the capture phase before the row's own handler runs.
+  function tagClick(e: MouseEvent) {
+    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag]");
+    if (!chip?.dataset.tag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    nav.go(tagRoute(chip.dataset.tag));
+  }
+
   const onHashChange = () => navigate();
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
+  document.addEventListener("click", tagClick, true);
   if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
   navigate();
 
@@ -206,6 +218,7 @@ export function Shell(props: { store: Store }) {
     screen?.dispose?.();
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
+    document.removeEventListener("click", tagClick, true);
     history.replaceState(null, "", location.pathname);
   });
 

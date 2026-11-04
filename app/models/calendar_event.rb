@@ -1,6 +1,7 @@
 class CalendarEvent < ApplicationRecord
   include AccountScoped
   include Tracked
+  include Taggable
   include Synced
 
   SOURCES = %w[aquamarine google].freeze

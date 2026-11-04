@@ -608,6 +608,9 @@ button.page-row:hover { background: var(--surface-2); }
 /* Tags the workspace gave a colour, tinted like project chips */
 .chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
 .page-row .tags { display: flex; gap: 4px; flex-shrink: 0; }
+[data-tag] { cursor: pointer; }
+.chip[data-tag]:hover { filter: brightness(0.94); }
+.tag-link:hover { color: var(--ink); text-decoration: underline; }
 @media (max-width: 560px) { .page-row .tags { display: none; } }
 
 /* Colour pickers for projects and tags */

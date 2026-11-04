@@ -139,6 +139,7 @@ export class Api {
   today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
   // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31.
   calendar(from: string, to: string) { return this.get<Calendar>("/calendar", { from, to }); }
+  taggedEvents(tag: string) { return this.get<CalendarEvent[]>("/calendar_events", { tag }); }
   createEvent(attrs: Partial<CalendarEvent>) { return this.post<CalendarEvent>("/calendar_events", attrs); }
   updateEvent(id: string, attrs: Partial<CalendarEvent>) { return this.patch<CalendarEvent>(`/calendar_events/${id}`, attrs); }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
