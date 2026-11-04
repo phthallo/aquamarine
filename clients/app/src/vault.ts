@@ -21,7 +21,7 @@ import type { Page, Task } from "./types";
 
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
-const APPEARANCE = ["theme", "accent", "font", "density", "time_format", "week_start", "start_page"];
+const APPEARANCE = ["theme", "accent", "font", "density", "theme_tokens", "themes", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 

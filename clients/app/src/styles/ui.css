@@ -38,7 +38,7 @@
   --accent-ui: var(--accent-soft);
   --accent-ui-foreground: var(--ink);
   --destructive: var(--danger);
-  --destructive-foreground: #ffffff;
+  --destructive-foreground: var(--danger-ink);
   --success: var(--ok-bg);
   --success-foreground: var(--ok);
   --warning: var(--warn-bg);

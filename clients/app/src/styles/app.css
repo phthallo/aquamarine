@@ -251,7 +251,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   padding: 0 3px;
   border-radius: 7px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   font-size: 10px;
   line-height: 14px;
   text-align: center;
@@ -493,8 +493,33 @@ button.page-row:hover { background: var(--surface-2); }
 .empty.error { color: var(--danger); }
 
 /* Settings */
-.page.settings { display: block; }
+.page.settings { display: block; max-width: 920px; }
+.settings-body { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 32px; align-items: start; }
+.settings-tabs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+.settings-tabs button { text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: var(--radius); font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.settings-tabs button:hover { background: var(--surface); color: var(--ink); }
+.settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
+.settings-panel > .group:first-child { margin-top: 0; }
+@media (max-width: 720px) {
+  .settings-body { grid-template-columns: 1fr; gap: 16px; }
+  .settings-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
+}
 .settings .group { margin-top: 24px; }
+/* Theme editor */
+.settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
+.settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }
+.settings .token-field .name { font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings .token-field input[type="color"] { grid-column: 2; width: 28px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: none; cursor: pointer; }
+.settings .token-field input[type="text"] { grid-column: 3; width: 100%; height: 28px; min-height: 0; font-family: var(--font-mono); font-size: 12px; padding: 3px 6px; }
+.settings .row.block > .segment { align-self: flex-start; }
+.settings .row.block > .row { justify-content: flex-start; flex-wrap: wrap; }
+.settings .token-field .clear { grid-column: 4; width: 20px; height: 20px; border: 0; background: none; border-radius: 4px; color: var(--ink-3); cursor: pointer; padding: 0; line-height: 1; }
+.settings .token-field button.clear:hover { background: var(--surface-2); color: var(--ink); }
+.settings .theme-sample { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
+.settings .theme-sample .preview-page { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; padding: 14px; background: var(--bg); color: var(--ink); }
+.settings .theme-sample .preview-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); font-size: 14px; }
+.settings .theme-sample .btn-primary { display: inline-block; padding: 4px 10px; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-size: 13px; }
+.settings .theme-sample .preview-raised { align-self: stretch; display: flex; align-items: center; padding: 12px; background: var(--surface-2); border-radius: var(--radius); font-size: 13px; color: var(--ink-2); }
 .settings .group h2 { font-size: 13px; color: var(--ink-2); margin: 0 0 8px; font-weight: 600; }
 .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
@@ -592,7 +617,7 @@ button.page-row:hover { background: var(--surface-2); }
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
   @starting-style { opacity: 0; transform: translate(-50%, 8px); }
 }
-.note.error { background: var(--danger); color: #fff; }
+.note.error { background: var(--danger); color: var(--danger-ink); }
 .note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
 
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }

@@ -31,6 +31,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "routines" && id) return routineRunScreen(store, nav, id);
   if (head === "focus") return focusScreen(store, nav, id || undefined);
   if (head === "tasks") return viewsScreen(store, nav, id);
+  if (head === "settings") return settingsScreen(store, id);
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   return (SCREENS[head] || todayScreen)(store, nav);
 }

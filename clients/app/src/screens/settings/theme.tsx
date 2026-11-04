@@ -1,0 +1,184 @@
+import { createEffect, createSignal, on, For, Show } from "solid-js";
+import { useStore } from "../../solid";
+import type { Store } from "../../store";
+import { Button } from "~/ui/button";
+import { attempt, note } from "../../notify";
+import { saveFile } from "../../platform";
+import { confirm } from "../confirm";
+import { Row } from "./row";
+import {
+  TOKENS, PRESETS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, importTheme,
+  matchingPreset, presetPrefs, snapshot, snapshotPrefs, type SchemeTokens, type ThemeSnapshot, type Tokens
+} from "../../theme";
+
+// The part of Appearance below the plain preferences: presets, the token
+// overrides for the scheme on screen, and saved themes with import and
+// export. Every change saves as it is made, so the app is the preview;
+// dragging a colour picker previews without saving until it closes.
+
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+function hex6(value: string): string | null {
+  const v = value.trim();
+  if (!HEX.test(v)) return null;
+  return v.length === 4 ? "#" + [...v.slice(1)].map((c) => c + c).join("") : v.toLowerCase();
+}
+
+function readText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error || new Error("Could not read that file"));
+    reader.readAsText(file);
+  });
+}
+
+function describe(snap: ThemeSnapshot) {
+  const overrides = Object.values(snap.tokens).reduce((n, t) => n + Object.keys(t).length, 0);
+  const parts = [snap.look.theme, snap.look.accent, snap.look.font];
+  if (overrides) parts.push(`${overrides} ${overrides === 1 ? "override" : "overrides"}`);
+  if (snap.css.trim()) parts.push("custom CSS");
+  return parts.join(" · ");
+}
+
+export function ThemeEditor(props: { store: Store }) {
+  const store = useStore(props.store);
+  const prefs = () => store().preferences;
+  const scheme = () => activeScheme(String(prefs().theme || "system"));
+  const all = () => cleanSchemeTokens(prefs().theme_tokens);
+  const tokens = (): Tokens => all()[scheme()] || {};
+  const saved = () => cleanSaved(prefs().themes);
+  const preset = () => matchingPreset(prefs());
+  const [name, setName] = createSignal("");
+  let picker!: HTMLInputElement;
+
+  const save = (patch: Record<string, unknown>) => attempt(() => props.store.updatePreferences(patch));
+
+  function withToken(key: string, value: string): SchemeTokens {
+    const next = { ...tokens() };
+    if (value.trim()) next[key] = value.trim(); else delete next[key];
+    const schemes = { ...all() };
+    if (Object.keys(next).length) schemes[scheme()] = next; else delete schemes[scheme()];
+    return schemes;
+  }
+  const setToken = (key: string, value: string) => save({ theme_tokens: withToken(key, value) });
+  const previewToken = (key: string, value: string) => applyTheme(document, { ...prefs(), theme_tokens: withToken(key, value) });
+
+  // The computed value stands in for a blank field, and seeds the colour
+  // picker. It is read a microtask after the preferences change, once the
+  // app's effect has put them on the document.
+  const [applied, setApplied] = createSignal(0);
+  createEffect(on(prefs, () => queueMicrotask(() => setApplied((n) => n + 1))));
+  const computed = (key: string) => {
+    applied();
+    return getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
+  };
+  const swatch = (key: string) => hex6(tokens()[key] || "") || hex6(computed(key)) || "#888888";
+
+  function saveCurrent() {
+    const n = name().trim();
+    if (!n) return;
+    save({ themes: { ...saved(), [n]: snapshot(prefs()) } });
+    setName("");
+  }
+
+  async function exportSnapshot(n: string, snap: ThemeSnapshot) {
+    const file = `${n.replace(/[\\/:*?"<>|]/g, "-")}.theme.json`;
+    const bytes = new TextEncoder().encode(exportTheme(n, snap));
+    if (await saveFile(file, bytes, "application/json")) note(`Saved ${file}`);
+  }
+
+  async function importFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      const { name: n, snapshot: snap } = importTheme(await readText(file));
+      const body = "Custom CSS can restyle or hide any part of the app, and load images or fonts from the web.";
+      if (snap.css.trim() && !(await confirm(`Import "${n}" with its custom CSS?`, { action: "Import", body }))) return;
+      if (await save({ ...snapshotPrefs(snap), themes: { ...saved(), [n]: snap } })) note(`Imported ${n}`);
+    } catch (e) {
+      note((e as Error).message, "error");
+    } finally {
+      picker.value = "";
+    }
+  }
+
+  async function remove(n: string) {
+    if (!(await confirm(`Delete the theme "${n}"?`, { action: "Delete", danger: true }))) return;
+    const rest = { ...saved() };
+    delete rest[n];
+    save({ themes: rest });
+  }
+
+  return (
+    <>
+      <Row label="Preset" hint="Sets the theme and its colours. Accent, font and density stay as they are." block>
+        <span class="segment">
+          <For each={PRESETS}>{(p) => (
+            <button type="button" aria-pressed={preset()?.id === p.id} onClick={() => save(presetPrefs(p))}>{p.name}</button>
+          )}</For>
+        </span>
+      </Row>
+      <div class="row block tokens">
+        <div>
+          <label>Colours and shape</label>
+          <div class="hint">Editing the {scheme()} scheme. A blank field keeps the theme's own value.</div>
+        </div>
+        <div class="token-grid">
+          <For each={TOKENS}>{(t) => (
+            <div class="token-field">
+              <span class="name" title={`--${t.key}`}>{t.label}</span>
+              <Show when={t.kind === "color"}>
+                <input
+                  type="color"
+                  value={swatch(t.key)}
+                  aria-label={`${t.label} colour`}
+                  onInput={(e) => previewToken(t.key, e.currentTarget.value)}
+                  onChange={(e) => setToken(t.key, e.currentTarget.value)}
+                />
+              </Show>
+              <input
+                type="text"
+                aria-label={t.label}
+                value={tokens()[t.key] || ""}
+                placeholder={computed(t.key)}
+                spellcheck={false}
+                onChange={(e) => setToken(t.key, e.currentTarget.value)}
+              />
+              <Show when={tokens()[t.key]} fallback={<span class="clear" />}>
+                <button type="button" class="clear" aria-label={`Reset ${t.label}`} title="Reset" onClick={() => setToken(t.key, "")}>×</button>
+              </Show>
+            </div>
+          )}</For>
+        </div>
+        <div class="theme-sample" aria-hidden="true">
+          <div class="preview-page">
+            <div class="preview-card">
+              <b>Page title</b>
+              <span class="muted">Muted text and a <a>link</a></span>
+              <span class="btn-primary">Button</span>
+            </div>
+            <div class="preview-raised">Raised surface</div>
+          </div>
+        </div>
+      </div>
+      <Row label="Saved themes" hint="A theme keeps the preset, accent, font, density, colours and custom CSS." block>
+        <div class="row">
+          <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
+          <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>
+          <Button size="sm" variant="outline" onClick={() => exportSnapshot(name().trim() || "Theme", snapshot(prefs()))}>Export</Button>
+          <Button size="sm" variant="outline" onClick={() => picker.click()}>Import</Button>
+          <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
+        </div>
+      </Row>
+      <For each={Object.entries(saved())}>{([n, snap]) => (
+        <Row label={n} hint={describe(snap)}>
+          <div class="row">
+            <Button size="sm" variant="outline" onClick={() => save(snapshotPrefs(snap))}>Apply</Button>
+            <Button size="sm" variant="ghost" onClick={() => exportSnapshot(n, snap)}>Export</Button>
+            <Button size="sm" variant="ghost" onClick={() => remove(n)}>Delete</Button>
+          </div>
+        </Row>
+      )}</For>
+    </>
+  );
+}

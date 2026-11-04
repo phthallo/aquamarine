@@ -16,7 +16,11 @@ async function open() {
   // Solid delivers input events through the document.
   document.body.append(el);
   await tick();
-  return { server, el };
+  const show = async (tab: string) => {
+    [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === tab)!.click();
+    await tick();
+  };
+  return { server, el, show };
 }
 
 const rowOf = (el: HTMLElement, text: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === text)!;
@@ -25,7 +29,8 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings sections", () => {
   it("shows a new device token once and offers no sign out for the current device", async () => {
-    const { el } = await open();
+    const { el, show } = await open();
+    await show("Account");
     expect(rowOf(el, "This desktop").querySelector("button")).toBeNull();
 
     type(rowOf(el, "New device token").querySelector("input")!, "Phone");
@@ -36,7 +41,8 @@ describe("settings sections", () => {
   });
 
   it("shows a new webhook's secret once", async () => {
-    const { el, server } = await open();
+    const { el, server, show } = await open();
+    await show("Integrations");
     const form = el.querySelector<HTMLFormElement>("form:has(#webhook-url)")!;
     type(form.querySelector("#webhook-url")!, "https://hooks.example.com/a");
     submit(form);
