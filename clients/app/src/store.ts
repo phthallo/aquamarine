@@ -534,31 +534,39 @@ export class Store extends EventTarget {
     return current;
   }
 
+  // The server's answer to the write being sent, unless a later write to
+  // the same record is still waiting: its local version stays until that
+  // write's own answer, so an older answer never undoes a newer edit.
+  private accept<T extends { id: string }>(map: Map<string, T>, record: T) {
+    if (this.outbox.slice(1).some((e) => "id" in e && e.id === record.id)) return;
+    map.set(record.id, record);
+  }
+
   private async send(entry: Entry) {
     const api = this.api;
     switch (entry.kind) {
       case "task.create": {
         const task = await api.createTask(entry.attrs);
         this.adopt(entry.id, task.id);
-        if (task.parent_id == null) this.tasks.set(task.id, task);
+        if (task.parent_id == null) this.accept(this.tasks, task);
         break;
       }
       case "task.update": {
         const task = await api.updateTask(entry.id, entry.attrs);
-        if (task.parent_id == null) this.tasks.set(task.id, task);
+        if (task.parent_id == null) this.accept(this.tasks, task);
         break;
       }
       case "task.complete":
       case "task.reopen": {
         const task = await (entry.kind === "task.complete" ? api.completeTask(entry.id) : api.reopenTask(entry.id));
-        if (task.parent_id == null) this.tasks.set(task.id, task);
+        if (task.parent_id == null) this.accept(this.tasks, task);
         break;
       }
       case "task.pause":
       case "task.resume":
       case "task.unschedule": {
         const task = await (entry.kind === "task.pause" ? api.pauseTask(entry.id) : entry.kind === "task.resume" ? api.resumeTask(entry.id) : api.unscheduleTask(entry.id));
-        if (task.parent_id == null) this.tasks.set(task.id, task);
+        if (task.parent_id == null) this.accept(this.tasks, task);
         break;
       }
       case "task.delete":
@@ -574,13 +582,13 @@ export class Store extends EventTarget {
         const first = result.tasks[0];
         if (first) this.adopt(entry.id, first.id);
         else this.tasks.delete(entry.id);
-        for (const task of result.tasks) this.tasks.set(task.id, task);
+        for (const task of result.tasks) this.accept(this.tasks, task);
         break;
       }
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind);
         this.adopt(entry.id, page.id);
-        this.pages.set(page.id, page);
+        this.accept(this.pages, page);
         break;
       }
       case "page.update": {
@@ -594,29 +602,29 @@ export class Store extends EventTarget {
           }
         }
         const page = await api.updatePage(entry.id, entry.attrs);
-        this.pages.set(page.id, page);
+        this.accept(this.pages, page);
         break;
       }
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
-        this.pages.set(page.id, page);
+        this.accept(this.pages, page);
         break;
       }
       case "project.create": {
         const project = await api.createProject(entry.attrs);
         this.adopt(entry.id, project.id);
-        this.projects.set(project.id, project);
+        this.accept(this.projects, project);
         break;
       }
       case "project.update":
-        this.projects.set(entry.id, await api.updateProject(entry.id, entry.attrs));
+        this.accept(this.projects, await api.updateProject(entry.id, entry.attrs));
         break;
       case "project.archive":
       case "project.restore": {
         const project = await (entry.kind === "project.archive" ? api.archiveProject(entry.id) : api.restoreProject(entry.id));
-        this.projects.set(project.id, project);
+        this.accept(this.projects, project);
         break;
       }
       case "project.delete":
@@ -631,16 +639,16 @@ export class Store extends EventTarget {
       case "routine.create": {
         const routine = await api.createRoutine(entry.attrs);
         this.adopt(entry.id, routine.id);
-        this.routines.set(routine.id, routine);
+        this.accept(this.routines, routine);
         break;
       }
       case "routine.update":
-        this.routines.set(entry.id, await api.updateRoutine(entry.id, entry.attrs));
+        this.accept(this.routines, await api.updateRoutine(entry.id, entry.attrs));
         break;
       case "routine.archive":
       case "routine.restore": {
         const routine = await (entry.kind === "routine.archive" ? api.archiveRoutine(entry.id) : api.restoreRoutine(entry.id));
-        this.routines.set(routine.id, routine);
+        this.accept(this.routines, routine);
         break;
       }
       case "routine.delete":
@@ -649,22 +657,22 @@ export class Store extends EventTarget {
       case "focus.start": {
         const session = await api.startFocus({ task_id: entry.task_id, planned_minutes: entry.planned_minutes, started_at: entry.started_at });
         this.adopt(entry.id, session.id);
-        this.focusSessions.set(session.id, session);
+        this.accept(this.focusSessions, session);
         break;
       }
       case "focus.stretch": {
         const session = await api.stretchFocus(entry.id, entry.delta);
-        this.focusSessions.set(session.id, session);
+        this.accept(this.focusSessions, session);
         break;
       }
       case "focus.finish": {
         const session = await api.finishFocus(entry.id, entry.outcome, entry.then, entry.ended_at);
-        this.focusSessions.set(session.id, session);
+        this.accept(this.focusSessions, session);
         break;
       }
       case "notification.read": {
         const notification = await api.updateNotification(entry.id, entry.read);
-        this.notifications.set(notification.id, notification);
+        this.accept(this.notifications, notification);
         break;
       }
       case "notification.read_all":

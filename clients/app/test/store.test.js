@@ -337,6 +337,27 @@ describe("outbox", () => {
     expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
   });
 
+  it("keeps a newer local edit when the answer to an older write arrives", async () => {
+    const server = fakeServer({ pages: [
+      { id: "p1", title: "Plan", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "f1", kind: "folder", title: "Work", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "f2", kind: "folder", title: "Home", updated_at: "2026-11-01T10:00:00Z" }
+    ] });
+    // The connection drops right after the first move is answered.
+    const fetch = async (url, init) => {
+      const response = await server.fetch(url, init);
+      if (init?.method === "PATCH") server.state.down = true;
+      return response;
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    store.movePage("p1", "f1");
+    store.movePage("p1", "f2");
+    await store.flush();
+    expect(store.pending).toBe(1);
+    expect(store.pages.get("p1").parent_id).toBe("f2");
+  });
+
   it("puts a record back to the server's version when the write is refused", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
