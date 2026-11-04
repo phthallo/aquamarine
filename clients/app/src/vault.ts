@@ -15,20 +15,27 @@
 //   <vault>/.aquamarine/index.json    which file holds which page, and the
 //                                     hash of what was written to it
 
+import type { Store } from "./store";
+import type { LocalFs } from "./platform";
+import type { Page, Task } from "./types";
+
 const META = ".aquamarine";
-const TASK_FILES = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
+const TASK_FILES: Record<string, string> = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
 const APPEARANCE = ["theme", "accent", "font", "density", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 
-export function fileName(title) {
+interface IndexEntry { path: string; hash: string; updated_at?: string }
+interface Index { pages: Record<string, IndexEntry> }
+
+export function fileName(title: string | null | undefined) {
   return (title || "").replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
 }
 
 // "Parent/Child/Title.md", as the server's vault export names it.
-export function pagePath(page, pages, used = new Map()) {
-  const parts = [];
-  for (let p = page; p; p = pages.get(p.parent_id)) {
+export function pagePath(page: Page, pages: Map<string, Page>, used = new Map<string, number>()) {
+  const parts: string[] = [];
+  for (let p: Page | undefined = page; p; p = p.parent_id ? pages.get(p.parent_id) : undefined) {
     if (parts.length > 50) break;
     parts.unshift(fileName(p.title));
   }
@@ -41,10 +48,10 @@ export function pagePath(page, pages, used = new Map()) {
 }
 
 // A page body with frontmatter: the page's own, or one made from its fields.
-export function pageMarkdown(page) {
+export function pageMarkdown(page: Page) {
   const body = page.body || "";
   if (FRONTMATTER.test(body)) return body;
-  const lines = [];
+  const lines: string[] = [];
   if (page.tags?.length) lines.push("tags:", ...page.tags.map((t) => `  - ${t}`));
   if (page.icon) lines.push(`icon: ${page.icon}`);
   if (page.category) lines.push(`category: ${page.category}`);
@@ -54,55 +61,58 @@ export function pageMarkdown(page) {
 }
 
 // One task as a line the Obsidian Tasks plugin reads.
-export function taskLine(task) {
+export function taskLine(task: Task) {
   const bits = [`- [${task.status === "done" ? "x" : " "}] ${task.title}`];
   for (const t of task.tags || []) bits.push(`#${t}`);
-  if (PRIORITY[task.priority]) bits.push(PRIORITY[task.priority]);
+  if (task.priority && PRIORITY[task.priority]) bits.push(PRIORITY[task.priority]);
   if (task.scheduled_at) bits.push(`⏳ ${task.scheduled_at.slice(0, 10)}`);
   if (task.due_on) bits.push(`📅 ${task.due_on}`);
   if (task.completed_at) bits.push(`✅ ${task.completed_at.slice(0, 10)}`);
   return bits.join(" ");
 }
 
-export function hash(text) {
+export function hash(text: string) {
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
   return h.toString(36);
 }
 
 export class Vault extends EventTarget {
-  // `fs` is the platform's folder access (see platform.js); null means the
-  // app runs where it has none, and the vault stays off.
-  constructor(store, fs) {
+  store: Store;
+  // The platform's folder access; null means the app runs where it has
+  // none, and the vault stays off.
+  fs: LocalFs | null;
+  busy = false;
+  error: string | null = null;
+  mirroredAt: Date | null = null;
+  private queued = false;
+  private unwatch: (() => void) | null = null;
+  private cached: Index | null = null;
+
+  constructor(store: Store, fs: LocalFs | null) {
     super();
     this.store = store;
     this.fs = fs;
-    this.busy = false;
-    this.error = null;
-    this.mirroredAt = null;
-    this._queued = false;
-    this._unwatch = null;
-    this._index = null;
   }
 
   get available() { return this.fs != null; }
   get path() { return this.store.read("vault_path"); }
   get enabled() { return this.available && this.path != null; }
 
-  async open(path) {
+  async open(path: string) {
     this.store.write("vault_path", path);
-    this._index = null;
-    await this.fs.mkdir(path);
+    this.cached = null;
+    await this.fs!.mkdir(path);
     this.changed();
     await this.run();
     this.watch();
   }
 
   close() {
-    this._unwatch?.();
-    this._unwatch = null;
+    this.unwatch?.();
+    this.unwatch = null;
     this.store.write("vault_path", null);
-    this._index = null;
+    this.cached = null;
     this.error = null;
     this.mirroredAt = null;
     this.changed();
@@ -111,7 +121,7 @@ export class Vault extends EventTarget {
   // Called on every store change; coalesces into one run after the current.
   schedule() {
     if (!this.enabled || this.store.syncing) return;
-    if (this.busy) { this._queued = true; return; }
+    if (this.busy) { this.queued = true; return; }
     this.run();
   }
 
@@ -126,34 +136,34 @@ export class Vault extends EventTarget {
       await this.mirror();
       this.mirroredAt = new Date();
     } catch (e) {
-      this.error = e?.message || String(e);
+      this.error = (e as Error)?.message || String(e);
     } finally {
       this.busy = false;
       this.changed();
-      if (this._queued) { this._queued = false; this.run(); }
+      if (this.queued) { this.queued = false; this.run(); }
     }
   }
 
   watch() {
-    this._unwatch?.();
-    this._unwatch = this.fs.watch?.(this.path, () => this.schedule()) || null;
+    this.unwatch?.();
+    this.unwatch = this.fs?.watch?.(this.path!, () => this.schedule()) || null;
   }
 
   changed() { this.dispatchEvent(new Event("change")); }
 
   // Files -------------------------------------------------------------------
 
-  file(rel) { return rel ? `${this.path}/${rel}` : this.path; }
+  file(rel: string) { return rel ? `${this.path}/${rel}` : this.path!; }
 
-  async index() {
-    if (this._index) return this._index;
+  async index(): Promise<Index> {
+    if (this.cached) return this.cached;
     try {
-      this._index = JSON.parse(await this.fs.readText(this.file(`${META}/index.json`)));
+      this.cached = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
     } catch {
-      this._index = { pages: {} };
+      this.cached = { pages: {} };
     }
-    this._index.pages ||= {};
-    return this._index;
+    this.cached!.pages ||= {};
+    return this.cached!;
   }
 
   // A note made from the folder has a local id until the store sends it;
@@ -169,16 +179,16 @@ export class Vault extends EventTarget {
   }
 
   async writeIndex() {
-    await this.fs.mkdir(this.file(META));
-    await this.fs.writeText(this.file(`${META}/index.json`), JSON.stringify(this._index, null, 2));
+    await this.fs!.mkdir(this.file(META));
+    await this.fs!.writeText(this.file(`${META}/index.json`), JSON.stringify(this.cached, null, 2));
   }
 
   // Writes a file when its content differs from the last write.
-  async put(rel, text, entry) {
+  async put(rel: string, text: string, entry?: IndexEntry | null) {
     if (entry && entry.hash === hash(text)) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
-    if (dir) await this.fs.mkdir(dir);
-    await this.fs.writeText(this.file(rel), text);
+    if (dir) await this.fs!.mkdir(dir);
+    await this.fs!.writeText(this.file(rel), text);
     return true;
   }
 
@@ -187,26 +197,26 @@ export class Vault extends EventTarget {
   async mirror() {
     const store = this.store;
     const index = await this.index();
-    const pages = new Map([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
+    const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // The page list leaves bodies out; fetch the ones not seen yet.
     for (const page of pages.values()) {
       if (page.body != null) continue;
       const full = await store.api.page(page.id);
       store.pages.set(page.id, { ...page, ...full });
-      pages.set(page.id, store.pages.get(page.id));
+      pages.set(page.id, store.pages.get(page.id)!);
     }
-    const used = new Map();
-    const next = {};
+    const used = new Map<string, number>();
+    const next: Record<string, IndexEntry> = {};
     for (const page of [...pages.values()].sort((a, b) => a.title.localeCompare(b.title))) {
       const path = pagePath(page, pages, used);
       const text = pageMarkdown(page);
       const old = index.pages[page.id];
-      if (old && old.path !== path) await this.fs.remove(this.file(old.path));
+      if (old && old.path !== path) await this.fs!.remove(this.file(old.path));
       await this.put(path, text, old?.path === path ? old : null);
       next[page.id] = { path, hash: hash(text), updated_at: page.updated_at };
     }
     for (const [id, old] of Object.entries(index.pages)) {
-      if (!next[id]) await this.fs.remove(this.file(old.path));
+      if (!next[id]) await this.fs!.remove(this.file(old.path));
     }
     index.pages = next;
 
@@ -215,11 +225,11 @@ export class Vault extends EventTarget {
       const lines = tasks.filter((t) => t.status === status).map(taskLine);
       await this.put(rel, lines.length ? lines.join("\n") + "\n" : "");
     }
-    await this.fs.mkdir(this.file(META));
+    await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
-    await this.put(`${META}/theme.css`, prefs.custom_css || "");
+    await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
     await this.writeIndex();
   }
@@ -231,11 +241,9 @@ export class Vault extends EventTarget {
   async pull() {
     const store = this.store;
     const index = await this.index();
-    const seen = new Set();
     let touched = false;
     for (const rel of await this.notes("")) {
-      seen.add(rel);
-      const text = await this.fs.readText(this.file(rel));
+      const text = await this.fs!.readText(this.file(rel));
       const entry = Object.entries(index.pages).find(([, e]) => e.path === rel);
       if (entry) {
         const [id, e] = entry;
@@ -244,7 +252,7 @@ export class Vault extends EventTarget {
         e.hash = hash(pageMarkdown(page));
       } else {
         const parts = rel.split("/");
-        const title = parts.pop().replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
+        const title = parts.pop()!.replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
         const parentPath = parts.length ? parts.join("/") + ".md" : null;
         const parent = parentPath ? Object.entries(index.pages).find(([, e]) => e.path === parentPath)?.[0] : null;
         let page = await store.createPage(title, text);
@@ -257,9 +265,9 @@ export class Vault extends EventTarget {
   }
 
   // Note paths under `dir`, relative to the vault, skipping hidden entries.
-  async notes(dir) {
-    const out = [];
-    for (const entry of await this.fs.readDir(this.file(dir))) {
+  async notes(dir: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const entry of await this.fs!.readDir(this.file(dir))) {
       if (entry.name.startsWith(".")) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));

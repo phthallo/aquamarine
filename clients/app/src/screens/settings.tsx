@@ -3,12 +3,12 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
-import { attempt } from "../dom.js";
-import { fmtRelative } from "../format.js";
-import { openExternal } from "../platform.js";
+import { attempt } from "../notify";
+import { fmtRelative } from "../format";
+import { openExternal } from "../platform";
 import { newWorkspace } from "./gate";
 import { confirm } from "./confirm";
-import { PREFERENCE_GROUPS, timezoneOptions } from "views/preference_fields";
+import { PREFERENCE_GROUPS, timezoneOptions } from "../preference_fields.js";
 
 type Option = [string, string];
 interface PreferenceField {

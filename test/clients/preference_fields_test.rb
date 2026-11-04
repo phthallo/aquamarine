@@ -1,11 +1,11 @@
 require "test_helper"
 
 class PreferenceFieldsTest < ActiveSupport::TestCase
-  SHARED = Rails.root.join("app/javascript/views/preference_fields.js")
+  SHARED = Rails.root.join("clients/app/src/preference_fields.js")
   EXTENSION = Rails.root.join("clients/extension/preference_fields.js")
 
   test "the extension carries the same preference fields as the shared module" do
-    assert_equal SHARED.read, EXTENSION.read, "copy app/javascript/views/preference_fields.js to clients/extension/"
+    assert_equal SHARED.read, EXTENSION.read, "copy clients/app/src/preference_fields.js to clients/extension/"
   end
 
   test "every preference has a field in the clients" do

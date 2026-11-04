@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown.js";
+import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown";
 
 describe("setProperties", () => {
   it("adds a frontmatter block to a bare body and removes it when every value is empty", () => {

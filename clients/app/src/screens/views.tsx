@@ -3,7 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
-import { attempt } from "../dom.js";
+import { attempt } from "../notify";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 

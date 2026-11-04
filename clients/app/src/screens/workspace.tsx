@@ -3,7 +3,7 @@ import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { attempt } from "../dom.js";
+import { attempt } from "../notify";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind, WidgetIcon, widgetTitle, pickRecord, type View } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";

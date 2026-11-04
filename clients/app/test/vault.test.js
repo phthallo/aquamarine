@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault.js";
+import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault";
 
 // A folder in memory with the shape of platform.js's localFs.
 function memoryFs() {

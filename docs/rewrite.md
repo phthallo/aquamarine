@@ -32,7 +32,7 @@ Tick a step when it is merged.
 - [x] Task editor and shared fields.
 - [x] Pages (reader, editor, outline, links), Routines, Settings.
 - [x] Workspace: layout tree, panes, widgets, drag and drop.
-- [ ] Remove `dom.js` and the last `.js` sources; extension copies
+- [x] Remove `dom.js` and the last `.js` sources; extension copies
       `preference_fields` from the client instead of `app/javascript`.
 
 ## Phase 2: screens that only exist as Rails views

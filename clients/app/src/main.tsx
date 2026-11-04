@@ -3,8 +3,8 @@ import "./styles/app.css";
 import "./styles/ui.css";
 import { render } from "solid-js/web";
 import { Store } from "./store";
-import { Vault } from "./vault.js";
-import { localFs } from "./platform.js";
+import { Vault } from "./vault";
+import { localFs } from "./platform";
 import { App } from "./app";
 
 const store = Store.load(window.localStorage);

@@ -4,8 +4,7 @@ import type { Store } from "../store";
 import type { Page, Routine, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { replace } from "../dom.js";
-import { fmtRelative } from "../format.js";
+import { fmtRelative } from "../format";
 import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
 import { routinesScreen, routineRunScreen } from "./routines";
@@ -134,7 +133,7 @@ export function Shell(props: { store: Store }) {
     setRoute(next);
     ws.setRoute(next);
     screen = build(next, ws.activeTab);
-    replace(ws.main, screen.el);
+    ws.main.replaceChildren(screen.el);
     ws.main.scrollTop = 0;
   }
 

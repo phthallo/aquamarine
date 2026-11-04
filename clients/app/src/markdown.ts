@@ -1,4 +1,4 @@
-import { marked } from "marked";
+import { marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
@@ -10,9 +10,11 @@ const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g;
 const HIGHLIGHT = /==([^=\n]+)==/g;
 const CALLOUT = /^(\s*>\s*)\[!([a-z]+)\][+-]?[ \t]*(.*)$/i;
 
+interface Entry { key: string; value: string; lines: string[] }
+
 // Frontmatter keys and values, or an empty object when there is none.
-export function properties(source) {
-  const out = {};
+export function properties(source: string): Record<string, string> {
+  const out: Record<string, string> = {};
   for (const entry of frontmatterEntries(source)) {
     let value = entry.value;
     if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
@@ -24,10 +26,10 @@ export function properties(source) {
 // Each frontmatter key with its value and the raw lines it spans. A key
 // followed by indented "- item" lines (Obsidian's list form) is one entry
 // whose value is the items joined with commas.
-function frontmatterEntries(source) {
+function frontmatterEntries(source: string): Entry[] {
   const match = source.match(FRONTMATTER);
   if (!match) return [];
-  const entries = [];
+  const entries: Entry[] = [];
   for (const line of match[0].split("\n")) {
     if (!line.trim() || line.startsWith("---")) continue;
     const last = entries[entries.length - 1];
@@ -45,14 +47,14 @@ function frontmatterEntries(source) {
   return entries;
 }
 
-export function withoutFrontmatter(source) {
+export function withoutFrontmatter(source: string) {
   return source.replace(FRONTMATTER, "");
 }
 
 // The body with these frontmatter keys set: a list writes `[a, b]`, an
 // empty value removes the key, other keys keep their lines. A body with no
 // frontmatter gets a block when any value is set.
-export function setProperties(source, patch) {
+export function setProperties(source: string, patch: Record<string, string | string[] | null | undefined>) {
   const match = source.match(FRONTMATTER);
   const keep = frontmatterEntries(source).filter((e) => !(e.key in patch)).flatMap((e) => e.lines);
   const added = Object.entries(patch).flatMap(([key, value]) => {
@@ -68,12 +70,12 @@ export function setProperties(source, patch) {
 
 // Plain CommonMark: wikilinks become links with the `wiki:` scheme and
 // callouts become quotes whose first line carries the type.
-function toCommonMark(source) {
+function toCommonMark(source: string) {
   return withoutFrontmatter(source).split("\n").map((line) => {
     const callout = line.match(CALLOUT);
     if (callout) return `${callout[1]}[!${callout[2].toLowerCase()}] ${callout[3].trim()}`;
     return line
-      .replace(WIKILINK, (_, embed, title, label) => {
+      .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => {
         const target = title.trim();
         const text = (label ?? target).trim() || target;
         return `[${text}](wiki:${encodeURIComponent(target)})`;
@@ -82,56 +84,58 @@ function toCommonMark(source) {
   }).join("\n");
 }
 
-const renderer = {
-  link({ href, text }) {
-    if (!href.startsWith("wiki:")) return false;
-    const title = decodeURIComponent(href.slice(5));
-    return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
-  },
-  blockquote({ tokens }) {
-    const html = this.parser.parse(tokens);
-    const callout = html.match(/^<p>\[!([a-z]+)\]\s*([^\n<]*)\n?/);
-    if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
-    const kind = callout[1];
-    const title = callout[2].trim() || kind[0].toUpperCase() + kind.slice(1);
-    const rest = html.slice(callout[0].length).replace(/^<\/p>\s*/, "");
-    return `<div class="callout" data-callout="${kind}"><p class="callout-title">${title}</p>${rest.startsWith("<") ? rest : `<p>${rest}`}</div>\n`;
-  },
-  listitem(item) {
-    if (!item.task) return false;
-    const inner = this.parser.parse(item.tokens, !!item.loose);
-    const box = `<input type="checkbox" disabled${item.checked ? " checked" : ""}> `;
-    return `<li class="todo">${box}${inner.replace(/^<p>/, "").replace(/<\/p>\n?$/, "")}</li>\n`;
+marked.use({
+  gfm: true,
+  breaks: false,
+  renderer: {
+    link({ href, text }: Tokens.Link) {
+      if (!href.startsWith("wiki:")) return false;
+      const title = decodeURIComponent(href.slice(5));
+      return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
+    },
+    blockquote({ tokens }: Tokens.Blockquote) {
+      const html = this.parser.parse(tokens);
+      const callout = html.match(/^<p>\[!([a-z]+)\]\s*([^\n<]*)\n?/);
+      if (!callout) return `<blockquote>\n${html}</blockquote>\n`;
+      const kind = callout[1];
+      const title = callout[2].trim() || kind[0].toUpperCase() + kind.slice(1);
+      const rest = html.slice(callout[0].length).replace(/^<\/p>\s*/, "");
+      return `<div class="callout" data-callout="${kind}"><p class="callout-title">${title}</p>${rest.startsWith("<") ? rest : `<p>${rest}`}</div>\n`;
+    },
+    listitem(item: Tokens.ListItem) {
+      if (!item.task) return false;
+      const inner = this.parser.parse(item.tokens, !!item.loose);
+      const box = `<input type="checkbox" disabled${item.checked ? " checked" : ""}> `;
+      return `<li class="todo">${box}${inner.replace(/^<p>/, "").replace(/<\/p>\n?$/, "")}</li>\n`;
+    }
   }
-};
-
-marked.use({ gfm: true, breaks: false, renderer });
+});
 
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
-export function render(source, { exists = () => true } = {}) {
-  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)), { ADD_ATTR: ["data-wiki", "data-callout"] });
-  return html.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title) =>
+export function render(source: string, { exists = () => true }: { exists?: (title: string) => boolean } = {}) {
+  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout"] });
+  return html.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
     exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
 }
 
-// The headings of a body, for the outline.
 // Titles this page links to, without headings and aliases.
-export function linkTargets(source) {
-  const out = new Set();
+export function linkTargets(source: string) {
+  const out = new Set<string>();
   for (const m of withoutFrontmatter(source).matchAll(WIKILINK)) out.add(m[2].trim().toLowerCase());
   return out;
 }
 
 // Words as a reader sees them: a link counts by its label.
-export function wordCount(source) {
+export function wordCount(source: string) {
   return withoutFrontmatter(source)
-    .replace(WIKILINK, (_, embed, title, label) => (label ?? title).trim())
+    .replace(WIKILINK, (_, _embed: string, title: string, label: string | undefined) => (label ?? title).trim())
     .split(/\s+/).filter(Boolean).length;
 }
 
-export function outline(source) {
-  const out = [];
+// The headings of a body, for the outline.
+export function outline(source: string) {
+  const out: { level: number; text: string }[] = [];
   let inFence = false;
   for (const line of withoutFrontmatter(source).split("\n")) {
     if (/^\s*```/.test(line)) inFence = !inFence;
@@ -142,10 +146,10 @@ export function outline(source) {
   return out;
 }
 
-function escapeAttr(s) {
+function escapeAttr(s: string) {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-function unescapeAttr(s) {
+function unescapeAttr(s: string) {
   return s.replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
 }

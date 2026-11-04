@@ -135,7 +135,7 @@ Done:
   and matrix cells; the chosen view is the `task_view` preference.
 - The API accepts every preference, not only appearance.
 - Every preference is editable on web, desktop and the extension; the
-  controls come from one list in app/javascript/views/preference_fields.js
+  controls come from one list in clients/app/src/preference_fields.js
   (copied into the extension, a test keeps the copies equal).
 - The desktop client's build is the web app too: `/:account/app` serves
   `clients/app/dist` signed in with a device token for the browser session

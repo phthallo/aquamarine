@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { settingsScreen } from "../src/screens/settings";
-import { PREFERENCE_GROUPS } from "views/preference_fields";
+import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null }));
 

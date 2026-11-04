@@ -5,7 +5,7 @@ import type { Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { attempt } from "../dom.js";
+import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { Field, TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 

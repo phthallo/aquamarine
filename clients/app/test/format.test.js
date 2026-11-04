@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtDay, fmtMinutes, fmtSecondsShort } from "../src/format.js";
+import { fmtDay, fmtMinutes, fmtSecondsShort } from "../src/format";
 
 describe("format", () => {
   it("names today, tomorrow and yesterday relative to the workspace date", () => {

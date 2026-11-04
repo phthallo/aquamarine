@@ -14,7 +14,7 @@ export default defineConfig({
   clearScreen: false,
   // Relative asset paths let one build serve Tauri and the Rails /app route.
   base: "./",
-  resolve: { alias: [{ find: /^views\//, replacement: `${repo}app/javascript/views/` }, { find: /^~\//, replacement: src }] },
+  resolve: { alias: [{ find: /^~\//, replacement: src }] },
   server: { port: 1420, strictPort: true, fs: { allow: [repo] } },
   build: { target: ["es2022", "safari16"], minify: false },
   test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom" }

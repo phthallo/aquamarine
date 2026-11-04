@@ -4,11 +4,11 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page } from "../types";
 import { Button } from "~/ui/button";
-import { attempt, note } from "../dom.js";
-import { fmtRelative } from "../format.js";
-import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown.js";
+import { attempt, note } from "../notify";
+import { fmtRelative } from "../format";
+import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
-import { openExternal } from "../platform.js";
+import { openExternal } from "../platform";
 
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage"> }) {
   const store = useStore(props.store);

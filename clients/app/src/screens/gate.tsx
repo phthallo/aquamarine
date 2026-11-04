@@ -5,8 +5,8 @@ import type { Store } from "../store";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
-import { attempt } from "../dom.js";
-import { openExternal } from "../platform.js";
+import { attempt } from "../notify";
+import { openExternal } from "../platform";
 
 // Screens before the workspace: server address, sign-in, first-run profile
 // and workspace choice.

@@ -5,8 +5,8 @@ import type { Store } from "../store";
 import type { Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { fmtTime, fmtMinutes, fmtDay } from "../format.js";
-import { attempt } from "../dom.js";
+import { fmtTime, fmtMinutes, fmtDay } from "../format";
+import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { taskEditor } from "./task_editor";
 

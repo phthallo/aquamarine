@@ -3,7 +3,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task } from "../types";
-import { fmtDate, fmtTime } from "../format.js";
+import { fmtDate, fmtTime } from "../format";
 import { TaskRow } from "./tasks";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {

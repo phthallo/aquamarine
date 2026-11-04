@@ -7,8 +7,8 @@ import type { Routine } from "../types";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Field } from "./shared_fields";
-import { attempt } from "../dom.js";
-import { fmtClock, fmtSecondsShort, fmtTime } from "../format.js";
+import { attempt } from "../notify";
+import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
 import { confirm } from "./confirm";
 
 interface StepRun {
