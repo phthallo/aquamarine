@@ -6,6 +6,10 @@ const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "
 const SYNC_EVERY = 30000;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
+// The server keeps daily notes under this page and starts them from this
+// template; a note made offline follows the same layout.
+const DAILY_FOLDER = "Daily notes";
+const DAILY_TEMPLATE = "Daily note";
 
 interface Storage {
   getItem(key: string): string | null;
@@ -27,7 +31,7 @@ type Entry =
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   | { kind: "capture"; id: string; text: string }
-  | { kind: "page.create"; id: string; title: string; body: string }
+  | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
   | { kind: "page.archive" | "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
@@ -557,7 +561,7 @@ export class Store extends EventTarget {
         break;
       }
       case "page.create": {
-        const page = await api.createPage(entry.title, entry.body);
+        const page = await api.createPage(entry.title, entry.body, entry.parent_id);
         this.adopt(entry.id, page.id);
         this.pages.set(page.id, page);
         break;
@@ -670,6 +674,7 @@ export class Store extends EventTarget {
       if ("id" in entry && entry.id === local) entry.id = id;
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
       if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
+      if ("parent_id" in entry && entry.parent_id === local) entry.parent_id = id;
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
@@ -787,10 +792,10 @@ export class Store extends EventTarget {
     }
   }
 
-  async createPage(title: string, body: string) {
-    const page: Page = { id: localId(), title, body, tags: [], links: [], updated_at: new Date().toISOString() };
+  createPage(title: string, body: string, parentId: string | null = null) {
+    const page: Page = { id: localId(), title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id: page.id, title, body });
+    this.enqueue({ kind: "page.create", id: page.id, title, body, parent_id: parentId });
     return page;
   }
 
@@ -829,9 +834,10 @@ export class Store extends EventTarget {
     return copy;
   }
 
-  // Today's daily note: the one already on this device, else the server's
-  // (which fills in the workspace's template), else a blank one made here
-  // when the server cannot be reached.
+  // Today's daily note: the one already on this device, else the server's,
+  // else one made here when the server cannot be reached, under the same
+  // folder and from the same template the server would use. A template
+  // whose body was never fetched to this device starts the note blank.
   async dailyPage() {
     const known = this.today?.date ? this.pageByTitle(this.today.date) : null;
     if (known && !known.template) return known;
@@ -844,7 +850,11 @@ export class Store extends EventTarget {
     } catch (e) {
       if (!(e instanceof ApiError && e.unreachable && this.today?.date)) throw e;
       this.fail(e);
-      return this.createPage(this.today.date, "");
+      const date = this.today.date;
+      const folder = this.pageList.find((p) => !p.parent_id && !p.template && p.title === DAILY_FOLDER) || this.createPage(DAILY_FOLDER, "");
+      const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
+      const body = template?.body ? template.body.replaceAll("{{date}}", date).replaceAll("{{title}}", date) : "";
+      return this.createPage(date, body, folder.id);
     }
   }
 

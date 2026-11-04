@@ -175,7 +175,7 @@ export function fakeServer(options = {}) {
     }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {
-      const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", updated_at: "2026-11-03T10:00:00Z" };
+      const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z" };
       state.pages.push(page);
       return json(page, 201);
     }

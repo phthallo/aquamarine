@@ -309,14 +309,20 @@ describe("outbox", () => {
   });
 
   it("opens the daily note, a cached page and search from this device while the server is down", async () => {
-    const { store, server } = make({ pages: [{ id: "p1", title: "Plan", body: "Buy [[Other]] things", updated_at: "2026-11-03T10:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    const { store, server } = make({ pages: [
+      { id: "p1", title: "Plan", body: "Buy [[Other]] things", updated_at: "2026-11-03T10:00:00Z" },
+      { id: "p2", title: "Daily note", body: "# {{date}}\n\n- [ ] plan {{title}}", template: true, updated_at: "2026-11-03T10:00:00Z" }
+    ] }, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     await store.loadPage("p1");
+    await store.loadPage("p2");
     server.state.down = true;
     expect((await store.loadPage("p1")).body).toBe("Buy [[Other]] things");
     expect(store.offline).toBe(true);
     const daily = await store.dailyPage();
     expect(daily.title).toBe("2026-11-03");
+    expect(daily.body).toBe("# 2026-11-03\n\n- [ ] plan 2026-11-03");
+    expect(store.pages.get(daily.parent_id).title).toBe("Daily notes");
     expect(await store.dailyPage()).toBe(store.pages.get(daily.id));
     expect(store.localSearch("other").pages.map((p) => p.title)).toEqual(["Plan"]);
     expect(store.localSearch("milk").tasks.map((t) => t.title)).toEqual(["Buy milk"]);
@@ -326,7 +332,9 @@ describe("outbox", () => {
     await store.sync();
     expect(store.pending).toBe(0);
     expect(store.pageByTitle("2026-11-03").id).toBe(store.serverId(daily.id));
-    expect(server.state.pages.filter((p) => p.title === "2026-11-03")).toHaveLength(1);
+    const sent = server.state.pages.filter((p) => p.title === "2026-11-03");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].parent_id).toBe(server.state.pages.find((p) => p.title === "Daily notes").id);
   });
 
   it("puts a record back to the server's version when the write is refused", async () => {

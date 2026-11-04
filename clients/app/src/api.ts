@@ -163,7 +163,7 @@ export class Api {
   // Archived pages come too, so the pages screen can restore them.
   pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
-  createPage(title: string, body: string) { return this.post<Page>("/pages", { title, body }); }
+  createPage(title: string, body: string, parentId?: string | null) { return this.post<Page>("/pages", { title, body, ...(parentId ? { parent_id: parentId } : {}) }); }
   updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
   archivePage(id: string) { return this.post<Page>(`/pages/${id}/archive`); }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
