@@ -621,15 +621,49 @@ button.page-row:hover { background: var(--surface-2); }
 .color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
 .color-pick button:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
 
+/* Task and event sheets: an icon column, then controls that only show a
+   border on hover and focus. */
+.sheet form.stack { gap: 4px; }
+.sheet .field { margin: 0; }
+.sheet .field.title, .sheet .kind, .sheet .form-actions { margin-left: 36px; }
+.sheet .field.title input { min-height: 44px; padding: 4px 11px; font-size: 22px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+.sheet .field.title input:focus { outline: none; border-bottom-color: var(--accent); }
+.sheet .field.title > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sheet .kind { align-self: flex-start; margin-bottom: 4px; }
+.sheet .form-actions { flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.sheet .form-actions .end { margin-left: auto; font-size: 13px; }
+.sheet .form-actions .danger { color: var(--danger); }
+.erow { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
+.erow .ic { display: flex; align-items: center; height: 36px; color: var(--ink-3); }
+.erow .ic svg { width: 18px; height: 18px; }
+.erow .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.erow .field { flex: 0 1 auto; min-width: 0; }
+.erow .field:has(.pick, textarea, input[type="url"], #task-subtask) { flex: 1 1 180px; }
+.erow .field:not(.shown) > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.erow .field.shown { flex-direction: row; align-items: center; gap: 0; }
+.erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
+.erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; }
+.erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
+.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { border-color: transparent; background: transparent; transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out); }
+.erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background: var(--surface-2); }
+.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: var(--line-strong); background: var(--bg); }
+.erow .pick .box input:is(:hover, :focus) { border-color: transparent; background: none; }
+.erow select { width: auto; max-width: 100%; }
+.erow textarea { min-height: 36px; }
+.erow .check { padding-left: 11px; white-space: nowrap; }
+.erow .range { display: flex; align-items: center; gap: 2px; }
+.erow .range input { padding-right: 6px; }
+/* The sheet scrolls and would clip a floating list, so suggestions push
+   the rows below them down instead. */
+.sheet .pick ul { position: static; margin-top: 4px; }
+.sheet .save-as { padding-left: 11px; font-size: 12px; color: var(--ink-3); min-height: 16px; }
+.sheet .subtasks:empty { display: none; }
+
 /* Task sheet */
-.task-editor .field { margin-bottom: 8px; }
-.task-editor textarea { min-height: 64px; }
-.task-editor .save-as { font-size: 12px; color: var(--ink-3); min-height: 16px; }
 .task-editor .subtasks { list-style: none; margin: 0 0 6px; padding: 0; }
 .task-editor .subtasks li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 14px; }
 .task-editor .subtasks li.done span { color: var(--ink-3); text-decoration: line-through; }
 .task-editor .subtasks li button { margin-left: auto; }
-.task-editor .form-actions { flex-wrap: wrap; }
 
 /* Notes */
 .note {

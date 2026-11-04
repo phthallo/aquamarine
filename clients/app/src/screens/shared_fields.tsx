@@ -5,9 +5,9 @@ import type { Store } from "../store";
 import { tagChipClass } from "../views/task_views";
 
 // A labelled control. The id ties the label to the input.
-export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element }) {
+export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element; class?: string }) {
   return (
-    <div class="field">
+    <div class={props.class ? `field ${props.class}` : "field"}>
       <label for={props.id}>{props.label}</label>
       {props.children}
       {props.after}
@@ -21,6 +21,18 @@ interface SharedFieldProps {
   prefix: string;
   value: string;
   onInput: (value: string) => void;
+  placeholder?: string;
+}
+
+// One line of an editor sheet: an icon, then the controls it is about. The
+// controls' own labels stay for screen readers; the sheet hides them.
+export function EditorRow(props: { icon: JSX.Element; children: JSX.Element }) {
+  return (
+    <div class="erow">
+      <span class="ic" aria-hidden="true">{props.icon}</span>
+      <div class="line">{props.children}</div>
+    </div>
+  );
 }
 
 // Tags are chips in front of the input; the value stays the comma-separated
@@ -30,7 +42,7 @@ export function TagsField(props: SharedFieldProps & { store: Store }) {
   const id = () => `${props.prefix}-tags`;
   return (
     <Field id={id()} label="Tags">
-      <Picker id={id()} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
+      <Picker id={id()} placeholder={props.placeholder} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
     </Field>
   );
 }
@@ -40,7 +52,7 @@ export function CategoryField(props: SharedFieldProps & { store: Store }) {
   const id = () => `${props.prefix}-category`;
   return (
     <Field id={id()} label="Category">
-      <Picker id={id()} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+      <Picker id={id()} placeholder={props.placeholder} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
   );
 }
@@ -52,7 +64,7 @@ export function LocationField(props: SharedFieldProps & { store: Store; seen?: s
   const id = () => `${props.prefix}-location`;
   return (
     <Field id={id()} label="Location">
-      <Picker id={id()} options={knownLocations(store(), props.seen)} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+      <Picker id={id()} placeholder={props.placeholder} options={knownLocations(store(), props.seen)} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
   );
 }
@@ -104,7 +116,7 @@ export function DateField(props: SharedFieldProps & { label?: string }) {
 // comma or Enter commits what was typed; without it the input holds the one
 // value and typing edits it directly. `hash` drops a leading # from what is
 // typed, for values that are tags.
-export function Picker(props: { id: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
+export function Picker(props: { id: string; placeholder?: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
   // What is typed in multiple mode; in single mode the value itself is the text.
   const [text, setText] = createSignal("");
   const [open, setOpen] = createSignal(false);
@@ -194,6 +206,7 @@ export function Picker(props: { id: string; options: string[]; value: string[]; 
           id={props.id}
           ref={input}
           value={shown()}
+          placeholder={chosen().length ? undefined : props.placeholder}
           autocomplete="off"
           role="combobox"
           aria-expanded={open() && items().length > 0}
