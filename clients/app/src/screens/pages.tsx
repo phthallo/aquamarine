@@ -10,21 +10,38 @@ import { render, properties, setProperties, outline, linkTargets, wordCount } fr
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 
-export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage"> }) {
+// Pages by last edit, with the archived ones below.
+export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily"> }) {
   const store = useStore(props.store);
   return (
     <>
       <header>
         <h1>Pages</h1>
-        <div class="actions"><Button size="sm" variant="outline" onClick={() => props.nav.newPage()}>New page</Button></div>
+        <div class="actions">
+          <Button size="sm" variant="outline" onClick={() => props.nav.daily()}>Daily note</Button>
+          <Button size="sm" variant="outline" onClick={() => props.nav.newPage()}>New page</Button>
+        </div>
       </header>
-      <For each={store().pageList as Page[]} fallback={<div class="empty">No pages yet</div>}>{(p) => (
+      <For each={store().pageList} fallback={<div class="empty">No pages yet</div>}>{(p) => (
         <a class="page-row" href={`#/page/${p.id}`}>
           <span class="icon">{p.icon || "▭"}</span>
           <span class="title">{p.title}</span>
+          <Show when={p.favorite}><span class="star" title="Favorite">★</span></Show>
           <span class="when">{fmtRelative(p.updated_at)}</span>
         </a>
       )}</For>
+      <Show when={store().archivedPages.length}>
+        <section class="section">
+          <h2>Archived <span class="count">{store().archivedPages.length}</span></h2>
+          <For each={store().archivedPages}>{(p) => (
+            <div class="page-row archived">
+              <span class="icon">{p.icon || "▭"}</span>
+              <span class="title">{p.title}</span>
+              <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restorePage(p.id))}>Restore</Button>
+            </div>
+          )}</For>
+        </section>
+      </Show>
     </>
   );
 }
@@ -33,7 +50,7 @@ export function pagesScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <Pages store={store} nav={nav} />);
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace">;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go">;
 
 interface PageHandle {
   shortcut(e: KeyboardEvent): boolean;
@@ -127,6 +144,20 @@ function PageEditor(props: { store: Store; nav: PageNav; id: string | null; init
     else props.nav.newPage(name);
   }
 
+  // The copy opens for editing, as on the web.
+  async function duplicate() {
+    flush();
+    await attempt(async () => {
+      const copy = await props.store.duplicatePage(serverId()!);
+      props.nav.page(copy.id);
+    });
+  }
+
+  async function archive() {
+    flush();
+    if (await attempt(() => props.store.archivePage(serverId()!))) props.nav.go("pages");
+  }
+
   // Pages that link to this one by title. The server lists each page's
   // link targets so bodies need not be loaded; a loaded body wins.
   const backlinks = createMemo(() => {
@@ -177,6 +208,17 @@ function PageEditor(props: { store: Store; nav: PageNav; id: string | null; init
         <span>{body().length} characters</span>
         <span>{backlinks().length} backlinks</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+        <Show when={serverId() ? page() : undefined}>
+          {(p) => (
+            <span class="page-actions">
+              <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}>{p().favorite ? "★" : "☆"}</button>
+              <button type="button" onClick={duplicate}>Duplicate</button>
+              <Show when={p().archived_at} fallback={<button type="button" onClick={archive}>Archive</button>}>
+                <button type="button" onClick={() => attempt(() => props.store.restorePage(p().id))}>Restore</button>
+              </Show>
+            </span>
+          )}
+        </Show>
         <span class="mode">
           <button aria-pressed={mode() === "read"} onClick={() => setMode("read")}>Read</button>
           <button aria-pressed={mode() === "edit"} onClick={edit}>Edit</button>

@@ -112,16 +112,21 @@ Rails.application.routes.draw do
       patch "me", to: "me#update"
       get "changes", to: "changes#index"
       resources :tasks, only: %i[index show create update destroy] do
-        member { post :complete; post :reopen }
+        member { post :complete; post :reopen; post :pause; post :resume; post :unschedule }
+        collection { post :reorder; post :autoplan }
       end
       resources :projects, except: %i[new edit] do
         member { post :archive; post :restore }
         collection { post :reorder }
       end
-      resources :pages, only: %i[index show create update]
+      get "pages/daily", to: "pages#daily", as: :daily_page
+      resources :pages, only: %i[index show create update] do
+        member { post :archive; post :restore; post :favorite; post :duplicate }
+      end
       resources :captures, only: :create
       resource :parse, only: :create
-      resources :routines, only: %i[index show] do
+      resources :routines, only: %i[index show create update destroy] do
+        member { post :archive; post :restore }
         resources :runs, controller: "routine_runs", only: %i[create show] do
           member { post :advance; post :defer; post :abandon }
         end

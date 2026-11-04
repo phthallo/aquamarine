@@ -135,6 +135,27 @@ export function fakeServer(options = {}) {
         routines: state.routines.filter((r) => hit(r.name))
       });
     }
+    if (path === "/pages/daily") {
+      const title = "2026-11-03";
+      let page = state.pages.find((p) => p.title === title);
+      const created = !page;
+      if (created) state.pages.push(page = { id: `p${state.pages.length + 1}`, title, body: "", updated_at: "2026-11-03T10:00:00Z" });
+      return json({ ...page, created }, created ? 201 : 200);
+    }
+    const pageAction = path.match(/^\/pages\/([^/]+)\/(archive|restore|favorite|duplicate)$/);
+    if (pageAction) {
+      const page = state.pages.find((p) => p.id === pageAction[1]);
+      if (!page) return json({ error: "not found" }, 404);
+      if (pageAction[2] === "archive") page.archived_at = "2026-11-03T12:00:00Z";
+      if (pageAction[2] === "restore") page.archived_at = null;
+      if (pageAction[2] === "favorite") page.favorite = !page.favorite;
+      if (pageAction[2] === "duplicate") {
+        const copy = { ...page, id: `p${state.pages.length + 1}`, template: false };
+        state.pages.push(copy);
+        return json(copy, 201);
+      }
+      return json(page);
+    }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {
       const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", updated_at: "2026-11-03T10:00:00Z" };
@@ -151,7 +172,26 @@ export function fakeServer(options = {}) {
       Object.assign(page, body);
       return json(page);
     }
-    if (path === "/routines") return json(state.routines);
+    if (path === "/routines" && method === "GET") return json(state.routines);
+    if (path === "/routines" && method === "POST") {
+      const routine = routineRecord(`r${state.routines.length + 1}`, { color: "blue", days: [], archived_at: null, position: state.routines.length }, body);
+      state.routines.push(routine);
+      return json(routine, 201);
+    }
+    const routineWrite = path.match(/^\/routines\/([^/]+)(?:\/(archive|restore))?$/);
+    if (routineWrite && method !== "GET") {
+      const index = state.routines.findIndex((r) => r.id === routineWrite[1]);
+      if (index < 0) return json({ error: "not found" }, 404);
+      const routine = state.routines[index];
+      if (routineWrite[2] === "archive") routine.archived_at = "2026-11-03T12:00:00Z";
+      if (routineWrite[2] === "restore") routine.archived_at = null;
+      if (method === "PATCH") state.routines[index] = routineRecord(routine.id, routine, body);
+      if (method === "DELETE") {
+        state.routines.splice(index, 1);
+        return json(null, 204);
+      }
+      return json(state.routines[index]);
+    }
     const routineMatch = path.match(/^\/routines\/([^/]+)(?:\/runs(?:\/([^/]+)(?:\/(advance|defer|abandon))?)?)?$/);
     if (routineMatch) {
       const routine = state.routines.find((r) => r.id === routineMatch[1]);
@@ -228,10 +268,25 @@ export function fakeServer(options = {}) {
       state.tasks.push(task);
       return json({ tasks: [task] }, 201);
     }
-    const complete = path.match(/^\/tasks\/([^/]+)\/(complete|reopen)$/);
-    if (complete) {
-      const task = state.tasks.find((t) => t.id === complete[1]);
-      task.status = complete[2] === "complete" ? "done" : "inbox";
+    if (path === "/tasks/reorder") {
+      for (const t of state.tasks) if (body.ids.includes(t.id)) t.position = body.ids.indexOf(t.id);
+      return json(null, 204);
+    }
+    if (path === "/tasks/autoplan") {
+      const planned = state.tasks.filter((t) => t.status === "inbox" && !t.scheduled_at);
+      for (const t of planned) Object.assign(t, { status: "planned", scheduled_at: "2026-11-03T09:00:00Z" });
+      return json({ date: body.date || "2026-11-03", planned: planned.length });
+    }
+    const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
+    if (taskAction) {
+      const task = state.tasks.find((t) => t.id === taskAction[1]);
+      if (!task) return json({ error: "not found" }, 404);
+      const action = taskAction[2];
+      if (action === "complete") task.status = "done";
+      if (action === "reopen") task.status = "inbox";
+      if (action === "pause") task.paused_at = "2026-11-03T12:00:00Z";
+      if (action === "resume") task.paused_at = null;
+      if (action === "unschedule") Object.assign(task, { scheduled_at: null, status: "inbox" });
       return json(task);
     }
     // A stand-in for the server's parser: "!high", "#tag", "@ place" and "tomorrow".
@@ -261,6 +316,20 @@ export function fakeServer(options = {}) {
       }
     }
     return json({ error: `No route ${method} ${path}` }, 404);
+  }
+
+  // A routine as the server answers it: `steps_attributes` applied to the
+  // steps, with ids for new ones.
+  function routineRecord(id, current, attrs) {
+    const { steps_attributes: sent, ...rest } = attrs;
+    let steps = current.steps || [];
+    if (sent) {
+      steps = sent.filter((s) => !s._destroy).map((s, i) => {
+        const was = steps.find((k) => k.id === s.id) || {};
+        return { ...was, ...s, id: s.id || `${id}s${i + 1}`, position: i, predicted_seconds: s.estimated_seconds ?? was.estimated_seconds };
+      });
+    }
+    return { ...current, ...rest, id, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0), updated_at: "2026-11-03T12:00:00Z" };
   }
 
   // Appends a change-feed entry.

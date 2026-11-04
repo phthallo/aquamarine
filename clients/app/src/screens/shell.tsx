@@ -5,6 +5,7 @@ import type { Page, Routine, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
+import { attempt } from "../notify";
 import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
 import { calendarScreen } from "./calendar";
@@ -41,6 +42,8 @@ export interface Nav {
   routine(id: string): void;
   page(id: string): void;
   newPage(title?: string): void;
+  // Opens today's daily note, making it when there is none yet.
+  daily(): void;
   capture(): void;
   openTab(path: string, extra?: Record<string, unknown>): void;
 }
@@ -100,6 +103,7 @@ export function Shell(props: { store: Store }) {
       if (route() === "page/new") navigate(true);
       else nav.go("page/new");
     },
+    daily: () => attempt(async () => nav.page((await s.dailyPage()).id)),
     capture: () => captureDialog(s),
     openTab: (path, extra) => ws.openTab(path, extra)
   };
@@ -219,6 +223,7 @@ export function Shell(props: { store: Store }) {
         </nav>
         <div class="tree-head">
           Pages
+          <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note">◐</button>
           <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page">+</button>
         </div>
         <div class="tree">
@@ -282,6 +287,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
     { label: "Settings", kind: "Go", glyph: "⚙", run: () => props.nav.go("settings") },
     { label: "Capture", kind: "Do", glyph: "+", run: () => captureDialog(s) },
     { label: "New page", kind: "Do", glyph: "+", run: () => props.nav.newPage() },
+    { label: "Daily note", kind: "Do", glyph: "◐", run: () => props.nav.daily() },
     { label: "Sync now", kind: "Do", glyph: "↻", run: () => s.refresh() },
     ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || "▭", run: () => props.nav.page(p.id) })),
     ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || "◷", run: () => props.nav.routine(r.id) })),

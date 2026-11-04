@@ -4,7 +4,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task } from "../types";
 import { fmtDate, fmtTime } from "../format";
-import { TaskRow } from "./tasks";
+import { TaskRow, autoplan } from "./tasks";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -31,7 +31,10 @@ export function Today(props: { store: Store; nav: Nav }) {
   };
   return (
     <>
-      <header><h1>Today</h1><span class="sub">{fmtDate(date())}</span></header>
+      <header>
+        <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
+        <div class="actions"><button class="btn small" title="Schedule unscheduled tasks into today's free time" onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button></div>
+      </header>
       <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
         {(d) => (
           <>

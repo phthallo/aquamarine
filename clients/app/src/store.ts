@@ -1,5 +1,5 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, Task, Today } from "./types";
+import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, Task, Today } from "./types";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -21,13 +21,17 @@ export interface StoreOptions {
 type Entry =
   | { kind: "task.create"; id: string; attrs: Partial<Task> }
   | { kind: "task.update"; id: string; attrs: Partial<Task> }
-  | { kind: "task.complete" | "task.reopen" | "task.delete"; id: string }
+  | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
+  | { kind: "task.reorder"; ids: string[] }
   | { kind: "capture"; id: string; text: string }
   | { kind: "page.create"; id: string; title: string; body: string }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
+  | { kind: "page.archive" | "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
   | { kind: "project.reorder"; ids: string[] }
+  | { kind: "routine.create" | "routine.update"; id: string; attrs: RoutineAttrs }
+  | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
@@ -415,15 +419,20 @@ export class Store extends EventTarget {
         this.tasks.delete(entry.id);
         this.pages.delete(entry.id);
         this.projects.delete(entry.id);
+        this.routines.delete(entry.id);
+      } else if (entry.kind === "task.reorder") {
+        this.replaceRecords(this.tasks, await this.api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
         const task = await this.api.task(entry.id);
         if (task.parent_id == null) this.tasks.set(task.id, task);
-      } else if (entry.kind === "page.update") {
+      } else if (entry.kind.startsWith("page.") && "id" in entry) {
         this.pages.set(entry.id, await this.api.page(entry.id));
       } else if (entry.kind === "project.reorder") {
         this.replaceRecords(this.projects, await this.api.projects());
       } else if (entry.kind.startsWith("project.") && "id" in entry) {
         this.projects.set(entry.id, await this.api.project(entry.id));
+      } else if (entry.kind.startsWith("routine.") && "id" in entry) {
+        this.routines.set(entry.id, await this.api.routine(entry.id));
       } else if (entry.kind === "prefs") {
         this.me = await this.api.me();
       }
@@ -433,6 +442,7 @@ export class Store extends EventTarget {
       if (e.status === 404 && "id" in entry) {
         this.tasks.delete(entry.id);
         this.projects.delete(entry.id);
+        this.routines.delete(entry.id);
       }
     } finally {
       this.snapshot();
@@ -467,8 +477,19 @@ export class Store extends EventTarget {
         if (task.parent_id == null) this.tasks.set(task.id, task);
         break;
       }
+      case "task.pause":
+      case "task.resume":
+      case "task.unschedule": {
+        const task = await (entry.kind === "task.pause" ? api.pauseTask(entry.id) : entry.kind === "task.resume" ? api.resumeTask(entry.id) : api.unscheduleTask(entry.id));
+        if (task.parent_id == null) this.tasks.set(task.id, task);
+        break;
+      }
       case "task.delete":
         await api.deleteTask(entry.id);
+        break;
+      case "task.reorder":
+        await api.reorderTasks(entry.ids);
+        entry.ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
         break;
       case "capture": {
         const result = await api.capture(entry.text);
@@ -499,6 +520,13 @@ export class Store extends EventTarget {
         this.pages.set(page.id, page);
         break;
       }
+      case "page.archive":
+      case "page.restore":
+      case "page.favorite": {
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        this.pages.set(page.id, page);
+        break;
+      }
       case "project.create": {
         const project = await api.createProject(entry.attrs);
         this.adopt(entry.id, project.id);
@@ -523,6 +551,24 @@ export class Store extends EventTarget {
         // position; the order sent is the one that holds now.
         entry.ids.forEach((id, index) => { this.patchProject(id, { position: index }); });
         break;
+      case "routine.create": {
+        const routine = await api.createRoutine(entry.attrs);
+        this.adopt(entry.id, routine.id);
+        this.routines.set(routine.id, routine);
+        break;
+      }
+      case "routine.update":
+        this.routines.set(entry.id, await api.updateRoutine(entry.id, entry.attrs));
+        break;
+      case "routine.archive":
+      case "routine.restore": {
+        const routine = await (entry.kind === "routine.archive" ? api.archiveRoutine(entry.id) : api.restoreRoutine(entry.id));
+        this.routines.set(routine.id, routine);
+        break;
+      }
+      case "routine.delete":
+        await api.deleteRoutine(entry.id);
+        break;
       case "prefs":
         this.me = await api.updatePreferences(entry.prefs);
         break;
@@ -533,7 +579,7 @@ export class Store extends EventTarget {
   // move over to it.
   private adopt(local: string, id: string) {
     this.adopted.set(local, id);
-    for (const map of [this.tasks, this.pages, this.projects] as Map<string, any>[]) {
+    for (const map of [this.tasks, this.pages, this.projects, this.routines] as Map<string, any>[]) {
       const record = map.get(local);
       if (record) {
         map.delete(local);
@@ -596,6 +642,42 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "task.delete", id });
   }
 
+  async pauseTask(id: string) {
+    const task = this.patchTask(id, { paused_at: new Date().toISOString() });
+    this.enqueue({ kind: "task.pause", id });
+    return task;
+  }
+
+  async resumeTask(id: string) {
+    const task = this.patchTask(id, { paused_at: null });
+    this.enqueue({ kind: "task.resume", id });
+    return task;
+  }
+
+  async unscheduleTask(id: string) {
+    const task = this.patchTask(id, { scheduled_at: null, status: "inbox" });
+    this.enqueue({ kind: "task.unschedule", id });
+    return task;
+  }
+
+  // Puts the tasks in the order of `ids`.
+  async reorderTasks(ids: string[]) {
+    ids.forEach((id, index) => { this.patchTask(id, { position: index }); });
+    this.enqueue({ kind: "task.reorder", ids });
+  }
+
+  // Schedules unscheduled open tasks into the day's free time on the
+  // server and takes the result; answers how many were placed.
+  async autoplan(date?: string) {
+    const result = await this.api.autoplan(date);
+    const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
+    this.replaceRecords(this.tasks, tasks);
+    this.today = today;
+    this.snapshot();
+    this.changed();
+    return result.planned;
+  }
+
   private patchTask(id: string, attrs: Partial<Task>): Task {
     const known = this.tasks.get(id);
     const task = { ...(known || { id, title: "", status: "inbox", tags: [] }), ...attrs, id } as Task;
@@ -623,6 +705,49 @@ export class Store extends EventTarget {
     const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
     this.pages.set(id, page);
     this.enqueue({ kind: "page.update", id, attrs, base: known?.updated_at });
+    return page;
+  }
+
+  async archivePage(id: string) {
+    const page = this.patchPage(id, { archived_at: new Date().toISOString() });
+    this.enqueue({ kind: "page.archive", id });
+    return page;
+  }
+
+  async restorePage(id: string) {
+    const page = this.patchPage(id, { archived_at: null });
+    this.enqueue({ kind: "page.restore", id });
+    return page;
+  }
+
+  async favoritePage(id: string) {
+    const page = this.patchPage(id, { favorite: !this.pages.get(id)?.favorite });
+    this.enqueue({ kind: "page.favorite", id });
+    return page;
+  }
+
+  // A copy made on the server, with template placeholders filled in.
+  async duplicatePage(id: string) {
+    const copy = await this.api.duplicatePage(id);
+    this.pages.set(copy.id, copy);
+    this.snapshot();
+    this.changed();
+    return copy;
+  }
+
+  // Today's daily note, made on the server when there is none yet.
+  async dailyPage() {
+    const page = await this.api.dailyPage();
+    this.pages.set(page.id, page);
+    this.snapshot();
+    this.changed();
+    return page;
+  }
+
+  private patchPage(id: string, attrs: Partial<Page>): Page {
+    const known = this.pages.get(id);
+    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
+    if (known) this.pages.set(id, page);
     return page;
   }
 
@@ -675,6 +800,53 @@ export class Store extends EventTarget {
     const project = { ...(known || { id, name: "" }), ...attrs, id, updated_at: new Date().toISOString() } as Project;
     if (known) this.projects.set(id, project);
     return project;
+  }
+
+  async createRoutine(attrs: RoutineAttrs) {
+    const routine: Routine = {
+      color: "blue", days: [], halfway_cue: true, sound: true, archived_at: null, position: this.routines.size,
+      ...localRoutine(attrs, []), id: localId(), updated_at: new Date().toISOString()
+    } as Routine;
+    this.routines.set(routine.id, routine);
+    this.enqueue({ kind: "routine.create", id: routine.id, attrs });
+    return routine;
+  }
+
+  async updateRoutine(id: string, attrs: RoutineAttrs) {
+    const routine = this.patchRoutine(id, localRoutine(attrs, this.routines.get(id)?.steps || []));
+    this.enqueue({ kind: "routine.update", id, attrs });
+    return routine;
+  }
+
+  async archiveRoutine(id: string) {
+    const routine = this.patchRoutine(id, { archived_at: new Date().toISOString() });
+    this.enqueue({ kind: "routine.archive", id });
+    return routine;
+  }
+
+  async restoreRoutine(id: string) {
+    const routine = this.patchRoutine(id, { archived_at: null });
+    this.enqueue({ kind: "routine.restore", id });
+    return routine;
+  }
+
+  // Its runs go with it.
+  async deleteRoutine(id: string) {
+    this.routines.delete(id);
+    if (isLocal(id)) {
+      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "routine.delete", id });
+  }
+
+  private patchRoutine(id: string, attrs: Partial<Routine>): Routine {
+    const known = this.routines.get(id);
+    const routine = { ...(known || { id, name: "" }), ...attrs, id, updated_at: new Date().toISOString() } as Routine;
+    if (known) this.routines.set(id, routine);
+    return routine;
   }
 
   async updatePreferences(prefs: Record<string, unknown>) {
@@ -736,7 +908,8 @@ export class Store extends EventTarget {
 
   get inbox() { return [...this.tasks.values()].filter((t) => t.status === "inbox").sort(byPosition); }
   get openTasks() { return [...this.tasks.values()].filter((t) => t.status !== "done").sort(byPosition); }
-  get routineList() { return [...this.routines.values()].sort((a, b) => a.name.localeCompare(b.name)); }
+  get routineList() { return [...this.routines.values()].filter((r) => !r.archived_at).sort(byPosition); }
+  get archivedRoutines() { return [...this.routines.values()].filter((r) => r.archived_at).sort(byPosition); }
   get runningFocus() { return [...this.focusSessions.values()].find((s) => s.ended_at == null) || null; }
   get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => b.started_at.localeCompare(a.started_at)); }
   // Unread first, newest first within each.
@@ -744,9 +917,8 @@ export class Store extends EventTarget {
     return [...this.notifications.values()].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
-  get pageList() {
-    return [...this.pages.values()].filter((p) => !p.archived_at).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
-  }
+  get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at).sort(byRecent); }
+  get archivedPages() { return [...this.pages.values()].filter((p) => p.archived_at).sort(byRecent); }
   project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
   get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }
   get archivedProjects() { return [...this.projects.values()].filter((p) => p.archived_at).sort(byPosition); }
@@ -814,4 +986,25 @@ export class Store extends EventTarget {
 function byPosition(a: { position?: number; created_at?: string }, b: { position?: number; created_at?: string }) {
   const p = (a.position || 0) - (b.position || 0);
   return p !== 0 ? p : (a.created_at || "").localeCompare(b.created_at || "");
+}
+
+function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
+  return (b.updated_at || "").localeCompare(a.updated_at || "");
+}
+
+// The routine fields as the local record shows them until the server
+// answers: `steps_attributes` becomes the steps list, keeping each known
+// step's learned prediction.
+function localRoutine(attrs: RoutineAttrs, known: RoutineStep[]): Partial<Routine> {
+  const { steps_attributes: sent, ...rest } = attrs;
+  if (!sent) return rest;
+  const steps: RoutineStep[] = sent.filter((s) => !s._destroy).map((s, position) => {
+    const was = known.find((k) => k.id != null && k.id === s.id);
+    const estimated = s.estimated_seconds ?? was?.estimated_seconds ?? 300;
+    return {
+      id: s.id, name: s.name ?? was?.name ?? "", icon: s.icon ?? was?.icon ?? null, estimated_seconds: estimated, optional: s.optional ?? was?.optional ?? false,
+      position, predicted_seconds: was && was.estimated_seconds === estimated ? was.predicted_seconds : estimated
+    };
+  });
+  return { ...rest, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0) };
 }

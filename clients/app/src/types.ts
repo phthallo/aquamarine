@@ -19,6 +19,7 @@ export interface Task {
   duration_minutes?: number | null;
   recurrence?: string | null;
   completed_at?: string | null;
+  paused_at?: string | null;
   created_at?: string;
   updated_at?: string;
   [key: string]: unknown;
@@ -99,6 +100,8 @@ export interface Page {
   body?: string;
   parent_id?: string | null;
   icon?: string | null;
+  favorite?: boolean;
+  template?: boolean;
   archived_at?: string | null;
   updated_at?: string;
   tags: string[];
@@ -106,10 +109,48 @@ export interface Page {
   [key: string]: unknown;
 }
 
+export interface RoutineStep {
+  id?: string;
+  name: string;
+  icon?: string | null;
+  estimated_seconds: number;
+  optional?: boolean;
+  position?: number;
+  predicted_seconds?: number;
+}
+
+// A step sent to the server: an id updates a step, `_destroy` removes it,
+// no id adds one.
+export type RoutineStepAttrs = Partial<RoutineStep> & { _destroy?: boolean };
+
 export interface Routine {
   id: string;
   name: string;
   icon?: string | null;
+  color?: string | null;
+  // "HH:MM" or null.
+  finish_by?: string | null;
+  days?: string[];
+  halfway_cue?: boolean;
+  sound?: boolean;
+  position?: number;
+  steps?: RoutineStep[];
+  predicted_seconds?: number;
+  archived_at?: string | null;
+  updated_at?: string;
+  [key: string]: unknown;
+}
+
+// What create and update send; steps go as `steps_attributes`.
+export interface RoutineAttrs {
+  name?: string;
+  icon?: string | null;
+  color?: string | null;
+  finish_by?: string | null;
+  days?: string[];
+  halfway_cue?: boolean;
+  sound?: boolean;
+  steps_attributes?: RoutineStepAttrs[];
   [key: string]: unknown;
 }
 

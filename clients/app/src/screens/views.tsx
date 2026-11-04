@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt } from "../notify";
+import { autoplan } from "./tasks";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 
@@ -90,6 +91,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
           <div class="actions">
             <button class="btn small" onClick={() => props.nav.newTask({})}>New task</button>
             <button class="btn small" onClick={() => props.nav.capture()}>Capture</button>
+            <button class="btn small" title="Schedule unscheduled tasks into today's free time" onClick={() => autoplan(props.store)}>Autoplan</button>
           </div>
         </header>
         <div class="vswitch">

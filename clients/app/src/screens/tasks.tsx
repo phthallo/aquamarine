@@ -1,4 +1,4 @@
-import { createRoot, createSignal, Show, For } from "solid-js";
+import { createRoot, createSignal, onCleanup, Show, For } from "solid-js";
 import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -6,9 +6,51 @@ import type { Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtTime, fmtMinutes, fmtDay } from "../format";
-import { attempt } from "../notify";
-import { draggable } from "../dnd";
+import { attempt, note } from "../notify";
+import { draggable, dropTarget, type Payload } from "../dnd";
 import { taskEditor } from "./task_editor";
+
+// Schedules unscheduled open tasks into the day's free time and says how
+// many landed.
+export async function autoplan(store: Store, date?: string) {
+  await attempt(async () => {
+    const planned = await store.autoplan(date);
+    note(planned ? `Planned ${planned} ${planned === 1 ? "task" : "tasks"}` : "Nothing left to plan.");
+  });
+}
+
+// Makes `list`, which renders `.task` rows in position order, reorder its
+// tasks by drag: the insertion index comes from the pointer against each
+// row's middle. `ids()` is the order the list shows. Call from a ref.
+export function reorderTarget(list: HTMLElement, store: Store, ids: () => string[]) {
+  const rows = () => [...list.querySelectorAll<HTMLElement>(":scope > .task")];
+  const indexAt = (e: MouseEvent) => {
+    const i = rows().findIndex((r) => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    return i < 0 ? rows().length : i;
+  };
+  const clear = () => { for (const r of rows()) r.classList.remove("drop-before", "drop-after"); };
+  onCleanup(dropTarget(list, {
+    accepts: (p: Payload) => p.type === "task" && p.task_id != null && ids().includes(p.task_id),
+    over: (_p, e) => {
+      clear();
+      const all = rows();
+      const i = indexAt(e);
+      (all[i] || all[all.length - 1])?.classList.add(all[i] ? "drop-before" : "drop-after");
+    },
+    leave: clear,
+    drop: (p, e) => {
+      if (p.type !== "task" || p.task_id == null) return;
+      const order = ids();
+      const from = order.indexOf(p.task_id);
+      if (from < 0) return;
+      let to = indexAt(e);
+      order.splice(from, 1);
+      if (to > from) to -= 1;
+      order.splice(to, 0, p.task_id);
+      attempt(() => store.reorderTasks(order));
+    }
+  }));
+}
 
 // One task row with a check button. Clicking the row opens the task sheet.
 export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean }) {

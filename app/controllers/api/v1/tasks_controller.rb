@@ -39,6 +39,53 @@ class Api::V1::TasksController < Api::V1::BaseController
     render json: serialize(task)
   end
 
+  def pause
+    task = account.tasks.find(params[:id])
+    task.pause!
+    render json: serialize(task)
+  end
+
+  def resume
+    task = account.tasks.find(params[:id])
+    task.resume!
+    render json: serialize(task)
+  end
+
+  def unschedule
+    task = account.tasks.find(params[:id])
+    task.unschedule!
+    render json: serialize(task)
+  end
+
+  # Receives ids in their new order, optionally with a board column; a move
+  # into or out of the done column completes or reopens the task.
+  def reorder
+    ids = Array(params[:ids]).first(500)
+    tasks = account.tasks.where(id: ids).index_by(&:id)
+    Task.transaction do
+      ids.each_with_index do |id, index|
+        task = tasks[id] or next
+        attrs = { position: index }
+        attrs[:board_column] = params[:board_column].to_i if params.key?(:board_column)
+        if attrs[:board_column] == 3 && !task.done?
+          task.complete!
+        elsif attrs.key?(:board_column) && attrs[:board_column] != 3 && task.done?
+          task.reopen!
+        end
+        task.update!(attrs)
+      end
+    end
+    head :no_content
+  end
+
+  # Schedules unscheduled open tasks into the day's free time; answers how
+  # many were placed.
+  def autoplan
+    date = params[:date].present? ? Date.parse(params[:date]) : Time.zone.today
+    planned = Planner.new(account, date).plan!
+    render json: { date: date, planned: planned }
+  end
+
   private
 
   def task_params

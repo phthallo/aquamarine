@@ -44,7 +44,7 @@ Each needs API endpoints first, then the screen.
 - [x] Focus sessions.
 - [x] Notifications.
 - [x] Search, Report, Ask.
-- [ ] Routines: create, update, archive, restore. Pages: archive, restore,
+- [x] Routines: create, update, archive, restore. Pages: archive, restore,
       favorite, duplicate, daily. Tasks: pause, resume, unschedule,
       reorder, autoplan.
 - [ ] Settings: workday, notifications, passkeys, devices, webhooks,

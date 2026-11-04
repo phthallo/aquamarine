@@ -238,6 +238,45 @@ describe("outbox", () => {
     expect(store.projectList.map((p) => p.id)).toEqual(["pr3", "pr2"]);
   });
 
+  it("queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder", async () => {
+    const routines = [{ id: "r1", name: "Morning", position: 0, archived_at: null, steps: [{ id: "r1s1", name: "Stretch", estimated_seconds: 60, predicted_seconds: 45 }], predicted_seconds: 45 }];
+    const { store, server } = make({ routines }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+
+    const made = await store.createRoutine({ name: "Evening", steps_attributes: [{ name: "Read", estimated_seconds: 600 }] });
+    await store.updateRoutine("r1", { name: "Dawn", steps_attributes: [{ id: "r1s1", name: "Stretch", estimated_seconds: 60 }, { name: "Coffee", estimated_seconds: 120 }] });
+    await store.archiveRoutine(made.id);
+    await store.favoritePage("p1");
+    await store.archivePage("p1");
+    const task = await store.createTask({ title: "Pack bags" });
+    await store.pauseTask("t1");
+    await store.reorderTasks([task.id, "t1"]);
+    await store.flush();
+    expect(store.pending).toBe(8);
+    // The local records already show the writes.
+    expect(store.routineList.map((r) => r.name)).toEqual(["Dawn"]);
+    expect(store.routines.get("r1").steps.map((s) => [s.name, s.predicted_seconds])).toEqual([["Stretch", 45], ["Coffee", 120]]);
+    expect(store.archivedRoutines.map((r) => r.name)).toEqual(["Evening"]);
+    expect(store.pageList).toEqual([]);
+    expect(store.archivedPages.map((p) => [p.title, p.favorite])).toEqual([["Home", true]]);
+    expect(store.tasks.get("t1").paused_at).toBeTruthy();
+    expect(store.inbox.map((t) => t.title)).toEqual(["Pack bags", "Buy milk"]);
+
+    server.state.down = false;
+    const attemptsWhileDown = server.state.requests.length;
+    await store.sync();
+    expect(store.pending).toBe(0);
+    const sent = server.state.requests.slice(attemptsWhileDown).filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+    expect(sent).toEqual([
+      "POST /routines", "PATCH /routines/r1", "POST /routines/r2/archive", "POST /pages/p1/favorite", "POST /pages/p1/archive",
+      "POST /tasks", "POST /tasks/t1/pause", "POST /tasks/reorder"
+    ]);
+    expect(server.state.requests.find((r) => r.path === "/tasks/reorder").body.ids).toEqual(["t2", "t1"]);
+    expect(store.routines.get("r1").steps.map((s) => s.name)).toEqual(["Stretch", "Coffee"]);
+    expect(store.archivedRoutines.map((r) => r.id)).toEqual(["r2"]);
+  });
+
   it("puts a record back to the server's version when the write is refused", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

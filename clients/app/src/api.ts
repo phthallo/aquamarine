@@ -1,5 +1,5 @@
 import type {
-  Answer, Calendar, CalendarEvent, Change, Device, FocusSession, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Report, Routine, SearchResults, Task, Today, Webhook
+  Answer, Calendar, CalendarEvent, Change, Device, FocusSession, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Report, Routine, RoutineAttrs, SearchResults, Task, Today, Webhook
 } from "./types";
 
 export class ApiError extends Error {
@@ -137,13 +137,27 @@ export class Api {
   restoreProject(id: string) { return this.post<Project>(`/projects/${id}/restore`); }
   reorderProjects(ids: string[]) { return this.post("/projects/reorder", { ids }); }
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
-  pages() { return this.get<Page[]>("/pages"); }
+  // Archived pages come too, so the pages screen can restore them.
+  pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
   createPage(title: string, body: string) { return this.post<Page>("/pages", { title, body }); }
   updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
-  routines() { return this.get<Routine[]>("/routines"); }
+  archivePage(id: string) { return this.post<Page>(`/pages/${id}/archive`); }
+  restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
+  // Toggles the favorite flag.
+  favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }
+  duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }
+  // Today's daily note; `created` is true when this call made it.
+  dailyPage() { return this.get<Page & { created: boolean }>("/pages/daily"); }
+  // Archived routines come too, so the routines screen can restore them.
+  routines() { return this.get<Routine[]>("/routines", { archived: "1" }); }
   // The routine with `running_run_id` when a run is in progress.
-  routine(id: string) { return this.get(`/routines/${id}`); }
+  routine(id: string) { return this.get<Routine & { running_run_id?: string | null }>(`/routines/${id}`); }
+  createRoutine(attrs: RoutineAttrs) { return this.post<Routine>("/routines", attrs); }
+  updateRoutine(id: string, attrs: RoutineAttrs) { return this.patch<Routine>(`/routines/${id}`, attrs); }
+  archiveRoutine(id: string) { return this.post<Routine>(`/routines/${id}/archive`); }
+  restoreRoutine(id: string) { return this.post<Routine>(`/routines/${id}/restore`); }
+  deleteRoutine(id: string) { return this.delete(`/routines/${id}`); }
   run(routineId: string, runId: string) { return this.get(`/routines/${routineId}/runs/${runId}`); }
 
   capture(text: string) { return this.post<{ tasks: Task[] }>("/captures", { text, source: "api" }); }
@@ -157,6 +171,13 @@ export class Api {
   reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
   updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }
   deleteTask(id: string) { return this.delete(`/tasks/${id}`); }
+  pauseTask(id: string) { return this.post<Task>(`/tasks/${id}/pause`); }
+  resumeTask(id: string) { return this.post<Task>(`/tasks/${id}/resume`); }
+  unscheduleTask(id: string) { return this.post<Task>(`/tasks/${id}/unschedule`); }
+  // Ids in their new order; with a board column the tasks move into it too.
+  reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
+  // Schedules unscheduled open tasks into the day's free time.
+  autoplan(date?: string) { return this.post<{ date: string; planned: number }>("/tasks/autoplan", date ? { date } : {}); }
 
   startRun(routineId: string, finishBy?: string | null) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }
   advanceRun(routineId: string, runId: string, outcome: string) { return this.post(`/routines/${routineId}/runs/${runId}/advance`, { outcome }); }

@@ -3,13 +3,17 @@ import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Routine } from "../types";
+import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Field } from "./shared_fields";
 import { attempt } from "../notify";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
 import { confirm } from "./confirm";
+import { PROJECT_COLORS } from "./projects";
+
+// The server's Routine::DAYS.
+const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 interface StepRun {
   id: string;
@@ -29,33 +33,208 @@ interface Run {
   steps: StepRun[];
 }
 
+// Active routines, with the archived ones below. A click on a row opens the
+// editor; Start begins a run.
 export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const store = useStore(props.store);
-  const list = () => (store().routineList as Routine[]).filter((r) => !r.archived_at);
   const meta = (r: Routine) => [
-    `${((r.steps as unknown[]) || []).length} steps`,
-    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds as number) : "",
+    `${(r.steps || []).length} steps`,
+    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
     r.finish_by ? `by ${r.finish_by}` : ""
   ].filter(Boolean).join(" · ");
   return (
     <>
-      <header><h1>Routines</h1></header>
-      <For each={list()} fallback={<div class="empty">No routines yet. Add one in the web settings.</div>}>{(r) => (
-        <div class="routine-row">
+      <header>
+        <h1>Routines</h1>
+        <div class="actions"><Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button></div>
+      </header>
+      <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
+        <div
+          class={`routine-row c-${r.color || "blue"}`}
+          tabIndex={0}
+          onClick={() => routineEditor(props.store, r.id)}
+          onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) routineEditor(props.store, r.id); }}
+        >
           <span class="icon">{r.icon || "◷"}</span>
           <div class="body">
             <div class="name">{r.name}</div>
             <div class="meta">{meta(r)}</div>
           </div>
-          <Button size="sm" variant="outline" onClick={() => props.nav.routine(r.id)}>Start</Button>
+          <Button size="sm" variant="outline" disabled={!(r.steps || []).length} onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.routine(r.id); }}>Start</Button>
         </div>
       )}</For>
+      <Show when={store().archivedRoutines.length}>
+        <section class="section">
+          <h2>Archived <span class="count">{store().archivedRoutines.length}</span></h2>
+          <For each={store().archivedRoutines}>{(r) => (
+            <div class="routine-row archived">
+              <span class="icon">{r.icon || "◷"}</span>
+              <div class="body"><div class="name">{r.name}</div></div>
+              <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restoreRoutine(r.id))}>Restore</Button>
+            </div>
+          )}</For>
+        </section>
+      </Show>
     </>
   );
 }
 
 export function routinesScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Routines store={store} nav={nav} />);
+  return mountScreen(() => <Routines store={store} nav={nav} />, "page routines");
+}
+
+// Makes a routine, or edits the one with `id`: name, icon, colour, finish-by
+// time, days, cues and the steps. Resolves once the dialog closes.
+export function routineEditor(store: Store, id: string | null = null): Promise<void> {
+  return new Promise((resolve) => {
+    const dispose = render(() => {
+      const close = () => {
+        queueMicrotask(dispose);
+        resolve();
+      };
+      return (
+        <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
+          <DialogContent class="routine-editor max-w-2xl">
+            <Show when={!id || store.routines.has(id)} fallback={<p class="muted">This routine was deleted.</p>}>
+              <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
+            </Show>
+          </DialogContent>
+        </Dialog>
+      );
+    }, document.createElement("div"));
+  });
+}
+
+// A step as the form holds it; `key` keeps the row stable while it moves.
+interface StepDraft {
+  key: number;
+  id?: string;
+  name: string;
+  icon: string;
+  minutes: string;
+  optional: boolean;
+}
+
+let stepKey = 0;
+const draftStep = (s?: RoutineStep): StepDraft => ({
+  key: stepKey++, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false
+});
+
+function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => void }) {
+  const r = props.routine;
+  const [name, setName] = createSignal(r?.name || "");
+  const [icon, setIcon] = createSignal(r?.icon || "");
+  const [color, setColor] = createSignal(r?.color || "blue");
+  const [finishBy, setFinishBy] = createSignal(r?.finish_by || "");
+  const [days, setDays] = createSignal<string[]>(r?.days || DAYS.slice(0, 5));
+  const [halfwayCue, setHalfwayCue] = createSignal(r?.halfway_cue ?? true);
+  const [sound, setSound] = createSignal(r?.sound ?? true);
+  const [steps, setSteps] = createSignal<StepDraft[]>(r ? (r.steps || []).map(draftStep) : [draftStep(), draftStep(), draftStep()]);
+  const removed: string[] = [];
+
+  const toggleDay = (day: string) => setDays((list) => (list.includes(day) ? list.filter((d) => d !== day) : DAYS.filter((d) => d === day || list.includes(d))));
+  const patchStep = (key: number, patch: Partial<StepDraft>) => setSteps((list) => list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  const moveStep = (index: number, by: number) => setSteps((list) => {
+    const next = [...list];
+    const [step] = next.splice(index, 1);
+    next.splice(index + by, 0, step);
+    return next;
+  });
+  function removeStep(step: StepDraft) {
+    if (step.id) removed.push(step.id);
+    setSteps((list) => list.filter((s) => s !== step));
+  }
+
+  // Blank step rows are dropped, as the web form does.
+  function attrs(): RoutineAttrs {
+    const kept = steps().filter((s) => s.name.trim());
+    const steps_attributes: RoutineStepAttrs[] = kept.map((s, position) => ({
+      id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position
+    }));
+    for (const id of removed) steps_attributes.push({ id, _destroy: true });
+    return { name: name().trim(), icon: icon().trim() || null, color: color(), finish_by: finishBy() || null, days: days(), halfway_cue: halfwayCue(), sound: sound(), steps_attributes };
+  }
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    if (!name().trim()) return;
+    const ok = await attempt(() => (r ? props.store.updateRoutine(r.id, attrs()) : props.store.createRoutine(attrs())));
+    if (ok) props.onClose();
+  }
+
+  async function archive() {
+    await attempt(() => props.store.archiveRoutine(r!.id));
+    props.onClose();
+  }
+
+  async function remove() {
+    if (!(await confirm(`Delete ${r!.name}?`, { body: "Its run history goes with it.", action: "Delete", danger: true }))) return;
+    await attempt(() => props.store.deleteRoutine(r!.id));
+    props.onClose();
+  }
+
+  return (
+    <>
+      <DialogTitle>{r ? "Edit routine" : "New routine"}</DialogTitle>
+      <form class="stack tight" onSubmit={save}>
+        <div class="row">
+          <Field id="routine-icon" label="Icon">
+            <input type="text" id="routine-icon" maxlength={8} placeholder="☀" value={icon()} onInput={(e) => setIcon(e.currentTarget.value)} />
+          </Field>
+          <Field id="routine-name" label="Name">
+            <input type="text" id="routine-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
+          </Field>
+        </div>
+        <div class="form-grid">
+          <Field id="routine-finish_by" label="Finish by" after={<span class="hint">Optional. Paces a run that starts late.</span>}>
+            <input type="time" id="routine-finish_by" value={finishBy()} onInput={(e) => setFinishBy(e.currentTarget.value)} />
+          </Field>
+          <Field id="routine-color" label="Colour">
+            <select id="routine-color" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
+              <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
+            </select>
+          </Field>
+        </div>
+        <div class="field">
+          <span class="label">Days</span>
+          <div class="choices">
+            <For each={DAYS}>{(day) => (
+              <label><input type="checkbox" checked={days().includes(day)} onChange={() => toggleDay(day)} />{day[0].toUpperCase() + day.slice(1, 3)}</label>
+            )}</For>
+          </div>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" checked={halfwayCue()} onChange={(e) => setHalfwayCue(e.currentTarget.checked)} />Halfway cue</label>
+          <label class="check"><input type="checkbox" checked={sound()} onChange={(e) => setSound(e.currentTarget.checked)} />Sound</label>
+        </div>
+
+        <h2>Steps</h2>
+        <div class="steps">
+          <For each={steps()}>{(s, i) => (
+            <div class="step">
+              <input type="text" maxlength={8} placeholder="·" aria-label="Step icon" value={s.icon} onInput={(e) => patchStep(s.key, { icon: e.currentTarget.value })} />
+              <input type="text" maxlength={120} placeholder="Step" aria-label="Step name" value={s.name} onInput={(e) => patchStep(s.key, { name: e.currentTarget.value })} />
+              <input type="number" min="0.5" max="480" step="0.5" aria-label="Minutes" value={s.minutes} onInput={(e) => patchStep(s.key, { minutes: e.currentTarget.value })} />
+              <label class="check"><input type="checkbox" checked={s.optional} onChange={(e) => patchStep(s.key, { optional: e.currentTarget.checked })} />Optional</label>
+              <button type="button" class="btn-quiet small" aria-label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}>↑</button>
+              <button type="button" class="btn-quiet small" aria-label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}>↓</button>
+              <button type="button" class="btn-quiet small" aria-label="Remove step" onClick={() => removeStep(s)}>×</button>
+            </div>
+          )}</For>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setSteps((list) => [...list, draftStep()])}>Add step</Button>
+        </div>
+
+        <div class="form-actions">
+          <Button type="submit" disabled={!name().trim()}>Save</Button>
+          <Show when={r}>
+            <Button type="button" variant="outline" onClick={archive}>Archive</Button>
+            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
+          </Show>
+          <Button type="button" variant="ghost" onClick={props.onClose}>Cancel</Button>
+        </div>
+      </form>
+    </>
+  );
 }
 
 // A routine run: one step at a time with a countdown against the step's
@@ -186,7 +365,7 @@ export function askFinishBy(routine: Routine, timeFormat: string): Promise<strin
   return new Promise((resolve) => {
     const now = new Date();
     const dispose = render(() => {
-      const [value, setValue] = createSignal((routine.finish_by as string) || "");
+      const [value, setValue] = createSignal(routine.finish_by || "");
       const close = (result: string | undefined | null) => {
         queueMicrotask(dispose);
         resolve(result);
@@ -204,7 +383,7 @@ export function askFinishBy(routine: Routine, timeFormat: string): Promise<strin
           <DialogContent class="finish-by" closeButton={false}>
             <DialogTitle>{routine.name}</DialogTitle>
             <DialogDescription>
-              {((routine.steps as unknown[]) || []).length} steps, about {fmtSecondsShort((routine.predicted_seconds as number) || 0)}. Now {fmtTime(now.toISOString(), timeFormat)}.
+              {(routine.steps || []).length} steps, about {fmtSecondsShort(routine.predicted_seconds || 0)}. Now {fmtTime(now.toISOString(), timeFormat)}.
             </DialogDescription>
             <form class="stack" onSubmit={(e) => { e.preventDefault(); go(); }}>
               <Field id="finish-by" label="Finish by">

@@ -190,6 +190,106 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "abandoned", json["status"]
   end
 
+  test "routines are created with steps, edited, archived, restored and deleted" do
+    post api_v1_routines_path, headers: @headers, params: {
+      name: "Morning", icon: "☀", color: "amber", finish_by: "08:30", days: %w[monday tuesday],
+      steps_attributes: [ { name: "Stretch", estimated_seconds: 120 }, { name: "Coffee", estimated_minutes: 5, optional: true, position: 1 } ]
+    }
+    assert_response :created
+    id = json["id"]
+    assert_equal [ "08:30", %w[monday tuesday], 0 ], json.values_at("finish_by", "days", "position")
+    assert_equal [ [ "Stretch", 120, false ], [ "Coffee", 300, true ] ], json["steps"].map { _1.values_at("name", "estimated_seconds", "optional") }
+    stretch, coffee = json["steps"].map { _1["id"] }
+
+    post api_v1_routines_path, headers: @headers, params: { name: "", color: "amber" }
+    assert_response :unprocessable_entity
+    assert_match(/Name/, json["error"])
+
+    patch api_v1_routine_path(id), headers: @headers, as: :json, params: {
+      name: "Early morning", finish_by: "", days: [],
+      steps_attributes: [ { id: stretch, _destroy: true }, { id: coffee, name: "Tea" }, { name: "Read", estimated_seconds: 600, position: 2 } ]
+    }
+    assert_response :ok
+    assert_equal [ "Early morning", nil, [] ], json.values_at("name", "finish_by", "days")
+    assert_equal [ "Tea", "Read" ], json["steps"].map { _1["name"] }
+
+    post archive_api_v1_routine_path(id), headers: @headers
+    assert_not_nil json["archived_at"]
+    get api_v1_routines_path, headers: @headers
+    assert_equal [], json
+    get api_v1_routines_path, headers: @headers, params: { archived: 1 }
+    assert_equal [ "Early morning" ], json.map { _1["name"] }
+    post restore_api_v1_routine_path(id), headers: @headers
+    assert_nil json["archived_at"]
+
+    delete api_v1_routine_path(id), headers: @headers
+    assert_response :no_content
+    get api_v1_routine_path(id), headers: @headers
+    assert_response :not_found
+  end
+
+  test "pages are archived, restored, favorited and duplicated" do
+    page = as_account(@account) { @account.pages.create!(title: "Trip", body: "Packing for {{title}}", template: true) }
+
+    post archive_api_v1_page_path(page), headers: @headers
+    assert_not_nil json["archived_at"]
+    get api_v1_pages_path, headers: @headers
+    assert_equal [], json
+    get api_v1_pages_path, headers: @headers, params: { archived: 1 }
+    assert_equal [ "Trip" ], json.map { _1["title"] }
+    post restore_api_v1_page_path(page), headers: @headers
+    assert_nil json["archived_at"]
+
+    post favorite_api_v1_page_path(page), headers: @headers
+    assert_equal true, json["favorite"]
+    post favorite_api_v1_page_path(page), headers: @headers
+    assert_equal false, json["favorite"]
+
+    post duplicate_api_v1_page_path(page), headers: @headers
+    assert_response :created
+    assert_not_equal page.id, json["id"]
+    assert_equal [ "Trip", "Packing for Trip", false ], json.values_at("title", "body", "template")
+  end
+
+  test "daily finds or creates today's note" do
+    get api_v1_daily_page_path, headers: @headers
+    assert_response :created
+    assert_equal [ Time.zone.today.iso8601, true ], json.values_at("title", "created")
+    id = json["id"]
+    assert_equal Page::DAILY_FOLDER, @account.pages.find(json["parent_id"]).title
+
+    get api_v1_daily_page_path, headers: @headers
+    assert_response :ok
+    assert_equal [ id, false ], json.values_at("id", "created")
+  end
+
+  test "tasks pause, resume, unschedule, reorder and autoplan" do
+    first, second = as_account(@account) do
+      [ @account.tasks.create!(title: "First", position: 0, scheduled_at: Time.zone.now.change(hour: 9)), @account.tasks.create!(title: "Second", position: 1) ]
+    end
+
+    post pause_api_v1_task_path(first), headers: @headers
+    assert_not_nil json["paused_at"]
+    post resume_api_v1_task_path(first), headers: @headers
+    assert_nil json["paused_at"]
+
+    post unschedule_api_v1_task_path(first), headers: @headers
+    assert_equal [ nil, "inbox" ], json.values_at("scheduled_at", "status")
+
+    post reorder_api_v1_tasks_path, headers: @headers, params: { ids: [ second.id, first.id ] }
+    assert_response :no_content
+    get api_v1_tasks_path, headers: @headers
+    assert_equal [ "Second", "First" ], json.map { _1["title"] }
+
+    post reorder_api_v1_tasks_path, headers: @headers, params: { ids: [ first.id ], board_column: 3 }
+    assert_equal "done", first.reload.status
+
+    post autoplan_api_v1_tasks_path, headers: @headers, params: { date: Date.tomorrow.iso8601 }
+    assert_equal [ Date.tomorrow.iso8601, 1 ], json.values_at("date", "planned")
+    assert_equal "planned", second.reload.status
+    assert_equal Date.tomorrow, second.scheduled_at.in_time_zone.to_date
+  end
+
   test "today returns the plan for the day" do
     as_account(@account) { @account.tasks.create!(title: "Now", scheduled_at: Time.zone.now.change(hour: 9)) }
     get api_v1_today_path, headers: @headers

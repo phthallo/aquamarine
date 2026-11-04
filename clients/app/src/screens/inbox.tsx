@@ -3,9 +3,10 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { Button } from "~/ui/button";
-import { TaskRow } from "./tasks";
+import { TaskRow, reorderTarget } from "./tasks";
 import { Section } from "./today";
 
+// Inbox tasks in their order; rows drag to reorder.
 export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
   const store = useStore(props.store);
   const inbox = () => store().inbox;
@@ -18,7 +19,9 @@ export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
           <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button>
         </div>
       </header>
-      <For each={inbox()} fallback={<div class="empty">Inbox is empty</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
+      <div class="list" ref={(el) => reorderTarget(el, props.store, () => props.store.inbox.map((t) => t.id))}>
+        <For each={inbox()} fallback={<div class="empty">Inbox is empty</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
+      </div>
       <Show when={planned().length}>
         <Section title="Planned" count={planned().length}>
           <For each={planned()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>

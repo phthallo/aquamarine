@@ -15,13 +15,13 @@ class Planner
     cursor = [ work_start, Time.current.change(sec: 0) ].max if @date == Time.zone.today
     cursor ||= work_start
     busy = day.timeline.map { |item| item.is_a?(Task) ? [ item.scheduled_at, item.scheduled_end ] : [ item.starts_at, item.ends_at ] }
-    candidates.each_with_object(0) do |task, count|
-      slot = free_slot(cursor, work_end, busy, task.effective_duration.minutes) or next
+    candidates.count do |task|
+      slot = free_slot(cursor, work_end, busy, task.effective_duration.minutes) or next false
       task.schedule!(slot)
       busy << [ slot, slot + task.effective_duration.minutes ]
       cursor = slot + task.effective_duration.minutes + GAP
-      count += 1 if true
-    end.then { |_| busy.size - day.timeline.size }
+      true
+    end
   end
 
   private

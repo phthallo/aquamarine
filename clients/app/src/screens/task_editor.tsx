@@ -184,8 +184,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   if (id) props.store.api.task(id).then((full) => setSubtasks(full.subtasks || [])).catch(() => {});
 
   const done = existing?.status === "done";
+  const paused = !!existing?.paused_at;
   async function finish() {
     if (await attempt(() => (done ? props.store.reopenTask(id!) : props.store.completeTask(id!)))) props.onClose(true);
+  }
+  async function pause() {
+    if (await attempt(() => (paused ? props.store.resumeTask(id!) : props.store.pauseTask(id!)))) props.onClose(true);
+  }
+  // Back to the inbox without a time; the due date stays.
+  async function unschedule() {
+    if (await attempt(() => props.store.unscheduleTask(id!))) props.onClose(true);
   }
   async function remove() {
     if (!(await confirm(`Delete “${existing!.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true }))) return;
@@ -275,6 +283,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         <Show when={existing}>
           <Button variant="outline" onClick={finish}>{done ? "Reopen" : "Done"}</Button>
           <Show when={!done && !isLocal(id)}><Button variant="outline" onClick={focus}>Focus</Button></Show>
+          <Show when={!done}><Button variant="outline" onClick={pause}>{paused ? "Resume" : "Pause"}</Button></Show>
+          <Show when={existing!.scheduled_at}><Button variant="outline" onClick={unschedule}>Unschedule</Button></Show>
           <Button variant="ghost" onClick={remove}>Delete</Button>
         </Show>
         <Button variant="ghost" onClick={() => props.onClose(null)}>Cancel</Button>
