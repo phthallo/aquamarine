@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, Change, FocusSession, Me, Notification, Page, Parsed, Project, Routine, Task, Today } from "./types";
+import type { Answer, Calendar, CalendarEvent, Change, FocusSession, Me, Notification, Page, Parsed, Project, Report, Routine, SearchResults, Task, Today } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -118,6 +118,11 @@ export class Api {
   updateEvent(id: string, attrs: Partial<CalendarEvent>) { return this.patch<CalendarEvent>(`/calendar_events/${id}`, attrs); }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
+  search(q: string) { return this.get<SearchResults>("/search", { q }); }
+  // The week holding `date` (YYYY-MM-DD); this week without one.
+  report(date?: string) { return this.get<Report>("/report", date ? { date } : undefined); }
+  // 403 with "ask not set up" until the workspace adds a model key in Settings.
+  ask(question: string) { return this.post<Answer>("/ask", { question }); }
 
   // Records
   tasks() { return this.get<Task[]>("/tasks"); }

@@ -15,7 +15,10 @@ function stable(value: unknown): string {
   if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-const TAB_NAMES: Record<string, string> = { today: "Today", inbox: "Inbox", tasks: "Tasks", calendar: "Calendar", projects: "Projects", routines: "Routines", pages: "Pages", settings: "Settings" };
+const TAB_NAMES: Record<string, string> = {
+  today: "Today", inbox: "Inbox", tasks: "Tasks", calendar: "Calendar", projects: "Projects", routines: "Routines", pages: "Pages", settings: "Settings",
+  focus: "Focus", notifications: "Notifications", search: "Search", report: "Report", ask: "Ask"
+};
 // The band along each edge of a pane that splits it on a drop, as a share
 // of the pane; the rest of the pane adds a tab. Below `SMALL` the band is
 // too thin to aim for and the preview is a line on the edge instead.

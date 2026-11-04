@@ -81,7 +81,12 @@ describe("app", () => {
   });
 
   it("opens the workspace menu and the palette from the shell", async () => {
-    const server = fakeServer();
+    const server = fakeServer({
+      tasks: [
+        { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] },
+        { id: "t2", title: "Home insurance", status: "done", position: 2, tags: [] }
+      ]
+    });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
@@ -102,7 +107,11 @@ describe("app", () => {
     const palette = document.querySelector(".palette");
     expect(palette).not.toBeNull();
     fireEvent.input(palette!.querySelector("input")!, { target: { value: "hom" } });
-    expect([...palette!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["▭HomePage"]);
+    const rows = () => [...palette!.querySelectorAll("li")].map((li) => li.textContent);
+    expect(rows()).toEqual(["▭HomePage"]);
+    // Few local matches: the server's search adds what the store does not hold, without repeating the page.
+    await wait(300);
+    expect(rows()).toEqual(["▭HomePage", "●Home insuranceDone"]);
     store.stop();
   });
 

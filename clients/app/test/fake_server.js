@@ -85,6 +85,17 @@ export function fakeServer(options = {}) {
       }
       return json(project);
     }
+    if (path === "/search") {
+      const q = (u.searchParams.get("q") || "").toLowerCase();
+      const hit = (text) => (text || "").toLowerCase().includes(q);
+      return json({
+        query: q,
+        pages: state.pages.filter((p) => hit(p.title) || hit(p.body)).map(({ body: _b, ...p }) => p),
+        tasks: state.tasks.filter((t) => hit(t.title)),
+        projects: state.projects.filter((p) => hit(p.name)),
+        routines: state.routines.filter((r) => hit(r.name))
+      });
+    }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {
       const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", updated_at: "2026-11-03T10:00:00Z" };

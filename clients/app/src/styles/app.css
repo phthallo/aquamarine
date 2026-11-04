@@ -382,6 +382,16 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .page-row .icon { width: 22px; text-align: center; color: var(--ink-3); }
 .page-row .title { flex: 1; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-row .when { font-size: 12px; color: var(--ink-3); }
+/* Project rows in search results are buttons: a project opens as a filtered tasks tab. */
+button.page-row { width: calc(100% + 16px); border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+button.page-row:hover { background: var(--surface-2); }
+
+/* Search and Ask */
+.search-box { width: 100%; font-size: 16px; padding: 10px 12px; }
+.ask-form { display: flex; gap: 8px; align-items: center; }
+.ask-form .search-box { flex: 1; }
+.ask-answer { margin-top: 24px; font-size: 16px; line-height: 1.65; }
+.empty.error { color: var(--danger); }
 
 /* Settings */
 .page.settings { display: block; }

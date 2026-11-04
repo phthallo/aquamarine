@@ -134,6 +134,44 @@ export interface Notification {
   created_at: string;
 }
 
+// What the search endpoint answers for one query; pages come without bodies.
+export interface SearchResults {
+  query: string;
+  pages: Page[];
+  tasks: Task[];
+  projects: Project[];
+  routines: Routine[];
+}
+
+export interface ReportDay {
+  date: string;
+  focus_minutes: number;
+  flow_sessions: number;
+  tasks_done: number;
+}
+
+// One week's figures from the report endpoint. Dates are YYYY-MM-DD.
+export interface Report {
+  week: { start: string; end: string; previous: string; next: string };
+  empty: boolean;
+  focus_minutes: number;
+  flow_sessions: number;
+  tasks_done: number;
+  // Flow time as a percentage of the week's planned work hours.
+  flow_efficiency: number;
+  routines_finished: number;
+  peak_day: string | null;
+  by_day: ReportDay[];
+  by_project: { name: string; minutes: number; tasks: number }[];
+  routine_runs: { id: string; routine_id: string; name: string; icon: string | null; finished_at: string; actual_seconds: number }[];
+}
+
+// The model's answer to a question, in Markdown, with the pages it was given.
+export interface Answer {
+  answer: string;
+  sources: Pick<Page, "id" | "title" | "icon">[];
+}
+
 export interface Account {
   id: string;
   name: string;

@@ -383,4 +383,81 @@ class ApiTest < ActionDispatch::IntegrationTest
     get api_v1_me_path, headers: { "Accept" => "application/json" }
     assert_response :success
   end
+
+  test "search returns matching pages, tasks, projects and routines" do
+    as_account(@account) do
+      @account.pages.create!(title: "Garden plan", body: "Plant tomatoes")
+      @account.pages.create!(title: "Groceries", body: "milk")
+      @account.tasks.create!(title: "Water the garden")
+      @account.projects.create!(name: "Garden shed")
+      @account.routines.create!(name: "Garden walk", days: Routine::DAYS, steps_attributes: [ { name: "Walk", estimated_seconds: 600 } ])
+    end
+    get api_v1_search_path, headers: @headers, params: { q: "garden" }
+    assert_response :success
+    assert_equal [ "Garden plan" ], json["pages"].map { _1["title"] }
+    assert_not json["pages"].first.key?("body")
+    assert_equal [ "Water the garden" ], json["tasks"].map { _1["title"] }
+    assert_equal [ "Garden shed" ], json["projects"].map { _1["name"] }
+    assert_equal [ "Garden walk" ], json["routines"].map { _1["name"] }
+
+    get api_v1_search_path, headers: @headers, params: { q: "  " }
+    assert_response :success
+    assert_equal({ "query" => "", "pages" => [], "tasks" => [], "projects" => [], "routines" => [] }, json)
+  end
+
+  test "report sums the week's focus, tasks and routines" do
+    as_account(@account) do
+      project = @account.projects.create!(name: "Writing")
+      task = @account.tasks.create!(title: "Draft", project: project, duration_minutes: 30)
+      @account.focus_sessions.create!(task: task, started_at: Time.zone.parse("2026-11-03 09:00"), ended_at: Time.zone.parse("2026-11-03 09:30"), planned_minutes: 25)
+      @account.focus_sessions.create!(task: task, started_at: Time.zone.parse("2026-11-04 09:00"), ended_at: Time.zone.parse("2026-11-04 09:10"), planned_minutes: 25)
+      task.update!(status: "done", completed_at: Time.zone.parse("2026-11-03 10:00"))
+      routine = @account.routines.create!(name: "Morning", days: Routine::DAYS, steps_attributes: [ { name: "Shower", estimated_seconds: 600 } ])
+      run = routine.start!
+      run.update!(started_at: Time.zone.parse("2026-11-05 07:00"))
+      run.finish!(now: Time.zone.parse("2026-11-05 07:12"))
+    end
+    get api_v1_report_path, headers: @headers, params: { date: "2026-11-05" }
+    assert_response :success
+    assert_equal "2026-11-02", json.dig("week", "start")
+    assert_equal "2026-11-08", json.dig("week", "end")
+    assert_equal "2026-10-26", json.dig("week", "previous")
+    assert_equal "2026-11-09", json.dig("week", "next")
+    assert_equal false, json["empty"]
+    assert_equal 40, json["focus_minutes"]
+    assert_equal 1, json["flow_sessions"]
+    assert_equal 1, json["tasks_done"]
+    assert_equal 1, json["routines_finished"]
+    assert_equal "2026-11-03", json["peak_day"]
+    assert_equal 7, json["by_day"].size
+    assert_equal({ "date" => "2026-11-03", "focus_minutes" => 30, "flow_sessions" => 1, "tasks_done" => 1 }, json["by_day"][1])
+    assert_equal [ { "name" => "Writing", "minutes" => 30, "tasks" => 1 } ], json["by_project"]
+    assert_equal "Morning", json["routine_runs"].first["name"]
+    assert_equal 720, json["routine_runs"].first["actual_seconds"]
+
+    get api_v1_report_path, headers: @headers, params: { date: "2020-01-01" }
+    assert_equal true, json["empty"]
+    get api_v1_report_path, headers: @headers, params: { date: "last week" }
+    assert_response :bad_request
+  end
+
+  test "ask answers from the pages once a model key is set" do
+    post api_v1_ask_path, headers: @headers, params: { question: "what should I read" }
+    assert_response :forbidden
+    assert_equal "ask not set up", json["error"]
+
+    @account.update!(ai_enabled: true, ai_api_key: "sk-ant-test")
+    as_account(@account) { @account.pages.create!(title: "Reading list", body: "Read Dune in spring") }
+    stub_request(:post, "https://api.anthropic.com/v1/messages")
+      .to_return(json_response({ id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn",
+        content: [ { type: "text", text: "Dune. [Reading list]" } ], usage: { input_tokens: 1, output_tokens: 1 } }))
+    post api_v1_ask_path, headers: @headers, params: { question: "what should I read" }
+    assert_response :success
+    assert_equal "Dune. [Reading list]", json["answer"]
+    assert_equal [ "Reading list" ], json["sources"].map { _1["title"] }
+
+    post api_v1_ask_path, headers: @headers, params: { question: "" }
+    assert_response :unprocessable_entity
+    assert_equal "Ask something first.", json["error"]
+  end
 end

@@ -14,6 +14,9 @@ import { projectsScreen } from "./projects";
 import { settingsScreen } from "./settings";
 import { focusScreen } from "./focus";
 import { notificationsScreen } from "./notifications";
+import { searchScreen } from "./search";
+import { reportScreen } from "./report";
+import { askScreen } from "./ask";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -49,6 +52,9 @@ interface PaletteItem {
   run: () => void;
 }
 
+// Below this many local matches the palette also asks the server.
+const PALETTE_LOCAL_ENOUGH = 4;
+const PALETTE_DEBOUNCE = 250;
 
 const NAV: [string, string, string][] = [
   ["today", "Today", "◐"],
@@ -59,6 +65,9 @@ const NAV: [string, string, string][] = [
   ["routines", "Routines", "◷"],
   ["pages", "Pages", "▭"],
   ["focus", "Focus", "◎"],
+  ["search", "Search", "⌕"],
+  ["report", "Report", "▥"],
+  ["ask", "Ask", "?"],
   ["notifications", "Notifications", "◔"]
 ];
 
@@ -125,7 +134,8 @@ export function Shell(props: { store: Store }) {
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen, notifications: notificationsScreen
+      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen,
+      notifications: notificationsScreen, search: searchScreen, report: reportScreen, ask: askScreen
     };
     return (builders[head] || todayScreen)(s, nav);
   }
@@ -277,9 +287,41 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
     ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || "◷", run: () => props.nav.routine(r.id) })),
     ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
   ];
-  const items = () => {
+  const local = () => {
     const q = query().trim().toLowerCase();
-    return all().filter((i) => !q || i.label.toLowerCase().includes(q)).slice(0, 12);
+    return all().filter((i) => !q || i.label.toLowerCase().includes(q));
+  };
+  // The store only holds synced, open records; when few of them match, the
+  // server's search fills the rest of the list (done tasks, page bodies).
+  const [remote, setRemote] = createSignal<PaletteItem[]>([]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  createEffect(on(query, (raw) => {
+    clearTimeout(timer);
+    const mine = ++generation;
+    setRemote([]);
+    const q = raw.trim();
+    if (q.length < 2 || local().length >= PALETTE_LOCAL_ENOUGH) return;
+    timer = setTimeout(async () => {
+      try {
+        const r = await s.api.search(q);
+        if (mine !== generation) return;
+        setRemote([
+          ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || "▭", run: () => props.nav.page(p.id) })),
+          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? "●" : "○", run: () => taskSheet(s, t.id) })),
+          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || "◷", run: () => props.nav.routine(routine.id) })),
+          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: "◆", run: () => props.nav.openTab("tasks/list", { filter: { project_id: p.id } }) }))
+        ]);
+      } catch {
+        // Local matches stand on their own when the server is unreachable.
+      }
+    }, PALETTE_DEBOUNCE);
+  }, { defer: true }));
+  onCleanup(() => { clearTimeout(timer); generation++; });
+  const items = () => {
+    const mine = local();
+    const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));
+    return [...mine, ...remote().filter((i) => !seen.has(`${i.kind}:${i.label}`))].slice(0, 12);
   };
   function pick(idx: number) {
     const item = items()[idx];

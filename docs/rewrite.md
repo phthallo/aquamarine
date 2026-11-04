@@ -43,7 +43,7 @@ Each needs API endpoints first, then the screen.
 - [x] Calendar (day and week) and calendar events.
 - [x] Focus sessions.
 - [x] Notifications.
-- [ ] Search, Report, Ask.
+- [x] Search, Report, Ask.
 - [ ] Routines: create, update, archive, restore. Pages: archive, restore,
       favorite, duplicate, daily. Tasks: pause, resume, unschedule,
       reorder, autoplan.

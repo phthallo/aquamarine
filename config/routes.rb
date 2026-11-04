@@ -135,6 +135,9 @@ Rails.application.routes.draw do
       resources :notifications, only: %i[index update] do
         collection { post :read_all }
       end
+      get "search", to: "searches#show"
+      get "report", to: "reports#show"
+      post "ask", to: "asks#create"
     end
   end
 
