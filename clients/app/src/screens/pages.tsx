@@ -9,6 +9,7 @@ import { fmtRelative } from "../format";
 import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
+import { tagChipClass } from "../views/task_views";
 
 // Pages by last edit, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily"> }) {
@@ -27,6 +28,11 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
           <span class="icon">{p.icon || "▭"}</span>
           <span class="title">{p.title}</span>
           <Show when={p.favorite}><span class="star" title="Favorite">★</span></Show>
+          <Show when={p.tags?.length}>
+            <span class="tags">
+              <For each={p.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
+            </span>
+          </Show>
           <span class="when">{fmtRelative(p.updated_at)}</span>
         </a>
       )}</For>

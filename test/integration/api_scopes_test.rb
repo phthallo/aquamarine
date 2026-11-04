@@ -118,6 +118,15 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
     assert_equal cursor, json["cursor"]
   end
 
+  test "me lists tag colours only to a token that reads tags" do
+    @account.tags.create!(name: "home", color: "blue")
+    @account.tags.create!(name: "misc", color: "gray")
+    get api_v1_me_path, headers: scoped_headers("read:workspace", "read:tags")
+    assert_equal({ "home" => "blue" }, json["tag_colors"])
+    get api_v1_me_path, headers: scoped_headers("read:workspace")
+    assert_equal({}, json["tag_colors"])
+  end
+
   private
 
   def scoped_headers(*scopes)

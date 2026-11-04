@@ -226,6 +226,8 @@ export interface Me {
   account: Account;
   accounts: Account[];
   cursor: number;
+  // Tag name to colour, for the tags not left gray.
+  tag_colors?: Record<string, string>;
 }
 
 // Onboarding state: the preferences its steps edit and the projects made so far.

@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
-import { Field, TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
+import { Field, TagsField, CategoryField, DateField, LocationField, splitTags } from "./shared_fields";
 
 const PRIORITIES = [["0", "None"], ["1", "Low"], ["2", "Medium"], ["3", "High"]];
 const REPEATS = [["", "Never"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["monthly", "Monthly"]];
@@ -243,9 +243,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         </Field>
         <TagsField store={props.store} prefix="task" value={tags()} onInput={typed("tags", setTags)} />
         <CategoryField store={props.store} prefix="task" value={category()} onInput={typed("category", setCategory)} />
-        <Field id="task-location" label="Location">
-          <input id="task-location" type="text" value={location()} autocomplete="off" onInput={edit("location", setLocation)} />
-        </Field>
+        <LocationField store={props.store} prefix="task" value={location()} onInput={typed("location", setLocation)} />
       </div>
       <Field id="task-notes" label="Notes">
         <textarea id="task-notes" rows="2" value={notes()} onInput={edit("notes", setNotes)} />

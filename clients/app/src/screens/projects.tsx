@@ -6,7 +6,8 @@ import type { Nav, Screen } from "./shell";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { Field } from "./shared_fields";
+import { ColorSwatches, Field, Picker, knownTags } from "./shared_fields";
+import { tagChipClass } from "../views/task_views";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -75,7 +76,7 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
           >
             <span class="dot" />
             <span class="name">{p.name}</span>
-            <Show when={p.keyword}><span class="chip">#{p.keyword}</span></Show>
+            <Show when={p.keyword}>{(keyword) => <span class={tagChipClass(store().tagColors[keyword()])}>{keyword()}</span>}</Show>
             <span class="count">{openCount(p)} open</span>
             <Button size="sm" variant="ghost" onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.openTab("tasks/list", { filter: { project_id: p.id } }); }}>Tasks</Button>
           </div>
@@ -83,9 +84,7 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
       </div>
       <form class="new-project" onSubmit={add}>
         <input type="text" placeholder="New project" aria-label="New project" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <select aria-label="Colour" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
-          <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
-        </select>
+        <ColorSwatches colors={PROJECT_COLORS} value={color()} label="Colour" onChange={setColor} />
         <Button type="submit" variant="outline" disabled={!name().trim()}>Add</Button>
       </form>
       <Show when={store().archivedProjects.length}>
@@ -161,13 +160,12 @@ function ProjectEditor(props: { store: Store; project: Project; onClose: () => v
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
         </Field>
-        <Field id="project-color" label="Colour">
-          <select id="project-color" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
-            <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
-          </select>
-        </Field>
+        <div class="field">
+          <span class="label" id="project-color">Colour</span>
+          <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="project-color" onChange={setColor} />
+        </div>
         <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
-          <input type="text" id="project-keyword" maxlength={40} value={keyword()} onInput={(e) => setKeyword(e.currentTarget.value)} />
+          <Picker id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
         </Field>
         <div class="form-actions">
           <Button type="submit" disabled={!name().trim()}>Save</Button>

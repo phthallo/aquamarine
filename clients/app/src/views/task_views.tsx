@@ -29,11 +29,17 @@ export interface ViewOptions {
   projects?: Project[];
   weekStart?: string;
   timeFormat?: string;
+  tagColors?: Record<string, string>;
   onOpen?: (task: Task) => void;
   onToggle?: (task: Task) => void;
   onMove?: (task: Task, patch: Patch) => void;
   onAdd?: (patch: Patch) => void;
   onNavigate?: (day: string) => void;
+}
+
+// The classes for a tag chip, tinted when the workspace gave the tag a colour.
+export function tagChipClass(color?: string) {
+  return color ? `chip tag tinted c-${color}` : "chip tag";
 }
 
 interface Ctx {
@@ -43,6 +49,7 @@ interface Ctx {
   projects: Project[];
   weekStart: "monday" | "sunday";
   timeFormat: string;
+  tagColors: Record<string, string>;
   onOpen?: (task: Task) => void;
   onToggle?: (task: Task) => void;
   onMove?: (task: Task, patch: Patch) => void;
@@ -67,6 +74,7 @@ export function TaskView(props: { view: string; tasks: Task[] } & ViewOptions) {
       projects: props.projects || [],
       weekStart: props.weekStart === "sunday" ? "sunday" : "monday",
       timeFormat: props.timeFormat || "24h",
+      tagColors: props.tagColors || {},
       onOpen: props.onOpen,
       onToggle: props.onToggle,
       onMove: props.onMove,
@@ -294,7 +302,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
   if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()}>{project.name}</span>);
-  if (!compact) for (const tag of task.tags || []) meta.push(<span class="chip tag">{tag}</span>);
+  if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])}>{tag}</span>);
   const priority = task.priority || 0;
   const movable = Boolean(ctx.onMove);
 

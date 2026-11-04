@@ -548,6 +548,19 @@ button.page-row:hover { background: var(--surface-2); }
 .pick li[aria-selected="true"] { background: var(--surface-2); }
 .pick li.add { color: var(--accent); }
 
+/* Tags the workspace gave a colour, tinted like project chips */
+.chip.tinted { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
+.page-row .tags { display: flex; gap: 4px; flex-shrink: 0; }
+@media (max-width: 560px) { .page-row .tags { display: none; } }
+
+/* Colour pickers for projects and tags */
+.field > span.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.color-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 2px; }
+.color-pick button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer; box-shadow: 0 0 0 2px var(--bg), 0 0 0 2px transparent; transition: box-shadow 120ms var(--ease-out), transform 120ms var(--ease-out); }
+.color-pick button:hover { transform: scale(1.12); }
+.color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
+.color-pick button:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+
 /* Task sheet */
 .task-editor .field { margin-bottom: 8px; }
 .task-editor textarea { min-height: 64px; }

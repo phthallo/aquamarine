@@ -24,7 +24,9 @@ class Api::V1::MeController < Api::V1::BaseController
       user: { id: Current.user.id, name: Current.user.name, email_address: Current.identity.email_address },
       account: { id: account.id, name: account.name, onboarded: account.onboarded?, preferences: Account::Preferences::DEFAULTS.keys.index_with { |k| account.preference(k) } },
       accounts: Current.user.accounts.map { |a| { id: a.id, name: a.name } },
-      cursor: account.change_entries.maximum(:id) || 0
+      cursor: account.change_entries.maximum(:id) || 0,
+      # Gray is the default, so only the tags given a colour are listed.
+      tag_colors: can_read?("tags") ? account.tags.where.not(color: "gray").pluck(:name, :color).to_h : {}
     }
   end
 end

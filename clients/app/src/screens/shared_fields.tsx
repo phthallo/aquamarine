@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import { X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { tagChipClass } from "../views/task_views";
 
 // A labelled control. The id ties the label to the input.
 export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element }) {
@@ -29,7 +30,7 @@ export function TagsField(props: SharedFieldProps & { store: Store }) {
   const id = () => `${props.prefix}-tags`;
   return (
     <Field id={id()} label="Tags">
-      <Picker id={id()} multiple chip="tag" options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
+      <Picker id={id()} multiple hash chipClass={(tag) => tagChipClass(store().tagColors[tag])} options={knownTags(store())} value={splitTags(props.value)} onChange={(tags) => props.onInput(tags.join(", "))} />
     </Field>
   );
 }
@@ -41,6 +42,50 @@ export function CategoryField(props: SharedFieldProps & { store: Store }) {
     <Field id={id()} label="Category">
       <Picker id={id()} options={knownCategories(store())} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
     </Field>
+  );
+}
+
+// Places already used on tasks, plus any the caller has seen elsewhere (the
+// calendar passes the locations of the events it loaded).
+export function LocationField(props: SharedFieldProps & { store: Store; seen?: string[] }) {
+  const store = useStore(props.store);
+  const id = () => `${props.prefix}-location`;
+  return (
+    <Field id={id()} label="Location">
+      <Picker id={id()} options={knownLocations(store(), props.seen)} value={props.value ? [props.value] : []} onChange={(values) => props.onInput(values[0] || "")} />
+    </Field>
+  );
+}
+
+// A row of colour dots that behaves as a radio group: arrow keys move the
+// choice and the focus together.
+export function ColorSwatches(props: { colors: readonly string[]; value: string; onChange: (color: string) => void; label?: string; labelledBy?: string }) {
+  const name = (c: string) => c[0].toUpperCase() + c.slice(1);
+  const current = () => Math.max(0, props.colors.indexOf(props.value));
+  function keydown(e: KeyboardEvent) {
+    const by = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!by) return;
+    e.preventDefault();
+    const next = (current() + by + props.colors.length) % props.colors.length;
+    props.onChange(props.colors[next]);
+    ((e.currentTarget as HTMLElement).parentElement!.children[next] as HTMLElement).focus();
+  }
+  return (
+    <div class="color-pick" role="radiogroup" aria-label={props.label} aria-labelledby={props.labelledBy}>
+      <For each={props.colors}>{(c, i) => (
+        <button
+          type="button"
+          role="radio"
+          class={`c-${c}`}
+          aria-checked={props.value === c}
+          aria-label={name(c)}
+          title={name(c)}
+          tabIndex={i() === current() ? 0 : -1}
+          onClick={() => props.onChange(c)}
+          onKeyDown={keydown}
+        />
+      )}</For>
+    </div>
   );
 }
 
@@ -57,15 +102,16 @@ export function DateField(props: SharedFieldProps & { label?: string }) {
 // with the typed text offered as a new value when it matches none. With
 // `multiple` the chosen values become chips in front of the input and a
 // comma or Enter commits what was typed; without it the input holds the one
-// value and typing edits it directly.
-function Picker(props: { id: string; options: string[]; value: string[]; multiple?: boolean; chip?: string; onChange: (values: string[]) => void }) {
+// value and typing edits it directly. `hash` drops a leading # from what is
+// typed, for values that are tags.
+export function Picker(props: { id: string; options: string[]; value: string[]; multiple?: boolean; hash?: boolean; chipClass?: (value: string) => string; onChange: (values: string[]) => void }) {
   // What is typed in multiple mode; in single mode the value itself is the text.
   const [text, setText] = createSignal("");
   const [open, setOpen] = createSignal(false);
   const [active, setActive] = createSignal(0);
   let input!: HTMLInputElement;
 
-  const clean = (s: string) => s.trim().replace(/^#/, "");
+  const clean = (s: string) => (props.hash ? s.trim().replace(/^#/, "") : s.trim());
   const chosen = () => (props.multiple ? props.value : []);
   const shown = () => (props.multiple ? text() : props.value[0] || "");
   const typed = () => clean(shown());
@@ -138,7 +184,7 @@ function Picker(props: { id: string; options: string[]; value: string[]; multipl
     <div class="pick" id={`${props.id}-field`}>
       <div class="box" onClick={() => input.focus()}>
         <For each={chosen()}>{(value) => (
-          <span class="chip" classList={{ [props.chip || ""]: !!props.chip }}>
+          <span class={props.chipClass?.(value) || "chip"}>
             <span>{value}</span>
             <button type="button" aria-label={`Remove ${value}`} onClick={(e) => { e.stopPropagation(); remove(value); input.focus(); }}><X /></button>
           </span>
@@ -163,7 +209,7 @@ function Picker(props: { id: string; options: string[]; value: string[]; multipl
         <ul id={`${props.id}-list`} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           <For each={items()}>{(item, i) => (
             <li role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
-              <Show when={item.add} fallback={<span>{item.value}</span>}>Add “{item.value}”</Show>
+              <Show when={item.add} fallback={<span class={props.chipClass?.(item.value)}>{item.value}</span>}>Add “{item.value}”</Show>
             </li>
           )}</For>
         </ul>
@@ -180,6 +226,12 @@ export function knownTags(store: Store): string[] {
   const names = new Set<string>();
   for (const t of store.tasks.values()) for (const name of t.tags || []) names.add(name);
   for (const p of store.pages.values()) for (const name of p.tags || []) names.add(name);
+  return [...names].sort();
+}
+
+export function knownLocations(store: Store, seen: string[] = []): string[] {
+  const names = new Set(seen.filter(Boolean));
+  for (const t of store.tasks.values()) if (t.location) names.add(t.location);
   return [...names].sort();
 }
 

@@ -72,6 +72,17 @@ export class Store extends EventTarget {
     this._me = me;
     setDateFormat(this.pref("date_format"));
   }
+  get tagColors(): Record<string, string> { return this._me?.tag_colors || {}; }
+  // Settings edits tags through their own endpoint; this keeps the chips in
+  // step until the next refresh brings the same map back.
+  setTagColor(name: string, color: string | null) {
+    if (!this._me) return;
+    const next = { ...this.tagColors };
+    if (color && color !== "gray") next[name] = color;
+    else delete next[name];
+    this._me = { ...this._me, tag_colors: next };
+    this.changed();
+  }
   today: Today | null = null;
   tasks = new Map<string, Task>();
   projects = new Map<string, Project>();
