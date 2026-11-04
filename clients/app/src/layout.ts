@@ -240,9 +240,19 @@ export function moveTab(layout: Layout, from: number, to: number) {
   return layout;
 }
 
+// A filtered tab replaces an open tab with the same route and the same
+// filter keys, so clicking through days or tags retargets one tab instead
+// of adding one per click.
 export function openTab(layout: Layout, route: string, extra: Partial<Tab> = {}) {
-  layout.tabs.push({ route, ...extra });
-  layout.active = layout.tabs.length - 1;
+  const keys = extra.filter ? Object.keys(extra.filter).sort().join() : null;
+  const existing = keys === null ? -1 : layout.tabs.findIndex((t) => t.route === route && t.filter && Object.keys(t.filter).sort().join() === keys);
+  if (existing >= 0) {
+    layout.tabs[existing] = { route, ...extra };
+    layout.active = existing;
+  } else {
+    layout.tabs.push({ route, ...extra });
+    layout.active = layout.tabs.length - 1;
+  }
   return layout;
 }
 

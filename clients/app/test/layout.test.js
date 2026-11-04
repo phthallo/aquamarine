@@ -106,4 +106,17 @@ describe("layout", () => {
     closeTab(layout, 0);
     expect(layout.tabs).toEqual([{ route: "today" }]);
   });
+
+  it("retargets an open tab with the same route and filter keys instead of adding one", () => {
+    const layout = normalizeLayout(null);
+    openTab(layout, "tasks/list", { filter: { from: "2026-11-04", to: "2026-11-04" } });
+    openTab(layout, "pages");
+    openTab(layout, "tasks/list", { filter: { from: "2026-11-05", to: "2026-11-05" } });
+    expect(layout.tabs.map((t) => t.filter?.from)).toEqual([undefined, "2026-11-05", undefined]);
+    expect(layout.active).toBe(1);
+    openTab(layout, "tasks/list", { filter: { tag: "home" } });
+    expect(layout.tabs).toHaveLength(4);
+    openTab(layout, "pages");
+    expect(layout.tabs).toHaveLength(5);
+  });
 });
