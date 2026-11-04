@@ -39,7 +39,7 @@ Rails.application.routes.draw do
     get "search", to: "searches#show"
     get "ask", to: "asks#show"
 
-    resources :tasks, except: %i[index new] do
+    resources :tasks, except: :new do
       member do
         post :complete
         post :reopen

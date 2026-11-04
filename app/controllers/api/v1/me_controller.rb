@@ -3,10 +3,10 @@ class Api::V1::MeController < Api::V1::BaseController
     render json: payload
   end
 
-  # Appearance and time preferences are the ones a native client shows on its
-  # own screens; the rest are edited in the web settings.
+  # Every preference the web settings edit, so native clients can edit them too.
   def update
-    prefs = params.fetch(:preferences, {}).permit(:theme, :accent, :font, :density, :time_format, :start_page)
+    scalars = Account::Preferences::DEFAULTS.keys - Account::Preferences::LISTS
+    prefs = params.fetch(:preferences, {}).permit(*scalars, Account::Preferences::LISTS.index_with { [] })
     prefs.each { |key, value| account.write_preference(key, value) }
     account.save!
     render json: payload

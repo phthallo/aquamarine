@@ -6,11 +6,13 @@ import { routinesScreen, routineRunScreen } from "./routines.js";
 import { pagesScreen, pageScreen } from "./pages.js";
 import { settingsScreen } from "./settings.js";
 import { captureDialog, taskSheet } from "./tasks.js";
+import { viewsScreen } from "./views.js";
 import { newWorkspace } from "./gate.js";
 
 const NAV = [
   ["today", "Today", "◐"],
   ["inbox", "Inbox", "▤"],
+  ["tasks", "Tasks", "▦"],
   ["routines", "Routines", "◷"],
   ["pages", "Pages", "▭"]
 ];
@@ -47,6 +49,7 @@ export function shell(store) {
   function build(path) {
     const [head, id] = path.split("/");
     if (head === "routines" && id) return routineRunScreen(store, nav, id);
+    if (head === "tasks") return viewsScreen(store, nav, id);
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;

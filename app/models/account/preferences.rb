@@ -9,6 +9,7 @@ module Account::Preferences
   START_PAGES = %w[today inbox calendar pages routines].freeze
   WEEK_STARTS = %w[monday sunday].freeze
   TIME_FORMATS = %w[24h 12h].freeze
+  TASK_VIEWS = %w[list kanban grid planner skyline stream workload matrix calendar].freeze
 
   DEFAULTS = {
     "theme" => "system",
@@ -16,6 +17,7 @@ module Account::Preferences
     "font" => "sans",
     "density" => "comfortable",
     "start_page" => "today",
+    "task_view" => "list",
     "timezone" => "UTC",
     "week_start" => "monday",
     "time_format" => "24h",
@@ -31,7 +33,7 @@ module Account::Preferences
     "routine_reminders" => true,
     "routine_halfway_cue" => true,
     "sync_interval_minutes" => 15,
-    "sidebar_sections" => %w[inbox today calendar projects pages routines report],
+    "sidebar_sections" => %w[inbox today tasks calendar projects pages routines report],
     "custom_css" => "",
     "ai_enabled" => false,
     "ai_model" => "claude-opus-5-5"
@@ -47,6 +49,7 @@ module Account::Preferences
     validates :font, inclusion: { in: FONTS }
     validates :density, inclusion: { in: DENSITIES }
     validates :start_page, inclusion: { in: START_PAGES }
+    validates :task_view, inclusion: { in: TASK_VIEWS }
     validates :week_start, inclusion: { in: WEEK_STARTS }
     validates :time_format, inclusion: { in: TIME_FORMATS }
     validates :timezone, inclusion: { in: ActiveSupport::TimeZone.all.map(&:name) + ActiveSupport::TimeZone::MAPPING.values }

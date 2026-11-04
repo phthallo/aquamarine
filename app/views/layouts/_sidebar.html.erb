@@ -9,6 +9,7 @@
   <nav aria-label="Workspace">
     <%= nav_link "Today", account_today_path(account) if sections.include?("today") %>
     <%= nav_link "Inbox", account_inbox_path(account), count: account.tasks.roots.inbox.count if sections.include?("inbox") %>
+    <%= nav_link "Tasks", account_tasks_path(account) if sections.include?("tasks") %>
     <%= nav_link "Calendar", account_calendar_path(account) if sections.include?("calendar") %>
     <%= nav_link "Projects", account_projects_path(account) if sections.include?("projects") %>
     <%= nav_link "Pages", account_pages_path(account) if sections.include?("pages") %>

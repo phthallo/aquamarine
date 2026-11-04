@@ -24,7 +24,7 @@ class ScreensTest < ActionDispatch::IntegrationTest
   test "every screen responds" do
     a = @account
     paths = [
-      account_today_path(a), account_inbox_path(a), account_calendar_path(a), account_report_path(a), account_search_path(a, q: "notes"),
+      account_today_path(a), account_inbox_path(a), account_tasks_path(a), account_calendar_path(a), account_report_path(a), account_search_path(a, q: "notes"),
       account_task_path(a, @task), edit_account_task_path(a, @task), new_account_capture_path(a),
       account_projects_path(a), account_project_path(a, @project), edit_account_project_path(a, @project), new_account_project_path(a),
       account_pages_path(a), account_page_path(a, @page), edit_account_page_path(a, @page), new_account_page_path(a), account_page_path(a, @template),
@@ -61,6 +61,22 @@ class ScreensTest < ActionDispatch::IntegrationTest
     assert_redirected_to new_account_capture_path(a, text: "Shared from phone"), "shared text opens capture in the first workspace"
     follow_redirect!
     assert_match "Shared from phone", response.body
+  end
+
+  test "the tasks page remembers the chosen view and carries the tasks as JSON" do
+    get account_tasks_path(@account, view: "matrix")
+    assert_response :success
+    assert_equal "matrix", @account.reload.task_view
+    assert_select "[data-controller=views][data-views-view-value=matrix]"
+    assert_select ".vswitch a[aria-current=page]", text: "Matrix"
+    assert_includes response.body, "Write the notes"
+
+    get account_tasks_path(@account, view: "pie")
+    assert_response :success
+    assert_select "[data-views-view-value=matrix]", 1, "an unknown view falls back to the saved one"
+
+    get account_tasks_path(@account)
+    assert_select "[data-views-view-value=matrix]"
   end
 
   test "public screens respond" do

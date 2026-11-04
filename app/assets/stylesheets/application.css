@@ -354,6 +354,52 @@ select { appearance: auto; }
 .project-row a { color: var(--ink); font-weight: 500; }
 .project-row .count { margin-left: auto; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 
+/* Task views (shared with the desktop app) */
+.vswitch { display: flex; gap: 2px; flex-wrap: wrap; margin-bottom: 16px; padding: 3px; background: var(--surface); border-radius: 999px; width: max-content; max-width: 100%; }
+.vswitch a, .vswitch button { padding: 5px 12px; border-radius: 999px; color: var(--ink-2); font-size: 13px; border: 0; background: none; cursor: pointer; }
+.vswitch a:hover, .vswitch button:hover { color: var(--ink); text-decoration: none; }
+.vswitch a[aria-current="page"], .vswitch button[aria-pressed="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); font-weight: 500; }
+.view { min-width: 0; }
+.vcard { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); cursor: pointer; }
+.vcard:hover { border-color: var(--line-strong); }
+.vcard[draggable="true"] { cursor: grab; }
+.vcard.dragging { opacity: 0.4; }
+.vcard .check-btn { margin-top: 2px; }
+.vcard .vbody { min-width: 0; flex: 1; }
+.vcard .vtitle { font-size: 14px; line-height: 1.35; display: flex; gap: 6px; align-items: baseline; }
+.vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
+.vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-top: 3px; align-items: center; }
+.vcard .late { color: var(--danger); }
+.vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: 12px; }
+.vcard.compact .check-btn { width: 14px; height: 14px; font-size: 9px; margin-top: 3px; }
+.vcard.compact .vtitle { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.vlist .vgroup { margin-bottom: 20px; display: flex; flex-direction: column; gap: 6px; }
+.vlist .vgroup > h2, .vcol > h2 { font-size: 13px; color: var(--ink-2); font-weight: 500; display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.vcol > h2 .today { color: var(--accent); }
+.vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
+.view .count { color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vboard { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.vboard.days { grid-auto-columns: minmax(118px, 1fr); }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
+.vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; }
+.vcol > h2 { padding: 2px 4px 8px; }
+.vcol .vcards { display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.vmatrix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vmatrix .vcol:first-child { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
+.vmatrix .vcol:nth-child(2) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.vnav { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
+.vnav .range { margin-left: 8px; font-weight: 500; }
+.vcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--line); gap: 1px; }
+.vcal-head { background: var(--surface); padding: 6px; font-size: 12px; color: var(--ink-2); text-align: center; }
+.vcal-day { background: var(--bg); min-height: 96px; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
+.vcal-day .n { font-size: 12px; color: var(--ink-2); padding: 0 2px; font-variant-numeric: tabular-nums; }
+.vcal-day.outside { background: var(--surface); }
+.vcal-day.outside .n { color: var(--ink-3); }
+.vcal-day.today .n { color: var(--accent); font-weight: 600; }
+@media (max-width: 760px) { .vmatrix { grid-template-columns: 1fr; } .vcal-day { min-height: 64px; } }
+
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .week .head { padding: 6px 4px; font-size: 13px; text-align: center; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }

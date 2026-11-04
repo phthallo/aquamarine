@@ -21,14 +21,25 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert json.key?("cursor")
   end
 
-  test "a native client updates appearance preferences" do
-    patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "dark", accent: "rose", time_format: "12h", custom_css: "body{}" } }
+  test "a native client updates any preference" do
+    patch api_v1_me_path, headers: @headers, params: { preferences: {
+      theme: "dark", accent: "rose", time_format: "12h", task_view: "kanban", work_start: "08:30",
+      work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}"
+    } }
     assert_response :success
     assert_equal "dark", json.dig("account", "preferences", "theme")
-    assert_equal "rose", @account.reload.accent
-    assert_equal "", @account.custom_css, "only appearance and time preferences come from the app"
+    assert_equal "kanban", json.dig("account", "preferences", "task_view")
+    @account.reload
+    assert_equal "rose", @account.accent
+    assert_equal "08:30", @account.work_start
+    assert_equal %w[monday tuesday], @account.work_days
+    assert_equal 40, @account.focus_minutes
+    assert_equal false, @account.routine_reminders
+    assert_equal "body{}", @account.custom_css
 
     patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "neon" } }
+    assert_response :unprocessable_entity
+    patch api_v1_me_path, headers: @headers, params: { preferences: { task_view: "pie" } }
     assert_response :unprocessable_entity
   end
 

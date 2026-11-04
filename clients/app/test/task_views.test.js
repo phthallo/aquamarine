@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from "vitest";
+import {
+  VIEW_IDS, renderTaskView, taskDay, skylineBucket, workloadBucket, moveToDay, planMove, isUrgent, endOfWeek, dayLabel
+} from "views/task_views";
+
+const today = "2026-11-03";
+const task = (over = {}) => ({ id: over.id || "t", title: "Task", status: "inbox", priority: 0, board_column: 0, tags: [], ...over });
+const tasks = [
+  task({ id: "a", title: "Overdue one", due_on: "2026-11-01", priority: 3 }),
+  task({ id: "b", title: "Due today", due_on: today, duration_minutes: 20 }),
+  task({ id: "c", title: "Scheduled", scheduled_at: "2026-11-05T09:30:00", duration_minutes: 90, board_column: 2, project_id: "p1" }),
+  task({ id: "d", title: "Next month", due_on: "2026-12-20", priority: 2 }),
+  task({ id: "e", title: "Someday" }),
+  task({ id: "f", title: "Finished", status: "done", board_column: 3, completed_at: "2026-11-02T10:00:00Z" }),
+  task({ id: "g", title: "Subtask", parent_id: "a" })
+];
+const projects = [{ id: "p1", name: "Work", color: "blue" }];
+
+describe("buckets", () => {
+  it("takes the day from the due date, else the scheduled time", () => {
+    expect(taskDay(tasks[0])).toBe("2026-11-01");
+    expect(taskDay(tasks[2])).toBe("2026-11-05");
+    expect(taskDay(tasks[4])).toBeNull();
+  });
+
+  it("sorts tasks into skyline columns", () => {
+    expect(tasks.slice(0, 5).map((t) => skylineBucket(t, today))).toEqual([0, 0, 1, 3, 4]);
+    expect(skylineBucket(task({ due_on: "2027-01-05" }), today)).toBe(4);
+    expect(skylineBucket(task({ due_on: "2026-11-20" }), today)).toBe(2);
+    expect(skylineBucket(task({ due_on: "2026-11-08" }), today, "sunday")).toBe(2);
+    expect(skylineBucket(task({ due_on: "2026-11-08" }), today, "monday")).toBe(1);
+    expect(skylineBucket(task({ due_on: "2026-11-09" }), today, "monday")).toBe(2);
+  });
+
+  it("sizes work by duration", () => {
+    expect([5, 15, 16, 60, 61, 120, 121, undefined].map((m) => workloadBucket(task({ duration_minutes: m })))).toEqual([0, 0, 1, 2, 3, 3, 4, 5]);
+  });
+
+  it("calls a task urgent within two days", () => {
+    expect(isUrgent(task({ due_on: "2026-11-05" }), today)).toBe(true);
+    expect(isUrgent(task({ due_on: "2026-11-06" }), today)).toBe(false);
+    expect(isUrgent(task(), today)).toBe(false);
+  });
+
+  it("ends the week on Sunday or Saturday", () => {
+    expect(endOfWeek("2026-11-03", "monday")).toBe("2026-11-08");
+    expect(endOfWeek("2026-11-03", "sunday")).toBe("2026-11-07");
+    expect(endOfWeek("2026-11-08", "monday")).toBe("2026-11-08");
+  });
+
+  it("names nearby days", () => {
+    expect(dayLabel("2026-11-04", today)).toBe("Tomorrow");
+    expect(dayLabel("2026-11-20", today)).toBe("20 Nov");
+    expect(dayLabel("2027-01-02", today)).toBe("2 Jan 2027");
+  });
+});
+
+describe("moves", () => {
+  it("moves a due date, or a scheduled time keeping its clock time", () => {
+    expect(moveToDay(task({ due_on: today }), "2026-11-10")).toEqual({ due_on: "2026-11-10" });
+    const moved = moveToDay(task({ scheduled_at: "2026-11-05T09:30:00" }), "2026-11-10");
+    expect(new Date(moved.scheduled_at).getHours()).toBe(9);
+    expect(new Date(moved.scheduled_at).getDate()).toBe(10);
+    expect(moved.due_on).toBeNull();
+  });
+
+  it("reads and keeps clock times in the workspace timezone", () => {
+    const t = task({ scheduled_at: "2026-11-03T23:30:00Z" });
+    expect(taskDay(t, "Europe/London")).toBe("2026-11-03");
+    expect(taskDay(t, "Asia/Tokyo")).toBe("2026-11-04");
+    const moved = moveToDay(t, "2026-11-10", "Asia/Tokyo");
+    expect(moved.scheduled_at).toBe("2026-11-09T23:30:00.000Z");
+    const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
+    expect(node.querySelector(".vmeta span").textContent).toBe("Tomorrow 08:30");
+    expect(renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" })).toBeTruthy();
+  });
+
+  it("completes on the Done column and reopens when leaving it", () => {
+    expect(planMove(task(), { board_column: 3 })).toEqual([["complete"]]);
+    expect(planMove(task({ status: "done" }), { board_column: 1 })).toEqual([["reopen"], ["update", { board_column: 1 }]]);
+    expect(planMove(task(), { board_column: 1 })).toEqual([["update", { board_column: 1 }]]);
+    expect(planMove(task({ status: "done" }), { due_on: today })).toEqual([["update", { due_on: today }]]);
+  });
+});
+
+describe("rendering", () => {
+  it("renders every view with every root task and no subtasks", () => {
+    for (const view of VIEW_IDS) {
+      const node = renderTaskView(view, tasks, { today, projects });
+      const titles = [...node.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
+      expect(titles, view).not.toContain("Subtask");
+      const shown = { list: 6, kanban: 6, stream: 5, grid: 5, skyline: 5, workload: 5, matrix: 5, calendar: 3, planner: 2 }[view];
+      expect(titles.length, view).toBe(shown);
+    }
+  });
+
+  it("puts tasks in the right kanban and matrix cells", () => {
+    const board = renderTaskView("kanban", tasks, { today, projects });
+    const heads = [...board.querySelectorAll(".vcol > h2")].map((n) => n.textContent);
+    expect(heads).toEqual(["Backlog4", "Next0", "Doing1", "Done1"]);
+    const matrix = renderTaskView("matrix", tasks, { today, projects });
+    expect([...matrix.querySelectorAll(".vcol > h2")].map((n) => n.textContent)).toEqual(["Urgent and important1", "Important1", "Urgent2", "Neither1"]);
+  });
+
+  it("wires the open and toggle callbacks and marks cards draggable only when moves are allowed", () => {
+    const opened = [];
+    const toggled = [];
+    const node = renderTaskView("list", tasks, { today, projects, onOpen: (t) => opened.push(t.id), onToggle: (t) => toggled.push(t.id) });
+    const first = node.querySelector(".vcard");
+    first.click();
+    first.querySelector(".check-btn").click();
+    expect(opened).toEqual(["a"]);
+    expect(toggled).toEqual(["a"]);
+    expect(first.getAttribute("draggable")).toBeNull();
+    const movable = renderTaskView("list", tasks, { today, projects, onMove: () => {} });
+    expect(movable.querySelector(".vcard").getAttribute("draggable")).toBe("true");
+  });
+
+  it("shows the month around the anchor and navigates", () => {
+    const seen = [];
+    const node = renderTaskView("calendar", tasks, { today, anchor: "2026-11-15", projects, onNavigate: (d) => seen.push(d) });
+    expect(node.querySelector(".vnav .range").textContent).toBe("November 2026");
+    expect(node.querySelectorAll(".vcal-day").length).toBe(42);
+    expect(node.querySelector(".vcal-day.today .n").textContent).toBe("3");
+    node.querySelector(".vnav button[aria-label=Forward]").click();
+    node.querySelector(".vnav button[aria-label=Back]").click();
+    expect(seen).toEqual(["2026-12-01", "2026-10-01"]);
+  });
+});

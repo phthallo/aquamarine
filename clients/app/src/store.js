@@ -1,6 +1,6 @@
 import { Api, ApiError } from "./api.js";
 
-const PREFS = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today" };
+const PREFS = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 
 // One store for the whole app: connection, the signed-in user, the

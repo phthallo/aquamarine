@@ -1,0 +1,24 @@
+<% page_title "Tasks" %>
+<% content_for :main_class, "wide" %>
+<% account = Current.account %>
+<div class="topbar">
+  <h1>Tasks</h1>
+  <div class="actions">
+    <%= link_to "Capture", new_account_capture_path(account), class: "btn small" %>
+  </div>
+</div>
+<nav class="vswitch" aria-label="View">
+  <% Account::Preferences::TASK_VIEWS.each do |view| %>
+    <%= link_to view.capitalize, account_tasks_path(account, view: view), "aria-current": (view == @view ? "page" : nil) %>
+  <% end %>
+</nav>
+<div data-controller="views"
+  data-views-view-value="<%= @view %>"
+  data-views-tasks-value="<%= @tasks.map { |t| Api::V1::Serializer.serialize(t) }.to_json %>"
+  data-views-projects-value="<%= @projects.map { |p| Api::V1::Serializer.serialize(p) }.to_json %>"
+  data-views-today-value="<%= Time.zone.today %>"
+  data-views-timezone-value="<%= Time.zone.tzinfo.name %>"
+  data-views-week-start-value="<%= account.week_start %>"
+  data-views-time-format-value="<%= account.time_format %>"
+  data-views-account-value="<%= account.id %>"
+  data-views-task-url-value="<%= account_task_path(account, "TASK_ID") %>"></div>

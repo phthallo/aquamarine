@@ -55,6 +55,50 @@ Updated 2026-11-03.
   earlier desktop build's Today, and one captured there appeared in the
   extension popup, through the shared backend.
 
+## Feature inventory (2026-11-03)
+
+Checked against obsidian.md, its most-installed community plugins
+(Excalidraw, Templater, Dataview, Tasks, Git, Advanced Tables, Calendar,
+Style Settings, Kanban, QuickAdd, Omnisearch, Outliner, Periodic Notes) and
+dysperse.com (its nine collection views, templates gallery, labels and
+collections, 32 Radix-based themes). "Everywhere" means web, desktop and
+the extension where the feature makes sense there.
+
+Done:
+- Notes: reading view, edit view, wikilinks with aliases and headings,
+  embeds, backlinks, outline, tags, properties, callouts, daily notes,
+  page templates with date placeholders, vault import and export.
+- Tasks: list, inbox, today, week calendar, per-project kanban, focus
+  sessions, routines, weekly report, search, command palette.
+- Task views on web and desktop from one shared module
+  (`app/javascript/views/task_views.js`): list, kanban, grid, planner,
+  skyline, stream, workload, matrix, calendar. Drag between columns, days
+  and matrix cells; the chosen view is the `task_view` preference.
+- The API accepts every preference, not only appearance.
+
+Planned for this goal:
+- Collections (a saved filter with a default view) in the sidebar, like
+  Dysperse's labels and collections.
+- Templates for tasks, routines and collections, with page templates in
+  the same gallery; "Save as template" and "New from template" everywhere.
+- Dashboard (Home) with today's plan, counts, the day's routine, recent
+  pages and the week's completions.
+- Notes: wikilink autocomplete while typing, live preview beside the
+  editor, weekly notes, daily-note marks on the calendar.
+- Every preference editable on web, desktop and the extension.
+- Dysperse-style look: tinted 12-step palette per accent, 31 accents,
+  larger radius, Jost for text.
+
+Out of scope (reason):
+- Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
+  scripts (no plugin runtime; notes stay plain Markdown).
+- Map view (no location data on tasks).
+- Members, webhooks, passkeys, devices, integrations, import and export,
+  and the Ask key stay web-only: they need OAuth redirects, WebAuthn or
+  file uploads in a browser.
+- Dysperse's AI Sidekick, voice capture and email forwarding (no AI on
+  core paths; no inbound mail).
+
 ## Not done
 
 - The Rust side of the desktop app has not compiled here: the machine lacks

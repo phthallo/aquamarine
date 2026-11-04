@@ -1,6 +1,16 @@
 class TasksController < ApplicationController
   before_action :require_account
-  before_action :set_task, except: %i[create reorder autoplan]
+  before_action :set_task, except: %i[index create reorder autoplan]
+
+  # Every root task in one of the shared views. The chosen view is kept as a
+  # preference so the desktop app opens the same one.
+  def index
+    account = Current.account
+    @view = Account::Preferences::TASK_VIEWS.include?(params[:view]) ? params[:view] : account.task_view
+    account.update(task_view: @view) if @view != account.task_view
+    @tasks = account.tasks.roots.includes(:tags).where("status <> 'done' OR completed_at > ?", 30.days.ago).ordered
+    @projects = account.projects.active.ordered
+  end
 
   def show
     @projects = Current.account.projects.active.ordered
