@@ -498,6 +498,13 @@ button.page-row:hover { background: var(--surface-2); }
 .palette li .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
 
+/* Search and notifications open over the app from the sidebar header. */
+.search-pop { padding: 12px; max-height: 70vh; overflow-y: auto; }
+.search-pop .section { margin-top: 16px; }
+.notif-pop { width: 360px; max-height: 60vh; overflow-y: auto; padding: 8px 16px 12px; }
+.notif-pop .pop-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.notif-pop .notif { font-size: 13px; padding: 8px; }
+
 /* Task sheet */
 .task-editor .field { margin-bottom: 8px; }
 .task-editor textarea { min-height: 64px; }

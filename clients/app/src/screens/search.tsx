@@ -14,7 +14,7 @@ const DEBOUNCE = 250;
 // The server's search over pages, tasks, projects and routines; local
 // records only cover what the store has synced. Submitting the box asks
 // the notes instead, when the workspace has a model key.
-export function Search(props: { store: Store; nav: Nav }) {
+export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
   const [query, setQuery] = createSignal("");
   const [results, setResults] = createSignal<SearchResults | null>(null);
   const [error, setError] = createSignal("");
@@ -64,9 +64,11 @@ export function Search(props: { store: Store; nav: Nav }) {
 
   return (
     <>
-      <header>
-        <h1>Search</h1>
-      </header>
+      <Show when={!props.compact}>
+        <header>
+          <h1>Search</h1>
+        </header>
+      </Show>
       <form class="ask-form" onSubmit={(e) => { e.preventDefault(); ask(); }}>
         <input
           type="search"

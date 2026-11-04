@@ -21,20 +21,21 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
   return true;
 }
 
-export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
+export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; compact?: boolean }) {
   const store = useStore(props.store);
   function open(n: Notification) {
     if (!n.read_at) attempt(() => props.store.markNotification(n.id));
     follow(props.nav, n.path);
   }
+  const readAll = () => <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>;
   return (
     <>
-      <header>
-        <h1>Notifications</h1>
-        <Show when={store().unreadCount}>
-          <div class="actions"><Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button></div>
-        </Show>
-      </header>
+      <Show when={!props.compact} fallback={<div class="pop-head">Notifications<Show when={store().unreadCount}>{readAll()}</Show></div>}>
+        <header>
+          <h1>Notifications</h1>
+          <Show when={store().unreadCount}><div class="actions">{readAll()}</div></Show>
+        </header>
+      </Show>
       <For each={store().notificationList} fallback={<div class="empty">Nothing yet</div>}>{(n) => (
         <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>
           <span class="body">

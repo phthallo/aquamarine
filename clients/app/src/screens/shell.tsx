@@ -16,8 +16,9 @@ import { pagesScreen, pageScreen } from "./pages";
 import { projectsScreen } from "./projects";
 import { settingsScreen } from "./settings";
 import { focusScreen } from "./focus";
-import { notificationsScreen } from "./notifications";
-import { searchScreen } from "./search";
+import { notificationsScreen, Notifications } from "./notifications";
+import { searchScreen, Search as SearchScreen } from "./search";
+import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { reportScreen } from "./report";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
@@ -80,10 +81,9 @@ const NAV: [string, string, Icon][] = [
   ["routines", "Routines", Repeat],
   ["pages", "Pages", FileText]
 ];
-// Reached from the sidebar header, a task, the Today header or the palette.
+// Reached from a task, the Today header or the palette. Search and
+// notifications open over the app from the sidebar header instead.
 const MORE: [string, string, Icon][] = [
-  ["search", "Search", Search],
-  ["notifications", "Notifications", Bell],
   ["focus", "Focus", Timer],
   ["report", "Report", ChartColumn]
 ];
@@ -98,6 +98,8 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  const [searchOpen, setSearchOpen] = createSignal(false);
+  const [notifOpen, setNotifOpen] = createSignal(false);
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
 
@@ -182,6 +184,9 @@ export function Shell(props: { store: Store }) {
     if (mod && (e.key === "k" || e.key === "p")) {
       e.preventDefault();
       setPaletteOpen(true);
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      setSearchOpen(true);
     } else if (mod && e.key === "n") {
       e.preventDefault();
       captureDialog(s);
@@ -216,6 +221,16 @@ export function Shell(props: { store: Store }) {
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   const pages = () => store().pageList.slice(0, 40) as Page[];
   const badge = (key: string) => (key === "inbox" ? store().inbox.length : 0);
+  // Following a notification or a search result closes the popup it came from.
+  const popNav: Nav = {
+    ...nav,
+    go: (p) => { closePopups(); nav.go(p); },
+    task: (id) => { closePopups(); nav.task(id); },
+    openTab: (p, extra) => { closePopups(); nav.openTab(p, extra); }
+  };
+  function closePopups() { setSearchOpen(false); setNotifOpen(false); }
+  window.addEventListener("hashchange", closePopups);
+  onCleanup(() => window.removeEventListener("hashchange", closePopups));
   const current = (key: string) => (head() === key ? "page" : undefined);
 
   return (
@@ -226,11 +241,16 @@ export function Shell(props: { store: Store }) {
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <span class="caret">▾</span>
           </button>
-          <a class="tool" href="#/search" aria-current={current("search")} title="Search" aria-label="Search"><Search size={16} /></a>
-          <a class="tool" href="#/notifications" aria-current={current("notifications")} title="Notifications" aria-label="Notifications">
-            <Bell size={16} />
-            <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
-          </a>
+          <button class="tool" onClick={() => setSearchOpen(true)} title="Search (Ctrl Shift F)" aria-label="Search"><Search size={16} /></button>
+          <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
+            <PopoverTrigger as="button" class="tool" title="Notifications" aria-label="Notifications">
+              <Bell size={16} />
+              <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
+            </PopoverTrigger>
+            <PopoverContent class="notif-pop">
+              <Notifications store={s} nav={popNav} compact />
+            </PopoverContent>
+          </Popover>
           <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>
         </div>
         <nav>
@@ -296,20 +316,31 @@ export function Shell(props: { store: Store }) {
       </Dialog>
       <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
       <Show when={paletteOpen()}>
-        <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} />
+        <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} openSearch={() => setSearchOpen(true)} openNotifications={() => setNotifOpen(true)} />
       </Show>
+      <Dialog open={searchOpen()} onOpenChange={setSearchOpen}>
+        <DialogContent class="search-pop block max-w-[680px] top-[10vh] translate-y-0" closeButton={false}>
+          <DialogTitle class="sr-only">Search</DialogTitle>
+          {/* A task row opens its sheet itself; the search closes under it. */}
+          <div onClick={(e) => { if ((e.target as HTMLElement).closest(".task:not(.check-btn)") && !(e.target as HTMLElement).closest(".check-btn")) setSearchOpen(false); }}>
+            <SearchScreen store={s} nav={popNav} compact />
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
 // Keyboard-first search over the places and records the app can open.
-function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
+function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearch: () => void; openNotifications: () => void }) {
   const s = props.store;
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
   const all = (): PaletteItem[] => [
     ...[...NAV, ...MORE].map(([key, label, glyph]) => ({ label, kind: "Go", glyph, run: () => props.nav.go(key) })),
     { label: "Settings", kind: "Go", glyph: Settings, run: () => props.nav.go("settings") },
+    { label: "Search", kind: "Go", glyph: Search, run: props.openSearch },
+    { label: "Notifications", kind: "Go", glyph: Bell, run: props.openNotifications },
     { label: "Capture", kind: "Do", glyph: Plus, run: () => captureDialog(s) },
     { label: "New page", kind: "Do", glyph: Plus, run: () => props.nav.newPage() },
     { label: "Daily note", kind: "Do", glyph: Sun, run: () => props.nav.daily() },
