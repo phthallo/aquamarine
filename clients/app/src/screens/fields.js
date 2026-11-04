@@ -1,8 +1,10 @@
 import { h } from "../dom.js";
+import { splitTags, knownTags, knownCategories } from "./shared_fields";
 
-// The fields notes and tasks share: tags, category and a date. Both
-// editors build these from here so they look and behave the same; tags and
-// categories already used in the workspace are offered as suggestions.
+export { splitTags };
+
+// The DOM version of the shared fields, kept for the page editor until it
+// moves to Solid; the task editor uses the components in shared_fields.tsx.
 //
 // `values` is { tags: [], category: "", date: "" }; `date` is a label for
 // the date field ("Due" for tasks, "Date" for notes). `onChange(key)` fires
@@ -33,22 +35,4 @@ export function sharedFields(store, values, { prefix, date = "Date", onChange } 
       date: inputs.date.value || ""
     })
   };
-}
-
-export function splitTags(text) {
-  return [...new Set(text.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
-}
-
-export function knownTags(store) {
-  const names = new Set();
-  for (const t of store.tasks.values()) for (const name of t.tags || []) names.add(name);
-  for (const p of store.pages.values()) for (const name of p.tags || []) names.add(name);
-  return [...names].sort();
-}
-
-export function knownCategories(store) {
-  const names = new Set();
-  for (const t of store.tasks.values()) if (t.category) names.add(t.category);
-  for (const p of store.pages.values()) if (p.category) names.add(p.category);
-  return [...names].sort();
 }

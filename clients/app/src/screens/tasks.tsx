@@ -8,7 +8,7 @@ import { Button } from "~/ui/button";
 import { fmtTime, fmtMinutes, fmtDay } from "../format.js";
 import { attempt } from "../dom.js";
 import { draggable } from "../dnd.js";
-import { taskEditor } from "./task_editor.js";
+import { taskEditor } from "./task_editor";
 
 // One task row with a check button. Clicking the row opens the task sheet.
 export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; showDue?: boolean }) {
@@ -58,8 +58,7 @@ export function taskRow(store: Store, task: Task, options: { showTime?: boolean;
 }
 
 export function taskSheet(store: Store, id: string) {
-  // The editor is still untyped JS; its `id` default of null narrows the inferred type.
-  return (taskEditor as unknown as (store: Store, options: { id: string }) => Promise<unknown>)(store, { id });
+  return taskEditor(store, { id });
 }
 
 // Quick capture. The server parses durations, dates and project keywords

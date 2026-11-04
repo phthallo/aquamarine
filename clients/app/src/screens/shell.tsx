@@ -12,7 +12,7 @@ import { routinesScreen, routineRunScreen } from "./routines.js";
 import { pagesScreen, pageScreen } from "./pages.js";
 import { settingsScreen } from "./settings.js";
 import { captureDialog, taskSheet } from "./tasks";
-import { taskEditor } from "./task_editor.js";
+import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace.js";

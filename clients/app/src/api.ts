@@ -1,4 +1,4 @@
-import type { Change, Me, Page, Project, Routine, Task, Today } from "./types";
+import type { Change, Me, Page, Parsed, Project, Routine, Task, Today } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -129,7 +129,7 @@ export class Api {
   capture(text: string) { return this.post<{ tasks: Task[] }>("/captures", { text, source: "api" }); }
   // Reads dates, times, repeats, places, durations, priorities, tags and
   // project keywords out of one line with the server's capture rules.
-  parse(text: string) { return this.post("/parse", { text }); }
+  parse(text: string) { return this.post<Parsed>("/parse", { text }); }
   // The task with its subtasks.
   task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
   createTask(attrs: Partial<Task>) { return this.post<Task>("/tasks", attrs); }

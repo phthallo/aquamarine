@@ -29,7 +29,7 @@ Tick a step when it is merged.
 - [x] Shell and sign-in screens (setup, sign in, profile, workspaces).
 - [x] Today, Inbox, Tasks with the task views and filters moved from
       `app/javascript/views` into the client as TypeScript.
-- [ ] Task editor and shared fields.
+- [x] Task editor and shared fields.
 - [ ] Pages (reader, editor, outline, links), Routines, Settings.
 - [ ] Workspace: layout tree, panes, widgets, drag and drop.
 - [ ] Remove `dom.js` and the last `.js` sources; extension copies

@@ -388,16 +388,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
 
 /* Task sheet */
-dialog.task-editor { width: min(100%, 680px); max-height: 92vh; overflow-y: auto; }
-dialog.task-editor h2 { margin: 0 0 4px; font-size: 18px; }
-dialog.task-editor .field { margin-bottom: 8px; }
-dialog.task-editor textarea { min-height: 64px; }
-dialog.task-editor .save-as { font-size: 12px; color: var(--ink-3); min-height: 16px; }
-dialog.task-editor .subtasks { list-style: none; margin: 0 0 6px; padding: 0; }
-dialog.task-editor .subtasks li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 14px; }
-dialog.task-editor .subtasks li.done span { color: var(--ink-3); text-decoration: line-through; }
-dialog.task-editor .subtasks li button { margin-left: auto; }
-dialog.task-editor .form-actions { flex-wrap: wrap; }
+.task-editor .field { margin-bottom: 8px; }
+.task-editor textarea { min-height: 64px; }
+.task-editor .save-as { font-size: 12px; color: var(--ink-3); min-height: 16px; }
+.task-editor .subtasks { list-style: none; margin: 0 0 6px; padding: 0; }
+.task-editor .subtasks li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 14px; }
+.task-editor .subtasks li.done span { color: var(--ink-3); text-decoration: line-through; }
+.task-editor .subtasks li button { margin-left: auto; }
+.task-editor .form-actions { flex-wrap: wrap; }
 
 /* Notes */
 .note {

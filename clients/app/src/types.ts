@@ -17,10 +17,24 @@ export interface Task {
   due_on?: string | null;
   scheduled_at?: string | null;
   duration_minutes?: number | null;
+  recurrence?: string | null;
   completed_at?: string | null;
   created_at?: string;
   updated_at?: string;
   [key: string]: unknown;
+}
+
+// What the server's capture parser reads out of a title.
+export interface Parsed {
+  title: string;
+  due_on: string | null;
+  scheduled_at: string | null;
+  duration_minutes: number | null;
+  priority: number;
+  tags: string[];
+  project_id: string | null;
+  recurrence: string | null;
+  location: string | null;
 }
 
 export interface CalendarEvent {
