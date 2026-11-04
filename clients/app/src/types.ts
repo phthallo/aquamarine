@@ -294,3 +294,48 @@ export interface Change {
   action: "create" | "update" | "destroy";
 }
 
+export interface ImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface AskSettings {
+  ai_enabled: boolean;
+  ai_model: string;
+  key_set: boolean;
+  key_hint: string | null;
+}
+
+export interface TagUse {
+  id: string;
+  name: string;
+  color: string;
+  uses: number;
+}
+
+export interface ConnectionSetting {
+  key: string;
+  label: string;
+  type: "text" | "boolean";
+  default: string | boolean;
+}
+
+export interface Connection {
+  status: string;
+  connected: boolean;
+  team_name: string | null;
+  last_synced_at: string | null;
+  last_error: string | null;
+  settings: Record<string, string | boolean>;
+}
+
+export interface Provider {
+  provider: string;
+  name: string;
+  summary: string;
+  configured: boolean;
+  settings: ConnectionSetting[];
+  connection: Connection | null;
+}
+

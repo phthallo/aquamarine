@@ -19,6 +19,7 @@ Rails.application.routes.draw do
   # Provider callbacks and inbound webhooks carry no account in the URL.
   namespace :integrations do
     get ":provider/callback", to: "callbacks#show", as: :callback
+    get ":provider/start", to: "starts#show", as: :start
     post "slack/events", to: "slack_events#create"
     post "slack/commands", to: "slack_events#command"
     post "google_calendar/notifications", to: "google_notifications#create"
@@ -151,6 +152,13 @@ Rails.application.routes.draw do
         resources :webhooks, only: %i[index create update destroy]
         resources :members, only: %i[index destroy]
         resources :invitations, only: %i[create destroy]
+        resource :export, only: :show
+        resource :import, only: :create
+        resource :ask, only: %i[show update]
+        resources :tags, only: %i[index update destroy]
+        resources :connections, only: %i[index create update destroy], param: :provider do
+          member { post :sync }
+        end
       end
     end
   end

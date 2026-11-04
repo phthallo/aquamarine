@@ -47,7 +47,7 @@ Each needs API endpoints first, then the screen.
 - [x] Routines: create, update, archive, restore. Pages: archive, restore,
       favorite, duplicate, daily. Tasks: pause, resume, unschedule,
       reorder, autoplan.
-- [ ] Settings: workday, notifications, passkeys, devices, webhooks,
+- [x] Settings: workday, notifications, passkeys, devices, webhooks,
       members and invitations, export, import, Ask key, tags,
       connections (OAuth starts in the browser and returns to the app).
 - [ ] Onboarding and GitHub web sign-in handing a device token to the

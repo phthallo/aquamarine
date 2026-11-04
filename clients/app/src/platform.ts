@@ -18,6 +18,26 @@ export async function openExternal(url: string) {
   }
 }
 
+// Hands the person a file to keep: a save dialog in Tauri, a download in a
+// browser. Resolves false when the dialog was dismissed.
+export async function saveFile(filename: string, bytes: Uint8Array, type: string): Promise<boolean> {
+  if (inTauri()) {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const path = await save({ defaultPath: filename, title: "Save export" });
+    if (!path) return false;
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    await writeFile(path, bytes);
+    return true;
+  }
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
 export interface DirEntry {
   name: string;
   isDirectory: boolean;

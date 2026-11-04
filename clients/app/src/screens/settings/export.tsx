@@ -1,0 +1,28 @@
+import { createSignal } from "solid-js";
+import type { Store } from "../../store";
+import { Button } from "~/ui/button";
+import { attempt, note } from "../../notify";
+import { saveFile } from "../../platform";
+import { Row } from "./row";
+
+export function Export(props: { store: Store }) {
+  const [busy, setBusy] = createSignal<string | null>(null);
+  async function download(format: "json" | "zip") {
+    setBusy(format);
+    await attempt(async () => {
+      const file = await props.store.api.exportWorkspace(format);
+      if (await saveFile(file.filename, file.bytes, file.type)) note(`Saved ${file.filename}`);
+    });
+    setBusy(null);
+  }
+  return (
+    <>
+      <Row label="Everything as JSON" hint="Every page, task, project, event, focus session and routine in one file.">
+        <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("json")}>{busy() === "json" ? "Preparing" : "Download"}</Button>
+      </Row>
+      <Row label="Pages as a vault" hint="A zip of Markdown files that opens in Obsidian, one folder per page with subpages.">
+        <Button size="sm" variant="outline" disabled={busy() !== null} onClick={() => download("zip")}>{busy() === "zip" ? "Preparing" : "Download"}</Button>
+      </Row>
+    </>
+  );
+}

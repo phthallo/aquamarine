@@ -1,5 +1,6 @@
 import type {
-  Answer, Calendar, CalendarEvent, Change, Device, FocusSession, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Report, Routine, RoutineAttrs, SearchResults, Task, Today, Webhook
+  Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 
 export class ApiError extends Error {
@@ -55,11 +56,14 @@ export class Api {
     this.onUnauthenticated = onUnauthenticated;
   }
 
-  async send<T = any>(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<T> {
+  // The response, with network failures and 4xx/5xx turned into ApiErrors.
+  // A FormData body goes as multipart; anything else as JSON.
+  async request(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<Response> {
     const url = new URL(`${this.server}/api/v1${path}`);
     for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const multipart = body instanceof FormData;
+    if (body !== undefined && !multipart) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (this.account) headers["X-Aquamarine-Account"] = this.account;
 
@@ -68,28 +72,32 @@ export class Api {
       response = await this.fetch(url.toString(), {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(20000)
+        body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
+        signal: AbortSignal.timeout(multipart ? 120000 : 20000)
       });
     } catch {
       throw new ApiError(0, `Could not reach ${this.server}`);
     }
+    if (response.status >= 400) {
+      let data: any = null;
+      try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
+      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`);
+      if (error.unauthenticated) this.onUnauthenticated?.(error);
+      throw error;
+    }
+    return response;
+  }
+
+  async send<T = any>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
+    const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
-    let data: any = null;
     try {
-      data = text ? JSON.parse(text) : null;
+      return (text ? JSON.parse(text) : null) as T;
     } catch {
       // A proxy or error page answered instead of the API.
       throw new ApiError(response.status, `Unexpected reply from ${this.server} (${response.status})`);
     }
-    if (response.status >= 400) {
-      const message = data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`;
-      const error = new ApiError(response.status, message);
-      if (error.unauthenticated) this.onUnauthenticated?.(error);
-      throw error;
-    }
-    return data as T;
   }
 
   get<T = any>(path: string, query?: Query) { return this.send<T>("GET", path, { query }); }
@@ -226,4 +234,37 @@ export class Api {
   }
   renamePasskey(id: string, name: string) { return this.patch<Passkey>(`/settings/passkeys/${id}`, { name }); }
   deletePasskey(id: string) { return this.delete(`/settings/passkeys/${id}`); }
+
+  // Settings data
+  // The workspace as one JSON file, or the pages as an Obsidian vault zip.
+  async exportWorkspace(format: "json" | "zip"): Promise<{ bytes: Uint8Array; filename: string; type: string }> {
+    const response = await this.request("GET", "/settings/export", { query: { format } });
+    const filename = response.headers.get("Content-Disposition")?.match(/filename="?([^";]+)"?/)?.[1] || `aquamarine-export.${format}`;
+    const type = response.headers.get("Content-Type") || (format === "zip" ? "application/zip" : "application/json");
+    return { bytes: new Uint8Array(await response.arrayBuffer()), filename, type };
+  }
+  // A vault zip, or Markdown files.
+  importNotes(files: File[]) {
+    const form = new FormData();
+    const zip = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
+    if (zip) form.append("vault", zip);
+    else for (const file of files) form.append("notes[]", file);
+    return this.send<ImportResult>("POST", "/settings/import", { body: form });
+  }
+  askSettings() { return this.get<AskSettings>("/settings/ask"); }
+  // A blank key keeps the saved one; `clear_key` removes it.
+  updateAskSettings(attrs: { ai_enabled?: boolean; ai_model?: string; ai_api_key?: string; clear_key?: boolean }) {
+    return this.patch<AskSettings>("/settings/ask", attrs);
+  }
+  tagUses() { return this.get<TagUse[]>("/settings/tags"); }
+  updateTag(id: string, attrs: { name?: string; color?: string }) { return this.patch<TagUse>(`/settings/tags/${id}`, attrs); }
+  deleteTag(id: string) { return this.delete(`/settings/tags/${id}`); }
+  connections() { return this.get<Provider[]>("/settings/connections"); }
+  // The browser URL that starts the provider's OAuth flow.
+  connect(provider: string) { return this.post<{ url: string }>("/settings/connections", { provider }); }
+  updateConnection(provider: string, settings: Record<string, string | boolean>) {
+    return this.patch<Provider>(`/settings/connections/${provider}`, { settings });
+  }
+  syncConnection(provider: string) { return this.post(`/settings/connections/${provider}/sync`); }
+  disconnect(provider: string) { return this.delete(`/settings/connections/${provider}`); }
 }

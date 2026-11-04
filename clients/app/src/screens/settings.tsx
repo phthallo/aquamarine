@@ -14,6 +14,11 @@ import { Devices } from "./settings/devices";
 import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
 import { PREFERENCE_GROUPS, timezoneOptions } from "../preference_fields.js";
+import { Export } from "./settings/export";
+import { Import } from "./settings/import";
+import { AskKey } from "./settings/ask_key";
+import { Tags } from "./settings/tags";
+import { Connections } from "./settings/connections";
 
 type Option = [string, string];
 interface PreferenceField {
@@ -123,8 +128,25 @@ export function Settings(props: { store: Store }) {
           <For each={group.fields}>{(field) => (
             <Row label={field.label} hint={field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
           )}</For>
+          <Show when={group.name === "Ask"}><AskKey store={props.store} /></Show>
         </div>
       )}</For>
+      <div class="group">
+        <h2>Tags</h2>
+        <Tags store={props.store} />
+      </div>
+      <div class="group">
+        <h2>Integrations</h2>
+        <Connections store={props.store} />
+      </div>
+      <div class="group">
+        <h2>Export</h2>
+        <Export store={props.store} />
+      </div>
+      <div class="group">
+        <h2>Import</h2>
+        <Import store={props.store} />
+      </div>
       <div class="group">
         <h2>Sync</h2>
         <Row label="Server"><span class="muted">{store().server}</span></Row>
@@ -162,9 +184,6 @@ export function Settings(props: { store: Store }) {
       <Webhooks store={props.store} />
       <div class="group">
         <h2>Account</h2>
-        <Row label="Integrations and more">
-          <Button size="sm" variant="outline" onClick={() => openExternal(`${store().server}/${store().accountId}/settings`)}>Open in browser</Button>
-        </Row>
         <Row label={`Signed in as ${store().userName}`}>
           <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
         </Row>
