@@ -366,10 +366,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .event .bar { width: 3px; align-self: stretch; background: var(--accent); border-radius: 2px; }
 
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
-   blocks are buttons and an empty slot takes a click. */
+   blocks are buttons and an empty slot takes a press or a drag. */
 .week button.block { border: 0; font: inherit; text-align: left; cursor: pointer; }
-.week .col { cursor: cell; }
+.week .col { cursor: cell; user-select: none; }
+.week .block.selecting { pointer-events: none; background: var(--accent-soft); outline: 1px solid var(--accent); z-index: 1; }
+.week .now { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--danger); z-index: 2; pointer-events: none; }
+.week .now::before { content: ""; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .week .block.event:hover { background: var(--accent-soft); }
+/* Undo the Today list's .event row layout, which also matches these blocks. */
+.week .block.event { display: block; margin: 0; min-height: 0; padding: 2px 6px; font-size: 12px; }
 .week .allday button.block { width: 100%; }
 
 /* Routine run */
