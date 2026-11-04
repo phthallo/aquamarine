@@ -212,11 +212,13 @@ export class Api {
   // workspace's focus length applies.
   focusSessions() { return this.get<FocusSession[]>("/focus_sessions"); }
   focusSession(id: string) { return this.get<FocusSession>(`/focus_sessions/${id}`); }
-  startFocus(attrs: { task_id?: string | null; planned_minutes?: number }) { return this.post<FocusSession>("/focus_sessions", attrs); }
+  // `started_at` is for a session that ran before the client could reach
+  // the server; the server never takes a time in the future.
+  startFocus(attrs: { task_id?: string | null; planned_minutes?: number; started_at?: string }) { return this.post<FocusSession>("/focus_sessions", attrs); }
   stretchFocus(id: string, deltaMinutes: number) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes }); }
   // `then` is "done" or "pause" to also complete or pause the task.
-  finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause") {
-    return this.post<FocusSession>(`/focus_sessions/${id}/finish`, then ? { outcome, then } : { outcome });
+  finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause", endedAt?: string) {
+    return this.post<FocusSession>(`/focus_sessions/${id}/finish`, { outcome, ...(then ? { then } : {}), ...(endedAt ? { ended_at: endedAt } : {}) });
   }
 
   // Notifications: unread first, then newest first.

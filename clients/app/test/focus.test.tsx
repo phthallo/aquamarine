@@ -32,7 +32,7 @@ describe("focus screen", () => {
     button(screen.el, "Done").click();
     await wait(10);
     const finish = server.state.requests.find((r) => r.path === "/focus_sessions/f1/finish")!;
-    expect(finish.body).toEqual({ outcome: "finished", then: "done" });
+    expect(finish.body).toMatchObject({ outcome: "finished", then: "done" });
     expect(store.runningFocus).toBeNull();
     expect(store.tasks.get("t1")!.status).toBe("done");
     expect(screen.el.querySelector(".history .n")!.textContent).toBe("Write");

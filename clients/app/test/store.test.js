@@ -277,6 +277,58 @@ describe("outbox", () => {
     expect(store.archivedRoutines.map((r) => r.id)).toEqual(["r2"]);
   });
 
+  it("runs a focus session and marks notifications offline, sending the session with its own times once back", async () => {
+    const { store, server } = make({ notifications: [{ id: "n1", kind: "due", title: "Milk", body: null, path: null, read_at: null, created_at: "2026-11-03T09:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const session = await store.startFocus("t1", 10);
+    expect(store.runningFocus.id).toBe(session.id);
+    expect(await store.startFocus(null)).toBe(store.runningFocus);
+    await store.stretchFocus(session.id, 5);
+    await store.finishFocus(session.id, "finished", "done");
+    await store.markNotification("n1");
+    await store.flush();
+    expect(store.runningFocus).toBeNull();
+    expect(store.focusHistory[0]).toMatchObject({ id: session.id, planned_minutes: 15, outcome: "finished", task_title: "Buy milk" });
+    expect(store.tasks.get("t1").status).toBe("done");
+    expect(store.unreadCount).toBe(0);
+    expect(store.pending).toBe(4);
+
+    const again = new Store(store.storage, { fetch: server.fetch });
+    again.restore();
+    server.state.down = false;
+    const before = server.state.requests.length;
+    await again.sync();
+    expect(again.pending).toBe(0);
+    const sent = server.state.requests.slice(before).filter((r) => r.method !== "GET");
+    expect(sent.map((r) => `${r.method} ${r.path}`)).toEqual(["POST /focus_sessions", "PATCH /focus_sessions/f1", "POST /focus_sessions/f1/finish", "PATCH /notifications/n1"]);
+    expect(sent[0].body).toMatchObject({ task_id: "t1", planned_minutes: 10, started_at: session.started_at });
+    expect(sent[2].body).toMatchObject({ outcome: "finished", then: "done", ended_at: again.focusHistory[0].ended_at });
+    expect(again.focusHistory[0]).toMatchObject({ id: "f1", started_at: session.started_at });
+    expect(again.notifications.get("n1").read_at).toBeTruthy();
+  });
+
+  it("opens the daily note, a cached page and search from this device while the server is down", async () => {
+    const { store, server } = make({ pages: [{ id: "p1", title: "Plan", body: "Buy [[Other]] things", updated_at: "2026-11-03T10:00:00Z" }] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    expect((await store.loadPage("p1")).body).toBe("Buy [[Other]] things");
+    expect(store.offline).toBe(true);
+    const daily = await store.dailyPage();
+    expect(daily.title).toBe("2026-11-03");
+    expect(await store.dailyPage()).toBe(store.pages.get(daily.id));
+    expect(store.localSearch("other").pages.map((p) => p.title)).toEqual(["Plan"]);
+    expect(store.localSearch("milk").tasks.map((t) => t.title)).toEqual(["Buy milk"]);
+    await store.flush();
+
+    server.state.down = false;
+    await store.sync();
+    expect(store.pending).toBe(0);
+    expect(store.pageByTitle("2026-11-03").id).toBe(store.serverId(daily.id));
+    expect(server.state.pages.filter((p) => p.title === "2026-11-03")).toHaveLength(1);
+  });
+
   it("puts a record back to the server's version when the write is refused", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

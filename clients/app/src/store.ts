@@ -1,9 +1,11 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, Task, Today } from "./types";
+import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { OnboardingStep } from "./types";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
+// A focus session started without a task or a length.
+const FOCUS_MINUTES = 25;
 
 interface Storage {
   getItem(key: string): string | null;
@@ -33,6 +35,11 @@ type Entry =
   | { kind: "project.reorder"; ids: string[] }
   | { kind: "routine.create" | "routine.update"; id: string; attrs: RoutineAttrs }
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
+  | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
+  | { kind: "focus.stretch"; id: string; delta: number }
+  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: "done" | "pause"; ended_at: string }
+  | { kind: "notification.read"; id: string; read: boolean }
+  | { kind: "notification.read_all" }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
@@ -279,9 +286,12 @@ export class Store extends EventTarget {
   // Sync -------------------------------------------------------------------
 
   start() {
-    this.refresh();
     this.stop();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) this.offline = true;
+    this.refresh();
     this._timer = setInterval(() => this.sync(), SYNC_EVERY);
+    globalThis.addEventListener?.("online", this._onOnline);
+    globalThis.addEventListener?.("offline", this._onOffline);
   }
 
   // True when the workspace or session changed since `generation` was read.
@@ -290,7 +300,14 @@ export class Store extends EventTarget {
   stop() {
     if (this._timer) clearInterval(this._timer);
     this._timer = null;
+    globalThis.removeEventListener?.("online", this._onOnline);
+    globalThis.removeEventListener?.("offline", this._onOffline);
   }
+
+  // The browser's own view of the network: back online, the outbox flushes
+  // at once instead of waiting for the next timer.
+  private _onOnline = () => { this.sync(); };
+  private _onOffline = () => { this.offline = true; this.changed(); };
 
   // Full fetch. Used on sign-in, workspace switch, and sync now.
   async refresh() {
@@ -454,6 +471,7 @@ export class Store extends EventTarget {
         this.pages.delete(entry.id);
         this.projects.delete(entry.id);
         this.routines.delete(entry.id);
+        this.focusSessions.delete(entry.id);
       } else if (entry.kind === "task.reorder") {
         this.replaceRecords(this.tasks, await this.api.tasks());
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
@@ -467,6 +485,10 @@ export class Store extends EventTarget {
         this.projects.set(entry.id, await this.api.project(entry.id));
       } else if (entry.kind.startsWith("routine.") && "id" in entry) {
         this.routines.set(entry.id, await this.api.routine(entry.id));
+      } else if (entry.kind.startsWith("focus.") && "id" in entry) {
+        this.focusSessions.set(entry.id, await this.api.focusSession(entry.id));
+      } else if (entry.kind.startsWith("notification.")) {
+        this.replaceRecords(this.notifications, await this.api.notifications());
       } else if (entry.kind === "prefs") {
         this.me = await this.api.me();
       }
@@ -603,6 +625,30 @@ export class Store extends EventTarget {
       case "routine.delete":
         await api.deleteRoutine(entry.id);
         break;
+      case "focus.start": {
+        const session = await api.startFocus({ task_id: entry.task_id, planned_minutes: entry.planned_minutes, started_at: entry.started_at });
+        this.adopt(entry.id, session.id);
+        this.focusSessions.set(session.id, session);
+        break;
+      }
+      case "focus.stretch": {
+        const session = await api.stretchFocus(entry.id, entry.delta);
+        this.focusSessions.set(session.id, session);
+        break;
+      }
+      case "focus.finish": {
+        const session = await api.finishFocus(entry.id, entry.outcome, entry.then, entry.ended_at);
+        this.focusSessions.set(session.id, session);
+        break;
+      }
+      case "notification.read": {
+        const notification = await api.updateNotification(entry.id, entry.read);
+        this.notifications.set(notification.id, notification);
+        break;
+      }
+      case "notification.read_all":
+        this.replaceRecords(this.notifications, await api.readAllNotifications());
+        break;
       case "prefs":
         this.me = await api.updatePreferences(entry.prefs);
         break;
@@ -613,7 +659,7 @@ export class Store extends EventTarget {
   // move over to it.
   private adopt(local: string, id: string) {
     this.adopted.set(local, id);
-    for (const map of [this.tasks, this.pages, this.projects, this.routines] as Map<string, any>[]) {
+    for (const map of [this.tasks, this.pages, this.projects, this.routines, this.focusSessions] as Map<string, any>[]) {
       const record = map.get(local);
       if (record) {
         map.delete(local);
@@ -623,6 +669,7 @@ export class Store extends EventTarget {
     for (const entry of this.outbox) {
       if ("id" in entry && entry.id === local) entry.id = id;
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
+      if ("task_id" in entry && entry.task_id === local) entry.task_id = id;
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
@@ -719,12 +766,25 @@ export class Store extends EventTarget {
     return task;
   }
 
-  // Fetches a page with its body; the list endpoint leaves bodies out.
+  // Fetches a page with its body; the list endpoint leaves bodies out. A
+  // body already on this device stands in while the server is unreachable.
   async loadPage(id: string) {
-    const page = await this.api.page(id);
-    this.pages.set(page.id, page);
-    this.changed();
-    return page;
+    const known = this.pages.get(id);
+    // An edit still waiting to be sent is newer than the server's copy.
+    if (known?.body != null && (isLocal(id) || this.outbox.some((e) => "id" in e && e.id === id))) return known;
+    try {
+      const page = await this.api.page(id);
+      this.pages.set(page.id, page);
+      this.changed();
+      return page;
+    } catch (e) {
+      if (e instanceof ApiError && e.unreachable && known?.body != null) {
+        this.fail(e);
+        this.changed();
+        return known;
+      }
+      throw e;
+    }
   }
 
   async createPage(title: string, body: string) {
@@ -769,13 +829,23 @@ export class Store extends EventTarget {
     return copy;
   }
 
-  // Today's daily note, made on the server when there is none yet.
+  // Today's daily note: the one already on this device, else the server's
+  // (which fills in the workspace's template), else a blank one made here
+  // when the server cannot be reached.
   async dailyPage() {
-    const page = await this.api.dailyPage();
-    this.pages.set(page.id, page);
-    this.snapshot();
-    this.changed();
-    return page;
+    const known = this.today?.date ? this.pageByTitle(this.today.date) : null;
+    if (known && !known.template) return known;
+    try {
+      const page = await this.api.dailyPage();
+      this.pages.set(page.id, page);
+      this.snapshot();
+      this.changed();
+      return page;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.unreachable && this.today?.date)) throw e;
+      this.fail(e);
+      return this.createPage(this.today.date, "");
+    }
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
@@ -901,36 +971,52 @@ export class Store extends EventTarget {
     return state;
   }
 
-  // Focus sessions and notifications are written straight to the server:
-  // a timer or a read mark has no value queued for later.
+  // Focus sessions run on this device's clock and queue like other writes,
+  // with their own times, so a session finished offline is kept as it ran.
+  // One runs at a time: starting while one runs answers the running one.
 
   async startFocus(taskId: string | null = null, plannedMinutes?: number) {
-    return this.takeFocus(this.api.startFocus({ task_id: taskId && this.serverId(taskId), ...(plannedMinutes ? { planned_minutes: plannedMinutes } : {}) }));
+    const running = this.runningFocus;
+    if (running) return running;
+    const task = taskId ? this.tasks.get(this.serverId(taskId)) : null;
+    const minutes = Math.min(240, Math.max(1, plannedMinutes || task?.duration_minutes || FOCUS_MINUTES));
+    const session: FocusSession = { id: localId(), task_id: task?.id || null, task_title: task?.title || null, started_at: new Date().toISOString(), ended_at: null, planned_minutes: minutes, outcome: null };
+    this.focusSessions.set(session.id, session);
+    if (task?.paused_at) this.tasks.set(task.id, { ...task, paused_at: null });
+    this.enqueue({ kind: "focus.start", id: session.id, task_id: session.task_id, planned_minutes: minutes, started_at: session.started_at });
+    return session;
   }
 
-  stretchFocus(id: string, deltaMinutes: number) {
-    return this.takeFocus(this.api.stretchFocus(id, deltaMinutes));
+  async stretchFocus(id: string, deltaMinutes: number) {
+    const session = this.patchFocus(id, (s) => ({ planned_minutes: Math.min(240, Math.max(1, s.planned_minutes + deltaMinutes)) }));
+    this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes });
+    return session;
   }
 
-  // Finishing with `then` also changes the task; the server's version of it
-  // arrives in the change feed.
+  // Finishing with `then` also completes or pauses the task; the server
+  // does the same when the write reaches it.
   async finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause") {
-    const session = await this.takeFocus(this.api.finishFocus(id, outcome, then));
+    const endedAt = new Date().toISOString();
+    const session = this.patchFocus(id, (s) => (s.ended_at ? {} : { ended_at: endedAt, outcome }));
     if (then && session.task_id) {
       const task = this.tasks.get(session.task_id);
-      if (task) this.tasks.set(task.id, then === "done" ? { ...task, status: "done", completed_at: session.ended_at } : { ...task, paused_at: session.ended_at });
-      this.changed();
+      if (task) this.tasks.set(task.id, then === "done" ? { ...task, status: "done", completed_at: endedAt } : { ...task, paused_at: endedAt });
     }
+    this.enqueue({ kind: "focus.finish", id, outcome, then, ended_at: endedAt });
+    return session;
+  }
+
+  private patchFocus(id: string, patch: (s: FocusSession) => Partial<FocusSession>): FocusSession {
+    const known = this.focusSessions.get(id);
+    if (!known) throw new Error("That focus session is not on this device");
+    const session = { ...known, ...patch(known) };
+    this.focusSessions.set(id, session);
     return session;
   }
 
   // A session older than the recent list the refresh fetched.
-  loadFocusSession(id: string) {
-    return this.takeFocus(this.api.focusSession(id));
-  }
-
-  private async takeFocus(request: Promise<FocusSession>) {
-    const session = await request;
+  async loadFocusSession(id: string) {
+    const session = await this.api.focusSession(id);
     this.focusSessions.set(session.id, session);
     this.snapshot();
     this.changed();
@@ -938,17 +1024,31 @@ export class Store extends EventTarget {
   }
 
   async markNotification(id: string, read = true) {
-    const notification = await this.api.updateNotification(id, read);
-    this.notifications.set(notification.id, notification);
-    this.snapshot();
-    this.changed();
+    const known = this.notifications.get(id);
+    if (!known) return null;
+    const notification = { ...known, read_at: read ? known.read_at || new Date().toISOString() : null };
+    this.notifications.set(id, notification);
+    this.enqueue({ kind: "notification.read", id, read });
     return notification;
   }
 
   async readAllNotifications() {
-    this.replaceRecords(this.notifications, await this.api.readAllNotifications());
-    this.snapshot();
-    this.changed();
+    const now = new Date().toISOString();
+    for (const n of this.notifications.values()) if (!n.read_at) this.notifications.set(n.id, { ...n, read_at: now });
+    this.enqueue({ kind: "notification.read_all" });
+  }
+
+  // What the server's search answers, from the records on this device.
+  localSearch(query: string): SearchResults {
+    const q = query.trim().toLowerCase();
+    const hit = (...fields: (string | null | undefined)[]) => q !== "" && fields.some((f) => f?.toLowerCase().includes(q));
+    return {
+      query: query.trim(),
+      pages: this.pageList.filter((p) => hit(p.title, p.body)),
+      tasks: [...this.tasks.values()].filter((t) => hit(t.title, t.notes)),
+      projects: this.projectList.filter((p) => hit(p.name)),
+      routines: this.routineList.filter((r) => hit(r.name))
+    };
   }
 
   // Views ------------------------------------------------------------------

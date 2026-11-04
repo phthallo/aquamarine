@@ -77,8 +77,11 @@ it and `POST /api/v1/session/github/web/token` hands the token back), or with
 an emailed code (`POST /api/v1/session`). A first sign-in
 asks for a name and makes a personal workspace (`POST /api/v1/profile`);
 more workspaces come from `POST /api/v1/accounts`. The app keeps a local
-copy of tasks, projects, pages and routines with an outbox for offline
-writes, and has every screen: Today, Inbox, Tasks with nine views, Calendar,
+copy of tasks, projects, pages, routines, focus sessions and notifications
+with an outbox for offline writes, so it works without the server apart
+from Ask, Autoplan, the report, calendar events and routine runs; a focus
+session run offline reaches the server with its own times. The app has
+every screen: Today, Inbox, Tasks with nine views, Calendar,
 Projects, Pages, Routines, Focus, Notifications, Search, Report, Ask and
 Settings. OAuth for Slack, Google Calendar and Todoist starts in the browser
 from `GET /integrations/:provider/start` and returns to the app. Ctrl+K opens

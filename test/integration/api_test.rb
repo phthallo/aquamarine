@@ -396,6 +396,22 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal [ second, id ], json.map { _1["id"] }
   end
 
+  test "focus sessions run offline keep the client's times, never in the future" do
+    post finish_api_v1_focus_session_path(@account.focus_sessions.running.first || @account.focus_sessions.create!(started_at: Time.current, planned_minutes: 1)), headers: @headers, params: { outcome: "stopped" }
+    started = 2.hours.ago.change(usec: 0)
+    post api_v1_focus_sessions_path, headers: @headers, params: { planned_minutes: 25, started_at: started.iso8601 }
+    assert_response :created
+    assert_equal started, Time.zone.parse(json["started_at"])
+    id = json["id"]
+
+    post finish_api_v1_focus_session_path(id), headers: @headers, params: { outcome: "finished", ended_at: (started + 25.minutes).iso8601 }
+    assert_equal started + 25.minutes, Time.zone.parse(json["ended_at"])
+
+    post api_v1_focus_sessions_path, headers: @headers, params: { started_at: 1.day.from_now.iso8601 }
+    assert_response :created
+    assert Time.zone.parse(json["started_at"]) <= Time.current
+  end
+
   test "notifications list unread first, mark read and read all" do
     old, fresh = as_account(@account) do
       [ @account.notifications.create!(kind: "task_due", title: "Old", created_at: 2.days.ago, read_at: 1.day.ago),

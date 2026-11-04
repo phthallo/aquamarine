@@ -246,7 +246,7 @@ export function fakeServer(options = {}) {
       const task = state.tasks.find((t) => t.id === body.task_id);
       const session = {
         id: `f${state.focusSessions.length + 1}`, task_id: task?.id || null, task_title: task?.title || null,
-        started_at: new Date().toISOString(), ended_at: null, planned_minutes: body.planned_minutes || task?.duration_minutes || 25, outcome: null
+        started_at: body.started_at || new Date().toISOString(), ended_at: null, planned_minutes: body.planned_minutes || task?.duration_minutes || 25, outcome: null
       };
       state.focusSessions.push(session);
       return json(session, 201);
@@ -256,7 +256,7 @@ export function fakeServer(options = {}) {
       const session = state.focusSessions.find((s) => s.id === focusMatch[1]);
       if (!session) return json({ error: "Not found" }, 404);
       if (focusMatch[2] === "finish") {
-        if (!session.ended_at) Object.assign(session, { ended_at: new Date().toISOString(), outcome: body.outcome });
+        if (!session.ended_at) Object.assign(session, { ended_at: body.ended_at || new Date().toISOString(), outcome: body.outcome });
         const task = state.tasks.find((t) => t.id === session.task_id);
         if (task && body.then === "done") task.status = "done";
       } else if (method === "PATCH") {

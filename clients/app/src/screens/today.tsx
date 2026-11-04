@@ -35,7 +35,7 @@ export function Today(props: { store: Store; nav: Nav }) {
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
         <div class="actions">
           <a class="btn small" href="#/report">Week report</a>
-          <button class="btn small" title="Schedule unscheduled tasks into today's free time" onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button>
+          <button class="btn small" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time"} disabled={store().offline} onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button>
         </div>
       </header>
       <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>

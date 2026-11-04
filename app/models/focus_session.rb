@@ -26,7 +26,7 @@ class FocusSession < ApplicationRecord
     !running? && elapsed >= FLOW_MINIMUM
   end
 
-  def finish!(outcome)
-    update!(ended_at: Time.current, outcome: outcome)
+  def finish!(outcome, at: Time.current)
+    update!(ended_at: at, outcome: outcome)
   end
 end
