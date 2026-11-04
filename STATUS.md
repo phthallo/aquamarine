@@ -64,6 +64,13 @@ Updated 2026-11-03.
   fills the fields the person has not set by hand; the title is saved
   without those fragments. Rails parser tests for each phrase, vitest
   editor tests, screenshots at 1200 and 1600 in light and dark.
+- Task filters: every task view has a bar with search, status, tag,
+  project, priority and a date range (`app/javascript/views/task_filters.js`,
+  shared by web and desktop). The main Tasks tab uses the workspace's
+  global filter, saved as the `task_filter` preference, so web and desktop
+  show the same filtered set. A view opened as a pane or another tab keeps
+  a local filter of its own. Vitest covers the matching rules and both
+  scopes; Rails tests cover the preference; screenshots on web and desktop.
 
 ## Feature inventory (2026-11-03)
 

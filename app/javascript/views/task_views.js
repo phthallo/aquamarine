@@ -464,7 +464,7 @@ function sortByDay(tasks, tz) {
 
 // Builds an element: el("div.vcard", { onclick }, children). Children may
 // be strings, nodes, arrays or null.
-function el(tag, attrs = {}, ...children) {
+export function el(tag, attrs = {}, ...children) {
   if (typeof attrs === "string" || attrs instanceof Node || Array.isArray(attrs)) {
     children.unshift(attrs);
     attrs = {};

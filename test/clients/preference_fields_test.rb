@@ -10,7 +10,8 @@ class PreferenceFieldsTest < ActiveSupport::TestCase
 
   test "every preference has a field in the clients" do
     keys = SHARED.read.scan(/key: "(\w+)"/).flatten
-    assert_equal Account::Preferences::DEFAULTS.keys.sort, keys.sort
+    # Hash preferences (the task filter) are edited where they apply, not in settings.
+    assert_equal (Account::Preferences::DEFAULTS.keys - Account::Preferences::HASHES.keys).sort, keys.sort
     assert_equal keys.uniq, keys
   end
 

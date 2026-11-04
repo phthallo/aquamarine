@@ -1,15 +1,39 @@
-import { h, replace, attempt } from "../dom.js";
+import { h, replace, attempt, debounce } from "../dom.js";
 import { VIEWS, VIEW_IDS, renderTaskView, planMove } from "views/task_views";
+import { normalizeFilter, filterTasks, filterBar, tagNames, redrawKeepingSearch } from "views/task_filters";
 
 // Every task in one of the shared views. The chosen view is a workspace
 // preference, so the web app opens the same one.
-export function viewsScreen(store, nav, initial) {
+//
+// The main Tasks tab filters with the workspace's global filter, saved as
+// a preference. A screen opened with `scope: "local"` (a pane or another
+// tab) keeps its own filter and leaves the global one alone.
+export function viewsScreen(store, nav, initial, { scope = "global", title = "Tasks", filter: initialFilter } = {}) {
   const el = h("div.page.wide");
   let view = VIEW_IDS.includes(initial) ? initial : store.pref("task_view");
   let anchor = null;
+  let local = normalizeFilter(initialFilter);
+  // The global filter as edited here until the preference catches up.
+  let unsaved = null;
+  const filter = () => (scope === "global" ? normalizeFilter(unsaved ?? store.preferences.task_filter) : local);
+  const saveGlobal = debounce((next) => attempt(async () => {
+    await store.updatePreferences({ task_filter: next });
+    if (unsaved === next) unsaved = null;
+  }), 400);
+
+  function setFilter(next) {
+    if (scope === "global") {
+      unsaved = next;
+      saveGlobal(next);
+    } else {
+      local = next;
+    }
+    draw();
+  }
 
   function draw() {
-    const body = renderTaskView(view, [...store.tasks.values()], {
+    const tasks = [...store.tasks.values()];
+    const body = renderTaskView(view, filterTasks(tasks, filter(), store.pref("timezone")), {
       today: store.today?.date,
       timezone: store.pref("timezone"),
       anchor,
@@ -22,21 +46,24 @@ export function viewsScreen(store, nav, initial) {
       onAdd: (patch) => nav.newTask(patch),
       onNavigate: (to) => { anchor = to; draw(); }
     });
-    replace(el,
-      h("header", [h("h1", "Tasks"), h("div.actions", [
+    redrawKeepingSearch(el, () => replace(el,
+      h("header", [h("h1", title), h("div.actions", [
         h("button.btn.small", { onclick: () => nav.newTask({}) }, "New task"),
         h("button.btn.small", { onclick: () => nav.capture() }, "Capture")
       ])]),
       h("div.vswitch", VIEWS.map((v) => h("button", { type: "button", "aria-pressed": v.id === view ? "true" : "false", onclick: () => pick(v.id) }, v.name))),
+      filterBar(filter(), { projects: [...store.projects.values()], tags: tagNames(tasks), onChange: setFilter }),
       body
-    );
+    ));
   }
 
   function pick(id) {
     view = id;
-    nav.replace(`tasks/${id}`);
+    if (scope === "global") {
+      nav.replace(`tasks/${id}`);
+      if (store.pref("task_view") !== id) attempt(() => store.updatePreferences({ task_view: id }));
+    }
     draw();
-    if (store.pref("task_view") !== id) attempt(() => store.updatePreferences({ task_view: id }));
   }
 
   async function move(task, patch) {
@@ -48,5 +75,5 @@ export function viewsScreen(store, nav, initial) {
   }
 
   draw();
-  return { el, update: draw };
+  return { el, update: draw, get filter() { return filter(); }, get view() { return view; } };
 }

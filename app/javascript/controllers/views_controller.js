@@ -1,22 +1,36 @@
 import { Controller } from "@hotwired/stimulus"
 import { renderTaskView, planMove } from "views/task_views"
+import { normalizeFilter, filterTasks, filterBar, tagNames, redrawKeepingSearch } from "views/task_filters"
 
 // Renders one of the shared task views from the tasks the page carries and
-// writes changes through the JSON API with the browser session.
+// writes changes through the JSON API with the browser session. The filter
+// is the workspace's global one, saved as a preference.
 export default class extends Controller {
   static values = {
     view: String, tasks: Array, projects: Array, today: String, timezone: String, weekStart: String, timeFormat: String,
-    account: String, taskUrl: String
+    account: String, taskUrl: String, filter: Object
   }
 
   connect() {
     this.tasks = new Map(this.tasksValue.map((t) => [t.id, t]))
     this.anchor = null
+    this.filter = normalizeFilter(this.filterValue)
     this.draw()
   }
 
   draw() {
-    const node = renderTaskView(this.viewValue, [...this.tasks.values()], {
+    const tasks = [...this.tasks.values()]
+    const bar = filterBar(this.filter, {
+      projects: this.projectsValue,
+      tags: tagNames(tasks),
+      onChange: (next) => {
+        this.filter = next
+        this.draw()
+        clearTimeout(this.saveTimer)
+        this.saveTimer = setTimeout(() => this.api("PATCH", "/api/v1/me", { preferences: { task_filter: next } }).catch(console.error), 400)
+      }
+    })
+    const node = renderTaskView(this.viewValue, filterTasks(tasks, this.filter, this.timezoneValue), {
       today: this.todayValue,
       timezone: this.timezoneValue,
       anchor: this.anchor,
@@ -29,7 +43,7 @@ export default class extends Controller {
       onAdd: (patch) => this.add(patch),
       onNavigate: (anchor) => { this.anchor = anchor; this.draw() }
     })
-    this.element.replaceChildren(node)
+    redrawKeepingSearch(this.element, () => this.element.replaceChildren(bar, node))
   }
 
   // The desktop client has the full editor; here one line is enough, parsed

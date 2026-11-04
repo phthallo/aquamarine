@@ -36,12 +36,16 @@ module Account::Preferences
     "sidebar_sections" => %w[inbox today tasks calendar projects pages routines report],
     "custom_css" => "",
     "ai_enabled" => false,
-    "ai_model" => "claude-opus-5-5"
+    "ai_model" => "claude-opus-5-5",
+    "task_filter" => {}
   }.freeze
 
   BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled].freeze
   INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes].freeze
   LISTS = %w[work_days sidebar_sections].freeze
+  # The global task filter: string fields read by the shared task views.
+  TASK_FILTER_KEYS = %w[status tag project_id from to priority text].freeze
+  HASHES = { "task_filter" => TASK_FILTER_KEYS }.freeze
 
   included do
     validates :theme, inclusion: { in: THEMES }
@@ -97,6 +101,7 @@ module Account::Preferences
     when BOOLEANS.include?(key) then ActiveModel::Type::Boolean.new.cast(value) || false
     when INTEGERS.include?(key) then value.to_i
     when LISTS.include?(key) then Array(value).map(&:to_s).reject(&:blank?)
+    when HASHES.key?(key) then value.to_h.slice(*HASHES[key]).transform_values { |v| v.to_s.first(200) }
     else value.to_s
     end
   end

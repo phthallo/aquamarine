@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from "vitest";
+import { Store } from "../src/store.js";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { viewsScreen } from "../src/screens/views.js";
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const nav = { task() {}, newTask() {}, capture() {}, replace() {} };
+const tasks = [
+  { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: ["home"] },
+  { id: "t2", title: "Write report", status: "inbox", position: 2, tags: ["work"] }
+];
+
+async function setup() {
+  const server = fakeServer({ tasks });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  return { server, store };
+}
+
+const titles = (el) => [...el.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
+const pickTag = (el, tag) => {
+  const select = el.querySelector('select[aria-label="Tag"]');
+  select.value = tag;
+  select.dispatchEvent(new Event("change"));
+};
+
+describe("views screen filters", () => {
+  it("saves the global filter as a preference and applies it to the main tab", async () => {
+    const { store } = await setup();
+    const main = viewsScreen(store, nav, "list");
+    expect(titles(main.el)).toEqual(["Buy milk", "Write report"]);
+    pickTag(main.el, "home");
+    expect(titles(main.el)).toEqual(["Buy milk"]);
+    await wait(450);
+    expect(store.preferences.task_filter.tag).toBe("home");
+    expect(viewsScreen(store, nav, "list").filter.tag).toBe("home");
+  });
+
+  it("keeps a local filter to its own screen", async () => {
+    const { store } = await setup();
+    const main = viewsScreen(store, nav, "list");
+    const pane = viewsScreen(store, nav, "list", { scope: "local" });
+    pickTag(pane.el, "work");
+    expect(titles(pane.el)).toEqual(["Write report"]);
+    expect(titles(main.el)).toEqual(["Buy milk", "Write report"]);
+    await wait(450);
+    expect(store.preferences.task_filter).toBeUndefined();
+    expect(pane.filter.tag).toBe("work");
+  });
+});

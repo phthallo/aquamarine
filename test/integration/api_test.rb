@@ -24,11 +24,13 @@ class ApiTest < ActionDispatch::IntegrationTest
   test "a native client updates any preference" do
     patch api_v1_me_path, headers: @headers, params: { preferences: {
       theme: "dark", accent: "rose", time_format: "12h", task_view: "kanban", work_start: "08:30",
-      work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}"
+      work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}",
+      task_filter: { status: "all", tag: "work", from: "2026-11-01", other: "dropped" }
     } }
     assert_response :success
     assert_equal "dark", json.dig("account", "preferences", "theme")
     assert_equal "kanban", json.dig("account", "preferences", "task_view")
+    assert_equal({ "status" => "all", "tag" => "work", "from" => "2026-11-01" }, json.dig("account", "preferences", "task_filter"))
     @account.reload
     assert_equal "rose", @account.accent
     assert_equal "08:30", @account.work_start
