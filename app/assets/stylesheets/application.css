@@ -378,12 +378,12 @@ select { appearance: auto; }
 .vcol > h2 .today { color: var(--accent); }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
 .view .count { color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
-.vboard { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
-.vboard.days { grid-auto-columns: minmax(118px, 1fr); }
+.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100vh - 230px); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.vboard.days { grid-template-columns: repeat(var(--cols, 7), minmax(118px, 1fr)); }
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
-.vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; }
+.vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }
 .vcol > h2 { padding: 2px 4px 8px; }
-.vcol .vcards { display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.vcol .vcards { display: flex; flex-direction: column; gap: 6px; min-height: 40px; flex: 1; }
 .vcol.over, .vcal-day.over { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .vnone { min-height: 36px; border: 1px dashed var(--line); border-radius: var(--radius); }
 .vmatrix { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -398,7 +398,12 @@ select { appearance: auto; }
 .vcal-day.outside { background: var(--surface); }
 .vcal-day.outside .n { color: var(--ink-3); }
 .vcal-day.today .n { color: var(--accent); font-weight: 600; }
-@media (max-width: 760px) { .vmatrix { grid-template-columns: 1fr; } .vcal-day { min-height: 64px; } }
+@media (max-width: 760px) {
+  .vmatrix { grid-template-columns: 1fr; }
+  .vcal-day { min-height: 64px; }
+  .vboard { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 78vw; min-height: 0; padding-bottom: 6px; }
+  .vboard.days { grid-template-columns: none; grid-auto-columns: 44vw; }
+}
 
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }

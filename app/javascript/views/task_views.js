@@ -62,10 +62,17 @@ function list(tasks, ctx) {
 }
 
 function kanban(tasks, ctx) {
-  return el("div.vboard", COLUMNS.map((name, n) => {
+  return board(COLUMNS.map((name, n) => {
     const cards = byPosition(tasks.filter((t) => (t.board_column ?? 0) === n));
     return column(name, cards, ctx, () => ({ board_column: n }));
   }));
+}
+
+// Columns share the width equally; the count is a CSS variable so the
+// stylesheet can give each the same fraction and switch to a scrolling
+// strip on narrow screens.
+function board(columns, className = "") {
+  return el("div.vboard", { class: className, style: `--cols: ${columns.length}` }, columns);
 }
 
 function grid(tasks, ctx) {
@@ -80,18 +87,18 @@ function planner(tasks, ctx) {
   const range = `${dayLabel(days[0], ctx.today)} to ${dayLabel(days[6], ctx.today)}`;
   return [
     nav(ctx, range, addDays(ctx.anchor, -7), addDays(ctx.anchor, 7)),
-    el("div.vboard.days", days.map((day) => {
+    board(days.map((day) => {
       const cards = sortByDay(tasks.filter((t) => taskDay(t, ctx.tz) === day), ctx.tz);
       const head = el("span", { class: day === ctx.today ? "today" : "" }, [DAYS[parseYmd(day).getDay()], " ", el("b", String(parseYmd(day).getDate()))]);
       return column(head, cards, ctx, (t) => moveToDay(t, day, ctx.tz), { showDay: false });
-    }))
+    }), "days")
   ];
 }
 
 function skyline(tasks, ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const names = ["Today", "This week", "This month", "This year", "Someday"];
-  return el("div.vboard", names.map((name, i) =>
+  return board(names.map((name, i) =>
     column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, { showDay: i > 0 })));
 }
 
@@ -99,7 +106,7 @@ function stream(tasks, ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const missed = open.filter((t) => { const d = taskDay(t, ctx.tz); return d && d < ctx.today; });
   const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d && d >= ctx.today; });
-  return el("div.vboard", [
+  return board([
     column("Missed", missed, ctx),
     column("Upcoming", upcoming, ctx),
     column("Completed", recentlyDone(tasks, 30), ctx, null, { showDay: false })
@@ -109,7 +116,7 @@ function stream(tasks, ctx) {
 function workload(tasks, ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const buckets = [...WORKLOAD.map(([size]) => size), "Unsized"];
-  return el("div.vboard", buckets.map((size, i) => {
+  return board(buckets.map((size, i) => {
     const cards = open.filter((t) => workloadBucket(t) === i);
     const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
     const head = el("span", [size, total ? el("small", minutes(total)) : null]);
