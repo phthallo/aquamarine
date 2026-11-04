@@ -1,4 +1,5 @@
 import { h, replace, attempt, dialog, confirm, debounce } from "../dom.js";
+import { sharedFields } from "./fields.js";
 
 const PRIORITIES = [["0", "None"], ["1", "Low"], ["2", "Medium"], ["3", "High"]];
 const REPEATS = [["", "Never"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["monthly", "Monthly"]];
@@ -36,12 +37,16 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
     const saveAs = h("div.save-as");
     const project = select("project_id", [["", "No project"], ...[...store.projects.values()].map((p) => [p.id, p.name])]);
     const scheduled = h("input", { type: "datetime-local", value: toLocalInput(task.scheduled_at) });
-    const due = h("input", { type: "date", value: task.due_on || "" });
     const duration = h("input", { type: "number", min: 1, max: 1440, value: task.duration_minutes ?? "" });
     const priority = select("priority", PRIORITIES);
     const repeat = select("recurrence", REPEATS);
-    const tags = text("tags", { value: task.tags.join(", "), list: "task-tags", autocomplete: "off" });
-    const category = text("category", { list: "task-categories", autocomplete: "off" });
+    // The same tags, category and date fields notes have; the date is the due date.
+    const shared = sharedFields(store, { tags: task.tags, category: task.category, date: task.due_on }, {
+      prefix: "task",
+      date: "Due",
+      onChange: (key) => touched.add({ tags: "tags", category: "category", date: "due_on" }[key])
+    });
+    const { tags, category, date: due } = shared.inputs;
     const location = text("location", { autocomplete: "off" });
     const notes = h("textarea", { rows: 2 }, task.notes || "");
     const subtaskList = h("ul.subtasks");
@@ -78,6 +83,7 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
 
     function attrs() {
       const raw = title.value.trim();
+      const { tags, category } = shared.values();
       return {
         title: parsed && parsed.raw === raw ? parsed.title : raw,
         notes: notes.value,
@@ -87,8 +93,8 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
         priority: Number(priority.value),
         project_id: project.value || null,
         recurrence: repeat.value || null,
-        tags: tags.value.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean),
-        category: category.value.trim(),
+        tags,
+        category,
         location: location.value.trim()
       };
     }
@@ -172,14 +178,14 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
       h("h2", id ? "Task" : "New task"),
       field("title", "Title", title, saveAs),
       h("div.form-grid", [
-        field("due_on", "Due", due),
+        shared.fields[2],
         field("scheduled_at", "Scheduled", scheduled),
         field("duration_minutes", "Minutes", duration),
         field("priority", "Priority", priority),
         field("project_id", "Project", project),
         field("recurrence", "Repeat", repeat),
-        field("tags", "Tags", tags),
-        field("category", "Category", category),
+        shared.fields[0],
+        shared.fields[1],
         field("location", "Location", location)
       ]),
       field("notes", "Description", notes),
@@ -188,8 +194,7 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
         subtaskList,
         Object.assign(subtaskInput, { id: "task-subtask" })
       ]),
-      h("datalist", { id: "task-tags" }, knownTags(store).map((t) => h("option", { value: t }))),
-      h("datalist", { id: "task-categories" }, knownCategories(store).map((c) => h("option", { value: c }))),
+      shared.lists,
       h("div.form-actions", [
         h("button.btn-primary", { type: "submit" }, "Save"),
         existing ? h("button.btn", { type: "button", onclick: () => attempt(() => (done ? store.reopenTask(id) : store.completeTask(id))).then((ok) => ok && close(true)) }, done ? "Reopen" : "Done") : null,
@@ -214,15 +219,4 @@ function toLocalInput(iso) {
   if (Number.isNaN(d.getTime())) return "";
   const two = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
-}
-
-function knownTags(store) {
-  const names = new Set();
-  for (const t of store.tasks.values()) for (const name of t.tags || []) names.add(name);
-  for (const p of store.pages.values()) for (const name of p.tags || []) names.add(name);
-  return [...names].sort();
-}
-
-function knownCategories(store) {
-  return [...new Set([...store.tasks.values()].map((t) => t.category).filter(Boolean))].sort();
 }

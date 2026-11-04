@@ -1,6 +1,20 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { render, properties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown.js";
+import { render, properties, setProperties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown.js";
+
+describe("setProperties", () => {
+  it("adds a frontmatter block to a bare body and removes it when every value is empty", () => {
+    const set = setProperties("# Hi\n", { tags: ["a", "b"], category: "Work", date: "2026-11-20" });
+    expect(set).toBe("---\ntags: [a, b]\ncategory: Work\ndate: 2026-11-20\n---\n# Hi\n");
+    expect(properties(set)).toEqual({ tags: "a, b", category: "Work", date: "2026-11-20" });
+    expect(setProperties(set, { tags: [], category: "", date: "" })).toBe("# Hi\n");
+  });
+
+  it("keeps keys it was not given", () => {
+    const body = "---\nstatus: planned\ntags: [x]\n---\ntext";
+    expect(setProperties(body, { tags: ["y"] })).toBe("---\nstatus: planned\ntags: [y]\n---\ntext");
+  });
+});
 
 describe("markdown", () => {
   it("renders wikilinks with their target title, marking missing pages", () => {

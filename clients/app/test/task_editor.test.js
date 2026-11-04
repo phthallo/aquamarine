@@ -34,7 +34,7 @@ describe("task editor", () => {
     await wait(350);
     expect(dialog.querySelector(".save-as").textContent).toBe("Saved as “Call mum”");
     expect(dialog.querySelector("#task-priority").value).toBe("3");
-    expect(dialog.querySelector("#task-due_on").value).toBe("2026-11-04");
+    expect(dialog.querySelector("#task-date").value).toBe("2026-11-04");
     expect(dialog.querySelector("#task-tags").value).toBe("family");
     expect(dialog.querySelector("#task-location").value).toBe("the office");
 

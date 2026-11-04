@@ -122,8 +122,12 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal [ "Notes" ], json.map { _1["title"] }
     assert_nil json.first["body"]
     assert_equal [ "Trip" ], json.first["links"]
-    patch api_v1_page_path(page), headers: @headers, params: { body: "changed" }
-    assert_equal "changed", json["body"]
+    patch api_v1_page_path(page), headers: @headers, params: { body: "---\ntags: [travel]\ncategory: Planning\ndate: 2026-11-20\n---\nchanged" }
+    assert_equal [ "travel" ], json["tags"]
+    assert_equal "Planning", json["category"]
+    assert_equal "2026-11-20", json["date"]
+    get api_v1_pages_path, headers: @headers
+    assert_equal "Planning", json.first["category"]
     get api_v1_pages_path, headers: @headers, params: { q: "nothing" }
     assert_empty json
   end

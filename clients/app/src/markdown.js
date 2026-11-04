@@ -30,6 +30,24 @@ export function withoutFrontmatter(source) {
   return source.replace(FRONTMATTER, "");
 }
 
+// The body with these frontmatter keys set: a list writes `[a, b]`, an
+// empty value removes the key, other keys keep their lines. A body with no
+// frontmatter gets a block when any value is set.
+export function setProperties(source, patch) {
+  const match = source.match(FRONTMATTER);
+  const lines = match ? match[0].split("\n").filter((l) => l.trim() && !l.startsWith("---")) : [];
+  const keep = lines.filter((l) => !(l.slice(0, l.indexOf(":")).trim() in patch));
+  const added = Object.entries(patch).flatMap(([key, value]) => {
+    const text = Array.isArray(value) ? value.filter(Boolean).join(", ") : String(value ?? "").trim();
+    if (!text) return [];
+    return [`${key}: ${Array.isArray(value) ? `[${text}]` : text}`];
+  });
+  const block = [...keep, ...added];
+  const rest = match ? source.slice(match[0].length) : source;
+  if (!block.length) return rest;
+  return `---\n${block.join("\n")}\n---\n${rest}`;
+}
+
 // Plain CommonMark: wikilinks become links with the `wiki:` scheme and
 // callouts become quotes whose first line carries the type.
 function toCommonMark(source) {

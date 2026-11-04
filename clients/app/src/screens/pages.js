@@ -1,6 +1,7 @@
 import { h, replace, attempt, debounce, note } from "../dom.js";
 import { fmtRelative } from "../format.js";
-import { render, properties, outline, linkTargets, wordCount } from "../markdown.js";
+import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown.js";
+import { sharedFields, splitTags } from "./fields.js";
 import { openExternal } from "../platform.js";
 
 export function pagesScreen(store, nav) {
@@ -144,17 +145,40 @@ export function pageScreen(store, nav, id) {
 
     let body;
     if (mode === "edit") {
-      body = h("textarea.body", { value: draft.body, placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.", spellcheck: true });
-      body.addEventListener("input", () => { draft.body = body.value; changed(); });
-      body.addEventListener("keydown", (e) => {
-        if (e.key === "Tab") {
-          e.preventDefault();
-          const { selectionStart: s, selectionEnd: en } = body;
-          body.setRangeText("  ", s, en, "end");
-          draft.body = body.value;
+      const text = h("textarea.body", { value: draft.body, placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.", spellcheck: true });
+      // Tags, category and date live in the frontmatter, so an edit in
+      // either place shows in the other.
+      const props = properties(draft.body);
+      const shared = sharedFields(store, { tags: splitTags(props.tags || ""), category: props.category, date: props.date }, {
+        prefix: "page",
+        onChange: () => {
+          draft.body = setProperties(draft.body, shared.values());
+          text.value = draft.body;
           changed();
         }
       });
+      // The textarea grows with the text so the page scrolls, not the box.
+      const grow = () => { text.style.height = "auto"; text.style.height = `${text.scrollHeight}px`; };
+      text.addEventListener("input", () => {
+        grow();
+        draft.body = text.value;
+        const next = properties(draft.body);
+        shared.inputs.tags.value = splitTags(next.tags || "").join(", ");
+        shared.inputs.category.value = next.category || "";
+        shared.inputs.date.value = next.date || "";
+        changed();
+      });
+      text.addEventListener("keydown", (e) => {
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const { selectionStart: s, selectionEnd: en } = text;
+          text.setRangeText("  ", s, en, "end");
+          draft.body = text.value;
+          changed();
+        }
+      });
+      body = [h("div.props-editor", [shared.fields, shared.lists]), text];
+      requestAnimationFrame(grow);
     } else {
       const props = properties(draft.body);
       const propList = Object.keys(props).length

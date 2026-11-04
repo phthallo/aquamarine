@@ -84,6 +84,15 @@ Updated 2026-11-03.
   screenshots of Today with panes on all four sides and a note with the
   table of contents and links panes at 1200 and 1600, light and dark, on
   both clients.
+- Shared fields: tags, category and a date come from one module
+  (`clients/app/src/screens/fields.js`) in both the task editor (the date
+  is the due date) and the note editor, with the workspace's tags and
+  categories as suggestions. On a note they are the `tags`, `category` and
+  `date` frontmatter keys, so Obsidian sees the same values; typing
+  frontmatter updates the fields and the fields rewrite the frontmatter.
+  The API lists each page's category and date. Vitest covers the
+  frontmatter round trip; a Rails test covers the page JSON; screenshots
+  of both editors on web and desktop.
 
 ## Feature inventory (2026-11-03)
 
