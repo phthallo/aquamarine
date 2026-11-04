@@ -36,7 +36,8 @@ scoped REST tokens.
 A token made before scopes existed, or minted without a list, holds every
 scope. Mint a scoped token with `POST /api/v1/settings/devices`
 (`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`); the
-list must be a subset of the caller's own scopes.
+list must be a subset of the caller's own scopes. A scoped token is bound
+to the workspace it was minted in and is refused in any other.
 
 ## Client API (`aquamarine`)
 
@@ -84,8 +85,8 @@ in order. Records have the shape the REST API answers.
 | --- | --- | --- | --- |
 | `workspace.info()` | `read:workspace` | { name, user, timezone } | The workspace's name, the signed-in person's name and the workspace timezone. |
 | `workspace.layout()` | `read:workspace` | Layout | The saved pane layout (the `layout` preference). |
-| `workspace.view()` | none | { route, pageId } | What the active tab shows. |
-| `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. |
+| `workspace.view()` | `read:workspace` | { route, pageId } | What the active tab shows. |
+| `workspace.open(route)` | none |  | Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands runs, so the person started it. |
 
 ### `aquamarine.settings`
 
@@ -98,18 +99,19 @@ in order. Records have the shape the REST API answers.
 
 | Call | Arguments | Description |
 | --- | --- | --- |
-| `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `note` is the open page when the extension holds `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
+| `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Ctrl+K), shown as "<extension name>: <name>". |
-| `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`). Returns a function that stops listening. |
+| `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening. |
 
 ## MCP server
 
 `POST /mcp` on the Rails app is a streamable HTTP MCP endpoint: one JSON-RPC
 message per request, answered in full. Send `Authorization: Bearer <token>`
 and `X-Aquamarine-Account: <workspace id>` (the header is optional with one
-workspace). Only bearer tokens sign in. A call whose scope the token lacks
-is refused with HTTP 403 and `{ "error", "scopes" }` before it reaches the
-server; `tools/list` shows only the tools the token can call.
+workspace or a scoped token). Only bearer tokens sign in. A call whose
+scope the token lacks is refused with HTTP 403 and `{ "error", "scopes" }`
+before it reaches the server; `tools/list` and `resources/templates/list`
+show only what the token can use.
 
 ```json
 { "mcpServers": { "aquamarine": { "type": "http", "url": "https://<server>/mcp",
@@ -126,8 +128,8 @@ server; `tools/list` shows only the tools the token can call.
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?` | Change a note's title, body, parent or tags. |
 | `tasks_list` | `read:tasks` | `status?`, `date?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
-| `tasks_create` | `write:tasks` | `title`, `notes?`, `status?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Create a task. |
-| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `status?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Change a task's fields. |
+| `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Create a task. |
+| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Change a task's fields. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |

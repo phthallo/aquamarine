@@ -50,8 +50,9 @@ export function ExtensionWidget(props: WidgetProps) {
       if (/^https?:\/\//.test(link.href)) openExternal(link.href);
     }
   }
+  const block = (e: Event) => e.preventDefault();
   return (
-    <div class="widget-body ext" onClick={click}>
+    <div class="widget-body ext" onClick={click} onAuxClick={block} onDragStart={block}>
       <Show when={!error()} fallback={<div class="empty">{error()}</div>}>
         <div class="ext-html" innerHTML={html()} />
       </Show>

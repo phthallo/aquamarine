@@ -33,7 +33,8 @@ module ExtensionDocs
       A token made before scopes existed, or minted without a list, holds every
       scope. Mint a scoped token with `POST /api/v1/settings/devices`
       (`{ "name", "scopes": [...], "kind": "extension", "extension_id" }`); the
-      list must be a subset of the caller's own scopes.
+      list must be a subset of the caller's own scopes. A scoped token is bound
+      to the workspace it was minted in and is refused in any other.
 
       ## Client API (`aquamarine`)
 
@@ -52,9 +53,10 @@ module ExtensionDocs
       `POST /mcp` on the Rails app is a streamable HTTP MCP endpoint: one JSON-RPC
       message per request, answered in full. Send `Authorization: Bearer <token>`
       and `X-Aquamarine-Account: <workspace id>` (the header is optional with one
-      workspace). Only bearer tokens sign in. A call whose scope the token lacks
-      is refused with HTTP 403 and `{ "error", "scopes" }` before it reaches the
-      server; `tools/list` shows only the tools the token can call.
+      workspace or a scoped token). Only bearer tokens sign in. A call whose
+      scope the token lacks is refused with HTTP 403 and `{ "error", "scopes" }`
+      before it reaches the server; `tools/list` and `resources/templates/list`
+      show only what the token can use.
 
       ```json
       { "mcpServers": { "aquamarine": { "type": "http", "url": "https://<server>/mcp",

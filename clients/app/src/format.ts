@@ -39,29 +39,56 @@ export function fmtSecondsShort(seconds: number) {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function fmtDate(d: Date) {
-  return `${DAYS[d.getDay()]} ${fmtDayMonth(d)}`;
+// The workspace's date_format preference. The store sets it whenever the
+// account loads, so every date on screen follows it without each caller
+// threading it through.
+let dateFormat = "day_month";
+export function setDateFormat(format: string) {
+  dateFormat = format || "day_month";
+}
+const numeric = (format: string) => format === "dmy" || format === "mdy" || format === "iso";
+
+export function fmtDate(d: Date, format = dateFormat) {
+  return `${DAYS[d.getDay()]} ${fmtDayMonth(d, format)}`;
+}
+
+// The date with its year: "Tue 4 Nov 2026". The numeric formats already
+// carry the year.
+export function fmtFullDate(d: Date, format = dateFormat) {
+  return numeric(format) ? fmtDate(d, format) : `${fmtDate(d, format)} ${d.getFullYear()}`;
+}
+
+// "2 Nov to 8 Nov 2026", or two numeric dates.
+export function fmtRange(a: Date, b: Date, format = dateFormat) {
+  const to = `${fmtDayMonth(a, format)} to ${fmtDayMonth(b, format)}`;
+  return numeric(format) ? to : `${to} ${b.getFullYear()}`;
 }
 
 export function fmtWeekday(d: Date) {
   return DAYS[d.getDay()];
 }
 
-// "2 Nov"
-export function fmtDayMonth(d: Date) {
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+// "2 Nov", "Nov 2", or a numeric date with its year.
+export function fmtDayMonth(d: Date, format = dateFormat) {
+  switch (format) {
+    case "month_day": return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    case "dmy": return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`;
+    case "mdy": return `${two(d.getMonth() + 1)}/${two(d.getDate())}/${d.getFullYear()}`;
+    case "iso": return isoDate(d);
+    default: return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  }
 }
 
 // "2026-11-01" -> "1 Nov"; today and tomorrow are named. `todayYmd` is the
 // workspace's date from the server, which can differ from the machine's.
-export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date())) {
+export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
   const [y, m, d] = ymd.split("-").map(Number);
   const [ty, tm, td] = todayYmd.split("-").map(Number);
   const days = Math.round((new Date(y, m - 1, d).getTime() - new Date(ty, tm - 1, td).getTime()) / 86400000);
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
   if (days === -1) return "yesterday";
-  return `${d} ${MONTHS[m - 1]}`;
+  return fmtDayMonth(new Date(y, m - 1, d), format);
 }
 
 export function fmtRelative(iso: string | null | undefined) {

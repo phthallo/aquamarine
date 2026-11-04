@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_04_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_04_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -295,6 +295,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_120000) do
     t.datetime "updated_at", null: false
     t.string "scopes", array: true
     t.string "extension_id"
+    t.uuid "account_id"
+    t.index ["account_id"], name: "index_sessions_on_account_id"
     t.index ["identity_id"], name: "index_sessions_on_identity_id"
     t.index ["token"], name: "index_sessions_on_token", unique: true
   end
@@ -394,6 +396,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_120000) do
   add_foreign_key "memberships", "users"
   add_foreign_key "passkeys", "identities"
   add_foreign_key "pending_sign_ins", "sessions", on_delete: :nullify
+  add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"
 end

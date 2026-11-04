@@ -8,10 +8,18 @@ import { confirm } from "../confirm";
 import { hostFor, type ExtensionState } from "../../extensions/host";
 import type { IndexEntry } from "../../extensions/manifest";
 
+// Scopes that reach beyond the family name suggests.
+const LABELS: Record<string, string> = {
+  "read:settings": "Read settings, devices, members and connections",
+  "write:settings": "Change settings, devices, tokens, members and connections",
+  "read:workspace": "Read the workspace's name, layout and open page",
+  "write:workspace": "Change the workspace's name and preferences"
+};
+
 // "read:notes" as a sentence fragment for the permission prompt.
 export function scopeLabel(scope: string) {
   const [verb, family] = scope.split(":");
-  return `${verb === "write" ? "Change" : "Read"} ${family}`;
+  return LABELS[scope] || `${verb === "write" ? "Change" : "Read"} ${family}`;
 }
 
 export function Extensions(props: { store: Store }) {

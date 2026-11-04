@@ -9,6 +9,7 @@ module Account::Preferences
   START_PAGES = %w[today inbox calendar pages routines].freeze
   WEEK_STARTS = %w[monday sunday].freeze
   TIME_FORMATS = %w[24h 12h].freeze
+  DATE_FORMATS = %w[day_month month_day dmy mdy iso].freeze
   TASK_VIEWS = %w[list kanban grid planner skyline stream workload matrix calendar].freeze
 
   DEFAULTS = {
@@ -21,6 +22,7 @@ module Account::Preferences
     "timezone" => "UTC",
     "week_start" => "monday",
     "time_format" => "24h",
+    "date_format" => "day_month",
     "work_start" => "09:00",
     "work_end" => "17:00",
     "work_days" => %w[monday tuesday wednesday thursday friday],
@@ -61,6 +63,7 @@ module Account::Preferences
     validates :task_view, inclusion: { in: TASK_VIEWS }
     validates :week_start, inclusion: { in: WEEK_STARTS }
     validates :time_format, inclusion: { in: TIME_FORMATS }
+    validates :date_format, inclusion: { in: DATE_FORMATS }
     validates :timezone, inclusion: { in: ActiveSupport::TimeZone.all.map(&:name) + ActiveSupport::TimeZone::MAPPING.values }
     validates :work_start, :work_end, format: { with: /\A\d{2}:\d{2}\z/ }
     validates :focus_minutes, :default_task_minutes, numericality: { in: 5..240 }

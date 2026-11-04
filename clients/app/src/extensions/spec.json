@@ -30,14 +30,14 @@
     { "name": "tags.list", "scope": "read:tags", "args": "", "returns": "{ name, count }[]", "description": "Tags in use on synced pages and tasks, most used first." },
     { "name": "workspace.info", "scope": "read:workspace", "args": "", "returns": "{ name, user, timezone }", "description": "The workspace's name, the signed-in person's name and the workspace timezone." },
     { "name": "workspace.layout", "scope": "read:workspace", "args": "", "returns": "Layout", "description": "The saved pane layout (the `layout` preference)." },
-    { "name": "workspace.view", "scope": null, "args": "", "returns": "{ route, pageId }", "description": "What the active tab shows." },
-    { "name": "workspace.open", "scope": null, "args": "route", "returns": "", "description": "Opens a route in the active tab, such as `today` or `page/<id>`." },
+    { "name": "workspace.view", "scope": "read:workspace", "args": "", "returns": "{ route, pageId }", "description": "What the active tab shows." },
+    { "name": "workspace.open", "scope": null, "args": "route", "returns": "", "description": "Opens a route in the active tab, such as `today` or `page/<id>`. Only works while one of the extension's commands runs, so the person started it." },
     { "name": "settings.get", "scope": null, "args": "", "returns": "object", "description": "The extension's own saved settings on this device." },
     { "name": "settings.set", "scope": null, "args": "values", "returns": "object", "description": "Replaces the extension's saved settings on this device." }
   ],
   "registrations": [
-    { "name": "widgets.register", "args": "{ kind, name, render }", "description": "Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `note` is the open page when the extension holds `read:notes`. Elements with `data-command=\"<id>\"` run that command when clicked." },
+    { "name": "widgets.register", "args": "{ kind, name, render }", "description": "Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command=\"<id>\"` run that command when clicked." },
     { "name": "commands.register", "args": "{ id, name, run }", "description": "Adds a command to the palette (Ctrl+K), shown as \"<extension name>: <name>\"." },
-    { "name": "events.on", "args": "name, handler", "description": "Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`). Returns a function that stops listening." }
+    { "name": "events.on", "args": "name, handler", "description": "Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening." }
   ]
 }

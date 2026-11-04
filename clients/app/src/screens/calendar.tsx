@@ -9,7 +9,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { Field } from "./shared_fields";
-import { fmtDate, fmtDayMonth, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
+import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, lanes, slotAt, visibleHours, weekStart, type Timed } from "../calendar";
 
 type Mode = "day" | "week";
@@ -73,8 +73,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const title = () => {
     const a = localDate(range().from);
     const b = localDate(range().to);
-    if (mode() === "day") return `${fmtDate(a)} ${a.getFullYear()}`;
-    return `${fmtDayMonth(a)} to ${fmtDayMonth(b)} ${b.getFullYear()}`;
+    if (mode() === "day") return fmtFullDate(a);
+    return fmtRange(a, b);
   };
 
   const open = (item: Item) => {

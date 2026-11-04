@@ -35,7 +35,7 @@ describe("task editor", () => {
     expect(q(dialog, ".save-as").textContent).toBe("Saved as “Call mum”");
     expect(q(dialog, "#task-priority").value).toBe("3");
     expect(q(dialog, "#task-date").value).toBe("2026-11-04");
-    expect(q(dialog, "#task-tags").value).toBe("family");
+    expect([...dialog.querySelectorAll("#task-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["family"]);
     expect(q(dialog, "#task-location").value).toBe("the office");
 
     submit(dialog);
@@ -72,7 +72,7 @@ describe("task editor", () => {
     const { server, dialog, store } = await open({ id: "t1" }, { tasks });
     await wait(10);
     expect(q(dialog, "#task-title").value).toBe("Pack");
-    expect(q(dialog, "#task-tags").value).toBe("trip");
+    expect([...dialog.querySelectorAll("#task-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["trip"]);
     expect(q(dialog, "#task-location").value).toBe("home");
     const names = () => [...dialog.querySelectorAll(".subtasks li span")].map((n) => n.textContent);
     expect(names()).toEqual(["Socks"]);

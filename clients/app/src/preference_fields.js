@@ -37,6 +37,7 @@ export const PREFERENCE_GROUPS = [
       { key: "work_days", label: "Days", type: "checks", options: WEEKDAYS },
       { key: "timezone", label: "Timezone", type: "timezone" },
       { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
+      { key: "date_format", label: "Dates", type: "select", options: [["day_month", "4 Nov 2026"], ["month_day", "Nov 4 2026"], ["dmy", "04/11/2026"], ["mdy", "11/04/2026"], ["iso", "2026-11-04"]] },
       { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "break_minutes", label: "Break length", type: "number", min: 0, max: 60, unit: "min" },

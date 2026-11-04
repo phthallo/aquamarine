@@ -23,11 +23,11 @@ class Api::V1::BaseController < ActionController::API
     render json: { error: "unauthenticated" }, status: :unauthorized
   end
 
-  # Account comes from the header or query; a user with one workspace needs neither.
+  # Account comes from the header or query; a user with one workspace needs
+  # neither, and a scoped token only reaches the workspace it was made in.
   def set_account
     user = Current.user or return render(json: { error: "profile incomplete" }, status: :forbidden)
-    account_id = request.headers["X-Aquamarine-Account"].presence || params[:account_id].presence
-    Current.account = account_id ? user.accounts.find(account_id) : user.accounts.order(:created_at).first
+    Current.account = Current.session.workspace_for(user, request.headers["X-Aquamarine-Account"].presence || params[:account_id].presence)
     render(json: { error: "no workspace" }, status: :forbidden) unless Current.account
   end
 

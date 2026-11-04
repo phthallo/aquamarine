@@ -3,6 +3,8 @@ class Session < ApplicationRecord
   BROWSER_LIFETIME = 30.days
 
   belongs_to :identity
+  # Set on scoped tokens: they work in that workspace only.
+  belongs_to :account, optional: true
   has_secure_token length: 36
 
   validates :kind, inclusion: { in: KINDS }
@@ -43,6 +45,20 @@ class Session < ApplicationRecord
 
   def scope_list
     scopes || ApiScope::ALL
+  end
+
+  # The workspace a request made with this token works in: the one it is
+  # bound to, else the one asked for, else the user's first. Raises
+  # RecordNotFound for a workspace the token cannot reach.
+  def workspace_for(user, requested_id)
+    if account_id
+      raise ActiveRecord::RecordNotFound if requested_id.present? && requested_id != account_id
+      user.accounts.find(account_id)
+    elsif requested_id.present?
+      user.accounts.find(requested_id)
+    else
+      user.accounts.order(:created_at).first
+    end
   end
 
   private
