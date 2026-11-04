@@ -20,10 +20,12 @@ Tick a step when it is merged.
       the server answers, and a flush failure keeps the entry. Conflict
       rule: the server's newer record wins; a note that lost is kept as a
       "Conflict copy" page.
-- [ ] Solid UI (Kobalte + Tailwind 4, components copied into
+- [x] Solid UI (Kobalte + Tailwind 4, components copied into
       `src/ui`): its theme variables map onto the existing `--accent`,
-      `--radius`, font and density variables so theme, accent, font,
-      density and custom CSS keep working. Only the components in use.
+      `--radius`, font and density variables in `src/styles/ui.css` so
+      theme, accent, font, density and custom CSS keep working. Tailwind
+      preflight is left out while the shared stylesheet styles the rest of
+      the app. Only the components in use.
 - [ ] Shell and sign-in screens (setup, sign in, profile, workspaces).
 - [ ] Today, Inbox, Tasks with the task views and filters moved from
       `app/javascript/views` into the client as TypeScript.

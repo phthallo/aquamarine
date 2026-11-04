@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
+import { Button } from "~/ui/button";
 import { taskRow } from "./tasks.js";
 import { section } from "./today.js";
 
@@ -12,7 +13,7 @@ export function Inbox(props: { store: any; nav: { capture(): void } }) {
       <header>
         <h1>Inbox</h1>
         <div class="actions">
-          <button class="btn small" onClick={() => props.nav.capture()}>Capture</button>
+          <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button>
         </div>
       </header>
       <Show when={inbox().length} fallback={<div class="empty">Inbox is empty</div>}>
