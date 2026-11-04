@@ -8,7 +8,7 @@ class Integrations::SyncJob < ApplicationJob
   rescue Integrations::Error, Faraday::Error, Google::Apis::Error, ::Slack::Web::Api::Errors::SlackError => e
     connection.mark_error!(e.message)
     connection.account.notifications.create!(kind: "sync_error", title: "#{Integrations.describe(connection.provider)[:name]} sync failed",
-      body: e.message.truncate(200), path: Rails.application.routes.url_helpers.account_settings_connections_path(connection.account))
+      body: e.message.truncate(200), path: "/#{connection.account_id}/settings/connections")
   ensure
     Current.reset
   end

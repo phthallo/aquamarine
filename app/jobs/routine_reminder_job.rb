@@ -13,7 +13,7 @@ class RoutineReminderJob < ApplicationJob
         next unless start_at <= Time.zone.now && start_at > 10.minutes.ago
         next if account.notifications.where(kind: "routine_due", created_at: Time.zone.now.all_day).where("title LIKE ?", "#{routine.name}%").exists?
         account.notifications.create!(kind: "routine_due", title: "#{routine.name}: start now to finish by #{finish.strftime('%H:%M')}",
-          path: Rails.application.routes.url_helpers.new_account_routine_run_path(account, routine))
+          path: "/#{account.id}/routines/#{routine.id}/runs/new")
       end
     ensure
       Current.reset

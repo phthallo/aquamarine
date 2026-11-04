@@ -55,7 +55,7 @@ Each needs API endpoints first, then the screen.
 
 ## Phase 3: delete what the client replaced
 
-- [ ] Rails HTML controllers, views (keep mailers, the `/app` route and
+- [x] Rails HTML controllers, views (keep mailers, the `/app` route and
       provider callbacks), `app/javascript`, Stimulus, Turbo, importmap,
       Solid Cable, `image_processing`, the Turbo refresh in
       `ChangeBroadcaster`.

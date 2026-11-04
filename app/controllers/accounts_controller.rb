@@ -19,16 +19,9 @@ class AccountsController < ApplicationController
     @account = Account.new(name: params.dig(:account, :name), timezone: Current.user.timezone)
     if @account.save
       @account.add_member(Current.user, role: :owner)
-      redirect_to account_onboarding_path(@account)
+      redirect_to account_app_path(@account)
     else
       render :new, status: :unprocessable_entity
     end
-  end
-
-  def destroy
-    account = Current.user.accounts.find(params[:account_id])
-    return redirect_to account_settings_path(account), alert: "Only the owner can delete a workspace." unless account.owner == Current.user
-    account.destroy!
-    redirect_to accounts_path, notice: "Workspace deleted."
   end
 end

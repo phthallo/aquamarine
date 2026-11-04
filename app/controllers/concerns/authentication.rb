@@ -4,7 +4,6 @@ module Authentication
   included do
     before_action :set_request_context
     before_action :require_authentication
-    helper_method :authenticated?, :current_identity, :current_user, :current_session
   end
 
   class_methods do
@@ -53,10 +52,6 @@ module Authentication
   def authenticated?
     Current.identity.present?
   end
-
-  def current_identity = Current.identity
-  def current_user = Current.user
-  def current_session = Current.session
 
   def start_new_session_for(identity)
     session_record = identity.sessions.create!(kind: "browser")

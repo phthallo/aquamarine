@@ -5,4 +5,4 @@
 - <%= task.title %><%= " (#{task.project.name})" if task.project %>
 <% end %>
 
-<%= account_today_url(@account) %>
+<%= account_app_url(@account, anchor: "/today") %>

@@ -16,7 +16,6 @@ Rails.application.routes.draw do
 
   resource :profile, only: %i[new create]
   resources :accounts, only: %i[index new create]
-  get "capture", to: "captures#shared"
 
   # Provider callbacks and inbound webhooks carry no account in the URL.
   namespace :integrations do
@@ -28,77 +27,11 @@ Rails.application.routes.draw do
     post "todoist/webhooks", to: "todoist_webhooks#create"
   end
 
+  # The web app is the client build served with a browser session.
   scope ":account_id", as: :account do
     get "/", to: "starts#show", as: :root
     get "start", to: "starts#show", as: :start
     get "app", to: "app#show", as: :app
-    delete "/", to: "accounts#destroy", as: :delete
-
-    resource :onboarding, only: %i[show update]
-
-    get "today", to: "today#show"
-    get "inbox", to: "inbox#show"
-    get "calendar", to: "calendar#show"
-    get "report", to: "reports#show"
-    get "search", to: "searches#show"
-    get "ask", to: "asks#show"
-
-    resources :tasks, except: :new do
-      member do
-        post :complete
-        post :reopen
-        post :pause
-        post :resume
-        post :unschedule
-      end
-      collection do
-        post :reorder
-        post :autoplan
-      end
-    end
-    resources :captures, only: %i[new create]
-    resources :projects do
-      member { post :archive; post :restore }
-      collection { post :reorder }
-    end
-    resources :calendar_events, only: %i[create update destroy]
-    resources :focus_sessions, only: %i[new create show update] do
-      member { post :finish }
-    end
-    get "pages/daily", to: "pages#daily", as: :daily_page
-    resources :pages do
-      member { post :archive; post :restore; post :favorite; post :duplicate }
-    end
-    resources :routines do
-      member { post :archive; post :restore }
-      resources :runs, controller: "routine_runs", only: %i[new create show] do
-        member { post :advance; post :defer; post :abandon }
-      end
-    end
-    resources :notifications, only: %i[index update] do
-      collection { post :read_all }
-    end
-
-    resource :settings, only: :show
-    namespace :settings do
-      resource :profile, only: %i[show update]
-      resource :appearance, only: %i[show update]
-      resource :workday, only: %i[show update]
-      resource :notifications, only: %i[show update]
-      resources :passkeys, only: %i[index create update destroy] do
-        collection { post :options }
-      end
-      resources :devices, only: %i[index create destroy]
-      resources :webhooks, only: %i[index create update destroy]
-      resources :members, only: %i[index create destroy]
-      resource :export, only: :show
-      resource :import, only: %i[show create]
-      resource :ask, only: %i[show update]
-      resources :tags, only: %i[index update destroy]
-      resources :connections, only: %i[index create update destroy], param: :provider do
-        member { post :sync }
-      end
-    end
   end
 
   namespace :api do

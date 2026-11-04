@@ -69,6 +69,12 @@ class ActionDispatch::IntegrationTest
     delete session_path
   end
 
+  # Begins a provider's OAuth round trip the way the client does: it asks the
+  # API for a start URL and opens it in the signed-in browser.
+  def start_oauth(provider, account, user)
+    get integrations_start_path(provider: provider, token: OauthStart.token_for(provider, account, user))
+  end
+
   def device_headers(identity, account = nil)
     token = identity.sessions.create!(kind: "device", name: "Test device").token
     { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => account&.id, "Accept" => "application/json" }.compact

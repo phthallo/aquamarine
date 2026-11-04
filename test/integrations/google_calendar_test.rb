@@ -16,7 +16,7 @@ class GoogleCalendarIntegrationTest < ActionDispatch::IntegrationTest
   test "oauth uses pkce and the callback stores the refresh token" do
     with_provider(:google_calendar) do
       sign_in_as(@identity)
-      post account_settings_connections_path(@account), params: { provider: "google_calendar" }
+      start_oauth("google_calendar", @account, @user)
       query = Rack::Utils.parse_query(URI(response.location).query)
       assert_equal "offline", query["access_type"]
       assert_equal "S256", query["code_challenge_method"]
@@ -25,7 +25,7 @@ class GoogleCalendarIntegrationTest < ActionDispatch::IntegrationTest
       stub_request(:post, "https://oauth2.googleapis.com/token").with(body: hash_including("grant_type" => "authorization_code", "code" => "4/recorded"))
         .to_return(json_response(recorded("google_token")))
       get integrations_callback_path(provider: "google_calendar", code: "4/recorded", state: query["state"])
-      assert_redirected_to account_settings_connections_path(@account)
+      assert_redirected_to account_app_path(@account)
       connection = @account.connection_for("google_calendar")
       assert_equal "1//recorded-refresh-token", connection.refresh_token
       assert_in_delta 3599.seconds.from_now, connection.expires_at, 5
@@ -35,10 +35,10 @@ class GoogleCalendarIntegrationTest < ActionDispatch::IntegrationTest
   test "a declined consent screen leaves no connection" do
     with_provider(:google_calendar) do
       sign_in_as(@identity)
-      post account_settings_connections_path(@account), params: { provider: "google_calendar" }
+      start_oauth("google_calendar", @account, @user)
       state = Rack::Utils.parse_query(URI(response.location).query)["state"]
       get integrations_callback_path(provider: "google_calendar", error: "access_denied", state: state)
-      assert_redirected_to account_settings_connections_path(@account)
+      assert_redirected_to account_app_path(@account)
       assert_nil @account.connection_for("google_calendar")
     end
   end

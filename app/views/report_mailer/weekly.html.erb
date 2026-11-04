@@ -10,4 +10,4 @@
     <% end %>
   </ul>
 <% end %>
-<p><%= link_to "Open the report", account_report_url(@account, date: @report.week.start) %></p>
+<p><%= link_to "Open the report", account_app_url(@account, anchor: "/report") %></p>

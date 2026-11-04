@@ -1,6 +1,0 @@
-<%= form_with model: [ Current.account, Task.new ], url: account_tasks_path(Current.account), class: "inline-form", data: { turbo: true } do |f| %>
-  <% (local_assigns[:hidden] || {}).each { |k, v| %><%= f.hidden_field k, value: v %><% } %>
-  <%= f.label :title, "New task", class: "sr-only" %>
-  <%= f.text_field :title, placeholder: local_assigns[:placeholder] || "Add a task", required: true, maxlength: 300, autocomplete: "off" %>
-  <%= f.button "Add", class: "btn" %>
-<% end %>

@@ -1,6 +1,5 @@
-# Appends a row to the account change log on every write so API clients can
-# pull "everything since cursor N". The web client gets the same changes over
-# Turbo Streams, from the same callback.
+# Appends a row to the account change log on every write so clients can pull
+# "everything since cursor N"; webhooks go out from the same callback.
 module Tracked
   extend ActiveSupport::Concern
 

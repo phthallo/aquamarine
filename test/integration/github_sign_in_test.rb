@@ -68,26 +68,21 @@ class GithubSignInTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "GitHub connects to and disconnects from the signed-in identity in settings" do
+  test "GitHub connects to and disconnects from the signed-in identity" do
     identity, _, account = create_workspace("sam@aquamarine.test")
     sign_in_as(identity)
     with_provider("github") do
-      get account_settings_profile_path(account)
-      assert_select "form[action*='/session/github'] button", text: "Connect GitHub"
-
       stub_request(:post, "https://github.com/login/oauth/access_token").to_return(json_response({ "access_token" => "gh-token" }))
       stub_github_user
-      post session_github_path, params: { return_to: account_settings_profile_path(account) }
+      post session_github_path, params: { return_to: account_app_path(account) }
       state = Rack::Utils.parse_query(URI(response.location).query)["state"]
       get session_github_path, params: { code: "abc", state: state }
-      assert_redirected_to account_settings_profile_path(account)
+      assert_redirected_to account_app_path(account)
       assert_equal "4242", identity.reload.github_id
       assert_equal 1, identity.sessions.where(kind: "browser").count, "linking does not start a new session"
 
-      get account_settings_profile_path(account)
-      assert_select "form[action*='/session/github'] button", text: "Disconnect"
-      delete session_github_path, params: { return_to: account_settings_profile_path(account) }
-      assert_redirected_to account_settings_profile_path(account)
+      delete session_github_path, params: { return_to: account_app_path(account) }
+      assert_redirected_to account_app_path(account)
       assert_nil identity.reload.github_id
     end
   end

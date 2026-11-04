@@ -2,11 +2,9 @@ class ApplicationController < ActionController::Base
   include Authentication
 
   allow_browser versions: :modern, unless: -> { request.format.json? }
-  stale_when_importmap_changes
 
   before_action :require_profile
   before_action :set_current_account
-  helper_method :current_account
 
   private
 
@@ -24,15 +22,7 @@ class ApplicationController < ActionController::Base
     redirect_to accounts_path, alert: "That workspace is not available."
   end
 
-  def current_account
-    Current.account
-  end
-
   def require_account
     redirect_to accounts_path unless Current.account
-  end
-
-  def require_manager
-    redirect_to account_root_path(Current.account), alert: "Only workspace admins can do that." unless Current.membership&.manager?
   end
 end

@@ -8,7 +8,7 @@
   </div>
   <div class="field">
     <%= f.label :timezone %>
-    <%= f.select :timezone, timezone_options, {}, data: { controller: "timezone" } %>
+    <%= f.select :timezone, timezone_options, {}, data: { timezone: true } %>
   </div>
   <%= f.button "Continue", class: "btn-primary" %>
 <% end %>

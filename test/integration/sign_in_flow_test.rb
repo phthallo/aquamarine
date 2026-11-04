@@ -1,7 +1,7 @@
 require "test_helper"
 
 class SignInFlowTest < ActionDispatch::IntegrationTest
-  test "a new address gets a magic link and lands in onboarding" do
+  test "a new address gets a magic link, names itself and lands in the web app" do
     assert_enqueued_emails 1 do
       post session_path, params: { email_address: "new@aquamarine.test" }
     end
@@ -12,31 +12,31 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
     assert_redirected_to accounts_path
     follow_redirect!
     assert_redirected_to new_profile_path
+    follow_redirect!
+    assert_select "select[data-timezone]"
+    assert_select "script[src*=public]"
 
     post profile_path, params: { user: { name: "New Person", timezone: "Europe/London" } }
     account = identity.reload.user.accounts.first
-    assert_redirected_to account_onboarding_path(account)
+    assert_redirected_to account_app_path(account)
     assert_equal "owner", account.memberships.first.role
-
-    patch account_onboarding_path(account), params: { step: "workday", account: { work_start: "08:00", work_end: "16:00", work_days: %w[monday wednesday] } }
-    assert_redirected_to account_onboarding_path(account, step: "look")
-    patch account_onboarding_path(account), params: { step: "look", account: { theme: "dark", accent: "teal" } }
-    assert_redirected_to account_onboarding_path(account, step: "first")
-    patch account_onboarding_path(account), params: { step: "first", projects: [ "Work", "", "Home" ], starter: "1" }
-    assert_redirected_to account_start_path(account)
-
-    account.reload
-    assert account.onboarded?
-    assert_equal "08:00", account.work_start
-    assert_equal "dark", account.theme
-    assert_equal %w[Work Home], account.projects.ordered.pluck(:name)
-    assert account.pages.exists?(title: "Start here")
+    assert_equal "Europe/London", account.timezone
 
     get account_start_path(account)
-    assert_redirected_to account_today_path(account)
-    get account_today_path(account)
+    assert_redirected_to account_app_path(account)
+  end
+
+  test "a second workspace is created in the browser and opens in the web app" do
+    identity, user, = create_workspace("more@aquamarine.test")
+    sign_in_as(identity)
+    post accounts_path, params: { account: { name: "Side project" } }
+    account = user.accounts.find_by!(name: "Side project")
+    assert_redirected_to account_app_path(account)
+    assert_equal user, account.owner
+
+    get accounts_path
     assert_response :success
-    assert_select "html[data-theme=dark][data-accent=teal]"
+    assert_select "a", text: "Side project"
   end
 
   test "the emailed link signs in too" do
@@ -67,43 +67,35 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
   test "sign out ends the browser session" do
     identity, _, account = create_workspace("out@aquamarine.test")
     session_record = sign_in_as(identity)
-    get account_today_path(account)
-    assert_response :success
+    get account_start_path(account)
+    assert_redirected_to account_app_path(account)
     delete session_path
     assert_redirected_to new_session_path
     assert_not Session.exists?(session_record.id)
-    get account_today_path(account)
+    get account_start_path(account)
     assert_redirected_to new_session_path
   end
 
   test "signed out visitors are sent to sign in and back after" do
     _, _, account = create_workspace("back@aquamarine.test")
-    get account_inbox_path(account)
+    get account_app_path(account)
     assert_redirected_to new_session_path
+    assert_equal account_app_path(account), session[:return_to]
   end
 
   test "passkey sign in" do
     identity, _, account = create_workspace("key@aquamarine.test")
     client = WebAuthn::FakeClient.new(Aquamarine.origin)
-    sign_in_as(identity)
-
-    post options_account_settings_passkeys_path(account), as: :json
-    assert_response :success
-    challenge = json["challenge"]
-    post account_settings_passkeys_path(account), params: { name: "Phone", credential: client.create(challenge: challenge) }, as: :json
-    assert_response :success
-    assert_equal 1, identity.passkeys.count
-    get account_settings_passkeys_path(account)
-    assert_select "input[value=Phone]"
-    sign_out
+    options = Passkey.registration_options(identity)
+    Passkey.register(identity, client.create(challenge: options.challenge), challenge: options.challenge)
 
     post passkey_options_session_path, as: :json
     challenge = json["challenge"]
     post session_passkey_path, params: { credential: client.get(challenge: challenge) }, as: :json
     assert_response :success
     assert_equal accounts_path, json["redirect"]
-    get account_today_path(account)
-    assert_response :success
+    get account_start_path(account)
+    assert_redirected_to account_app_path(account)
   end
 
   test "a passkey signed against a stale challenge is refused" do

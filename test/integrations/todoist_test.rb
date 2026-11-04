@@ -15,7 +15,7 @@ class TodoistIntegrationTest < ActionDispatch::IntegrationTest
   test "oauth callback exchanges the code with the pkce verifier" do
     with_provider(:todoist) do
       sign_in_as(@identity)
-      post account_settings_connections_path(@account), params: { provider: "todoist" }
+      start_oauth("todoist", @account, @user)
       state = Rack::Utils.parse_query(URI(response.location).query)["state"]
       token = stub_request(:post, "https://api.todoist.com/oauth/access_token").with(body: hash_including("code" => "recorded-code"))
         .with { |req| Rack::Utils.parse_query(req.body)["code_verifier"].present? }
@@ -29,9 +29,9 @@ class TodoistIntegrationTest < ActionDispatch::IntegrationTest
   test "disconnect revokes the token with the provider" do
     with_provider(:todoist) do
       connect
-      sign_in_as(@identity)
       revoke = stub_request(:post, "https://api.todoist.com/api/v1/revoke").with(body: hash_including("token" => "recorded-todoist-token")).to_return(status: 204)
-      delete account_settings_connection_path(@account, "todoist")
+      delete api_v1_settings_connection_path("todoist"), headers: device_headers(@identity, @account)
+      assert_response :no_content
       assert_requested revoke
       assert_nil @account.connection_for("todoist")
     end

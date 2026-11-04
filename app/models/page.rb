@@ -4,6 +4,8 @@ class Page < ApplicationRecord
   include Taggable
 
   WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/
+  # Obsidian tags: letters, digits, _, - and / with at least one non-digit.
+  TAG = %r{(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)}
   FRONTMATTER = /\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\z)/m
   PROPERTY_CLASSES = [ Date, Time ].freeze
 
@@ -103,7 +105,7 @@ class Page < ApplicationRecord
   end
 
   def inline_tag_names
-    body_without_frontmatter.gsub(/```.*?```|`[^`]*`/m, "").scan(MarkdownRenderer::TAG).flatten.uniq
+    body_without_frontmatter.gsub(/```.*?```|`[^`]*`/m, "").scan(TAG).flatten.uniq
   end
 
   def duplicate_from_template

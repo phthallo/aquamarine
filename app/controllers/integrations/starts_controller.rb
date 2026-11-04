@@ -13,7 +13,7 @@ class Integrations::StartsController < ApplicationController
       return redirect_to accounts_path, alert: "The connection link has expired. Start again from the app."
     end
     unless Aquamarine.provider_configured?(provider)
-      return redirect_to account_settings_connections_path(account), alert: "#{Integrations.describe(provider)[:name]} is not configured on this server."
+      return redirect_to account_app_path(account), alert: "#{Integrations.describe(provider)[:name]} is not configured on this server."
     end
 
     start_oauth(provider, account)

@@ -14,14 +14,14 @@ class SlackIntegrationTest < ActionDispatch::IntegrationTest
   test "oauth callback exchanges the code and stores both tokens" do
     with_provider(:slack) do
       sign_in_as(@identity)
-      post account_settings_connections_path(@account), params: { provider: "slack" }
+      start_oauth("slack", @account, @user)
       state = Rack::Utils.parse_query(URI(response.location).query)["state"]
       assert_match "scope=chat%3Awrite", response.location
 
       stub_request(:post, "https://slack.com/api/oauth.v2.access").with(body: hash_including("code" => "recorded-code"))
         .to_return(json_response(recorded("slack_oauth_access")))
       get integrations_callback_path(provider: "slack", code: "recorded-code", state: state)
-      assert_redirected_to account_settings_connections_path(@account)
+      assert_redirected_to account_app_path(@account)
 
       connection = @account.connection_for("slack")
       assert connection.connected?
@@ -36,7 +36,7 @@ class SlackIntegrationTest < ActionDispatch::IntegrationTest
   test "a callback with the wrong state is refused" do
     with_provider(:slack) do
       sign_in_as(@identity)
-      post account_settings_connections_path(@account), params: { provider: "slack" }
+      start_oauth("slack", @account, @user)
       get integrations_callback_path(provider: "slack", code: "x", state: "forged")
       assert_redirected_to accounts_path
       assert_nil @account.connection_for("slack")

@@ -1,16 +1,9 @@
-# Lands on whatever the account chose as its start page.
+# Opens the workspace in the web app, which shows onboarding when the
+# workspace has not finished it and the chosen start page after.
 class StartsController < ApplicationController
   before_action :require_account
 
   def show
-    return redirect_to account_onboarding_path(Current.account) unless Current.account.onboarded?
-
-    redirect_to case Current.account.start_page
-    when "inbox" then account_inbox_path(Current.account)
-    when "calendar" then account_calendar_path(Current.account)
-    when "pages" then account_pages_path(Current.account)
-    when "routines" then account_routines_path(Current.account)
-    else account_today_path(Current.account)
-    end
+    redirect_to account_app_path(Current.account)
   end
 end

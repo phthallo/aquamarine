@@ -13,7 +13,7 @@ class ProfilesController < ApplicationController
 
     user = User.set_up!(Current.identity, name: user_params[:name].to_s, timezone: user_params[:timezone].to_s)
     Current.user = user
-    redirect_to account_onboarding_path(user.accounts.first)
+    redirect_to account_app_path(user.accounts.first)
   rescue ActiveRecord::RecordInvalid => e
     @user = e.record.is_a?(User) ? e.record : User.new(user_params)
     render :new, status: :unprocessable_entity
@@ -27,6 +27,6 @@ class ProfilesController < ApplicationController
 
   def browser_timezone
     tz = params[:tz].presence
-    ActiveSupport::TimeZone[tz] ? tz : "UTC"
+    tz && ActiveSupport::TimeZone[tz] ? tz : "UTC"
   end
 end

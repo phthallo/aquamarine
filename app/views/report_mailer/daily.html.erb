@@ -10,4 +10,4 @@
 <% if @day.overdue_tasks.any? || @day.due_tasks.open.any? %>
   <p>Still open: <%= (@day.overdue_tasks.to_a + @day.due_tasks.open.to_a).map(&:title).join(", ") %>.</p>
 <% end %>
-<p><%= link_to "Open today", account_today_url(@account) %></p>
+<p><%= link_to "Open today", account_app_url(@account, anchor: "/today") %></p>

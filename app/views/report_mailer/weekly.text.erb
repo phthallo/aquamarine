@@ -5,4 +5,4 @@ Week of <%= @report.week.start.strftime("%-d %B") %>
 - <%= name %>: <%= count %> tasks, <%= minutes %> min
 <% end %>
 
-<%= account_report_url(@account, date: @report.week.start) %>
+<%= account_app_url(@account, anchor: "/report") %>
