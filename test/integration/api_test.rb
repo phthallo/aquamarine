@@ -560,4 +560,43 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal "Ask something first.", json["error"]
   end
+
+  test "the api scopes by the chosen workspace and refuses others" do
+    _, _, other = create_workspace("other@aquamarine.test")
+    mine = as_account(@account) { @account.tasks.create!(title: "Mine") }
+    theirs = as_account(other) { other.tasks.create!(title: "Theirs") }
+
+    get api_v1_tasks_path, headers: @headers
+    assert_equal [ "Mine" ], json.map { _1["title"] }
+    get api_v1_task_path(theirs), headers: @headers
+    assert_response :not_found
+    patch api_v1_task_path(theirs), headers: @headers, params: { title: "Hijacked" }
+    assert_response :not_found
+    assert_equal "Theirs", theirs.reload.title
+    get api_v1_tasks_path, headers: device_headers(@identity, other)
+    assert_response :not_found
+    get api_v1_changes_path, headers: @headers, params: { since: 0 }
+    assert_equal [ mine.id ], json["changes"].map { _1["record_id"] }.uniq
+
+    project = as_account(other) { other.projects.create!(name: "Their project") }
+    post api_v1_tasks_path, headers: @headers, params: { title: "Sneaky", project_id: project.id }
+    assert_response :not_found
+
+    get api_v1_search_path, headers: @headers, params: { q: "Theirs" }
+    assert_empty json["tasks"]
+  end
+
+  test "an invited member joins without gaining the inviter's other workspaces" do
+    friend_identity, friend, friend_account = create_workspace("friend@aquamarine.test")
+    _, _, spare = create_workspace("spare@aquamarine.test")
+    spare.add_member(@user)
+    post api_v1_settings_invitations_path, headers: @headers, params: { email_address: friend_identity.email_address }
+    assert_response :created
+    assert @account.reload.member?(friend)
+
+    get api_v1_me_path, headers: device_headers(friend_identity)
+    assert_equal [ @account.id, friend_account.id ].sort, json["accounts"].map { _1["id"] }.sort
+    get api_v1_tasks_path, headers: device_headers(friend_identity, spare)
+    assert_response :not_found
+  end
 end

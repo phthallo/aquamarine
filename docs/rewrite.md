@@ -59,6 +59,6 @@ Each needs API endpoints first, then the screen.
       provider callbacks), `app/javascript`, Stimulus, Turbo, importmap,
       Solid Cable, `image_processing`, the Turbo refresh in
       `ChangeBroadcaster`.
-- [ ] Rails tests for the deleted screens; keep API, model, mailer and
+- [x] Rails tests for the deleted screens; keep API, model, mailer and
       integration tests.
 - [ ] STATUS.md, README, Dockerfile.

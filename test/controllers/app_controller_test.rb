@@ -27,6 +27,12 @@ class AppControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "another person's workspace redirects to the workspace list" do
+    _, _, other = create_workspace("other@example.com")
+    get account_app_path(other)
+    assert_redirected_to accounts_path
+  end
+
   test "says when the client is not built" do
     stub_const(AppController, :INDEX, Pathname.new("/nonexistent/index.html")) do
       get account_app_path(@account)

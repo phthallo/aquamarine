@@ -111,4 +111,23 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_nil cookies[:session_token].presence
   end
+
+  test "public screens respond" do
+    get new_session_path
+    assert_response :success
+    get new_session_magic_link_path(email: "x@aquamarine.test")
+    assert_response :success
+    get root_path
+    assert_response :success
+  end
+
+  test "an invitation is accepted on first sign in" do
+    _, _, account = create_workspace("host@aquamarine.test")
+    invitation = as_account(account) { account.invitations.create!(email_address: "friend@aquamarine.test") }
+    friend = Identity.create!(email_address: "friend@aquamarine.test")
+    sign_in_as(friend)
+    post profile_path, params: { user: { name: "Friend", timezone: "UTC" } }
+    assert invitation.reload.accepted_at
+    assert account.reload.member?(friend.user)
+  end
 end
