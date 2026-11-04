@@ -1,6 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, type LucideProps } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, type LucideProps } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Routine, Task } from "../types";
@@ -232,6 +232,14 @@ export function Shell(props: { store: Store }) {
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
   const current = (key: string) => (head() === key ? "page" : undefined);
+  const syncLabel = () => {
+    const st = store();
+    const waiting = st.pending ? ` · ${st.pending} waiting` : "";
+    if (st.offline) return `Offline${waiting}`;
+    if (st.error) return "Sync failed";
+    if (st.syncing) return "Syncing";
+    return st.syncedAt ? `Synced ${fmtRelative(st.syncedAt.toISOString())}${waiting}` : "";
+  };
 
   return (
     <div class="app">
@@ -263,8 +271,8 @@ export function Shell(props: { store: Store }) {
         </nav>
         <div class="tree-head">
           Pages
-          <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note">◐</button>
-          <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page">+</button>
+          <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
+          <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page"><Plus size={14} /></button>
         </div>
         <div class="tree">
           <nav>
@@ -280,24 +288,19 @@ export function Shell(props: { store: Store }) {
             )}</For>
           </nav>
         </div>
-        <div class="foot">
-          <nav>
-            <Show when={store().runningFocus}>{(f) => (
-              <a href="#/focus" aria-current={current("focus")} class="running">
-                <Glyph of={Timer} />{f().task_title || "Focus"}
-              </a>
-            )}</Show>
-            <a href="#/settings" aria-current={current("settings")}><Glyph of={Settings} />Settings</a>
-          </nav>
-          <Show
-            when={store().error}
-            fallback={<div class="sync">{store().syncing ? "Syncing" : store().syncedAt ? `Synced ${fmtRelative(store().syncedAt!.toISOString())}` : ""}</div>}
-          >
-            <div class="sync error" title={store().error!}>Sync failed</div>
-          </Show>
-        </div>
       </aside>
       <main class="content">{ws.el}</main>
+      <footer class="status">
+        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={store().error || "Sync now"}>
+          <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
+          {syncLabel()}
+        </button>
+        <span class="spacer" />
+        <Show when={store().runningFocus}>{(f) => (
+          <a href="#/focus" aria-current={current("focus")} class="running"><Timer size={12} />{f().task_title || "Focus"}</a>
+        )}</Show>
+        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings"><Settings size={13} /></a>
+      </footer>
 
       <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>

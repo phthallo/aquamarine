@@ -20,7 +20,11 @@ async function setup() {
 }
 
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".vcard .vtitle")].map((n) => n.textContent);
+// The filter bar is behind the Filter button until a filter is set. Solid
+// delegates clicks through the document, so the screen is attached first.
 const pickTag = (el: HTMLElement, tag: string) => {
+  document.body.append(el);
+  el.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click();
   const select = el.querySelector<HTMLSelectElement>('select[aria-label="Tag"]')!;
   select.value = tag;
   select.dispatchEvent(new Event("change"));

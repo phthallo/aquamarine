@@ -6,7 +6,8 @@ import type { Task } from "../types";
 import { attempt } from "../notify";
 import { autoplan } from "./tasks";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { normalizeFilter, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+import { normalizeFilter, filterActive, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+import { ListFilter } from "lucide-solid";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -37,6 +38,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   const [view, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const [local, setLocal] = createSignal(normalizeFilter(props.filter));
+  // The filter bar stays hidden until asked for, or while a filter is set.
+  const [showFilter, setShowFilter] = createSignal(false);
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
   const filter = () => (scope() === "global" ? normalizeFilter(unsaved() ?? store().preferences.task_filter) : local());
@@ -89,16 +92,20 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         <header>
           <h1>{props.title || "Tasks"}</h1>
           <div class="actions">
+            <select class="vselect" aria-label="View" value={view()} onChange={(e) => pick(e.currentTarget.value as ViewId)}>
+              <For each={VIEWS}>{(v) => <option value={v.id} selected={v.id === view()}>{v.name}</option>}</For>
+            </select>
+            <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-pressed={showFilter() ? "true" : "false"} title="Filter" aria-label="Filter" onClick={() => setShowFilter(!showFilter())}>
+              <ListFilter size={15} />
+            </button>
             <button class="btn small" onClick={() => props.nav.newTask({})}>New task</button>
-            <button class="btn small" onClick={() => props.nav.capture()}>Capture</button>
             <button class="btn small" title="Schedule unscheduled tasks into today's free time" onClick={() => autoplan(props.store)}>Autoplan</button>
           </div>
         </header>
-        <div class="vswitch">
-          <For each={VIEWS}>{(v) => <button type="button" aria-pressed={v.id === view() ? "true" : "false"} onClick={() => pick(v.id)}>{v.name}</button>}</For>
-        </div>
       </Show>
-      <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
+      <Show when={props.compact || showFilter() || filterActive(filter())}>
+        <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
+      </Show>
       <TaskView
         view={view()}
         tasks={filterTasks(tasks(), filter(), store().pref("timezone"))}
