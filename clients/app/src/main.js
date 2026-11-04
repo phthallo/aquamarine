@@ -1,0 +1,52 @@
+import { Store } from "./store.js";
+import { replace } from "./dom.js";
+import { setupScreen, signInScreen, profileScreen, workspacesScreen } from "./screens/gate.js";
+import { shell } from "./screens/shell.js";
+
+const store = Store.load(window.localStorage);
+const root = document.getElementById("app");
+
+let current = null;
+
+// Which screen the app is on follows the store's state, in the order a new
+// install walks through it: server, sign-in, profile, workspace, then the app.
+function screenFor() {
+  if (!store.connected) return "setup";
+  if (!store.signedIn) return "signin";
+  if (store.needsProfile) return "profile";
+  if (!store.hasWorkspace) return "workspaces";
+  return "shell";
+}
+
+function render() {
+  applyTheme();
+  const next = screenFor();
+  if (next === current?.name) {
+    current.update?.();
+    return;
+  }
+  current?.dispose?.();
+  for (const open of document.querySelectorAll("dialog[open]")) {
+    open.close();
+    open.remove();
+  }
+  const build = { setup: setupScreen, signin: signInScreen, profile: profileScreen, workspaces: workspacesScreen, shell }[next];
+  current = { name: next, ...build(store) };
+  replace(root, current.el);
+}
+
+function applyTheme() {
+  const doc = document.documentElement;
+  doc.dataset.theme = store.pref("theme");
+  doc.dataset.accent = store.pref("accent");
+  doc.dataset.font = store.pref("font");
+  doc.dataset.density = store.pref("density");
+}
+
+store.subscribe(render);
+render();
+
+// Resync when the window comes back after a sleep or a long background.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && store.hasWorkspace) store.sync();
+});

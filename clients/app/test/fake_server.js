@@ -1,0 +1,110 @@
+// A fetch stand-in that answers the API routes the store uses, with
+// records kept in memory.
+export function fakeServer(options = {}) {
+  const state = {
+    signIn: { github: true, email: true, ...(options.signIn || {}) },
+    githubPolls: 0,
+    githubReady: options.githubReady ?? 1,
+    githubSlowDown: options.githubSlowDown ?? false,
+    cursor: 3,
+    changes: [],
+    tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
+    pages: options.pages || [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
+    routines: options.routines || [],
+    projects: [],
+    requests: [],
+    unauthorized: false
+  };
+  const me = {
+    user: { id: "u1", name: "Ada" },
+    account: { id: "a1", name: "Personal", preferences: { theme: "system", time_format: "24h" } },
+    accounts: [{ id: "a1", name: "Personal" }],
+    cursor: state.cursor
+  };
+
+  const json = (body, status = 200) => new Response(body === null ? "" : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  async function fetch(url, init = {}) {
+    const u = new URL(url);
+    const path = u.pathname.replace(/^\/api\/v1/, "");
+    const method = init.method || "GET";
+    const body = init.body ? JSON.parse(init.body) : {};
+    state.requests.push({ method, path, body, headers: init.headers });
+    if (state.hold) await state.hold;
+    if (state.unauthorized) return json({ error: "Sign in again" }, 401);
+
+    if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });
+    if (path === "/session/code" && method === "POST") return json({ ok: true });
+    if (path === "/session" && method === "POST") return body.code === "123456" ? json({ token: "tok", user: me.user, accounts: me.accounts }, 201) : json({ error: "That code is wrong" }, 422);
+    if (path === "/session" && method === "DELETE") return json(null, 204);
+    if (path === "/session/github/device") return json({ device_code: "dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 });
+    if (path === "/session/github/token") {
+      state.githubPolls += 1;
+      if (state.githubSlowDown && state.githubPolls === 1) return json({ status: "slow_down" }, 202);
+      if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
+      return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
+    }
+    if (path === "/profile") return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
+    if (path === "/accounts") {
+      const account = { id: `a${me.accounts.length + 1}`, name: body.name };
+      me.accounts.push(account);
+      return json(account, 201);
+    }
+    if (path === "/me" && method === "GET") return json({ ...me, cursor: state.cursor });
+    if (path === "/me" && method === "PATCH") {
+      Object.assign(me.account.preferences, body.preferences);
+      return json({ ...me, cursor: state.cursor });
+    }
+    if (path === "/today") return json({ date: "2026-11-03", scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/tasks" && method === "GET") return json(state.tasks);
+    if (path === "/projects") return json(state.projects);
+    if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
+    if (path === "/pages" && method === "POST") {
+      const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", updated_at: "2026-11-03T10:00:00Z" };
+      state.pages.push(page);
+      return json(page, 201);
+    }
+    const pageMatch = path.match(/^\/pages\/([^/]+)$/);
+    if (pageMatch && method === "GET") return json({ ...state.pages.find((p) => p.id === pageMatch[1]), body: "# Hello\n\nSee [[Other]]" });
+    if (pageMatch && method === "PATCH") {
+      const page = state.pages.find((p) => p.id === pageMatch[1]);
+      Object.assign(page, body);
+      return json(page);
+    }
+    if (path === "/routines") return json(state.routines);
+    if (path === "/changes") {
+      const since = Number(u.searchParams.get("since"));
+      return json({ cursor: state.cursor, changes: state.changes.filter((c) => c.id > since), more: false });
+    }
+    if (path === "/captures") {
+      const task = { id: `t${state.tasks.length + 1}`, title: body.text, status: "inbox", position: 99, tags: [] };
+      state.tasks.push(task);
+      return json({ tasks: [task] }, 201);
+    }
+    const complete = path.match(/^\/tasks\/([^/]+)\/(complete|reopen)$/);
+    if (complete) {
+      const task = state.tasks.find((t) => t.id === complete[1]);
+      task.status = complete[2] === "complete" ? "done" : "inbox";
+      return json(task);
+    }
+    return json({ error: `No route ${method} ${path}` }, 404);
+  }
+
+  // Appends a change-feed entry.
+  function change(type, record, action = "update") {
+    state.cursor += 1;
+    state.changes.push({ id: state.cursor, type, record_id: record.id, record: action === "destroy" ? null : record, action });
+  }
+
+  return { fetch, state, change, me };
+}
+
+export function memoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    get size() { return map.size; }
+  };
+}

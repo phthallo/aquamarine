@@ -40,26 +40,29 @@ Updated 2026-11-03.
 - Browser extension (Firefox and Chrome, MV3): loaded unpacked in headless
   Chromium, signs in with GitHub or a device token, captured a task that the server
   parsed (duration and project), popup follows the workspace theme.
-- Linux desktop and Android: one Flutter app in `clients/aquamarine` (replaces the
-  earlier Electron and Hotwire Native shells). Sign-in with GitHub or an
-  emailed code (whichever the server offers), first-run profile and
-  workspace creation, workspace choice, Today, Inbox, Routines with the step timer, Pages,
-  appearance settings saved to the workspace, share-to-capture on Android,
-  snapshot on disk and change-feed sync, Markdown pages rendered with
-  flutter_markdown_plus (wikilinks open pages, frontmatter shown as
-  properties), pages created and edited in the app, .md files opened from
-  other apps on Android become pages. 22 Dart tests against an in-memory
-  server; analyzer clean. `flutter build linux --debug` and
-  `flutter build apk --debug` both compile on this machine (SDK needs the
-  NDK and cmake 3.22.1); the builds were not launched, per the owner.
+- Desktop: a Tauri 2 app in `clients/app` (replaces the Flutter app, which
+  replaced the Electron and Hotwire Native shells). Plain JavaScript on the
+  shared web stylesheet: fixed sidebar with workspace switcher, page tree
+  and sync state; command palette (Ctrl+K); capture (Ctrl+N); Today, Inbox,
+  Routines with the step timer and finish-by pacing, Pages with read and
+  edit modes, wikilinks, callouts, properties and an outline; appearance
+  settings saved to the workspace. Sign-in with GitHub's device flow or an
+  emailed code, first-run profile and workspace creation. Snapshot in local
+  storage and change-feed sync every 30 s. 20 vitest tests against an
+  in-memory server. Every screen screenshotted in headless Firefox at
+  1200 wide in light and dark.
 - Sync between clients: a task captured in the extension appeared on the
-  desktop app's Today, and one captured on the desktop appeared in the
+  earlier desktop build's Today, and one captured there appeared in the
   extension popup, through the shared backend.
 
 ## Not done
 
-- Running the Linux and Android builds against a server (the owner tests
-  these).
+- The Rust side of the desktop app has not compiled here: the machine lacks
+  `webkit2gtk4.1-devel`, `libsoup3-devel` and `javascriptcoregtk4.1-devel`.
+  The JavaScript builds and tests pass. Running the app against a server is
+  the owner's test.
+- Android: not covered since the Flutter app was removed. Tauri 2 can
+  target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app
   credentials, which this environment does not have.
 - Final design review of each screen against the design skills and the

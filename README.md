@@ -1,8 +1,7 @@
 # Aquamarine
 
 A hosted workspace for tasks, pages, calendar and routines. One Rails backend
-serves the web app, the Linux desktop app, the Android app and the browser
-extension. Every workspace is its own tenant; people can belong to several.
+serves the web app, the desktop app and the browser extension. Every workspace is its own tenant; people can belong to several.
 
 ## Run it locally
 
@@ -59,21 +58,21 @@ recorded responses in `test/fixtures/files/providers`.
 | Client | Directory | Build |
 |---|---|---|
 | Web | `app/` | served by Rails |
-| Linux desktop and Android | `clients/aquamarine` | Flutter. `flutter build linux` makes `build/linux/x64/release/bundle/aquamarine`; `flutter build apk` makes `build/app/outputs/flutter-apk/app-release.apk` (needs the Flutter SDK, clang and GTK 3 headers for Linux, JDK 17 or newer and SDK platform 36, NDK and cmake 3.22.1 for Android) |
+| Desktop (Linux, macOS, Windows) | `clients/app` | Tauri 2. `pnpm install`, then `pnpm tauri dev` or `pnpm tauri build` (deb, rpm and AppImage on Linux). Needs Rust, pnpm, and on Fedora `webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel`. `pnpm test` runs the JavaScript tests |
 | Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
-The desktop and Android apps are one Flutter codebase compiled natively for
-each platform. They sign in with GitHub's device flow (the app shows a code to
-enter at github.com/login/device and polls `POST /api/v1/session/github/token`)
-or with an emailed code (`POST /api/v1/session`). A first sign-in asks for a
-name and makes a personal workspace (`POST /api/v1/profile`); more workspaces
-come from `POST /api/v1/accounts`. The apps
-keep a local copy of tasks, projects, pages and routines, and show Today,
-Inbox, Routines with the step timer, Pages (read, create and edit the
-Markdown source) and the appearance settings.
-Appearance changes save to the workspace, so the web app follows. The Android
-app registers as a share target so text from any app goes to Capture, and
-opens `.md` files as new pages.
+The desktop app is a Tauri shell around a plain JavaScript interface that
+talks to `/api/v1` directly. It signs in with GitHub's device flow (the app
+shows a code to enter at github.com/login/device and polls
+`POST /api/v1/session/github/token`) or with an emailed code
+(`POST /api/v1/session`). A first sign-in asks for a name and makes a
+personal workspace (`POST /api/v1/profile`); more workspaces come from
+`POST /api/v1/accounts`. The app keeps a local copy of tasks, projects, pages
+and routines, and shows Today, Inbox, Routines with the step timer, Pages
+(read, create and edit the Markdown source, with wikilinks, callouts and an
+outline) and the appearance settings. Appearance changes save to the
+workspace, so the web app follows. Ctrl+K opens a command palette and Ctrl+N
+opens capture.
 
 The extension signs in with GitHub's device flow, or with a device token from
 Settings > Devices, and talks to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
