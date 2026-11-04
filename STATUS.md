@@ -48,7 +48,18 @@ Updated 2026-11-03.
   edit modes, wikilinks, callouts, properties and an outline; appearance
   settings saved to the workspace. Sign-in with GitHub's device flow or an
   emailed code, first-run profile and workspace creation. Snapshot in local
-  storage and change-feed sync every 30 s. 20 vitest tests against an
+  storage and change-feed sync every 30 s. Local vault (Settings, "Local
+  vault"): a folder the app keeps level with the workspace after every
+  sync, pages as Markdown with the server export's file names and
+  frontmatter, tasks as Obsidian Tasks lines under `Tasks/`, and a
+  `.aquamarine/` folder with `tasks.json`, `layout.json`, `theme.css` (the
+  custom CSS) and `settings.json`; the folder opens as an Obsidian vault.
+  A note edited in the folder is sent to the server, a new `.md` file
+  becomes a page under the page its folder is named after, and an edit the
+  server could not take is retried on the next run, so notes written while
+  offline arrive once it is back. The server stays the record of truth.
+  Tauri's fs and dialog plugins, with a scope of the home directory; the
+  Rust side is not compiled here. 20 vitest tests against an
   in-memory server. Every screen screenshotted in headless Firefox at
   1200 wide in light and dark.
 - Sync between clients: a task captured in the extension appeared on the

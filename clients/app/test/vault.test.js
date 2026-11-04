@@ -1,0 +1,114 @@
+import { describe, it, expect } from "vitest";
+import { Store } from "../src/store.js";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault.js";
+
+// A folder in memory with the shape of platform.js's localFs.
+function memoryFs() {
+  const files = new Map();
+  const dirs = new Set();
+  const fs = {
+    files,
+    readText: async (p) => { if (!files.has(p)) throw new Error(`No such file: ${p}`); return files.get(p); },
+    writeText: async (p, t) => { files.set(p, t); },
+    mkdir: async (p) => { dirs.add(p); },
+    remove: async (p) => { files.delete(p); },
+    readDir: async (p) => {
+      const names = new Map();
+      for (const f of [...files.keys(), ...dirs]) {
+        if (!f.startsWith(p + "/")) continue;
+        const rest = f.slice(p.length + 1);
+        const name = rest.split("/")[0];
+        names.set(name, rest.includes("/") || dirs.has(f));
+      }
+      return [...names].map(([name, isDirectory]) => ({ name, isDirectory }));
+    }
+  };
+  return fs;
+}
+
+const pages = [
+  { id: "p1", title: "Trip", body: "# Plan\n", tags: ["travel"], updated_at: "2026-11-01T10:00:00Z" },
+  { id: "p2", title: "Packing", body: "---\ntags: [list]\n---\n- socks\n", parent_id: "p1", updated_at: "2026-11-02T10:00:00Z" },
+  { id: "p3", title: "A/B test?", body: "", updated_at: "2026-11-02T10:00:00Z" }
+];
+const tasks = [
+  { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: ["home"], priority: 3, due_on: "2026-11-04" },
+  { id: "t2", title: "Call mum", status: "done", position: 2, tags: [], priority: 0, completed_at: "2026-11-01T09:00:00Z" }
+];
+
+async function setup() {
+  const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }" } });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
+  await store.refresh();
+  const fs = memoryFs();
+  const vault = new Vault(store, fs);
+  return { server, store, fs, vault };
+}
+
+describe("vault", () => {
+  it("names files as the server's export does and fills in frontmatter", () => {
+    const byId = new Map(pages.map((p) => [p.id, p]));
+    expect(pagePath(byId.get("p2"), byId)).toBe("Trip/Packing.md");
+    expect(pagePath(byId.get("p3"), byId)).toBe("A-B test-.md");
+    const used = new Map();
+    expect(pagePath({ title: "Dup" }, byId, used)).toBe("Dup.md");
+    expect(pagePath({ title: "dup" }, byId, used)).toBe("dup (2).md");
+    expect(pageMarkdown(pages[0])).toBe("---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
+    expect(pageMarkdown(pages[1])).toBe(pages[1].body);
+    expect(taskLine(tasks[0])).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04");
+    expect(taskLine(tasks[1])).toBe("- [x] Call mum ✅ 2026-11-01");
+  });
+
+  it("mirrors notes, tasks and workspace settings into the folder", async () => {
+    const { fs, vault } = await setup();
+    await vault.run();
+    expect(vault.error).toBeNull();
+    expect([...fs.files.keys()].sort()).toEqual([
+      "/v/.aquamarine/index.json", "/v/.aquamarine/layout.json", "/v/.aquamarine/settings.json", "/v/.aquamarine/tasks.json", "/v/.aquamarine/theme.css",
+      "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Inbox.md", "/v/Tasks/Planned.md", "/v/Trip.md", "/v/Trip/Packing.md"
+    ]);
+    expect(fs.files.get("/v/Trip/Packing.md")).toBe(pages[1].body);
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/.aquamarine/theme.css")).toBe("body { color: red }");
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/layout.json")).root).toEqual({ type: "main" });
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/settings.json")).theme).toBe("system");
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/tasks.json")).map((t) => t.id)).toEqual(["t1", "t2"]);
+  });
+
+  it("sends a note edited in the folder to the server and keeps a new one", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Trip/Packing.md", "---\ntags: [list]\n---\n- socks\n- hat\n");
+    fs.files.set("/v/Trip/Hotels.md", "# Hotels\n");
+    await vault.run();
+    expect(store.pages.get("p2").body).toBe("---\ntags: [list]\n---\n- socks\n- hat\n");
+    const hotels = [...store.pages.values()].find((p) => p.title === "Hotels");
+    expect(hotels.parent_id).toBe("p1");
+    expect(hotels.body).toBe("# Hotels\n");
+    // A second run changes nothing: the files match what was written.
+    const writes = server.state.requests.length;
+    await vault.run();
+    expect(server.state.requests.length - writes).toBe(0);
+  });
+
+  it("removes the file of a page that is gone and retries an edit the server refused", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    store.pages.delete("p3");
+    await vault.run();
+    expect(fs.files.has("/v/A-B test-.md")).toBe(false);
+
+    const api = store.api;
+    const update = api.updatePage;
+    api.updatePage = async () => { throw new Error("offline"); };
+    fs.files.set("/v/Trip.md", "# Plan\n\nMore.\n");
+    await vault.run();
+    expect(vault.error).toBe("offline");
+    expect(fs.files.get("/v/Trip.md")).toBe("# Plan\n\nMore.\n");
+    api.updatePage = update;
+    await vault.run();
+    expect(vault.error).toBeNull();
+    expect(store.pages.get("p1").body).toBe("# Plan\n\nMore.\n");
+  });
+});

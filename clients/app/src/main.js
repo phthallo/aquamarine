@@ -4,8 +4,15 @@ import { Store } from "./store.js";
 import { replace } from "./dom.js";
 import { setupScreen, signInScreen, profileScreen, workspacesScreen } from "./screens/gate.js";
 import { shell } from "./screens/shell.js";
+import { Vault } from "./vault.js";
+import { localFs } from "./platform.js";
 
 const store = Store.load(window.localStorage);
+// The local Markdown mirror follows the store; the settings screen reaches
+// it through the store.
+store.vault = new Vault(store, localFs());
+store.vault.addEventListener("change", () => store.changed());
+if (store.vault.enabled) store.vault.watch();
 const root = document.getElementById("app");
 
 let current = null;
@@ -46,6 +53,7 @@ function applyTheme() {
 }
 
 store.subscribe(render);
+store.subscribe(() => store.vault.schedule());
 render();
 
 // Resync when the window comes back after a sleep or a long background.

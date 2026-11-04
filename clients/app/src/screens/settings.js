@@ -81,12 +81,36 @@ export function settingsScreen(store) {
           h("button.btn.small", { onclick: () => store.refresh(), disabled: store.syncing }, store.syncing ? "Syncing" : "Sync now")
         ]), store.error)
       ]),
+      vaultGroup(),
       h("div.group", [
         h("h2", "Account"),
         row("Members, devices and integrations", h("button.btn.small", { onclick: () => openExternal(`${store.server}/${store.accountId}/settings`) }, "Open in browser")),
         row("Signed in as " + store.userName, h("button.btn-danger.small", { onclick: signOut }, "Sign out"))
       ])
     );
+  }
+
+  // The local Markdown mirror, on hosts that can reach a folder.
+  function vaultGroup() {
+    const vault = store.vault;
+    if (!vault?.available) return null;
+    const status = vault.error ? vault.error : vault.busy ? "Writing" : vault.mirroredAt ? "Mirrored " + fmtRelative(vault.mirroredAt.toISOString()) : "Not mirrored yet";
+    return h("div.group", [
+      h("h2", "Local vault"),
+      vault.enabled
+        ? row("Folder", h("div.row", [
+          h("span.muted", vault.path),
+          h("button.btn.small", { onclick: () => vault.run(), disabled: vault.busy }, "Mirror now"),
+          h("button.btn.small", { onclick: () => vault.close() }, "Stop")
+        ]), status)
+        : row("Folder", h("button.btn.small", { onclick: chooseVault }, "Choose folder"),
+          "Notes and tasks are kept as Markdown in the folder and open as an Obsidian vault. Notes edited there are sent to the server.")
+    ]);
+  }
+
+  async function chooseVault() {
+    const path = await store.vault.fs.pickFolder();
+    if (path) await attempt(() => store.vault.open(path));
   }
 
   async function signOut() {
