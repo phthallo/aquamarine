@@ -104,7 +104,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace .tabs .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
-.tab, .wtab, .widget-tile { touch-action: none; }
+.tab, .wtab, .widget-tile, .side nav a { touch-action: none; }
 .tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 6px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; margin-bottom: -1px; transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab .close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--ink-3); visibility: hidden; }
@@ -128,6 +128,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .drag-source { opacity: 0.5; }
 .widget-body { padding: 8px 12px; font-size: 13px; overflow: auto; min-height: 0; flex: 1; }
 .widget-body .empty { color: var(--ink-3); padding: 4px 0; font-size: 13px; }
+/* A whole screen in a pane: its own page padding, scaled down, in place of the widget's. */
+.widget-body.screen { padding: 0; font-size: inherit; container-type: size; }
+.widget-body.screen > .page { padding: 16px 16px 48px; }
+.widget-body.screen > .page > header h1 { font-size: 18px; }
 .widget-body h3 { font-size: 11px; font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
 .widget-body h3:first-child { margin-top: 0; }
 .widget-body a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

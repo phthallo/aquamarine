@@ -9,18 +9,11 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
 import { attempt } from "../notify";
-import { todayScreen } from "./today";
-import { inboxScreen } from "./inbox";
-import { calendarScreen } from "./calendar";
-import { routinesScreen, routineRunScreen } from "./routines";
-import { pagesScreen, pageScreen } from "./pages";
-import { projectsScreen } from "./projects";
-import { settingsScreen } from "./settings";
-import { focusScreen } from "./focus";
-import { notificationsScreen, Notifications } from "./notifications";
-import { searchScreen, Search as SearchScreen } from "./search";
+import { pageScreen } from "./pages";
+import { Notifications } from "./notifications";
+import { Search as SearchScreen } from "./search";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
-import { reportScreen } from "./report";
+import { screenFor } from "./routes";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -143,8 +136,6 @@ export function Shell(props: { store: Store }) {
 
   function build(path: string, tab: any): Screen {
     const [head, id] = path.split("/");
-    if (head === "routines" && id) return routineRunScreen(s, nav, id);
-    if (head === "focus") return focusScreen(s, nav, id || undefined);
     if (head === "tasks" && tab?.filter) {
       return viewsScreen(s, nav, id, {
         scope: "local",
@@ -153,19 +144,12 @@ export function Shell(props: { store: Store }) {
         onView: (view) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
       });
     }
-    if (head === "tasks") return viewsScreen(s, nav, id);
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;
       return pageScreen(s, nav, null, title || undefined);
     }
-    if (head === "page" && id) return pageScreen(s, nav, id);
-    if (head === "settings") return settingsScreen(s, id);
-    const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen,
-      notifications: notificationsScreen, search: searchScreen, report: reportScreen
-    };
-    return (builders[head] || todayScreen)(s, nav);
+    return screenFor(s, nav, path);
   }
 
   function routeFromHash() {
@@ -271,7 +255,7 @@ export function Shell(props: { store: Store }) {
         </div>
         <nav>
           <For each={NAV}>{([key, label, icon]) => (
-            <a href={`#/${key}`} aria-current={current(key)}>
+            <a href={`#/${key}`} aria-current={current(key)} title="Drag into a pane" {...draggable({ type: "route", route: key }, label)}>
               <Glyph of={icon} />{label}
               <Show when={badge(key)}><span class="count">{badge(key)}</span></Show>
             </a>
