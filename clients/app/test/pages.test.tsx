@@ -4,6 +4,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { pageScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
+import { EditorView } from "@codemirror/view";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends HTMLElement = HTMLInputElement>(root: Element, selector: string) => root.querySelector<T>(selector)!;
@@ -12,6 +13,13 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
+const cycleMode = (screen: { shortcut?: (e: KeyboardEvent) => boolean }) => screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+// The source editor's text, and typing that replaces it.
+const source = (el: Element) => EditorView.findFromDOM(q(el, ".source-host .cm-editor"))!;
+const typeSource = (el: Element, text: string) => {
+  const view = source(el);
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+};
 
 async function open(pages: Record<string, unknown>[], id: string | null, title?: string) {
   const server = fakeServer({ pages });
@@ -26,13 +34,14 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
 describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+    cycleMode(screen);
+    cycleMode(screen);
     type(q(el, "#page-tags"), "travel, #2026,");
     type(q(el, "#page-category"), "Planning");
     type(q(el, "#page-date"), "2026-11-20");
-    expect(q<HTMLTextAreaElement>(el, "textarea.body").value).toBe("---\ntags: [travel, 2026]\ncategory: Planning\ndate: 2026-11-20\n---\n# Trip\n");
+    expect(source(el).state.doc.toString()).toBe("---\ntags: [travel, 2026]\ncategory: Planning\ndate: 2026-11-20\n---\n# Trip\n");
 
-    type(q<HTMLTextAreaElement>(el, "textarea.body"), "---\ntags: [food]\n---\n# Trip\n");
+    typeSource(el, "---\ntags: [food]\n---\n# Trip\n");
     expect([...el.querySelectorAll("#page-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["food"]);
     expect(q(el, "#page-category").value).toBe("");
 
@@ -40,6 +49,19 @@ describe("page", () => {
     await wait(20);
     const patch = server.state.requests.find((r: { method: string; path: string }) => r.method === "PATCH" && r.path === "/pages/p1")! as { body: { body: string } };
     expect(patch.body.body).toBe("---\ntags: [food]\n---\n# Trip\n");
+  });
+
+  it("passes a page through edit mode into source mode unchanged and unsaved", async () => {
+    const body = "---\ntags: [x]\n---\n# Plan\nline one\nline two\n\n> [!note] Tip\n> body\n\n| a | b |\n|---|---|\n\n+ item\n\n[[Packing|packing list]] ==hl==\n";
+    const { server, screen, el } = await open([{ id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    cycleMode(screen);
+    expect(el.querySelector(".rich h1")?.textContent).toBe("Plan");
+    expect(el.querySelector(".rich .wikilink")?.textContent).toBe("packing list");
+    cycleMode(screen);
+    expect(source(el).state.doc.toString()).toBe(body);
+    screen.dispose!();
+    await wait(20);
+    expect(server.state.requests.filter((r: { method: string }) => r.method === "PATCH")).toEqual([]);
   });
 
   it("renders links and backlinks in read mode and opens a missing page as new", async () => {
@@ -57,11 +79,12 @@ describe("page", () => {
   });
 
   it("creates a new page once and moves the route to it", async () => {
-    const { server, store, el } = await open([], null, "Notes");
+    const { server, store, screen, el } = await open([], null, "Notes");
     expect(q(el, ".title-input").value).toBe("Notes");
-    type(q<HTMLTextAreaElement>(el, "textarea.body"), "first");
+    cycleMode(screen);
+    typeSource(el, "first");
     await wait(900);
-    type(q<HTMLTextAreaElement>(el, "textarea.body"), "first and second");
+    typeSource(el, "first and second");
     await wait(900);
     const posts = server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/pages");
     expect(posts).toHaveLength(1);

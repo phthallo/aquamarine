@@ -170,6 +170,8 @@ export function Shell(props: { store: Store }) {
   }
 
   function keydown(e: KeyboardEvent) {
+    // The page editor handles its own formatting keys, such as Mod-k.
+    if (e.defaultPrevented) return;
     if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
