@@ -61,4 +61,4 @@ Each needs API endpoints first, then the screen.
       `ChangeBroadcaster`.
 - [x] Rails tests for the deleted screens; keep API, model, mailer and
       integration tests.
-- [ ] STATUS.md, README, Dockerfile.
+- [x] STATUS.md, README, Dockerfile.

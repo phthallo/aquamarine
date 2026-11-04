@@ -1,27 +1,33 @@
 # Aquamarine
 
-A hosted workspace for tasks, pages, calendar and routines. One Rails backend
-serves the web app, the desktop app and the browser extension. Every workspace is its own tenant; people can belong to several.
+A hosted workspace for tasks, pages, calendar and routines. A Rails JSON API
+serves one SolidJS client, built once for the web app at `/:account/app` and
+the Tauri desktop app, plus the browser extension. Every workspace is its own
+tenant; people can belong to several.
 
 ## Run it locally
 
-Requirements: Ruby 3.4, Postgres 16 or 17, Node 20 (clients only).
+Requirements: Ruby 3.4, Postgres 16 or 17, Node 22 and pnpm.
 
 ```
 cp .env.example .env
 bin/setup --skip-server
+(cd clients/app && pnpm install && pnpm build)
 bin/rails server
 ```
 
 `bin/setup` creates the database and seeds a demo workspace for
-`sam@aquamarine.test` in development.
+`sam@aquamarine.test` in development. `pnpm build` writes
+`clients/app/dist`, which `/:account/app` serves through the `public/client`
+symlink; until it exists that route answers 503. Rails renders only the
+sign-in, profile and workspace pages itself, with a plain stylesheet and
+script under `app/assets` (no importmap or Hotwire).
 
 Sign in with GitHub once `AQUAMARINE_GITHUB_CLIENT_ID` and
 `AQUAMARINE_GITHUB_CLIENT_SECRET` are set (an OAuth app with callback URL
 `<origin>/session/github` and device flow enabled; see `.env.example`). The
 GitHub account's primary verified email becomes the identity, so an existing
-email identity is picked up, and GitHub can be connected or disconnected later
-under Settings > Profile. Without GitHub credentials the sign-in page falls
+email identity is picked up. Without GitHub credentials the sign-in page falls
 back to emailed codes: in development that email is printed in the server
 log, and production needs `AQUAMARINE_SMTP_*` set or the page offers no way to
 make an account. `GET /api/v1/server` tells clients which methods are on.
@@ -46,33 +52,37 @@ in Settings as not set up on this server.
 bin/rails test
 bin/rubocop
 bin/brakeman
+(cd clients/app && pnpm test && pnpm check)
 ```
 
-The suite covers tenant isolation across two workspaces on one deployment,
-sign-in by magic link and passkey, onboarding, every settings screen, every
-page of the web app, the JSON API, and each provider integration against
-recorded responses in `test/fixtures/files/providers`.
+The Rails suite covers sign-in by magic link, GitHub and passkey, the web
+app route, the JSON API (including workspace scoping across two tenants,
+onboarding and every settings endpoint), the models, and each provider
+integration against recorded responses in `test/fixtures/files/providers`.
+Vitest covers the client against an in-memory server.
 
 ## Clients
 
 | Client | Directory | Build |
 |---|---|---|
-| Web | `app/` | served by Rails |
-| Desktop (Linux, macOS, Windows) | `clients/app` | Tauri 2. `pnpm install`, then `pnpm tauri dev` or `pnpm tauri build` (deb, rpm and AppImage on Linux). Needs Rust, pnpm, and on Fedora `webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel`. `pnpm test` runs the JavaScript tests |
+| Web and desktop (Linux, macOS, Windows) | `clients/app` | SolidJS and TypeScript on Vite. `pnpm install`, then `pnpm build` for the web app or `pnpm tauri dev` / `pnpm tauri build` for the Tauri 2 desktop app (deb, rpm and AppImage on Linux). Desktop builds need Rust and on Fedora `webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel`. `pnpm test` runs vitest, `pnpm check` the type check |
 | Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
-The desktop app is a Tauri shell around a plain JavaScript interface that
-talks to `/api/v1` directly. It signs in with GitHub's device flow (the app
-shows a code to enter at github.com/login/device and polls
-`POST /api/v1/session/github/token`) or with an emailed code
-(`POST /api/v1/session`). A first sign-in asks for a name and makes a
-personal workspace (`POST /api/v1/profile`); more workspaces come from
-`POST /api/v1/accounts`. The app keeps a local copy of tasks, projects, pages
-and routines, and shows Today, Inbox, Routines with the step timer, Pages
-(read, create and edit the Markdown source, with wikilinks, callouts and an
-outline) and the appearance settings. Appearance changes save to the
-workspace, so the web app follows. Ctrl+K opens a command palette and Ctrl+N
-opens capture.
+The client talks to `/api/v1` only. On the web, `/:account/app` serves the
+build with a device token for the browser session. On desktop it signs in
+with GitHub's device flow (the app shows a code to enter at
+github.com/login/device and polls `POST /api/v1/session/github/token`),
+with GitHub in the system browser (`POST /api/v1/session/github/web` starts
+it and `POST /api/v1/session/github/web/token` hands the token back), or with
+an emailed code (`POST /api/v1/session`). A first sign-in
+asks for a name and makes a personal workspace (`POST /api/v1/profile`);
+more workspaces come from `POST /api/v1/accounts`. The app keeps a local
+copy of tasks, projects, pages and routines with an outbox for offline
+writes, and has every screen: Today, Inbox, Tasks with nine views, Calendar,
+Projects, Pages, Routines, Focus, Notifications, Search, Report, Ask and
+Settings. OAuth for Slack, Google Calendar and Todoist starts in the browser
+from `GET /integrations/:provider/start` and returns to the app. Ctrl+K opens
+a command palette and Ctrl+N opens capture.
 
 The extension signs in with GitHub's device flow, or with a device token from
 Settings > Devices, and talks to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
@@ -107,17 +117,17 @@ process by default.
 
 ## Notes and Obsidian
 
-Pages are Markdown and render what Obsidian renders: YAML frontmatter shown
-as properties (with `tags` and `aliases` applied), `[[wikilinks]]` with
-aliases and headings, `![[embeds]]`, `#tags`, `==highlights==`,
-`> [!type]` callouts, tables, task lists, footnotes and strikethrough.
-Settings > Import takes a vault zip or loose `.md` files (folders become
-parent pages) and Settings > Export writes the pages back out as a vault.
-The Android app opens `.md` files from other apps as new pages.
+Pages are Markdown, stored as source and rendered by the client
+(`clients/app/src/markdown.ts`) the way Obsidian renders them: YAML
+frontmatter shown as properties (with `tags` and `aliases` applied),
+`[[wikilinks]]` with aliases and headings, `![[embeds]]`, `#tags`,
+`==highlights==`, `> [!type]` callouts, tables, task lists, footnotes and
+strikethrough. Settings > Import takes a vault zip or loose `.md` files
+(folders become parent pages) and Settings > Export writes the pages back
+out as a vault.
 
-A page shows an outline of its headings, downloads as a single `.md` file,
-and its tag chips open the list of pages with that tag. "Daily note" on the
-Pages and Today screens opens today's note (titled `YYYY-MM-DD` under a
+A page shows an outline of its headings, and its tags open the list of pages
+with that tag. "Daily note" opens today's note (titled `YYYY-MM-DD` under a
 "Daily notes" page), creating it from a template called "Daily note" when
 one exists.
 

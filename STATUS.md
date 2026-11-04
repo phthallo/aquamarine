@@ -1,34 +1,44 @@
 # Status
 
-Updated 2026-11-03.
+Updated 2026-11-04.
 
 ## Done and verified
 
-- Backend: Rails 8.1, Postgres, multi-tenant by URL (`/:account_id/...`),
-  UUID keys, every record scoped to a workspace. 157 tests, 861 assertions,
-  green. RuboCop and Brakeman clean.
-- Auth: sign in with GitHub (web OAuth and device flow for the apps and the
-  extension, connect and disconnect in Settings > Profile), emailed codes
-  when SMTP is set, passkeys, browser sessions and device tokens.
+- Backend: Rails 8.1 as a JSON API under `/api/v1`, Postgres, multi-tenant
+  by workspace (`X-Aquamarine-Account` header, or `/:account_id/app` on the
+  web), UUID keys, every record scoped to a workspace. Rails renders only
+  the sign-in, profile and workspace pages and the mails; no Hotwire,
+  importmap or Action Cable. 162 tests, 922 assertions, green. RuboCop and
+  Brakeman clean.
+- Client: one SolidJS and TypeScript app in `clients/app` (Kobalte and
+  Tailwind 4 components in `src/ui`), built by Vite for the Tauri desktop
+  app and served as the web app at `/:account/app` from the same `dist`.
+  Store with an outbox: writes apply locally at once and flush in order;
+  the server's newer record wins and a note that lost is kept as a
+  "Conflict copy". Change-feed sync every 30 s. See `docs/rewrite.md`.
+- Auth: sign in with GitHub (web OAuth, device flow, and the system browser
+  handing a device token to a native client), emailed codes when SMTP is
+  set, passkeys, browser sessions and device tokens.
   `GET /api/v1/server` lists the methods a server offers; a first sign-in
   from an app makes the profile and personal workspace over the API.
-- Onboarding: profile, workday, look, first projects, optional starter content.
-- Web app: today, inbox, calendar (day and week, overlapping blocks laid out
-  in lanes), tasks, projects, pages with templates, routines with
-  learned step durations and finish-by pacing, focus sessions, report, search,
-  notifications. Screens reviewed at 1280 and 375 wide with headless
-  screenshots.
-- Settings: profile, appearance (theme, accent, font, density, start page,
-  sidebar sections, custom CSS), workday, notifications, passkeys, devices,
-  webhooks, members and invitations, export, tags, connections.
-- Obsidian-compatible notes: Commonmarker rendering with frontmatter
-  properties, wikilinks (aliases, headings, embeds), nested tags,
-  highlights, callouts of every type, tables, task lists, footnotes; raw
-  HTML dropped. Vault import (zip or .md files, folders as parent pages,
-  frontmatter tags and aliases) and vault export zip. Daily note from a
-  "Daily note" template under a "Daily notes" folder, tag chips that list
-  the pages with that tag, heading outline and a `.md` download on each
-  page. Verified with headless screenshots at 1280 and 375.
+- Onboarding in the client: workday, look, first projects, optional
+  starter content, through `/api/v1/onboarding`.
+- Screens, all in the client: today, inbox, tasks with nine views, calendar
+  (day and week), projects, pages with templates, routines with learned
+  step durations and finish-by pacing, focus sessions, report, search,
+  ask, notifications, settings.
+- Settings in the client: profile, appearance (theme, accent, font,
+  density, start page, sidebar sections, custom CSS), workday,
+  notifications, passkeys, devices, webhooks, members and invitations,
+  export, import, Ask key, tags, connections (OAuth starts in the browser
+  from `/integrations/:provider/start` and returns to the app).
+- Obsidian-compatible notes: Markdown rendered by the client
+  (`src/markdown.ts`) with frontmatter properties, wikilinks (aliases,
+  headings, embeds), nested tags, highlights, callouts of every type,
+  tables, task lists, footnotes; HTML sanitised. Vault import (zip or .md
+  files, folders as parent pages, frontmatter tags and aliases) and vault
+  export zip. Daily note from a "Daily note" template under a "Daily
+  notes" folder, tags that list the pages with that tag, heading outline.
 - Ask (optional, off by default): per-workspace encrypted Anthropic key,
   full-text search picks the pages, one call per question through the
   official gem; tests run against a stubbed API.
@@ -40,15 +50,12 @@ Updated 2026-11-03.
 - Browser extension (Firefox and Chrome, MV3): loaded unpacked in headless
   Chromium, signs in with GitHub or a device token, captured a task that the server
   parsed (duration and project), popup follows the workspace theme.
-- Desktop: a Tauri 2 app in `clients/app` (replaces the Flutter app, which
-  replaced the Electron and Hotwire Native shells). Plain JavaScript on the
-  shared web stylesheet: fixed sidebar with workspace switcher, page tree
-  and sync state; command palette (Ctrl+K); capture (Ctrl+N); Today, Inbox,
-  Routines with the step timer and finish-by pacing, Pages with read and
-  edit modes, wikilinks, callouts, properties and an outline; appearance
-  settings saved to the workspace. Sign-in with GitHub's device flow or an
-  emailed code, first-run profile and workspace creation. Snapshot in local
-  storage and change-feed sync every 30 s. Local vault (Settings, "Local
+- Desktop: a Tauri 2 shell around the client in `clients/app` (replaces
+  the Flutter app, which replaced the Electron and Hotwire Native shells).
+  Fixed sidebar with workspace switcher, page tree and sync state; command
+  palette (Ctrl+K); capture (Ctrl+N). Sign-in with GitHub's device flow,
+  GitHub in the system browser, or an emailed code; first-run profile and
+  workspace creation. Snapshot in local storage. Local vault (Settings, "Local
   vault"): a folder the app keeps level with the workspace after every
   sync, pages as Markdown with the server export's file names and
   frontmatter, tasks as Obsidian Tasks lines under `Tasks/`, and a
@@ -76,8 +83,8 @@ Updated 2026-11-03.
   without those fragments. Rails parser tests for each phrase, vitest
   editor tests, screenshots at 1200 and 1600 in light and dark.
 - Task filters: every task view has a bar with search, status, tag,
-  project, priority and a date range (`app/javascript/views/task_filters.js`,
-  shared by web and desktop). The main Tasks tab uses the workspace's
+  project, priority and a date range (`clients/app/src/views`). The main
+  Tasks tab uses the workspace's
   global filter, saved as the `task_filter` preference, so web and desktop
   show the same filtered set. A view opened as a pane or another tab keeps
   a local filter of its own. Vitest covers the matching rules and both
@@ -105,7 +112,7 @@ Updated 2026-11-03.
   screenshots of a note with panes on three sides and of a drag in
   progress at 1200 and 1600, light and dark.
 - Shared fields: tags, category and a date come from one module
-  (`clients/app/src/screens/fields.js`) in both the task editor (the date
+  (`clients/app/src/screens/shared_fields.tsx`) in both the task editor (the date
   is the due date) and the note editor, with the workspace's tags and
   categories as suggestions. On a note they are the `tags`, `category` and
   `date` frontmatter keys, so Obsidian sees the same values; typing
@@ -129,20 +136,19 @@ Done:
   page templates with date placeholders, vault import and export.
 - Tasks: list, inbox, today, week calendar, per-project kanban, focus
   sessions, routines, weekly report, search, command palette.
-- Task views on web and desktop from one shared module
-  (`app/javascript/views/task_views.js`): list, kanban, grid, planner,
-  skyline, stream, workload, matrix, calendar. Drag between columns, days
-  and matrix cells; the chosen view is the `task_view` preference.
+- Task views from one module (`clients/app/src/views`): list, kanban, grid,
+  planner, skyline, stream, workload, matrix, calendar. Drag between
+  columns, days and matrix cells; the chosen view is the `task_view`
+  preference.
 - The API accepts every preference, not only appearance.
 - Every preference is editable on web, desktop and the extension; the
   controls come from one list in clients/app/src/preference_fields.js
   (copied into the extension, a test keeps the copies equal).
 - The desktop client's build is the web app too: `/:account/app` serves
   `clients/app/dist` signed in with a device token for the browser session
-  (assets through the `public/client` symlink). New client features reach
-  web and desktop from one codebase; the Rails views stay for the screens
-  the client lacks (calendar, projects, report, search, notifications) and
-  for browser-only settings.
+  (assets through the `public/client` symlink). Every screen and setting
+  is in the client; the Rails HTML screens, Hotwire and importmap were
+  deleted on 2026-11-04 (`docs/rewrite.md`).
 - Task board views fill the viewport width with equal columns on web and
   desktop, and scroll sideways only below 170px per column.
 - Notes show words, characters and backlinks on both clients, with a
@@ -164,9 +170,8 @@ Out of scope (reason):
 - Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
   scripts (no plugin runtime; notes stay plain Markdown).
 - Map view (a task's location is free text, not coordinates).
-- Members, webhooks, passkeys, devices, integrations, import and export,
-  and the Ask key stay web-only: they need OAuth redirects, WebAuthn or
-  file uploads in a browser.
+- Deleting a workspace: the Rails settings page that offered it is gone
+  and the API has no account destroy yet.
 - Dysperse's AI Sidekick, voice capture and email forwarding (no AI on
   core paths; no inbound mail).
 
@@ -184,7 +189,6 @@ Out of scope (reason):
   the device clock while parsing and the views use the workspace timezone;
   parsed fields stay set when their fragment is deleted from the title;
   nothing opens a link in a new tab directly (use Ctrl+T first); the
-  date-range filter is hidden in task-list panes; the Rails Hotwire tasks
-  page keeps its own simpler click-to-add; boards with fewer than six
+  date-range filter is hidden in task-list panes; boards with fewer than six
   columns can scroll sideways in a narrow pane; the Counts widget, the
   unlabeled date-range inputs and small control targets.
