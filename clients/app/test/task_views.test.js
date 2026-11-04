@@ -73,7 +73,8 @@ describe("moves", () => {
     expect(moved.scheduled_at).toBe("2026-11-09T23:30:00.000Z");
     const node = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Asia/Tokyo" });
     expect(node.querySelector(".vmeta span").textContent).toBe("Tomorrow 08:30");
-    expect(renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" })).toBeTruthy();
+    const fallback = renderTaskView("list", [t], { today: "2026-11-03", timezone: "Nowhere/Nope", timeFormat: "12h" });
+    expect(fallback.querySelector(".vcard .vtitle").textContent).toBe("Task");
   });
 
   it("completes on the Done column and reopens when leaving it", () => {

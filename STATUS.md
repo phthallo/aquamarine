@@ -160,5 +160,11 @@ Out of scope (reason):
   target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app
   credentials, which this environment does not have.
-- Final design review of each screen against the design skills and the
-  adversarial review rounds.
+- Review residuals (medium and low, left as is): the Scheduled field shows
+  the device clock while parsing and the views use the workspace timezone;
+  parsed fields stay set when their fragment is deleted from the title;
+  nothing opens a link in a new tab directly (use Ctrl+T first); the
+  date-range filter is hidden in task-list panes; the Rails Hotwire tasks
+  page keeps its own simpler click-to-add; boards with fewer than six
+  columns can scroll sideways in a narrow pane; the Counts widget, the
+  unlabeled date-range inputs and small control targets.

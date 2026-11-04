@@ -50,7 +50,8 @@ export function shell(store) {
     openTab: (path, extra) => ws.openTab(path, extra)
   };
   let pendingTitle = null;
-  const ws = workspace(store, nav, { onTabChange });
+  // Launched without a route: the saved active tab decides what opens.
+  const ws = workspace(store, nav, { onTabChange, restoreTab: !location.hash });
   content.append(ws.el);
 
   // The active tab moved: show its route, rebuilding when the hash already
@@ -64,7 +65,15 @@ export function shell(store) {
   function build(path, tab) {
     const [head, id] = path.split("/");
     if (head === "routines" && id) return routineRunScreen(store, nav, id);
-    if (head === "tasks") return tab?.filter ? viewsScreen(store, nav, id, { scope: "local", filter: tab.filter }) : viewsScreen(store, nav, id);
+    if (head === "tasks" && tab?.filter) {
+      return viewsScreen(store, nav, id, {
+        scope: "local",
+        filter: tab.filter,
+        onFilter: (filter) => ws.setTabFilter(filter),
+        onView: (view) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
+      });
+    }
+    if (head === "tasks") return viewsScreen(store, nav, id);
     if (head === "page" && id === "new") {
       const title = pendingTitle;
       pendingTitle = null;

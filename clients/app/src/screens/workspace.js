@@ -17,7 +17,7 @@ const TAB_NAMES = { today: "Today", inbox: "Inbox", tasks: "Tasks", routines: "R
 // widget panes docked on the four sides, with the whole arrangement saved as
 // the workspace's `layout` preference. The shell builds screens; this
 // module decides where they go and which tab they belong to.
-export function workspace(store, nav, { onTabChange }) {
+export function workspace(store, nav, { onTabChange, restoreTab = false }) {
   const main = h("div.main");
   const strip = h("div.tabs");
   const el = h("div.workspace", [strip, main]);
@@ -29,6 +29,9 @@ export function workspace(store, nav, { onTabChange }) {
   // over the real one.
   let synced = store.me != null;
   let route = "";
+  // Until the first route is reported with a saved layout in hand, the
+  // saved active tab wins over the shell's default route.
+  let restore = restoreTab;
   const widgets = new Map();
 
   const persist = debounce(() => {
@@ -244,6 +247,13 @@ export function workspace(store, nav, { onTabChange }) {
     setRoute(path) {
       route = path;
       const tab = layout.tabs[layout.active];
+      if (restore && synced) {
+        restore = false;
+        if (tab.route !== path) {
+          nav.go(tab.route);
+          return;
+        }
+      }
       if (tab.route !== path) {
         tab.route = path;
         delete tab.filter;
@@ -251,6 +261,18 @@ export function workspace(store, nav, { onTabChange }) {
       }
       drawTabs();
       updateWidgets();
+    },
+    // A tab with a local filter reports its edits here instead of through the hash.
+    setTabFilter(filter) {
+      layout.tabs[layout.active].filter = filter;
+      save();
+      drawTabs();
+    },
+    setTabRoute(path) {
+      route = path;
+      layout.tabs[layout.active].route = path;
+      save();
+      drawTabs();
     },
     openTab: tools.openTab,
     closeActive: () => closeTab(layout.active),
@@ -263,10 +285,15 @@ export function workspace(store, nav, { onTabChange }) {
         layout = fromServer;
         const tab = layout.tabs[layout.active];
         if (route && tab.route !== route) {
-          tab.route = route;
-          delete tab.filter;
-          save();
+          if (restore) {
+            nav.go(tab.route);
+          } else {
+            tab.route = route;
+            delete tab.filter;
+            save();
+          }
         }
+        restore = false;
         drawPanes();
         drawGrid();
       } else if (!dirty && stable(fromServer) !== stable(layout)) {

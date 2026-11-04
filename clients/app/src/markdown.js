@@ -12,18 +12,37 @@ const CALLOUT = /^(\s*>\s*)\[!([a-z]+)\][+-]?[ \t]*(.*)$/i;
 
 // Frontmatter keys and values, or an empty object when there is none.
 export function properties(source) {
-  const match = source.match(FRONTMATTER);
-  if (!match) return {};
   const out = {};
-  for (const line of match[0].split("\n")) {
-    const colon = line.indexOf(":");
-    if (colon <= 0 || line.startsWith("---")) continue;
-    const key = line.slice(0, colon).trim();
-    let value = line.slice(colon + 1).trim();
+  for (const entry of frontmatterEntries(source)) {
+    let value = entry.value;
     if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
-    if (key) out[key] = value;
+    out[entry.key] = value;
   }
   return out;
+}
+
+// Each frontmatter key with its value and the raw lines it spans. A key
+// followed by indented "- item" lines (Obsidian's list form) is one entry
+// whose value is the items joined with commas.
+function frontmatterEntries(source) {
+  const match = source.match(FRONTMATTER);
+  if (!match) return [];
+  const entries = [];
+  for (const line of match[0].split("\n")) {
+    if (!line.trim() || line.startsWith("---")) continue;
+    const last = entries[entries.length - 1];
+    const item = line.match(/^\s+-\s*(.*)$/);
+    if (item && last) {
+      last.lines.push(line);
+      last.value = [last.value, item[1].trim()].filter(Boolean).join(", ");
+      continue;
+    }
+    const colon = line.indexOf(":");
+    const key = colon > 0 ? line.slice(0, colon).trim() : "";
+    if (!key) continue;
+    entries.push({ key, value: line.slice(colon + 1).trim(), lines: [line] });
+  }
+  return entries;
 }
 
 export function withoutFrontmatter(source) {
@@ -35,8 +54,7 @@ export function withoutFrontmatter(source) {
 // frontmatter gets a block when any value is set.
 export function setProperties(source, patch) {
   const match = source.match(FRONTMATTER);
-  const lines = match ? match[0].split("\n").filter((l) => l.trim() && !l.startsWith("---")) : [];
-  const keep = lines.filter((l) => !(l.slice(0, l.indexOf(":")).trim() in patch));
+  const keep = frontmatterEntries(source).filter((e) => !(e.key in patch)).flatMap((e) => e.lines);
   const added = Object.entries(patch).flatMap(([key, value]) => {
     const text = Array.isArray(value) ? value.filter(Boolean).join(", ") : String(value ?? "").trim();
     if (!text) return [];

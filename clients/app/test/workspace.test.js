@@ -28,7 +28,7 @@ describe("workspace", () => {
     });
     expect([...ws.el.querySelectorAll(".pane:not([hidden])")].map((p) => p.className)).toEqual(["pane left", "pane top", "pane bottom", "pane right"]);
     expect(ws.el.style.gridTemplateColumns).toBe("260px auto minmax(0, 1fr) auto 260px");
-    expect(ws.el.querySelector(".pane.left .empty").textContent).toMatch(/Open a note/);
+    expect(ws.el.querySelector(".pane.left .empty").textContent).toBe("No note open.");
     ws.setRoute("page/p1");
     await wait(20);
     expect([...ws.el.querySelectorAll(".pane.left .toc a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
@@ -63,5 +63,40 @@ describe("workspace", () => {
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["tasks/list"]);
     await wait(450);
     expect(store.preferences.layout.tabs).toEqual([{ route: "tasks/list", filter: { tag: "trip" } }]);
+  });
+
+  it("saves a local tab's filter and view in the layout", async () => {
+    const { store, ws } = await setup({ tabs: [{ route: "tasks/list", filter: { tag: "trip" } }], active: 0 });
+    ws.setRoute("tasks/list");
+    ws.setTabFilter({ tag: "trip", status: "done" });
+    ws.setTabRoute("tasks/kanban");
+    await wait(450);
+    expect(store.preferences.layout.tabs).toEqual([{ route: "tasks/kanban", filter: { tag: "trip", status: "done" } }]);
+  });
+
+  it("opens the saved active tab when launched without a route", async () => {
+    const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    const went = [];
+    const ws = workspace(store, { ...nav, go: (p) => went.push(p) }, { onTabChange() {}, restoreTab: true });
+    ws.setRoute("today");
+    await store.refresh();
+    ws.update();
+    expect(went).toEqual(["page/p1"]);
+    expect(ws.layout.tabs[0].route).toBe("page/p1");
+    ws.setRoute("page/p1");
+    ws.setRoute("today");
+    expect(ws.layout.tabs[0].route).toBe("today");
+  });
+
+  it("opens the saved active tab when the layout is already synced", async () => {
+    const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const went = [];
+    const ws = workspace(store, { ...nav, go: (p) => went.push(p) }, { onTabChange() {}, restoreTab: true });
+    ws.setRoute("today");
+    expect(went).toEqual(["page/p1"]);
+    expect(ws.layout.tabs[0].route).toBe("page/p1");
   });
 });

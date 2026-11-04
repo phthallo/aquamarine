@@ -49,9 +49,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 
 /* Workspace: tab strip, the active screen and the panes docked around it.
    The grid tracks are set inline from the saved layout. */
-.workspace { display: grid; height: 100%; min-height: 0; }
+.content > .workspace { display: grid; height: 100%; min-height: 0; }
 /* The shared .main rule pads and caps the Rails layout; screens pad themselves here. */
-.workspace > .main { overflow-y: auto; min-width: 0; min-height: 0; container-type: inline-size; padding: 0; max-width: none; }
+.workspace > .main { overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
 @container (max-width: 640px) {
   .doc { padding: 32px 20px 120px; }
   .doc .toolbar { flex-wrap: wrap; }

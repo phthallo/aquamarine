@@ -10,6 +10,12 @@ describe("setProperties", () => {
     expect(setProperties(set, { tags: [], category: "", date: "" })).toBe("# Hi\n");
   });
 
+  it("reads and replaces a block list, keeping other block lists whole", () => {
+    const body = "---\ntags:\n  - travel\n  - food\naliases:\n  - Lisbon\nstatus: planned\n---\ntext";
+    expect(properties(body)).toEqual({ tags: "travel, food", aliases: "Lisbon", status: "planned" });
+    expect(setProperties(body, { tags: ["x"] })).toBe("---\naliases:\n  - Lisbon\nstatus: planned\ntags: [x]\n---\ntext");
+  });
+
   it("keeps keys it was not given", () => {
     const body = "---\nstatus: planned\ntags: [x]\n---\ntext";
     expect(setProperties(body, { tags: ["y"] })).toBe("---\nstatus: planned\ntags: [y]\n---\ntext");

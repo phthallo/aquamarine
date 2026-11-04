@@ -9,7 +9,7 @@ import { normalizeFilter, filterTasks, filterBar, tagNames, redrawKeepingSearch 
 // a preference. A screen opened with `scope: "local"` (a pane or another
 // tab) keeps its own filter, reports it through `onFilter`, and leaves the
 // global one alone. `compact` drops the heading and view switcher for panes.
-export function viewsScreen(store, nav, initial, { scope = "global", title = "Tasks", filter: initialFilter, onFilter, compact = false } = {}) {
+export function viewsScreen(store, nav, initial, { scope = "global", title = "Tasks", filter: initialFilter, onFilter, onView, compact = false } = {}) {
   const el = h(compact ? "div.compact-views" : "div.page.wide");
   let view = VIEW_IDS.includes(initial) ? initial : store.pref("task_view");
   let anchor = null;
@@ -64,6 +64,8 @@ export function viewsScreen(store, nav, initial, { scope = "global", title = "Ta
     if (scope === "global") {
       nav.replace(`tasks/${id}`);
       if (store.pref("task_view") !== id) attempt(() => store.updatePreferences({ task_view: id }));
+    } else {
+      onView?.(id);
     }
     draw();
   }

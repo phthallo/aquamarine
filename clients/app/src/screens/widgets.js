@@ -78,7 +78,7 @@ function tocWidget(store, nav, config, view) {
   const el = h("div.widget-body");
   function update() {
     const page = activePage(store, view);
-    if (!page) return replace(el, empty("Open a note to see its headings."));
+    if (!page) return replace(el, empty("No note open."));
     ensureBody(store, page, update);
     const heads = page.body == null ? [] : outline(page.body);
     replace(el, heads.length
@@ -96,7 +96,7 @@ function linksWidget(store, nav, config, view) {
   const el = h("div.widget-body");
   function update() {
     const page = activePage(store, view);
-    if (!page) return replace(el, empty("Open a note to see its links."));
+    if (!page) return replace(el, empty("No note open."));
     ensureBody(store, page, update);
     const out = page.body != null ? [...linkTargets(page.body)] : (page.links || []).map((t) => t.toLowerCase());
     const title = page.title.trim().toLowerCase();
@@ -181,7 +181,7 @@ function noteWidget(store, nav, config) {
   const el = h("div.widget-body");
   function update() {
     const page = store.pages.get(config.page_id);
-    if (!page) return replace(el, empty("This note is gone."));
+    if (!page) return replace(el, empty("This note was deleted."));
     ensureBody(store, page, update);
     const prose = h("div.prose");
     if (page.body != null) prose.innerHTML = render(page.body, { exists: (t) => store.pageByTitle(t) != null });
@@ -203,7 +203,7 @@ function taskWidget(store, nav, config) {
   const el = h("div.widget-body");
   function update() {
     const task = store.tasks.get(config.task_id);
-    replace(el, task ? taskRow(store, task, { showDue: true }) : empty("This task is done or gone."));
+    replace(el, task ? taskRow(store, task, { showDue: true }) : empty("This task is done or was deleted."));
   }
   update();
   return { el, update };
@@ -213,7 +213,7 @@ function routineWidget(store, nav, config) {
   const el = h("div.widget-body");
   function update() {
     const routine = store.routines.get(config.routine_id);
-    if (!routine) return replace(el, empty("This routine is gone."));
+    if (!routine) return replace(el, empty("This routine was deleted."));
     replace(el,
       h("ol.steps", (routine.steps || []).map((s) => h("li", [s.icon ? `${s.icon} ` : "", s.name]))),
       h("button.btn.small", { onclick: () => nav.routine(routine.id) }, "Start")

@@ -46,6 +46,15 @@ describe("task editor", () => {
     expect(document.querySelector("dialog.task-editor")).toBeNull();
   });
 
+  it("parses the title before saving when Enter comes inside the debounce", async () => {
+    const { server, dialog, closed } = await open({});
+    type(dialog.querySelector("#task-title"), "Call mum tomorrow !high");
+    dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await closed;
+    const post = server.state.requests.find((r) => r.method === "POST" && r.path === "/tasks");
+    expect(post.body).toMatchObject({ title: "Call mum", priority: 3, due_on: "2026-11-04" });
+  });
+
   it("keeps a field the person set by hand when the title parses later", async () => {
     const { dialog } = await open({ patch: {} });
     type(dialog.querySelector("#task-priority"), "1");

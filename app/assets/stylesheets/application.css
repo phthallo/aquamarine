@@ -9,7 +9,7 @@
   --line-strong: #b8b8b2;
   --ink: #1c1c1a;
   --ink-2: #5c5c57;
-  --ink-3: #8a8a84;
+  --ink-3: #6f6f69;
   --danger: #b4232c;
   --danger-bg: #fbe9ea;
   --ok: #1f7a4d;
@@ -41,7 +41,7 @@
   --line-strong: #55534c;
   --ink: #ecebe6;
   --ink-2: #b3b1a8;
-  --ink-3: #807e75;
+  --ink-3: #94928a;
   --danger: #f08a90;
   --danger-bg: #3a2325;
   --ok: #7ccf9c;
@@ -62,7 +62,7 @@
     --line-strong: #55534c;
     --ink: #ecebe6;
     --ink-2: #b3b1a8;
-    --ink-3: #807e75;
+    --ink-3: #94928a;
     --danger: #f08a90;
     --danger-bg: #3a2325;
     --ok: #7ccf9c;
@@ -101,6 +101,18 @@
 .c-amber { --c: #a35f07; }
 .c-rose { --c: #bf3a5a; }
 .c-violet { --c: #6243c9; }
+/* Lighter swatches on dark surfaces so chip text keeps 4.5:1 contrast. */
+.c-gray { --c-dark: #a8a8a2; }
+.c-blue { --c-dark: #8fb0ff; }
+.c-teal { --c-dark: #6fd0d3; }
+.c-green { --c-dark: #7ccf9c; }
+.c-amber { --c-dark: #f0b85a; }
+.c-rose { --c-dark: #f29ab0; }
+.c-violet { --c-dark: #b4a3f5; }
+[data-theme="dark"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] :is(.c-gray, .c-blue, .c-teal, .c-green, .c-amber, .c-rose, .c-violet) { --c: var(--c-dark); }
+}
 
 /* Reset */
 *, *::before, *::after { box-sizing: border-box; }
@@ -384,7 +396,7 @@ select { appearance: auto; }
 .vcol > h2 .today { color: var(--accent); }
 .vcol > h2 small { color: var(--ink-3); font-weight: 400; margin-left: 6px; }
 .view .count { color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
-.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100vh - 230px); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .vboard.days { grid-template-columns: repeat(var(--cols, 7), minmax(118px, 1fr)); }
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
 .vcol { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 8px 10px; min-height: 120px; display: flex; flex-direction: column; min-width: 0; }

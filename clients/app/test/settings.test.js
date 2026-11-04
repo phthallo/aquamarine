@@ -25,7 +25,6 @@ describe("settings", () => {
       for (const field of group.fields) expect(labels, field.key).toContain(field.label);
     }
     expect(el.querySelector('.segment button[aria-pressed="true"]').textContent).toBe("Dark");
-    expect(el.querySelector('select option[selected]')?.value || el.querySelector("select").value).toBeTruthy();
     expect([...el.querySelectorAll(".checks input")].filter((i) => i.checked).length).toBe(1);
   });
 

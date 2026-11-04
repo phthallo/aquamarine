@@ -10,7 +10,7 @@ const REPEATS = [["", "Never"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["
 // hand; the title is saved without the parsed fragments.
 export function taskEditor(store, { id = null, patch = {} } = {}) {
   const existing = id ? store.tasks.get(id) : null;
-  if (id && !existing) return dialog(() => h("p.muted", "This task is gone."), { className: "task-editor" });
+  if (id && !existing) return dialog(() => h("p.muted", "This task was deleted."), { className: "task-editor" });
 
   const task = existing
     ? { ...existing, tags: [...(existing.tags || [])] }
@@ -53,9 +53,9 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
     const subtaskInput = h("input", { type: "text", placeholder: "Add a subtask", autocomplete: "off" });
     const status = h("span.muted");
 
-    const parse = debounce(async () => {
+    async function parseNow() {
       const raw = title.value.trim();
-      if (!raw) return;
+      if (!raw || parsed?.raw === raw) return;
       let result;
       try {
         result = await store.api.parse(raw);
@@ -65,7 +65,8 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
       if (title.value.trim() !== raw) return;
       parsed = { raw, ...result };
       applyParsed();
-    }, 300);
+    }
+    const parse = debounce(parseNow, 300);
     title.addEventListener("input", () => { parsed = null; saveAs.textContent = ""; parse(); });
 
     function applyParsed() {
@@ -106,6 +107,8 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
       }
       parse.cancel();
       status.textContent = "Saving";
+      // Enter inside the debounce window: parse first so fragments still get their fields.
+      await parseNow();
       const ok = await attempt(async () => {
         // A view's placement (board column, matrix cell) has no control here.
         const saved = id ? await store.updateTask(id, attrs()) : await store.createTask({ ...patch, ...attrs() });
@@ -188,7 +191,7 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
         shared.fields[1],
         field("location", "Location", location)
       ]),
-      field("notes", "Description", notes),
+      field("notes", "Notes", notes),
       h("div.field", [
         h("label", { for: "task-subtask" }, "Subtasks"),
         subtaskList,
@@ -199,7 +202,7 @@ export function taskEditor(store, { id = null, patch = {} } = {}) {
         h("button.btn-primary", { type: "submit" }, "Save"),
         existing ? h("button.btn", { type: "button", onclick: () => attempt(() => (done ? store.reopenTask(id) : store.completeTask(id))).then((ok) => ok && close(true)) }, done ? "Reopen" : "Done") : null,
         existing ? h("button.btn-quiet", { type: "button", onclick: async () => {
-          if (await confirm(`Delete “${existing.title}”?`, { body: "Its subtasks go with it.", action: "Delete", danger: true })) {
+          if (await confirm(`Delete “${existing.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true })) {
             if (await attempt(() => store.deleteTask(id))) close(true);
           }
         } }, "Delete") : null,
