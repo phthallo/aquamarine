@@ -26,7 +26,7 @@ export const PREFERENCE_GROUPS = [
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["inbox", "Inbox"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
       { key: "sidebar_sections", label: "Sidebar", type: "checks", options: [["inbox", "Inbox"], ["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["projects", "Projects"], ["pages", "Pages"], ["routines", "Routines"], ["report", "Report"]] },
-      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Applied to every screen in this workspace. Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
+      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
     ]
   },
   {

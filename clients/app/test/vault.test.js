@@ -38,7 +38,7 @@ const tasks = [
 ];
 
 async function setup() {
-  const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }" } });
+  const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
   await store.refresh();
   const fs = memoryFs();
@@ -72,7 +72,9 @@ describe("vault", () => {
     expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
     expect(fs.files.get("/v/.aquamarine/theme.css")).toBe("body { color: red }");
     expect(JSON.parse(fs.files.get("/v/.aquamarine/layout.json")).root).toEqual({ type: "main" });
-    expect(JSON.parse(fs.files.get("/v/.aquamarine/settings.json")).theme).toBe("system");
+    const settings = JSON.parse(fs.files.get("/v/.aquamarine/settings.json"));
+    expect(settings.theme).toBe("system");
+    expect(settings.theme_tokens).toEqual({ dark: { bg: "#101010" } });
     expect(JSON.parse(fs.files.get("/v/.aquamarine/tasks.json")).map((t) => t.id)).toEqual(["t1", "t2"]);
   });
 

@@ -2,37 +2,58 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { settingsScreen } from "../src/screens/settings";
+import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
+import { PRESETS, exportTheme, snapshot } from "../src/theme";
+import { saveFile } from "../src/platform.js";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null }));
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, saveFile: vi.fn(async () => true) }));
 
-async function open(preferences: Record<string, unknown>) {
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function open(preferences: Record<string, unknown>, tab?: string) {
   const server = fakeServer({ preferences });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
-  return { store, el: settingsScreen(store).el };
+  const el = settingsScreen(store, tab).el;
+  document.body.append(el);
+  const show = (name: string) => [...el.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!.click();
+  const button = (text: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+  const rowOf = (label: string) => [...el.querySelectorAll<HTMLElement>(".row")].find((r) => r.querySelector("label")?.textContent === label)!;
+  return { store, el, show, button, rowOf };
 }
 
 const change = (input: HTMLInputElement, patch: Partial<HTMLInputElement>) => {
   Object.assign(input, patch);
   input.dispatchEvent(new Event("change"));
 };
+const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
 
 describe("settings", () => {
-  it("shows a control for every preference", async () => {
-    const { el } = await open({ theme: "dark", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
-    const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
-    for (const group of PREFERENCE_GROUPS as { name: string; fields: { key: string; label: string }[] }[]) {
-      expect(el.textContent).toContain(group.name);
-      for (const field of group.fields) expect(labels, field.key).toContain(field.label);
+  it("shows every preference on its group's tab", async () => {
+    const { el, show } = await open({ theme: "dark", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
+    expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
+    for (const group of PREFERENCE_GROUPS as { name: string; fields: { key: string; label: string; type: string }[] }[]) {
+      for (const field of group.fields) {
+        show(field.type === "css" ? "Theme" : group.name);
+        const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
+        expect(labels, field.key).toContain(field.label);
+      }
     }
+    show("Appearance");
     expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Dark");
+    show("Workday");
     expect([...el.querySelectorAll<HTMLInputElement>(".checks input")].filter((i) => i.checked).length).toBe(1);
   });
 
+  it("opens on the tab named in the route", async () => {
+    const { el } = await open({}, "integrations");
+    expect(el.querySelector('[role=tab][aria-selected="true"]')!.textContent).toBe("Integrations");
+    expect(el.textContent).toContain("Webhooks");
+  });
+
   it("saves a change as soon as it is made", async () => {
-    const { store, el } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true });
+    const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true }, "workday");
     change(el.querySelector<HTMLInputElement>('input[type="number"]')!, { value: "40" });
     expect(store.preferences.focus_minutes).toBe(40);
 
@@ -40,8 +61,77 @@ describe("settings", () => {
     change(tuesday, { checked: true });
     expect(store.preferences.work_days).toEqual(["monday", "tuesday"]);
 
+    show("Notifications");
     const reminders = [...el.querySelectorAll(".row")].find((r) => r.textContent!.includes("Remind me"))!.querySelector("input")!;
     change(reminders, { checked: false });
     expect(store.preferences.routine_reminders).toBe(false);
+  });
+
+  it("applies a preset, then overrides and resets one of its tokens", async () => {
+    const { store, el, button } = await open({ theme: "system", accent: "teal" }, "theme");
+    const paper = PRESETS.find((p) => p.id === "paper")!;
+    button("Paper").click();
+    expect(store.preferences.theme).toBe("light");
+    expect(store.preferences.accent).toBe("teal");
+    expect(store.preferences.theme_tokens).toEqual({ light: paper.tokens });
+    expect(button("Paper").getAttribute("aria-pressed")).toBe("true");
+
+    change(el.querySelector<HTMLInputElement>('input[type="text"][aria-label="Background"]')!, { value: "#000000" });
+    expect((store.preferences.theme_tokens as { light: Record<string, string> }).light).toEqual({ ...paper.tokens, bg: "#000000" });
+    expect(button("Paper").getAttribute("aria-pressed")).toBe("false");
+
+    button("×").click();
+    expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
+  });
+
+  it("saves the look under a name, brings it back, exports it and imports a file", async () => {
+    const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "theme");
+    type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
+    button("Save current").click();
+    expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);
+    expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · blue · mono · custom CSS");
+
+    button("Default").click();
+    expect(store.preferences.theme).toBe("system");
+    rowOf("Night").querySelector<HTMLButtonElement>("button")!.click();
+    expect(store.preferences.theme).toBe("dark");
+    expect(store.preferences.font).toBe("mono");
+
+    [...rowOf("Night").querySelectorAll("button")].find((b) => b.textContent === "Export")!.click();
+    await tick();
+    const [filename, bytes] = vi.mocked(saveFile).mock.calls.at(-1)!;
+    expect(filename).toBe("Night.theme.json");
+    expect(JSON.parse(new TextDecoder().decode(bytes)).look).toEqual({ theme: "dark", accent: "blue", font: "mono", density: "comfortable" });
+
+    const picker = el.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const pick = async (name: string, prefs: Record<string, unknown>) => {
+      Object.defineProperty(picker, "files", { value: [new File([exportTheme(name, snapshot(prefs))], `${name}.theme.json`)], configurable: true });
+      picker.dispatchEvent(new Event("change"));
+      await tick();
+      await tick();
+    };
+    await pick("Shared", { theme: "light", accent: "rose", theme_tokens: { light: { radius: "12px" } } });
+    expect(store.preferences.theme).toBe("light");
+    expect(store.preferences.accent).toBe("rose");
+    expect(store.preferences.theme_tokens).toEqual({ light: { radius: "12px" } });
+    expect(Object.keys(store.preferences.themes as object).sort()).toEqual(["Night", "Shared"]);
+
+    // A theme that brings custom CSS asks first, and a refusal changes nothing.
+    const styled = { theme: "dark", custom_css: "body { background: url(https://example.test/x) }" };
+    const answer = async (action: string) => {
+      await pick("Styled", styled);
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      expect(ask.textContent).toContain('Import "Styled" with its custom CSS?');
+      [...ask.querySelectorAll("button")].find((b) => b.textContent === action)!.click();
+      await tick();
+      await tick();
+    };
+    const before = { ...store.preferences };
+    await answer("Cancel");
+    expect(store.preferences).toEqual(before);
+    expect(Object.keys(store.preferences.themes as object)).not.toContain("Styled");
+    await answer("Import");
+    expect(store.preferences.custom_css).toBe(styled.custom_css);
+    expect(store.preferences.theme).toBe("dark");
   });
 });

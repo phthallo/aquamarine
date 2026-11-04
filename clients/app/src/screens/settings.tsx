@@ -1,11 +1,10 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show, Switch, Match } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
-import { openExternal } from "../platform";
 import { newWorkspace } from "./gate";
 import { confirm } from "./confirm";
 import { Row } from "./settings/row";
@@ -19,8 +18,22 @@ import { AskKey } from "./settings/ask_key";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { Extensions } from "./settings/extensions";
+import { ThemeEditor } from "./settings/theme";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
+
+// Settings is one tab per area. The preference groups from
+// preference_fields.js each get a tab of their own; the rest of the
+// workspace's settings are grouped by what they belong to.
+
+export const SETTINGS_TABS = ["Appearance", "Theme", "Workday", "Notifications", "Ask", "Workspace", "Account", "Integrations", "Data"] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+// The tab stays chosen while the app runs, so coming back lands where you were.
+const [tab, setTab] = createSignal<SettingsTab>("Appearance");
+
+type Group = { name: string; fields: PreferenceField[] };
+const groups = PREFERENCE_GROUPS as Group[];
 
 function Control(props: { store: Store; field: PreferenceField }) {
   const store = useStore(props.store);
@@ -30,6 +43,20 @@ function Control(props: { store: Store; field: PreferenceField }) {
       value={store().preferences[props.field.key]}
       onChange={(value) => attempt(() => props.store.updatePreferences({ [props.field.key]: value }))}
     />
+  );
+}
+
+// Custom CSS sits on the Theme tab, after the colours it overrides.
+const onThemeTab = (field: PreferenceField) => field.type === "css";
+
+function Fields(props: { store: Store; group: string; only?: (field: PreferenceField) => boolean; hint?: string }) {
+  const fields = () => (groups.find((g) => g.name === props.group)?.fields || []).filter(props.only || (() => true));
+  return (
+    <div class="group">
+      <For each={fields()}>{(field) => (
+        <Row label={field.label} hint={props.hint ?? field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
+      )}</For>
+    </div>
   );
 }
 
@@ -51,96 +78,131 @@ export function Settings(props: { store: Store }) {
     const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { action: "Delete workspace", danger: true });
     if (ok) await attempt(() => props.store.deleteWorkspace());
   }
+  function onKey(e: KeyboardEvent) {
+    const i = SETTINGS_TABS.indexOf(tab());
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") setTab(SETTINGS_TABS[(i + 1) % SETTINGS_TABS.length]);
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") setTab(SETTINGS_TABS[(i + SETTINGS_TABS.length - 1) % SETTINGS_TABS.length]);
+    else return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }
   return (
     <>
       <header><h1>Settings</h1></header>
-      <div class="group">
-        <h2>Workspace</h2>
-        <Row label={store().workspaceName} hint={store().userName}>
-          <div class="row">
-            <Show when={store().accounts.length > 1}>
-              <select onChange={(e) => props.store.switchWorkspace(e.currentTarget.value)}>
-                <For each={store().accounts}>{(a) => <option value={a.id} selected={a.id === store().accountId}>{a.name}</option>}</For>
-              </select>
-            </Show>
-            <Button size="sm" variant="outline" onClick={() => newWorkspace(props.store)}>New workspace</Button>
-          </div>
-        </Row>
-      </div>
-      <For each={PREFERENCE_GROUPS as { name: string; fields: PreferenceField[] }[]}>{(group) => (
-        <div class="group">
-          <h2>{group.name}</h2>
-          <For each={group.fields}>{(field) => (
-            <Row label={field.label} hint={field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
+      <div class="settings-body">
+        <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
+          <For each={SETTINGS_TABS}>{(name) => (
+            <button type="button" role="tab" aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}>{name}</button>
           )}</For>
-          <Show when={group.name === "Ask"}><AskKey store={props.store} /></Show>
         </div>
-      )}</For>
-      <div class="group">
-        <h2>Tags</h2>
-        <Tags store={props.store} />
-      </div>
-      <div class="group">
-        <h2>Integrations</h2>
-        <Connections store={props.store} />
-      </div>
-      <Extensions store={props.store} />
-      <div class="group">
-        <h2>Export</h2>
-        <Export store={props.store} />
-      </div>
-      <div class="group">
-        <h2>Import</h2>
-        <Import store={props.store} />
-      </div>
-      <div class="group">
-        <h2>Sync</h2>
-        <Row label="Server"><span class="muted">{store().server}</span></Row>
-        <Row label="Last sync" hint={store().error}>
-          <div class="row">
-            <span class="muted">{store().syncedAt ? fmtRelative(store().syncedAt!.toISOString()) : "never"}</span>
-            <Button size="sm" variant="outline" onClick={() => props.store.refresh()} disabled={store().syncing}>{store().syncing ? "Syncing" : "Sync now"}</Button>
-          </div>
-        </Row>
-      </div>
-      <Show when={vault()?.available}>
-        <div class="group">
-          <h2>Local vault</h2>
-          <Show
-            when={vault().enabled}
-            fallback={
-              <Row label="Folder" hint="Markdown files that open as an Obsidian vault. Edits there sync back.">
-                <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
-              </Row>
-            }
-          >
-            <Row label="Folder" hint={vaultStatus()}>
-              <div class="row">
-                <span class="muted">{vault().path}</span>
-                <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Mirror now</Button>
-                <Button size="sm" variant="outline" onClick={() => vault().close()}>Stop</Button>
+        <div class="settings-panel" role="tabpanel" aria-label={tab()}>
+          <Switch>
+            <Match when={tab() === "Appearance"}>
+              <Fields store={props.store} group="Appearance" only={(f) => !onThemeTab(f)} />
+            </Match>
+            <Match when={tab() === "Theme"}>
+              <div class="group"><ThemeEditor store={props.store} /></div>
+              <Fields store={props.store} group="Appearance" only={onThemeTab} hint="Loads after the colours above. Hover a colour's name for its variable, such as --bg." />
+            </Match>
+            <Match when={tab() === "Workday"}><Fields store={props.store} group="Workday" /></Match>
+            <Match when={tab() === "Notifications"}><Fields store={props.store} group="Notifications" /></Match>
+            <Match when={tab() === "Ask"}>
+              <Fields store={props.store} group="Ask" />
+              <div class="group"><AskKey store={props.store} /></div>
+            </Match>
+            <Match when={tab() === "Workspace"}>
+              <div class="group">
+                <Row label={store().workspaceName} hint={store().userName}>
+                  <div class="row">
+                    <Show when={store().accounts.length > 1}>
+                      <select onChange={(e) => props.store.switchWorkspace(e.currentTarget.value)}>
+                        <For each={store().accounts}>{(a) => <option value={a.id} selected={a.id === store().accountId}>{a.name}</option>}</For>
+                      </select>
+                    </Show>
+                    <Button size="sm" variant="outline" onClick={() => newWorkspace(props.store)}>New workspace</Button>
+                  </div>
+                </Row>
               </div>
-            </Row>
-          </Show>
+              <div class="group">
+                <h2>Tags</h2>
+                <Tags store={props.store} />
+              </div>
+              <Members store={props.store} />
+              <div class="group">
+                <h2>Sync</h2>
+                <Row label="Server"><span class="muted">{store().server}</span></Row>
+                <Row label="Last sync" hint={store().error}>
+                  <div class="row">
+                    <span class="muted">{store().syncedAt ? fmtRelative(store().syncedAt!.toISOString()) : "never"}</span>
+                    <Button size="sm" variant="outline" onClick={() => props.store.refresh()} disabled={store().syncing}>{store().syncing ? "Syncing" : "Sync now"}</Button>
+                  </div>
+                </Row>
+              </div>
+              <Show when={vault()?.available}>
+                <div class="group">
+                  <h2>Local vault</h2>
+                  <Show
+                    when={vault().enabled}
+                    fallback={
+                      <Row label="Folder" hint="Markdown files that open as an Obsidian vault. Edits there sync back.">
+                        <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
+                      </Row>
+                    }
+                  >
+                    <Row label="Folder" hint={vaultStatus()}>
+                      <div class="row">
+                        <span class="muted">{vault().path}</span>
+                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Mirror now</Button>
+                        <Button size="sm" variant="outline" onClick={() => vault().close()}>Stop</Button>
+                      </div>
+                    </Row>
+                  </Show>
+                </div>
+              </Show>
+              <div class="group">
+                <h2>Danger</h2>
+                <Row label="Delete this workspace" hint="Only the owner can. Tasks, pages and members go with it.">
+                  <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
+                </Row>
+              </div>
+            </Match>
+            <Match when={tab() === "Account"}>
+              <div class="group">
+                <Row label={`Signed in as ${store().userName}`}>
+                  <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
+                </Row>
+              </div>
+              <Devices store={props.store} />
+              <Passkeys store={props.store} />
+            </Match>
+            <Match when={tab() === "Integrations"}>
+              <div class="group">
+                <h2>Connections</h2>
+                <Connections store={props.store} />
+              </div>
+              <Webhooks store={props.store} />
+              <Extensions store={props.store} />
+            </Match>
+            <Match when={tab() === "Data"}>
+              <div class="group">
+                <h2>Export</h2>
+                <Export store={props.store} />
+              </div>
+              <div class="group">
+                <h2>Import</h2>
+                <Import store={props.store} />
+              </div>
+            </Match>
+          </Switch>
         </div>
-      </Show>
-      <Members store={props.store} />
-      <Devices store={props.store} />
-      <Passkeys store={props.store} />
-      <Webhooks store={props.store} />
-      <div class="group">
-        <h2>Account</h2>
-        <Row label={`Signed in as ${store().userName}`}>
-          <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
-        </Row>
-        <Row label="Delete this workspace" hint="Only the owner can. Tasks, pages and members go with it.">
-          <Button size="sm" variant="destructive" onClick={deleteWorkspace}>Delete workspace</Button>
-        </Row>
       </div>
     </>
   );
 }
 
-export function settingsScreen(store: Store): Screen {
+// `settings/<tab>` opens on that tab, named in lower case as in the route.
+export function settingsScreen(store: Store, initial?: string): Screen {
+  const match = initial && SETTINGS_TABS.find((t) => t.toLowerCase() === initial.toLowerCase());
+  if (match) setTab(match);
   return mountScreen(() => <Settings store={store} />, "page settings");
 }

@@ -160,8 +160,9 @@ export function Shell(props: { store: Store }) {
       return pageScreen(s, nav, null, title || undefined);
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
+    if (head === "settings") return settingsScreen(s, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen,
+      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen,
       notifications: notificationsScreen, search: searchScreen, report: reportScreen
     };
     return (builders[head] || todayScreen)(s, nav);

@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { describe, it, expect } from "vitest";
+import {
+  PRESETS, activeScheme, applyTheme, cleanSchemeTokens, exportTheme, importTheme, matchingPreset, presetPrefs, snapshot, snapshotPrefs, tokenCss
+} from "../src/theme";
+
+const paper = PRESETS.find((p) => p.id === "paper")!;
+
+describe("theme tokens", () => {
+  it("keeps only known tokens with well-formed values", () => {
+    const cleaned = cleanSchemeTokens({
+      light: { bg: "#fff", accent: "oklch(60% 0.2 250)", radius: "8px", ink: "red; } body { display: none", surface: "rgb(1 2 3) url(https://example.test/x)", "ink-2": "image-set(\"x.png\" 1x)", bogus: "#000", line: "" },
+      dark: {},
+      sepia: { bg: "#000" }
+    });
+    expect(cleaned).toEqual({ light: { bg: "#fff", accent: "oklch(60% 0.2 250)", radius: "8px" } });
+  });
+
+  it("writes one block per scheme, with the system theme following the OS", () => {
+    const css = tokenCss({ light: { bg: "#fff", accent: "#123456", radius: "8px" }, dark: { bg: "#000" } });
+    expect(css).toContain(':root[data-theme="light"], :root[data-theme="system"] { --bg: #fff; --accent: #123456; --radius: 8px; --focus: #123456; --accent-soft: color-mix(in srgb, #123456 18%, var(--bg)); --radius-lg: calc(8px + 4px); }');
+    expect(css).toContain(':root[data-theme="dark"] { --bg: #000; }');
+    expect(css).toContain('@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --bg: #000; } }');
+    expect(tokenCss({})).toBe("");
+  });
+
+  it("puts the look on the document, with custom CSS after the tokens", () => {
+    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", theme_tokens: { dark: { bg: "#101010" } }, custom_css: "body { color: red }" };
+    applyTheme(document, prefs);
+    applyTheme(document, { ...prefs, custom_css: "body { color: blue }" });
+    const root = document.documentElement;
+    expect([root.dataset.theme, root.dataset.accent, root.dataset.font, root.dataset.density]).toEqual(["dark", "rose", "mono", "compact"]);
+    const sheets = [...document.head.querySelectorAll("style")];
+    expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "custom-css"]);
+    expect(sheets[0].textContent).toContain("--bg: #101010");
+    expect(sheets[1].textContent).toBe("body { color: blue }");
+
+    applyTheme(document, {});
+    expect(root.dataset.theme).toBe("system");
+    expect(document.getElementById("theme-tokens")!.textContent).toBe("");
+  });
+
+  it("resolves the system theme from the OS", () => {
+    expect(activeScheme("light", () => true)).toBe("light");
+    expect(activeScheme("system", () => true)).toBe("dark");
+    expect(activeScheme("system", () => false)).toBe("light");
+  });
+});
+
+describe("presets and theme files", () => {
+  it("applies a preset to its own scheme and recognises it afterwards", () => {
+    const prefs: Record<string, unknown> = { accent: "teal", ...presetPrefs(paper) };
+    expect(prefs.theme).toBe("light");
+    expect(prefs.theme_tokens).toEqual({ light: paper.tokens });
+    expect(matchingPreset(prefs)?.id).toBe("paper");
+    const reordered = Object.fromEntries(Object.entries(paper.tokens).reverse());
+    expect(matchingPreset({ theme: "light", theme_tokens: { light: reordered } })?.id).toBe("paper");
+    expect(matchingPreset({ ...prefs, theme_tokens: { light: { ...paper.tokens, bg: "#000" } } })).toBeNull();
+    expect(matchingPreset({ theme: "system" })?.id).toBe("default");
+  });
+
+  it("round-trips a theme through its file and rejects other files", () => {
+    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", theme_tokens: { light: paper.tokens }, custom_css: ".x { }" };
+    const snap = snapshot(prefs);
+    const imported = importTheme(exportTheme("Mine", snap));
+    expect(imported.name).toBe("Mine");
+    expect(imported.snapshot).toEqual(snap);
+    expect(snapshotPrefs(imported.snapshot)).toEqual(prefs);
+
+    expect(() => importTheme("{")).toThrow("not JSON");
+    expect(() => importTheme(JSON.stringify({ name: "x", tokens: {} }))).toThrow("not an Aquamarine theme");
+  });
+});

@@ -26,10 +26,14 @@ class ApiTest < ActionDispatch::IntegrationTest
       theme: "dark", accent: "rose", time_format: "12h", task_view: "kanban", work_start: "08:30",
       work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}",
       task_filter: { status: "all", tag: "work", from: "2026-11-01", other: "dropped" },
-      layout: { tabs: [ { route: "today" } ], panes: { left: { widgets: [ { kind: "toc" } ], size: 240 } } }
+      layout: { tabs: [ { route: "today" } ], panes: { left: { widgets: [ { kind: "toc" } ], size: 240 } } },
+      theme_tokens: { dark: { bg: "#101010", radius: "8px" } },
+      themes: { "Night" => { look: { theme: "dark", accent: "rose" }, tokens: { dark: { bg: "#101010" } }, css: "" } }
     } }
     assert_response :success
     assert_equal "dark", json.dig("account", "preferences", "theme")
+    assert_equal({ "dark" => { "bg" => "#101010", "radius" => "8px" } }, json.dig("account", "preferences", "theme_tokens"))
+    assert_equal "#101010", json.dig("account", "preferences", "themes", "Night", "tokens", "dark", "bg")
     assert_equal "kanban", json.dig("account", "preferences", "task_view")
     assert_equal({ "status" => "all", "tag" => "work", "from" => "2026-11-01" }, json.dig("account", "preferences", "task_filter"))
     assert_equal [ { "kind" => "toc" } ], json.dig("account", "preferences", "layout", "panes", "left", "widgets")

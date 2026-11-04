@@ -4,6 +4,7 @@ import type { Store } from "./store";
 import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
 import { Onboarding } from "./screens/onboarding";
 import { Shell } from "./screens/shell";
+import { applyTheme } from "./theme";
 
 // Which screen the app is on follows the store's state, in the order a new
 // install walks through it: server, sign-in, profile, workspace, onboarding
@@ -21,13 +22,7 @@ export function App(props: { store: Store }) {
   const store = useStore(props.store);
   const screen = () => screenFor(store());
 
-  createEffect(() => {
-    const doc = document.documentElement;
-    doc.dataset.theme = store().pref("theme");
-    doc.dataset.accent = store().pref("accent");
-    doc.dataset.font = store().pref("font");
-    doc.dataset.density = store().pref("density");
-  });
+  createEffect(() => applyTheme(document, store().preferences));
 
   // Dialogs the old screens open on the body outlive their screen.
   createEffect(on(screen, () => {
