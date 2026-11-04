@@ -3,8 +3,18 @@ import { describe, it, expect } from "vitest";
 import { Store } from "../src/store.js";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace.js";
+import { startDrag, endDrag, TYPE } from "../src/dnd.js";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// jsdom has no DataTransfer; a plain event with a stand-in is enough.
+function dragEvent(type) {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  const data = {};
+  e.dataTransfer = { types: [TYPE], setData: (k, v) => { data[k] = v; }, getData: (k) => data[k] || "", effectAllowed: "" };
+  e.clientX = 0;
+  e.clientY = 0;
+  return e;
+}
 const nav = { page() {}, newPage() {}, task() {}, routine() {} };
 const pages = [
   { id: "p1", title: "Trip", body: "# Plan\n\nSee [[Packing]]\n\n## Days", links: ["Packing"], tags: [], updated_at: "2026-11-01T00:00:00Z" },
@@ -87,6 +97,57 @@ describe("workspace", () => {
     ws.setRoute("page/p1");
     ws.setRoute("today");
     expect(ws.layout.tabs[0].route).toBe("today");
+  });
+
+  it("moves a widget by drag, docks a dragged page, and turns a tab into a widget", async () => {
+    const { store, ws } = await setup({ panes: { left: { widgets: [{ kind: "tags" }, { kind: "counts" }] } }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
+    ws.setRoute("today");
+    const header = ws.el.querySelector(".pane.left .widget header");
+    header.dispatchEvent(dragEvent("dragstart"));
+    const right = ws.el.querySelector(".drop-edges .zone.right");
+    right.dispatchEvent(dragEvent("dragover"));
+    expect(right.classList.contains("over")).toBe(true);
+    right.dispatchEvent(dragEvent("drop"));
+    header.dispatchEvent(dragEvent("dragend"));
+    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts"]);
+    expect(ws.layout.panes.right.widgets.map((w) => w.kind)).toEqual(["tags"]);
+
+    startDrag(dragEvent("dragstart"), { type: "page", page_id: "p1" });
+    ws.el.querySelector(".pane.left").dispatchEvent(dragEvent("drop"));
+    endDrag();
+    expect(ws.layout.panes.left.widgets).toEqual([{ kind: "counts" }, { kind: "note", page_id: "p1" }]);
+
+    ws.el.querySelectorAll(".tab")[1].dispatchEvent(dragEvent("dragstart"));
+    ws.el.querySelector(".drop-edges .zone.bottom").dispatchEvent(dragEvent("drop"));
+    endDrag();
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
+    expect(ws.layout.panes.bottom.widgets).toEqual([{ kind: "note", page_id: "p2" }]);
+    await wait(450);
+    expect(store.preferences.layout.panes.bottom.widgets).toEqual([{ kind: "note", page_id: "p2" }]);
+  });
+
+  it("moves a widget with Shift+arrows along its pane and across sides", async () => {
+    const { ws } = await setup({ panes: { left: { widgets: [{ kind: "tags" }, { kind: "counts" }] } } });
+    ws.setRoute("today");
+    document.body.append(ws.el);
+    const key = (header, k, shift = true) => header.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
+    key(ws.el.querySelector(".pane.left .widget header"), "ArrowDown");
+    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts", "tags"]);
+    key(ws.el.querySelectorAll(".pane.left .widget header")[1], "ArrowRight");
+    expect(ws.layout.panes.left.widgets.map((w) => w.kind)).toEqual(["counts"]);
+    expect(ws.layout.panes.right.widgets.map((w) => w.kind)).toEqual(["tags"]);
+    expect(document.activeElement).toBe(ws.el.querySelector(".pane.right .widget header"));
+    ws.el.remove();
+  });
+
+  it("adds a widget from the tray with a click", async () => {
+    const { ws } = await setup();
+    ws.setRoute("today");
+    ws.el.querySelector('[aria-label="Widgets"]').click();
+    const chip = [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Recent pages");
+    chip.click();
+    await wait(10);
+    expect(ws.layout.panes.right.widgets).toEqual([{ kind: "recent" }]);
   });
 
   it("opens the saved active tab when the layout is already synced", async () => {

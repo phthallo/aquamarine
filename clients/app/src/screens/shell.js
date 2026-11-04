@@ -10,6 +10,7 @@ import { taskEditor } from "./task_editor.js";
 import { viewsScreen } from "./views.js";
 import { newWorkspace } from "./gate.js";
 import { workspace } from "./workspace.js";
+import { startDrag, endDrag } from "../dnd.js";
 
 const NAV = [
   ["today", "Today", "◐"],
@@ -125,7 +126,14 @@ export function shell(store) {
       ]),
       h("div.tree-head", ["Pages", h("button.icon-btn", { onclick: () => nav.newPage(), title: "New page", "aria-label": "New page" }, "+")]),
       h("div.tree", h("nav", pages.length
-        ? pages.map((p) => h("a", { href: `#/page/${p.id}`, "aria-current": activePage === p.id ? "page" : null, class: p.parent_id ? "depth-1" : "" }, [h("span.glyph", p.icon || "▭"), p.title]))
+        ? pages.map((p) => h("a", {
+          href: `#/page/${p.id}`,
+          "aria-current": activePage === p.id ? "page" : null,
+          class: p.parent_id ? "depth-1" : "",
+          draggable: true,
+          ondragstart: (e) => startDrag(e, { type: "page", page_id: p.id }, p.title),
+          ondragend: endDrag
+        }, [h("span.glyph", p.icon || "▭"), p.title]))
         : h("div.empty", "No pages yet"))),
       h("div.foot", [
         h("nav", h("a", { href: "#/settings", "aria-current": head === "settings" ? "page" : null }, [h("span.glyph", "⚙"), "Settings"])),

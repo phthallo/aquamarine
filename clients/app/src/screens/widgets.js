@@ -168,11 +168,12 @@ function shiftMonth(month, by) {
 }
 
 function tasksWidget(store, nav, config, view, { save }) {
-  const screen = viewsScreen(store, nav, "list", {
+  const screen = viewsScreen(store, nav, config.view || "list", {
     scope: "local",
     compact: true,
     filter: config.filter,
-    onFilter: (filter) => { config.filter = filter; save(); }
+    onFilter: (filter) => { config.filter = filter; save(); },
+    onView: (view) => { config.view = view; save(); }
   });
   return { el: h("div.widget-body.tasks", screen.el), update: screen.update };
 }

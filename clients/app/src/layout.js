@@ -34,8 +34,10 @@ export function normalizeLayout(raw) {
   return out;
 }
 
-export function addWidget(layout, side, widget) {
-  layout.panes[side].widgets.push(widget);
+// `at` is the position within the side; the end when omitted.
+export function addWidget(layout, side, widget, at) {
+  const widgets = layout.panes[side].widgets;
+  widgets.splice(at == null ? widgets.length : Math.min(Math.max(0, at), widgets.length), 0, widget);
   layout.panes[side].hidden = false;
   return layout;
 }
@@ -45,9 +47,20 @@ export function removeWidget(layout, side, index) {
   return layout;
 }
 
-export function moveWidget(layout, from, index, to) {
+export function moveWidget(layout, from, index, to, at) {
   const [widget] = layout.panes[from].widgets.splice(index, 1);
-  if (widget) addWidget(layout, to, widget);
+  if (!widget) return layout;
+  if (from === to && at != null && at > index) at -= 1;
+  return addWidget(layout, to, widget, at);
+}
+
+export function moveTab(layout, from, to) {
+  const tabs = layout.tabs;
+  if (from === to || from < 0 || from >= tabs.length) return layout;
+  const active = tabs[layout.active];
+  const [tab] = tabs.splice(from, 1);
+  tabs.splice(Math.min(Math.max(0, to > from ? to - 1 : to), tabs.length), 0, tab);
+  layout.active = tabs.indexOf(active);
   return layout;
 }
 

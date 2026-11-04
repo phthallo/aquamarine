@@ -263,6 +263,8 @@ function card(task, ctx, { showDay = true, compact = false } = {}) {
       node.classList.add("dragging");
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", task.id);
+      // Lets the app's panes take the card as a task widget.
+      e.dataTransfer.setData("application/x-aquamarine-task", task.id);
     });
     node.addEventListener("dragend", () => { dragged = null; node.classList.remove("dragging"); });
   }

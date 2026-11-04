@@ -57,7 +57,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .doc .toolbar { flex-wrap: wrap; }
   .page { padding: 20px; }
 }
-.workspace > .tabs { display: flex; align-items: center; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; }
+.workspace > .tabs { display: flex; align-items: center; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
 .workspace > .tabs .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace > .tabs .spacer { flex: 1; }
 .workspace > .tabs .icon-btn { min-width: 24px; min-height: 24px; }
@@ -124,6 +124,36 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .divider.v { width: 5px; margin: 0 -2px; cursor: col-resize; }
 .divider.h { height: 5px; margin: -2px 0; cursor: row-resize; }
 .divider:hover, .divider.dragging { background: var(--accent); opacity: 0.5; }
+
+/* Drag and drop of the layout. The edge zones over the main view only
+   exist while a widget, note, tab or tray chip is being dragged. */
+.drop-edges { display: none; position: relative; pointer-events: none; z-index: 3; }
+.layout-drag .drop-edges { display: block; }
+.layout-drag .drop-edges .zone { pointer-events: auto; }
+.drop-edges .zone { position: absolute; background: var(--accent); opacity: 0.08; border: 1px dashed var(--accent); }
+.drop-edges .zone.over { opacity: 0.25; }
+.drop-edges .zone.left { left: 0; top: 0; bottom: 0; width: 18%; }
+.drop-edges .zone.right { right: 0; top: 0; bottom: 0; width: 18%; }
+.drop-edges .zone.top { top: 0; left: 18%; right: 18%; height: 22%; }
+.drop-edges .zone.bottom { bottom: 0; left: 18%; right: 18%; height: 22%; }
+.layout-drag .pane { outline: 1px dashed var(--line-strong); outline-offset: -1px; }
+.pane.over { outline-color: var(--accent); }
+.widget > header { cursor: grab; }
+.widget > header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.widget.dragging { opacity: 0.4; }
+.pane.left > .widget.drop-before, .pane.right > .widget.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+.pane.left > .widget.drop-after, .pane.right > .widget.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
+.pane.top > .widget.drop-before, .pane.bottom > .widget.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+.pane.top > .widget.drop-after, .pane.bottom > .widget.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
+.tab.drop-before { box-shadow: -2px 0 0 var(--accent); }
+.tab.drop-after { box-shadow: 2px 0 0 var(--accent); }
+
+/* The widget tray drops down from the tab strip. */
+.tray { position: absolute; right: 8px; top: 100%; z-index: 4; width: min(420px, calc(100% - 16px)); padding: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.18)); display: flex; flex-direction: column; gap: 8px; }
+.tray-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.tray-row:empty { display: none; }
+.chip-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: grab; }
+.chip-btn:hover { color: var(--ink); border-color: var(--line-strong); }
 .workspace.has-right .doc .outline { display: none; }
 
 .side .workspace {
