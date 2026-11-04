@@ -27,6 +27,7 @@ export interface Page {
   title: string;
   body?: string;
   parent_id?: string | null;
+  icon?: string | null;
   archived_at?: string | null;
   updated_at?: string;
   tags: string[];
@@ -37,6 +38,7 @@ export interface Page {
 export interface Routine {
   id: string;
   name: string;
+  icon?: string | null;
   [key: string]: unknown;
 }
 

@@ -1,0 +1,315 @@
+import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { useStore } from "../solid";
+import type { Store } from "../store";
+import type { Page, Routine, Task } from "../types";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Button } from "~/ui/button";
+import { replace } from "../dom.js";
+import { fmtRelative } from "../format.js";
+import { todayScreen } from "./today.js";
+import { inboxScreen } from "./inbox";
+import { routinesScreen, routineRunScreen } from "./routines.js";
+import { pagesScreen, pageScreen } from "./pages.js";
+import { settingsScreen } from "./settings.js";
+import { captureDialog, taskSheet } from "./tasks.js";
+import { taskEditor } from "./task_editor.js";
+import { viewsScreen } from "./views.js";
+import { NewWorkspaceDialog } from "./gate";
+import { workspace } from "./workspace.js";
+import { draggable } from "../dnd.js";
+
+// What the shell builds into the active tab. Screens still ported from the
+// old DOM code keep this contract; Solid screens mount under it.
+export interface Screen {
+  el: HTMLElement;
+  update?: () => void;
+  dispose?: () => void;
+  shortcut?: (e: KeyboardEvent) => boolean;
+}
+
+export interface Nav {
+  go(path: string): void;
+  replace(path: string): void;
+  task(id: string): void;
+  newTask(patch?: Partial<Task>): void;
+  routine(id: string): void;
+  page(id: string): void;
+  newPage(title?: string): void;
+  capture(): void;
+  openTab(path: string, extra?: Record<string, unknown>): void;
+}
+
+interface PaletteItem {
+  label: string;
+  kind: string;
+  glyph: string;
+  run: () => void;
+}
+
+// The views screen is still untyped; its options are typed here until it is ported.
+const views = viewsScreen as (store: Store, nav: Nav, view?: string, options?: Record<string, unknown>) => Screen;
+
+const NAV: [string, string, string][] = [
+  ["today", "Today", "◐"],
+  ["inbox", "Inbox", "▤"],
+  ["tasks", "Tasks", "▦"],
+  ["routines", "Routines", "◷"],
+  ["pages", "Pages", "▭"]
+];
+
+// The signed-in app: sidebar on the left and the workspace (tabs, panes and
+// the active tab's screen) in the content column, routed by the URL hash so
+// back and forward work. The hash is always the active tab's route.
+export function Shell(props: { store: Store }) {
+  const s = props.store;
+  const store = useStore(s);
+  const [route, setRoute] = createSignal("");
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
+  let screen: Screen | null = null;
+  let pendingTitle: string | null = null;
+
+  const nav: Nav = {
+    go: (path) => { location.hash = `#/${path}`; },
+    // Changes the URL for the current screen without rebuilding it.
+    replace: (path) => {
+      history.replaceState(null, "", `#/${path}`);
+      setRoute(path);
+    },
+    task: (id) => taskSheet(s, id),
+    newTask: (patch) => taskEditor(s, { patch }),
+    routine: (id) => nav.go(`routines/${id}`),
+    page: (id) => nav.go(`page/${id}`),
+    newPage: (title) => {
+      pendingTitle = title || null;
+      if (route() === "page/new") navigate(true);
+      else nav.go("page/new");
+    },
+    capture: () => captureDialog(s),
+    openTab: (path, extra) => ws.openTab(path, extra)
+  };
+  // Launched without a route: the saved active tab decides what opens.
+  const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });
+
+  // The active tab moved: show its route, rebuilding when the hash already
+  // matches (two tabs can share a route with different filters).
+  function onTabChange() {
+    const tab = ws.activeTab;
+    if (tab.route === route()) navigate(true);
+    else location.hash = `#/${tab.route}`;
+  }
+
+  function build(path: string, tab: any): Screen {
+    const [head, id] = path.split("/");
+    if (head === "routines" && id) return routineRunScreen(s, nav, id);
+    if (head === "tasks" && tab?.filter) {
+      return views(s, nav, id, {
+        scope: "local",
+        filter: tab.filter,
+        onFilter: (filter: unknown) => ws.setTabFilter(filter),
+        onView: (view: string) => { nav.replace(`tasks/${view}`); ws.setTabRoute(`tasks/${view}`); }
+      });
+    }
+    if (head === "tasks") return views(s, nav, id);
+    if (head === "page" && id === "new") {
+      const title = pendingTitle;
+      pendingTitle = null;
+      const made = pageScreen(s, nav, null);
+      if (title) {
+        const input = made.el.querySelector(".title-input") as HTMLInputElement;
+        input.value = title;
+        input.dispatchEvent(new Event("input"));
+      }
+      return made;
+    }
+    if (head === "page" && id) return pageScreen(s, nav, id);
+    const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
+      today: todayScreen, inbox: inboxScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
+    };
+    return (builders[head] || todayScreen)(s, nav);
+  }
+
+  function routeFromHash() {
+    const path = location.hash.replace(/^#\/?/, "");
+    return path || s.pref("start_page") || "today";
+  }
+
+  function navigate(force = false) {
+    const next = routeFromHash();
+    if (next === route() && screen && !force) return;
+    screen?.dispose?.();
+    setRoute(next);
+    ws.setRoute(next);
+    screen = build(next, ws.activeTab);
+    replace(ws.main, screen.el);
+    ws.main.scrollTop = 0;
+  }
+
+  function keydown(e: KeyboardEvent) {
+    if (document.querySelector("dialog[open], [role=dialog]")) return;
+    if (screen?.shortcut?.(e)) return;
+    if (ws.shortcut(e)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && (e.key === "k" || e.key === "p")) {
+      e.preventDefault();
+      setPaletteOpen(true);
+    } else if (mod && e.key === "n") {
+      e.preventDefault();
+      captureDialog(s);
+    } else if (mod && e.key === "r") {
+      e.preventDefault();
+      s.refresh();
+    } else if (mod && e.key >= "1" && e.key <= "4") {
+      e.preventDefault();
+      nav.go(NAV[Number(e.key) - 1][0]);
+    }
+  }
+
+  const onHashChange = () => navigate();
+  window.addEventListener("hashchange", onHashChange);
+  document.addEventListener("keydown", keydown);
+  if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
+  navigate();
+
+  createEffect(on(store, () => {
+    screen?.update?.();
+    ws.update();
+  }, { defer: true }));
+
+  onCleanup(() => {
+    screen?.dispose?.();
+    window.removeEventListener("hashchange", onHashChange);
+    document.removeEventListener("keydown", keydown);
+    history.replaceState(null, "", location.pathname);
+  });
+
+  const head = () => route().split("/")[0];
+  const activePage = () => (head() === "page" ? route().split("/")[1] : null);
+  const pages = () => store().pageList.slice(0, 40) as Page[];
+
+  return (
+    <div class="app">
+      <aside class="side">
+        <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
+          <span class="name">{store().workspaceName || "Workspace"}</span>
+          <span class="caret">▾</span>
+        </button>
+        <nav>
+          <For each={NAV}>{([key, label, glyph]) => (
+            <a href={`#/${key}`} aria-current={head() === key ? "page" : undefined}>
+              <span class="glyph">{glyph}</span>{label}
+              <Show when={key === "inbox" && store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
+            </a>
+          )}</For>
+          <button class="nav" onClick={() => captureDialog(s)}>
+            <span class="glyph">+</span>Capture<span class="count"><span class="kbd">Ctrl N</span></span>
+          </button>
+        </nav>
+        <div class="tree-head">
+          Pages
+          <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page">+</button>
+        </div>
+        <div class="tree">
+          <nav>
+            <For each={pages()} fallback={<div class="empty">No pages yet</div>}>{(p) => (
+              <a
+                href={`#/page/${p.id}`}
+                aria-current={activePage() === p.id ? "page" : undefined}
+                class={p.parent_id ? "depth-1" : ""}
+                {...draggable({ type: "page", page_id: p.id }, p.title)}
+              >
+                <span class="glyph">{p.icon || "▭"}</span>{p.title}
+              </a>
+            )}</For>
+          </nav>
+        </div>
+        <div class="foot">
+          <nav>
+            <a href="#/settings" aria-current={head() === "settings" ? "page" : undefined}><span class="glyph">⚙</span>Settings</a>
+          </nav>
+          <Show
+            when={store().error}
+            fallback={<div class="sync">{store().syncing ? "Syncing" : store().syncedAt ? `Synced ${fmtRelative(store().syncedAt!.toISOString())}` : ""}</div>}
+          >
+            <div class="sync error" title={store().error!}>Sync failed</div>
+          </Show>
+        </div>
+      </aside>
+      <main class="content">{ws.el}</main>
+
+      <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
+        <DialogContent>
+          <DialogTitle>Workspaces</DialogTitle>
+          <div class="list">
+            <For each={store().accounts}>{(a) => (
+              <button onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
+                {a.name}{a.id === s.accountId ? " ✓" : ""}
+              </button>
+            )}</For>
+          </div>
+          <div class="row">
+            <Button variant="outline" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}>New workspace</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
+      <Show when={paletteOpen()}>
+        <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} />
+      </Show>
+    </div>
+  );
+}
+
+// Keyboard-first search over the places and records the app can open.
+function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
+  const s = props.store;
+  const [query, setQuery] = createSignal("");
+  const [selected, setSelected] = createSignal(0);
+  const all = (): PaletteItem[] => [
+    ...NAV.map(([key, label, glyph]) => ({ label, kind: "Go", glyph, run: () => props.nav.go(key) })),
+    { label: "Settings", kind: "Go", glyph: "⚙", run: () => props.nav.go("settings") },
+    { label: "Capture", kind: "Do", glyph: "+", run: () => captureDialog(s) },
+    { label: "New page", kind: "Do", glyph: "+", run: () => props.nav.newPage() },
+    { label: "Sync now", kind: "Do", glyph: "↻", run: () => s.refresh() },
+    ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || "▭", run: () => props.nav.page(p.id) })),
+    ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || "◷", run: () => props.nav.routine(r.id) })),
+    ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
+  ];
+  const items = () => {
+    const q = query().trim().toLowerCase();
+    return all().filter((i) => !q || i.label.toLowerCase().includes(q)).slice(0, 12);
+  };
+  function pick(idx: number) {
+    const item = items()[idx];
+    if (!item) return;
+    props.onClose();
+    item.run();
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key === "ArrowDown") { setSelected(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { setSelected(Math.max(0, selected() - 1)); e.preventDefault(); }
+    else if (e.key === "Enter") pick(selected());
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
+      <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0" closeButton={false}>
+        <input
+          type="search"
+          placeholder="Go to a page, task or routine"
+          value={query()}
+          onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
+          onKeyDown={keydown}
+          ref={(el) => queueMicrotask(() => el.focus())}
+        />
+        <ul>
+          <For each={items()} fallback={<li class="none">Nothing matches</li>}>{(item, idx) => (
+            <li aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
+              <span class="glyph">{item.glyph}</span>{item.label}<span class="kind">{item.kind}</span>
+            </li>
+          )}</For>
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
+}

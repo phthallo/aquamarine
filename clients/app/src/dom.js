@@ -49,7 +49,7 @@ let noteTimer;
 export function note(text, kind = "") {
   let el = document.getElementById("note");
   if (!el) {
-    el = h("div#note.note", { role: "status" });
+    el = h("div.note", { id: "note", role: "status" });
     document.body.append(el);
   }
   el.textContent = text;

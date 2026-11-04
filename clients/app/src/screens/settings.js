@@ -1,7 +1,7 @@
 import { h, replace, attempt, confirm } from "../dom.js";
 import { fmtRelative } from "../format.js";
 import { openExternal } from "../platform.js";
-import { newWorkspace } from "./gate.js";
+import { newWorkspace } from "./gate";
 import { PREFERENCE_GROUPS, timezoneOptions } from "views/preference_fields";
 
 export function settingsScreen(store) {

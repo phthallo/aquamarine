@@ -26,7 +26,7 @@ Tick a step when it is merged.
       theme, accent, font, density and custom CSS keep working. Tailwind
       preflight is left out while the shared stylesheet styles the rest of
       the app. Only the components in use.
-- [ ] Shell and sign-in screens (setup, sign in, profile, workspaces).
+- [x] Shell and sign-in screens (setup, sign in, profile, workspaces).
 - [ ] Today, Inbox, Tasks with the task views and filters moved from
       `app/javascript/views` into the client as TypeScript.
 - [ ] Task editor and shared fields.

@@ -1,5 +1,5 @@
 import type { Component, ComponentProps, JSX, ValidComponent } from "solid-js"
-import { splitProps } from "solid-js"
+import { Show, splitProps } from "solid-js"
 
 import * as DialogPrimitive from "@kobalte/core/dialog"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
@@ -42,12 +42,14 @@ type DialogContentProps<T extends ValidComponent = "div"> =
   DialogPrimitive.DialogContentProps<T> & {
     class?: string | undefined
     children?: JSX.Element
+    // The palette has no room for a close button; Escape and the backdrop still close it.
+    closeButton?: boolean
   }
 
 const DialogContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>
 ) => {
-  const [, rest] = splitProps(props as DialogContentProps, ["class", "children"])
+  const [, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton"])
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -59,6 +61,7 @@ const DialogContent = <T extends ValidComponent = "div">(
         {...rest}
       >
         {props.children}
+        <Show when={props.closeButton !== false}>
         <DialogPrimitive.CloseButton class="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[expanded]:bg-accent data-[expanded]:text-muted-foreground">
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -75,6 +78,7 @@ const DialogContent = <T extends ValidComponent = "div">(
           </svg>
           <span class="sr-only">Close</span>
         </DialogPrimitive.CloseButton>
+        </Show>
       </DialogPrimitive.Content>
     </DialogPortal>
   )
