@@ -24,7 +24,9 @@ export function dragPayload() {
 // a function returning one) when the pointer moves while pressed on it.
 export function draggable(payload, label) {
   return {
-    draggable: false,
+    // Links and images start a native drag on their own, which ends the
+    // pointer events this drag runs on.
+    ondragstart: (e) => e.preventDefault(),
     onpointerdown: (e) => {
       if (e.button !== 0 || e.target.closest(".close, input, textarea")) return;
       const el = e.currentTarget;

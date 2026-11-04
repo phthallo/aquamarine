@@ -9,8 +9,8 @@
 //      | { type: "leaf", widgets: [widget], active: 0, hidden?: true }
 
 const MIN_SHARE = 0.08;
-// A leaf docked beside an existing row of panes takes this much of it at
-// most, so the main view is not halved by every dock.
+// A leaf docked on the edge of a whole row of panes takes this much of it
+// at most; dropped on a single pane it takes half of that pane.
 const DOCK_SHARE = 0.3;
 
 export function emptyLayout() {
@@ -118,8 +118,8 @@ export function nodeHidden(node) {
 }
 
 // Splits `node` on `side`, giving half of its space to a new leaf holding
-// `widget`. A split in the same direction gains a sibling instead of a
-// nested split. Returns the new leaf.
+// `widget`. A split in the same direction gains a sibling of DOCK_SHARE
+// instead of a nested split. Returns the new leaf.
 export function dockWidget(layout, widget, node, side) {
   const leaf = { type: "leaf", widgets: [widget], active: 0 };
   const dir = side === "left" || side === "right" ? "row" : "col";
@@ -133,7 +133,7 @@ export function dockWidget(layout, widget, node, side) {
   }
   if (parent && parent.dir === dir) {
     const i = parent.children.indexOf(node);
-    const take = node.type === "main" ? Math.min(DOCK_SHARE, parent.sizes[i] / 2) : parent.sizes[i] / 2;
+    const take = parent.sizes[i] / 2;
     parent.sizes[i] -= take;
     parent.children.splice(before ? i : i + 1, 0, leaf);
     parent.sizes.splice(before ? i : i + 1, 0, take);

@@ -141,7 +141,7 @@ describe("workspace", () => {
     expect(document.documentElement.classList.contains("layout-drag")).toBe(false);
     expect(document.querySelector(".drag-ghost")).toBeNull();
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
-    expect(ws.layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([30, 40, 30]);
+    expect(ws.layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([30, 35, 35]);
 
     // A page from the sidebar, dropped in the middle of the counts leaf.
     drag({ type: "page", page_id: "p1" }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));

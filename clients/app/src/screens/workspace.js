@@ -270,6 +270,9 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
       over: (p, e) => {
         const rect = body.getBoundingClientRect();
         zone = zoneAt(rect, e.clientX, e.clientY);
+        // The main view's middle only takes what can be a tab; a widget
+        // dropped there docks on the right, as a click in the tray does.
+        if (node.type === "main" && zone === "center" && !accepts(node, zone, p)) zone = "right";
         if (!accepts(node, zone, p)) { zone = null; overlay.hidden = true; return; }
         overlay.hidden = false;
         overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
