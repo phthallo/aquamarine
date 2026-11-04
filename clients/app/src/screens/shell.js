@@ -1,7 +1,7 @@
 import { h, replace, dialog } from "../dom.js";
 import { fmtRelative } from "../format.js";
 import { todayScreen } from "./today.js";
-import { inboxScreen } from "./inbox.js";
+import { inboxScreen } from "./inbox";
 import { routinesScreen, routineRunScreen } from "./routines.js";
 import { pagesScreen, pageScreen } from "./pages.js";
 import { settingsScreen } from "./settings.js";

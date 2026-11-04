@@ -7,6 +7,9 @@ import { leaves } from "../src/layout.js";
 import { begin } from "../src/dnd.js";
 
 const pointer = (type, x, y) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+// jsdom has no pointer capture; the divider asks for it on resize.
+HTMLElement.prototype.setPointerCapture ??= () => {};
+HTMLElement.prototype.releasePointerCapture ??= () => {};
 const nav = { page() {}, newPage() {}, task() {}, routine() {} };
 const pages = [{ id: "p1", title: "Trip", body: "# Plan", links: [], tags: [], updated_at: "2026-11-01T00:00:00Z" }];
 let seed = 7;

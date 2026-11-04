@@ -1,0 +1,25 @@
+import { createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
+import { render } from "solid-js/web";
+
+// The store still signals changes as one event. A component calls the
+// accessor from `useStore` inside its computations to run them again on
+// every change, until the store itself is made of fine-grained signals.
+export function useStore<T extends EventTarget>(store: T): Accessor<T> {
+  const [version, setVersion] = createSignal(0);
+  const bump = () => setVersion((v) => v + 1);
+  store.addEventListener("change", bump);
+  onCleanup(() => store.removeEventListener("change", bump));
+  return () => {
+    version();
+    return store;
+  };
+}
+
+// Mounts a Solid component under the contract the shell still expects of
+// a screen: an element, an update it may call, and a dispose.
+export function mountScreen(view: () => JSX.Element, className = "page"): { el: HTMLElement; update: () => void; dispose: () => void } {
+  const el = document.createElement("div");
+  el.className = className;
+  const dispose = render(view, el);
+  return { el, update: () => {}, dispose };
+}
