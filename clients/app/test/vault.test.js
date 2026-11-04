@@ -30,7 +30,9 @@ function memoryFs() {
 const pages = [
   { id: "p1", title: "Trip", body: "# Plan\n", tags: ["travel"], updated_at: "2026-11-01T10:00:00Z" },
   { id: "p2", title: "Packing", body: "---\ntags: [list]\n---\n- socks\n", parent_id: "p1", updated_at: "2026-11-02T10:00:00Z" },
-  { id: "p3", title: "A/B test?", body: "", updated_at: "2026-11-02T10:00:00Z" }
+  { id: "p3", title: "A/B test?", body: "", parent_id: "s1", updated_at: "2026-11-02T10:00:00Z" },
+  { id: "s1", kind: "section", title: "Reading", body: "", updated_at: "2026-11-02T10:00:00Z" },
+  { id: "f1", kind: "folder", title: "Work", body: "", parent_id: "s1", updated_at: "2026-11-02T10:00:00Z" }
 ];
 const tasks = [
   { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: ["home"], priority: 3, due_on: "2026-11-04" },
@@ -65,7 +67,7 @@ describe("vault", () => {
     await vault.run();
     expect(vault.error).toBeNull();
     expect([...fs.files.keys()].sort()).toEqual([
-      "/v/.aquamarine/index.json", "/v/.aquamarine/layout.json", "/v/.aquamarine/settings.json", "/v/.aquamarine/tasks.json", "/v/.aquamarine/theme.css",
+      "/v/.aquamarine/index.json", "/v/.aquamarine/layout.json", "/v/.aquamarine/sections.json", "/v/.aquamarine/settings.json", "/v/.aquamarine/tasks.json", "/v/.aquamarine/theme.css",
       "/v/A-B test-.md", "/v/Tasks/Done.md", "/v/Tasks/Inbox.md", "/v/Tasks/Planned.md", "/v/Trip.md", "/v/Trip/Packing.md"
     ]);
     expect(fs.files.get("/v/Trip/Packing.md")).toBe(pages[1].body);
@@ -76,6 +78,8 @@ describe("vault", () => {
     expect(settings.theme).toBe("system");
     expect(settings.theme_tokens).toEqual({ dark: { bg: "#101010" } });
     expect(JSON.parse(fs.files.get("/v/.aquamarine/tasks.json")).map((t) => t.id)).toEqual(["t1", "t2"]);
+    // A section is no directory; its members are kept by path instead.
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/sections.json"))).toEqual([{ id: "s1", name: "Reading", items: ["A-B test-.md", "Work"] }]);
   });
 
   it("sends a note edited in the folder to the server and keeps a new one", async () => {
@@ -89,6 +93,32 @@ describe("vault", () => {
     expect(hotels.parent_id).toBe("p1");
     expect(hotels.body).toBe("# Hotels\n");
     // A second run changes nothing: the files match what was written.
+    const writes = server.state.requests.length;
+    await vault.run();
+    expect(server.state.requests.length - writes).toBe(0);
+  });
+
+  it("applies an edited sections.json to the sections", async () => {
+    const { server, store, fs, vault } = await setup();
+    await vault.run();
+    const file = "/v/.aquamarine/sections.json";
+    fs.files.set(file, JSON.stringify([{ id: "s1", name: "Books", items: ["Work", "Trip/Packing.md"] }, { name: "Later", items: ["A-B test-.md"] }]));
+    await vault.run();
+    const later = [...store.pages.values()].find((p) => p.title === "Later");
+    expect(later.kind).toBe("section");
+    expect(store.pages.get("s1").title).toBe("Books");
+    expect(store.pages.get("f1").parent_id).toBe("s1");
+    expect(store.pages.get("p3").parent_id).toBe(later.id);
+    // A path inside a folder stays where its directory puts it.
+    expect(store.pages.get("p2").parent_id).toBe("p1");
+
+    fs.files.set(file, JSON.stringify([{ id: later.id, name: "Later", items: ["A-B test-.md"] }]));
+    await vault.run();
+    expect(store.pages.get("s1").archived_at).toBeTruthy();
+    expect(store.pages.get("f1").parent_id).toBeNull();
+
+    // The rewritten file matches what is there, so another run sends nothing.
+    await store.flush();
     const writes = server.state.requests.length;
     await vault.run();
     expect(server.state.requests.length - writes).toBe(0);

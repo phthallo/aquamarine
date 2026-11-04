@@ -12,6 +12,7 @@
 //   <vault>/.aquamarine/layout.json   the workspace layout preference
 //   <vault>/.aquamarine/theme.css     the workspace's custom CSS
 //   <vault>/.aquamarine/settings.json appearance preferences
+//   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
 //   <vault>/.aquamarine/index.json    which file holds which page, and the
 //                                     hash of what was written to it
 
@@ -26,7 +27,9 @@ const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 
 interface IndexEntry { path: string; hash: string; updated_at?: string }
-interface Index { pages: Record<string, IndexEntry> }
+// `sections` is the hash of the sections.json last written.
+interface Index { pages: Record<string, IndexEntry>; sections?: string }
+interface SectionEntry { id?: string; name?: string; items?: string[] }
 
 export function fileName(title: string | null | undefined) {
   return (title || "").replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
@@ -59,6 +62,24 @@ export function pageMarkdown(page: Page) {
   if (page.date) lines.push(`date: ${page.date}`);
   if (page.updated_at) lines.push(`updated: ${page.updated_at.slice(0, 10)}`);
   return lines.length ? `---\n${lines.join("\n")}\n---\n${body}` : body;
+}
+
+// Sidebar sections have no directory, so which top-level folders and notes
+// each one groups is kept as vault paths: "Work" for a folder, "Ideas.md"
+// for a note.
+export function sectionsFile(pages: Map<string, Page>, written: Record<string, IndexEntry>) {
+  const sections = [...pages.values()]
+    .filter((p) => p.kind === "section")
+    .sort((a, b) => ((a.position as number) ?? 0) - ((b.position as number) ?? 0) || a.title.localeCompare(b.title));
+  return sections.map((section) => ({
+    id: section.id,
+    name: section.title,
+    items: [...pages.values()]
+      .filter((p) => p.parent_id === section.id)
+      .map((p) => (p.kind === "folder" ? pagePath(p, pages).replace(/\.md$/, "") : written[p.id]?.path))
+      .filter((path): path is string => !!path)
+      .sort()
+  }));
 }
 
 // One task as a line the Obsidian Tasks plugin reads.
@@ -220,6 +241,9 @@ export class Vault extends EventTarget {
       if (!next[id]) await this.fs!.remove(this.file(old.path));
     }
     index.pages = next;
+    const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
+    await this.put(`${META}/sections.json`, sections);
+    index.sections = hash(sections);
 
     const tasks = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const [status, rel] of Object.entries(TASK_FILES)) {
@@ -260,7 +284,59 @@ export class Vault extends EventTarget {
       }
       touched = true;
     }
+    if (await this.pullSections(index)) touched = true;
     if (touched) await this.writeIndex();
+  }
+
+  // Applies an edited sections.json: renames sections, makes the ones with
+  // no known id, deletes the ones left out, and moves the listed top-level
+  // folders and notes into them. Paths inside a folder are skipped, so the
+  // directories stay what decides which folder a note is in. A file that
+  // does not parse changes nothing.
+  async pullSections(index: Index) {
+    let text: string;
+    try { text = await this.fs!.readText(this.file(`${META}/sections.json`)); } catch { return false; }
+    if (index.sections === undefined || hash(text) === index.sections) return false;
+    let listed: SectionEntry[];
+    try { listed = JSON.parse(text); } catch { return false; }
+    if (!Array.isArray(listed)) return false;
+
+    const store = this.store;
+    const active = () => new Map([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
+    const resolve = (path: string) => {
+      if (path.includes("/")) return null;
+      const note = Object.entries(index.pages).find(([, e]) => e.path === path)?.[0];
+      if (note) return store.serverId(note);
+      const pages = active();
+      return [...pages.values()].find((p) => p.kind === "folder" && pagePath(p, pages) === `${path}.md`)?.id ?? null;
+    };
+
+    // Each page moves once, straight to where the file puts it, so a reply
+    // to an earlier move cannot land after a later one.
+    const kept = new Set<string>();
+    const placed = new Map<string, string>();
+    for (const entry of listed) {
+      if (!entry || typeof entry !== "object") continue;
+      const name = String(entry.name ?? "").trim() || "Section";
+      const known = entry.id ? store.pages.get(store.serverId(entry.id)) : undefined;
+      let section = known?.kind === "section" && !known.archived_at ? known : null;
+      if (!section) section = store.createPage(name, "", null, "section");
+      else if (section.title !== name) await store.updatePage(section.id, { title: name });
+      kept.add(section.id);
+      for (const path of Array.isArray(entry.items) ? entry.items : []) {
+        const id = resolve(String(path));
+        if (id) placed.set(id, section.id);
+      }
+    }
+    for (const page of active().values()) {
+      const target = placed.get(page.id) ?? (page.parent_id && store.pages.get(page.parent_id)?.kind === "section" ? null : undefined);
+      if (target !== undefined && target !== page.parent_id) store.movePage(page.id, target);
+    }
+    // Their pages have moved already, so archiving moves nothing more.
+    for (const page of active().values()) {
+      if (page.kind === "section" && !kept.has(page.id)) await store.archivePage(page.id);
+    }
+    return true;
   }
 
   // The folder a directory stands for, or the note it is named after.
