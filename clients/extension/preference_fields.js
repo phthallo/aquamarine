@@ -26,7 +26,7 @@ export const PREFERENCE_GROUPS = [
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["inbox", "Inbox"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
       { key: "sidebar_sections", label: "Sidebar", type: "checks", options: [["inbox", "Inbox"], ["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["projects", "Projects"], ["pages", "Pages"], ["routines", "Routines"], ["report", "Report"]] },
-      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Applied to every screen in this workspace. Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
+      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
     ]
   },
   {
@@ -37,6 +37,7 @@ export const PREFERENCE_GROUPS = [
       { key: "work_days", label: "Days", type: "checks", options: WEEKDAYS },
       { key: "timezone", label: "Timezone", type: "timezone" },
       { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
+      { key: "date_format", label: "Dates", type: "select", options: [["day_month", "4 Nov 2026"], ["month_day", "Nov 4 2026"], ["dmy", "04/11/2026"], ["mdy", "11/04/2026"], ["iso", "2026-11-04"]] },
       { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
       { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
       { key: "break_minutes", label: "Break length", type: "number", min: 0, max: 60, unit: "min" },

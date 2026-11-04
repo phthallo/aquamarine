@@ -27,13 +27,13 @@ describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
-    type(q(el, "#page-tags"), "travel, #2026");
+    type(q(el, "#page-tags"), "travel, #2026,");
     type(q(el, "#page-category"), "Planning");
     type(q(el, "#page-date"), "2026-11-20");
     expect(q<HTMLTextAreaElement>(el, "textarea.body").value).toBe("---\ntags: [travel, 2026]\ncategory: Planning\ndate: 2026-11-20\n---\n# Trip\n");
 
     type(q<HTMLTextAreaElement>(el, "textarea.body"), "---\ntags: [food]\n---\n# Trip\n");
-    expect(q(el, "#page-tags").value).toBe("food");
+    expect([...el.querySelectorAll("#page-tags-field .chip > span")].map((c) => c.textContent)).toEqual(["food"]);
     expect(q(el, "#page-category").value).toBe("");
 
     screen.dispose!();

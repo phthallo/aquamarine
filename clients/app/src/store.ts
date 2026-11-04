@@ -1,8 +1,9 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { OnboardingStep } from "./types";
+import { setDateFormat } from "./format";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
@@ -65,7 +66,12 @@ export class Store extends EventTarget {
   deviceName: string;
   vault: any = null;
 
-  me: Me | null = null;
+  private _me: Me | null = null;
+  get me() { return this._me; }
+  set me(me: Me | null) {
+    this._me = me;
+    setDateFormat(this.pref("date_format"));
+  }
   today: Today | null = null;
   tasks = new Map<string, Task>();
   projects = new Map<string, Project>();

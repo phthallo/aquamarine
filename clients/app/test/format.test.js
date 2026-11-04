@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtDay, fmtMinutes, fmtSecondsShort } from "../src/format";
+import { fmtDay, fmtDayMonth, fmtFullDate, fmtMinutes, fmtRange, fmtSecondsShort, setDateFormat } from "../src/format";
 
 describe("format", () => {
   it("names today, tomorrow and yesterday relative to the workspace date", () => {
@@ -8,6 +8,27 @@ describe("format", () => {
     expect(fmtDay("2026-11-02", "2026-11-03")).toBe("yesterday");
     expect(fmtDay("2026-11-01", "2026-11-03")).toBe("1 Nov");
     expect(fmtDay("2027-01-09", "2026-11-03")).toBe("9 Jan");
+  });
+
+  it("follows the workspace's date format", () => {
+    const d = new Date(2026, 10, 4);
+    const week = new Date(2026, 10, 2);
+    expect(fmtDayMonth(d, "month_day")).toBe("Nov 4");
+    expect(fmtDayMonth(d, "dmy")).toBe("04/11/2026");
+    expect(fmtDayMonth(d, "mdy")).toBe("11/04/2026");
+    expect(fmtDayMonth(d, "iso")).toBe("2026-11-04");
+    expect(fmtFullDate(d, "day_month")).toBe("Wed 4 Nov 2026");
+    expect(fmtFullDate(d, "dmy")).toBe("Wed 04/11/2026");
+    expect(fmtRange(week, d, "month_day")).toBe("Nov 2 to Nov 4 2026");
+    expect(fmtRange(week, d, "iso")).toBe("2026-11-02 to 2026-11-04");
+    expect(fmtDay("2026-11-01", "2026-11-03", "mdy")).toBe("11/01/2026");
+
+    setDateFormat("dmy");
+    try {
+      expect(fmtDay("2026-11-01", "2026-11-03")).toBe("01/11/2026");
+    } finally {
+      setDateFormat("day_month");
+    }
   });
 
   it("formats durations", () => {
