@@ -56,6 +56,21 @@ void main() {
     store.dispose();
   });
 
+  test('pages are created, loaded with their body and edited', () async {
+    final server = FakeServer();
+    final store = await signedInStore(server);
+    final page = await store.createPage('Notes', '# Hi');
+    final id = page['id'] as String;
+    expect(store.pageList.single['title'], 'Notes');
+
+    await store.sync();
+    expect(store.pages[id]?['body'], '# Hi', reason: 'the change feed leaves bodies out but must not drop a loaded one');
+    await store.updatePage(id, {'body': '# Hi\n\nmore'});
+    expect(store.pages[id]?['body'], '# Hi\n\nmore');
+    expect(server.pages[id]?['body'], '# Hi\n\nmore');
+    store.dispose();
+  });
+
   test('preferences save to the workspace', () async {
     final server = FakeServer();
     final store = await signedInStore(server);

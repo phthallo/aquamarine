@@ -55,6 +55,35 @@ void main() {
     store.dispose();
   });
 
+  testWidgets('a page is created, shown and edited', (tester) async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test', 'token': 'tok', 'account': 'acct-1'});
+    final server = FakeServer()..token = 'tok';
+    final store = Store(await SharedPreferences.getInstance(), client: server.client)..start();
+    await tester.pumpWidget(AquamarineApp(store: store));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Pages'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('New page'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Packing list');
+    await tester.enterText(find.byType(TextField).last, '- [ ] Charger');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Packing list'), findsOneWidget, reason: 'the new page opens');
+    expect(find.text('Charger'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '- [ ] Charger\n- [ ] Passport');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Passport'), findsOneWidget);
+    expect(server.pages.values.single['body'], '- [ ] Charger\n- [ ] Passport');
+    store.dispose();
+  });
+
   testWidgets('the theme follows the workspace accent', (tester) async {
     SharedPreferences.setMockInitialValues({'server': 'http://test', 'token': 'tok', 'account': 'acct-1'});
     final server = FakeServer()..token = 'tok';

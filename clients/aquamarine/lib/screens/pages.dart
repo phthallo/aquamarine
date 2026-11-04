@@ -17,7 +17,16 @@ class PagesScreen extends StatelessWidget {
     final favorites = pages.where((p) => p['favorite'] == true).toList();
     final rest = pages.where((p) => p['favorite'] != true && p['template'] != true).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Pages')),
+      appBar: AppBar(
+        title: const Text('Pages'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.note_add_outlined),
+            tooltip: 'New page',
+            onPressed: () => editPage(context),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: store.refresh,
         child: ListView(
@@ -57,14 +66,16 @@ void openPage(BuildContext context, String id) {
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => PageScreen(id: id)));
 }
 
+/// Opens the editor for [id], or for a new page when [id] is null.
+void editPage(BuildContext context, {String? id}) {
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditPageScreen(id: id)));
+}
+
 /// Saves a Markdown file opened from another app as a page and shows it.
 Future<void> openNote(BuildContext context, ({String name, String text}) note) async {
   final store = StoreScope.of(context);
   await attempt(context, () async {
-    final page = await store.api.createPage(note.name, note.text);
-    store.pages[page['id'] as String] = page;
-    // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-    store.notifyListeners();
+    final page = await store.createPage(note.name, note.text);
     if (context.mounted) openPage(context, page['id'] as String);
   });
 }
@@ -86,12 +97,7 @@ class _PageScreenState extends State<PageScreen> {
 
   Future<void> _load() async {
     final store = StoreScope.of(context);
-    await attempt(context, () async {
-      final full = await store.api.page(widget.id);
-      store.pages[widget.id] = full;
-      // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-      store.notifyListeners();
-    });
+    await attempt(context, () => store.loadPage(widget.id));
   }
 
   @override
@@ -100,7 +106,13 @@ class _PageScreenState extends State<PageScreen> {
     final page = store.pages[widget.id];
     final body = page?['body'] as String?;
     return Scaffold(
-      appBar: AppBar(title: Text(page?['title'] as String? ?? '')),
+      appBar: AppBar(
+        title: Text(page?['title'] as String? ?? ''),
+        actions: [
+          if (body != null)
+            IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Edit', onPressed: () => editPage(context, id: widget.id)),
+        ],
+      ),
       body: page == null
           ? const EmptyLine('This page is gone')
           : SingleChildScrollView(
@@ -111,9 +123,100 @@ class _PageScreenState extends State<PageScreen> {
   }
 }
 
+/// Edits a page's title and Markdown source, or creates one when [id] is null.
+class EditPageScreen extends StatefulWidget {
+  const EditPageScreen({super.key, this.id});
+  final String? id;
+
+  @override
+  State<EditPageScreen> createState() => _EditPageScreenState();
+}
+
+class _EditPageScreenState extends State<EditPageScreen> {
+  late final TextEditingController _title;
+  late final TextEditingController _body;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // dependOnInheritedWidgetOfExactType is not allowed in initState.
+    final store = context.getInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+    final page = widget.id == null ? null : store.pages[widget.id];
+    _title = TextEditingController(text: page?['title'] as String? ?? '');
+    _body = TextEditingController(text: page?['body'] as String? ?? '');
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final store = StoreScope.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _saving = true);
+    final ok = await attempt(context, () async {
+      final id = widget.id;
+      final page = id == null
+          ? await store.createPage(_title.text.trim(), _body.text)
+          : await store.updatePage(id, {'title': _title.text.trim(), 'body': _body.text});
+      if (!mounted) return;
+      navigator.pop();
+      if (id == null) navigator.push(MaterialPageRoute(builder: (_) => PageScreen(id: page['id'] as String)));
+    });
+    if (!ok && mounted) setState(() => _saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = DefaultTextStyle.of(context).style;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.id == null ? 'New page' : 'Edit page'),
+        actions: [
+          TextButton(onPressed: _saving ? null : _save, child: Text(widget.id == null ? 'Create' : 'Done')),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: TextField(
+              controller: _title,
+              autofocus: widget.id == null,
+              textInputAction: TextInputAction.next,
+              style: base.copyWith(fontSize: 22, fontWeight: FontWeight.w600),
+              decoration: const InputDecoration(hintText: 'Untitled', border: InputBorder.none),
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: TextField(
+                controller: _body,
+                maxLines: null,
+                expands: true,
+                textAlignVertical: TextAlignVertical.top,
+                keyboardType: TextInputType.multiline,
+                style: base.copyWith(fontFamily: 'monospace', fontSize: 14, height: 1.5),
+                decoration: const InputDecoration(
+                  hintText: '[[Page name]] links pages, - [ ] makes a checklist, # makes a heading.',
+                  border: InputBorder.none,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Renders a page body. Wikilinks open the page of that title; a link to a
-/// page that does not exist yet is shown struck through. Editing happens on
-/// the web.
+/// page that does not exist yet is shown struck through.
 class NoteBody extends StatelessWidget {
   const NoteBody(this.source, {super.key});
   final String source;
@@ -123,7 +226,7 @@ class NoteBody extends StatelessWidget {
     final store = StoreScope.of(context);
     final tones = context.tones;
     final surface = Theme.of(context).colorScheme.surfaceContainerHighest;
-    final props = properties(source)..remove('tags')..remove('tag');
+    final props = {...properties(source)}..remove('tags')..remove('tag');
     final base = DefaultTextStyle.of(context).style;
     return SelectionArea(
       child: Column(

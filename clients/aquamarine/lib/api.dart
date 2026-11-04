@@ -95,6 +95,8 @@ class Api {
       (await get('/pages/$id')) as Map<String, dynamic>;
   Future<Map<String, dynamic>> createPage(String title, String body) async =>
       (await post('/pages', {'title': title, 'body': body})) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> updatePage(String id, Map<String, dynamic> attrs) async =>
+      (await patch('/pages/$id', attrs)) as Map<String, dynamic>;
   Future<List<dynamic>> routines() async => (await get('/routines')) as List;
   Future<Map<String, dynamic>> routine(String id) async =>
       (await get('/routines/$id')) as Map<String, dynamic>;

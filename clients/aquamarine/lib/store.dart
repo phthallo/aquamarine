@@ -240,6 +240,18 @@ class Store extends ChangeNotifier {
     unawaited(sync());
   }
 
+  /// Fetches a page with its body; the list endpoint leaves bodies out.
+  Future<Json> loadPage(String id) => _putPage(() => api.page(id));
+  Future<Json> createPage(String title, String body) => _putPage(() => api.createPage(title, body));
+  Future<Json> updatePage(String id, Json attrs) => _putPage(() => api.updatePage(id, attrs));
+
+  Future<Json> _putPage(Future<Json> Function() call) async {
+    final page = await call();
+    pages[page['id'] as String] = page;
+    notifyListeners();
+    return page;
+  }
+
   Future<void> updatePreferences(Json prefs) async {
     me = await api.updatePreferences(prefs);
     await _snapshot();

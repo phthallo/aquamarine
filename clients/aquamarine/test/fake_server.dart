@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 /// has. It keeps a change feed so sync tests can replay it.
 class FakeServer {
   final tasks = <String, Map<String, dynamic>>{};
+  final pages = <String, Map<String, dynamic>>{};
   final changes = <Map<String, dynamic>>[];
   final requests = <String>[];
   String? token;
@@ -39,6 +40,26 @@ class FakeServer {
     tasks[id] = task;
     _record('Task', id, 'create', task);
     return task;
+  }
+
+  Map<String, dynamic> _putPage(Map<String, dynamic> attrs, [String? existing]) {
+    final id = existing ?? 'page-${++_ids}';
+    final page = {
+      'id': id,
+      'title': '',
+      'body': '',
+      'icon': '',
+      'favorite': false,
+      'template': false,
+      'tags': <String>[],
+      'created_at': '2026-11-02T08:00:00Z',
+      ...?pages[id],
+      ...attrs,
+      'updated_at': '2026-11-02T09:00:00Z',
+    };
+    pages[id] = page;
+    _record('Page', id, existing == null ? 'create' : 'update', {...page}..remove('body'));
+    return page;
   }
 
   void destroyTask(String id) {
@@ -101,11 +122,19 @@ class FakeServer {
         return _json({'cursor': slice.isEmpty ? since : slice.last['id'], 'more': false, 'changes': slice});
       case ('GET', '/tasks'):
         return _json(tasks.values.toList());
-      case ('GET', '/projects') || ('GET', '/pages') || ('GET', '/routines'):
+      case ('GET', '/projects') || ('GET', '/routines'):
         return _json([]);
+      case ('GET', '/pages'):
+        return _json([for (final p in pages.values) {...p}..remove('body')]);
+      case ('POST', '/pages'):
+        return _json(_putPage(body), 201);
       case ('POST', '/captures'):
         final task = addTask(body['text'] as String);
         return _json({'tasks': [task]}, 201);
+    }
+    final pageId = RegExp(r'^/pages/([^/]+)$').firstMatch(path)?.group(1);
+    if (pageId != null && pages.containsKey(pageId)) {
+      return _json(request.method == 'PATCH' ? _putPage(body, pageId) : pages[pageId]!);
     }
     final complete = RegExp(r'^/tasks/([^/]+)/complete$').firstMatch(path);
     if (request.method == 'POST' && complete != null) {

@@ -51,13 +51,14 @@ recorded responses in `test/fixtures/files/providers`.
 | Client | Directory | Build |
 |---|---|---|
 | Web | `app/` | served by Rails |
-| Linux desktop and Android | `clients/aquamarine` | Flutter. `flutter build linux` makes `build/linux/x64/release/bundle/aquamarine`; `flutter build apk` makes `build/app/outputs/flutter-apk/app-release.apk` (needs the Flutter SDK, clang and GTK 3 headers for Linux, JDK 17 or newer and SDK platform 36 for Android) |
+| Linux desktop and Android | `clients/aquamarine` | Flutter. `flutter build linux` makes `build/linux/x64/release/bundle/aquamarine`; `flutter build apk` makes `build/app/outputs/flutter-apk/app-release.apk` (needs the Flutter SDK, clang and GTK 3 headers for Linux, JDK 17 or newer and SDK platform 36, NDK and cmake 3.22.1 for Android) |
 | Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
 The desktop and Android apps are one Flutter codebase compiled natively for
 each platform. They sign in with an emailed code (`POST /api/v1/session`),
 keep a local copy of tasks, projects, pages and routines, and show Today,
-Inbox, Routines with the step timer, Pages and the appearance settings.
+Inbox, Routines with the step timer, Pages (read, create and edit the
+Markdown source) and the appearance settings.
 Appearance changes save to the workspace, so the web app follows. The Android
 app registers as a share target so text from any app goes to Capture, and
 opens `.md` files as new pages.
