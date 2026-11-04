@@ -1,0 +1,73 @@
+// Every workspace preference with the control that edits it. The desktop
+// app and the extension build their settings forms from this list so that
+// no preference is editable on the web only. clients/extension/
+// preference_fields.js is a copy of this file, because an extension cannot
+// load files outside its own folder; a Rails test keeps the two identical.
+
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+  .map((day) => [day, day[0].toUpperCase() + day.slice(1, 3)]);
+
+export const ACCENTS = [
+  ["blue", "#2f6fed"], ["teal", "#0f8f8a"], ["green", "#2e9d4f"], ["amber", "#d08a00"],
+  ["rose", "#d8456e"], ["violet", "#7a4de8"], ["gray", "#6b7280"]
+];
+
+// Control types: segment (a few buttons), select, accent (colour swatches),
+// timezone (a select the client fills), time, number, check, checks (a list
+// of checkboxes), text and css.
+export const PREFERENCE_GROUPS = [
+  {
+    name: "Appearance",
+    fields: [
+      { key: "theme", label: "Theme", type: "segment", options: [["system", "System"], ["light", "Light"], ["dark", "Dark"]] },
+      { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
+      { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
+      { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
+      { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["inbox", "Inbox"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
+      { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
+      { key: "sidebar_sections", label: "Sidebar", type: "checks", options: [["inbox", "Inbox"], ["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["projects", "Projects"], ["pages", "Pages"], ["routines", "Routines"], ["report", "Report"]] },
+      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Applied to every screen in this workspace. Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
+    ]
+  },
+  {
+    name: "Workday",
+    fields: [
+      { key: "work_start", label: "Start", type: "time" },
+      { key: "work_end", label: "End", type: "time" },
+      { key: "work_days", label: "Days", type: "checks", options: WEEKDAYS },
+      { key: "timezone", label: "Timezone", type: "timezone" },
+      { key: "time_format", label: "Clock", type: "segment", options: [["24h", "24-hour"], ["12h", "12-hour"]] },
+      { key: "week_start", label: "Week starts", type: "segment", options: [["monday", "Monday"], ["sunday", "Sunday"]] },
+      { key: "focus_minutes", label: "Focus length", type: "number", min: 5, max: 240, unit: "min" },
+      { key: "break_minutes", label: "Break length", type: "number", min: 0, max: 60, unit: "min" },
+      { key: "default_task_minutes", label: "Default task length", type: "number", min: 5, max: 240, unit: "min" },
+      { key: "inbox_zero_required", label: "Show the inbox count on Today until it is empty", type: "check" }
+    ]
+  },
+  {
+    name: "Notifications",
+    fields: [
+      { key: "daily_report_email", label: "Email tomorrow's plan at the end of the workday", type: "check" },
+      { key: "weekly_report_email", label: "Email the weekly report on Sunday", type: "check" },
+      { key: "routine_reminders", label: "Remind me when a routine has to start to finish on time", type: "check" },
+      { key: "routine_halfway_cue", label: "Halfway cue during routine steps", type: "check" },
+      { key: "sync_interval_minutes", label: "Sync integrations every", type: "number", min: 5, max: 120, unit: "min" }
+    ]
+  },
+  {
+    name: "Ask",
+    fields: [
+      { key: "ai_enabled", label: "Answer questions about this workspace with Claude", type: "check", hint: "The API key is set in the web settings." },
+      { key: "ai_model", label: "Model", type: "text" }
+    ]
+  }
+];
+
+// Timezones the browser knows, with the current one first when it is not
+// among them.
+export function timezoneOptions(current) {
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  if (current && !zones.includes(current)) zones.unshift(current);
+  if (!zones.includes("UTC")) zones.unshift("UTC");
+  return zones.map((z) => [z, z.replace(/_/g, " ")]);
+}

@@ -240,6 +240,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .settings .swatches { display: flex; gap: 6px; }
 .settings .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .settings .swatch[aria-pressed="true"] { border-color: var(--ink); }
+.settings .row > select, .settings .row > input { width: auto; }
+.settings .row > select { max-width: 260px; }
+.settings .row.block { flex-direction: column; align-items: stretch; }
+.settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: 12px; }
+.settings .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: flex-end; }
+.settings .checks label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.settings input[type="number"] { width: 72px; }
+.settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; }
+.settings .unit input { color: var(--ink); }
 
 /* Capture and palette dialogs */
 dialog.capture { width: min(100%, 520px); padding: 16px; }

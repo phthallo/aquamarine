@@ -75,6 +75,9 @@ Done:
   skyline, stream, workload, matrix, calendar. Drag between columns, days
   and matrix cells; the chosen view is the `task_view` preference.
 - The API accepts every preference, not only appearance.
+- Every preference is editable on web, desktop and the extension; the
+  controls come from one list in app/javascript/views/preference_fields.js
+  (copied into the extension, a test keeps the copies equal).
 
 Planned for this goal:
 - Collections (a saved filter with a default view) in the sidebar, like
@@ -85,7 +88,6 @@ Planned for this goal:
   pages and the week's completions.
 - Notes: wikilink autocomplete while typing, live preview beside the
   editor, weekly notes, daily-note marks on the calendar.
-- Every preference editable on web, desktop and the extension.
 - Dysperse-style look: tinted 12-step palette per accent, 31 accents,
   larger radius, Jost for text.
 

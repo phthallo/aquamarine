@@ -57,6 +57,7 @@ const AquamarineApi = {
   githubToken(server, deviceCode) { return this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension" }); },
 
   me() { return this.request("GET", "/me"); },
+  updatePreferences(preferences) { return this.request("PATCH", "/me", { preferences }); },
   today() { return this.request("GET", "/today"); },
   capture(text, source = "extension") { return this.request("POST", "/captures", { text, source }); },
   createTask(attrs) { return this.request("POST", "/tasks", attrs); },

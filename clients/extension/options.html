@@ -5,9 +5,27 @@
   <title>Aquamarine settings</title>
   <link rel="stylesheet" href="popup.css">
   <style>
-    body { width: auto; max-width: 420px; }
+    body { width: auto; max-width: 560px; }
     form { display: grid; gap: 12px; }
     label { display: grid; gap: 4px; font-weight: 500; }
+    .prefs { display: grid; gap: 18px; }
+    .prefs h2 { margin: 0 0 2px; }
+    .pref { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+    .pref.block { flex-direction: column; align-items: stretch; }
+    .pref .hint { font-size: 12px; color: var(--ink-3); font-weight: 400; }
+    .pref label { font-weight: 400; display: block; }
+    .pref input[type="number"] { width: 72px; }
+    .pref textarea { font-family: ui-monospace, monospace; font-size: 12px; }
+    .segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    .segment button { border: 0; background: none; padding: 4px 10px; font: inherit; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+    .segment button[aria-pressed="true"] { background: var(--surface); color: var(--ink); }
+    .swatches { display: flex; gap: 6px; }
+    .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+    .swatch[aria-pressed="true"] { border-color: var(--ink); }
+    .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: flex-end; }
+    .checks label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+    .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; }
+    .unit input { color: var(--ink); }
     input { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
     input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
     select { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
@@ -30,6 +48,7 @@
         <div class="actions">
           <button type="button" id="disconnect" class="btn">Sign out</button>
         </div>
+        <div id="prefs" class="prefs"></div>
       </div>
       <div id="signin" hidden>
         <div class="actions">
@@ -58,6 +77,6 @@
     </form>
   </main>
   <script src="api.js"></script>
-  <script src="options.js"></script>
+  <script type="module" src="options.js"></script>
 </body>
 </html>
