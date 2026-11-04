@@ -94,8 +94,11 @@ export interface Project {
   [key: string]: unknown;
 }
 
+export type PageKind = "page" | "folder" | "section";
+
 export interface Page {
   id: string;
+  kind?: PageKind;
   title: string;
   body?: string;
   parent_id?: string | null;

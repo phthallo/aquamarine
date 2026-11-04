@@ -41,8 +41,8 @@ class NoteQuery
   end
 
   def pick(question)
-    found = @account.pages.active.relevant_to(question).limit(NOTE_LIMIT).to_a
-    found.presence || @account.pages.active.recent.limit(NOTE_LIMIT).to_a
+    found = @account.pages.active.notes.relevant_to(question).limit(NOTE_LIMIT).to_a
+    found.presence || @account.pages.active.notes.recent.limit(NOTE_LIMIT).to_a
   end
 
   private

@@ -43,7 +43,7 @@ class VaultImport
         title = segments.pop.delete_suffix(".md").strip
         next if title.blank?
         parent = segments.reduce(nil) { |node, name| folder(name, node) }
-        page = @account.pages.active.where(parent: parent).find_by("LOWER(title) = ?", title.downcase)
+        page = @account.pages.active.notes.where(parent: parent).find_by("LOWER(title) = ?", title.downcase)
         if page
           page.update!(body: body) if page.body != body
           @result.updated += 1
@@ -61,7 +61,7 @@ class VaultImport
   private
 
   def folder(name, parent)
-    @account.pages.active.where(parent: parent).find_by("LOWER(title) = ?", name.strip.downcase) ||
-      @account.pages.create!(title: name.strip[0, 200], parent: parent)
+    @account.pages.active.where(parent: parent, kind: %w[page folder]).find_by("LOWER(title) = ?", name.strip.downcase) ||
+      @account.pages.create!(title: name.strip[0, 200], parent: parent, kind: "folder")
   end
 end

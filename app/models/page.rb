@@ -8,6 +8,9 @@ class Page < ApplicationRecord
   TAG = %r{(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)}
   FRONTMATTER = /\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\z)/m
   PROPERTY_CLASSES = [ Date, Time ].freeze
+  # A folder holds pages and folders; a section groups them at the top level
+  # and is never inside anything.
+  KINDS = %w[page folder section].freeze
 
   belongs_to :parent, class_name: "Page", optional: true
   has_many :children, -> { active.order(:position, :created_at) }, class_name: "Page", foreign_key: :parent_id, dependent: :nullify
@@ -19,9 +22,12 @@ class Page < ApplicationRecord
 
   validates :title, length: { maximum: 200 }
   validates :icon, length: { maximum: 8 }
+  validates :kind, inclusion: { in: KINDS }
   validate :parent_is_not_self_or_descendant
+  validate :parent_fits_kind
 
   scope :active, -> { where(archived_at: nil) }
+  scope :notes, -> { where(kind: "page") }
   scope :archived, -> { where.not(archived_at: nil) }
   scope :roots, -> { where(parent_id: nil) }
   scope :templates, -> { where(template: true) }
@@ -53,9 +59,10 @@ class Page < ApplicationRecord
   # the workspace has one. Returns [page, created].
   def self.daily_note(account, date)
     title = date.iso8601
-    existing = account.pages.active.where(template: false).find_by(title: title)
+    existing = account.pages.active.notes.where(template: false).find_by(title: title)
     return [ existing, false ] if existing
-    folder = account.pages.active.roots.where(template: false).find_or_create_by!(title: DAILY_FOLDER)
+    folder = account.pages.active.roots.where(template: false, kind: %w[page folder]).find_by(title: DAILY_FOLDER) ||
+      account.pages.create!(title: DAILY_FOLDER, kind: "folder")
     template = account.pages.active.templates.find_by(title: DAILY_TEMPLATE)
     page = account.pages.create!(title: title, parent: folder, body: template ? template.rendered_body(title) : "")
     [ page, true ]
@@ -69,8 +76,21 @@ class Page < ApplicationRecord
     archived_at.present?
   end
 
+  def container?
+    kind != "page"
+  end
+
+  # What a folder or section held moves up to where it was, so archiving it
+  # never hides a page.
   def archive!
-    update!(archived_at: Time.current)
+    transaction do
+      children.each { |child| child.update!(parent_id: parent_id) } if container?
+      update!(archived_at: Time.current)
+    end
+  end
+
+  def section?
+    kind == "section"
   end
 
   def restore!
@@ -114,7 +134,7 @@ class Page < ApplicationRecord
 
   # Rebuilds the link rows for this page; imports call it once every note exists.
   def refresh_links
-    targets = wikilink_titles.filter_map { |t| account.pages.active.by_title_or_alias(t).first }
+    targets = wikilink_titles.filter_map { |t| account.pages.active.notes.by_title_or_alias(t).first }
     outgoing_links.where.not(target_page_id: targets.map(&:id)).destroy_all
     targets.each { |target| outgoing_links.find_or_create_by!(target_page: target, account: account) }
   end
@@ -142,5 +162,14 @@ class Page < ApplicationRecord
     return if parent.nil?
     errors.add(:parent, "cannot be the page itself") if parent_id == id
     errors.add(:parent, "cannot be one of its own subpages") if parent.ancestors.map(&:id).include?(id)
+  end
+
+  def parent_fits_kind
+    return if parent.nil?
+    if section?
+      errors.add(:parent, "must be empty for a section")
+    elsif kind == "folder" && parent.kind == "page"
+      errors.add(:parent, "of a folder must be a folder or section")
+    end
   end
 end

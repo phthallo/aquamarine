@@ -1,5 +1,5 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { OnboardingStep } from "./types";
 import { setDateFormat } from "./format";
 
@@ -32,7 +32,7 @@ type Entry =
   | { kind: "task.complete" | "task.reopen" | "task.delete" | "task.pause" | "task.resume" | "task.unschedule"; id: string }
   | { kind: "task.reorder"; ids: string[] }
   | { kind: "capture"; id: string; text: string }
-  | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null }
+  | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
   | { kind: "page.archive" | "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
@@ -578,7 +578,7 @@ export class Store extends EventTarget {
         break;
       }
       case "page.create": {
-        const page = await api.createPage(entry.title, entry.body, entry.parent_id);
+        const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind);
         this.adopt(entry.id, page.id);
         this.pages.set(page.id, page);
         break;
@@ -687,6 +687,7 @@ export class Store extends EventTarget {
         map.set(id, { ...record, id });
       }
     }
+    for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
     for (const entry of this.outbox) {
       if ("id" in entry && entry.id === local) entry.id = id;
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
@@ -809,11 +810,26 @@ export class Store extends EventTarget {
     }
   }
 
-  createPage(title: string, body: string, parentId: string | null = null) {
-    const page: Page = { id: localId(), title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
+  createPage(title: string, body: string, parentId: string | null = null, kind: PageKind = "page") {
+    const page: Page = { id: localId(), kind, title, body, parent_id: parentId, tags: [], links: [], updated_at: new Date().toISOString() };
     this.pages.set(page.id, page);
-    this.enqueue({ kind: "page.create", id: page.id, title, body, parent_id: parentId });
+    this.enqueue({ kind: "page.create", id: page.id, title, body, parent_id: parentId, page_kind: kind });
     return page;
+  }
+
+  // Puts a page or folder in a folder or section, or at the top level with
+  // `parentId` null. Sections stay at the top level and a folder never goes
+  // under a note or inside itself; a move that breaks that is ignored.
+  movePage(id: string, parentId: string | null) {
+    const page = this.pages.get(id);
+    if (!page || page.parent_id == parentId) return;
+    if (parentId != null) {
+      const parent = this.pages.get(parentId);
+      if (!parent || page.kind === "section" || (page.kind === "folder" && isNote(parent))) return;
+      for (let p: Page | undefined = parent; p; p = p.parent_id ? this.pages.get(p.parent_id) : undefined) if (p.id === id) return;
+    }
+    this.patchPage(id, { parent_id: parentId });
+    this.enqueue({ kind: "page.update", id, attrs: { parent_id: parentId }, base: undefined });
   }
 
   async updatePage(id: string, attrs: Partial<Page>) {
@@ -824,7 +840,12 @@ export class Store extends EventTarget {
     return page;
   }
 
+  // As on the server, what a folder or section held moves up a level.
   async archivePage(id: string) {
+    const known = this.pages.get(id);
+    if (known && !isNote(known)) {
+      for (const child of this.pages.values()) if (child.parent_id === id && !child.archived_at) this.patchPage(child.id, { parent_id: known.parent_id ?? null });
+    }
     const page = this.patchPage(id, { archived_at: new Date().toISOString() });
     this.enqueue({ kind: "page.archive", id });
     return page;
@@ -868,7 +889,8 @@ export class Store extends EventTarget {
       if (!(e instanceof ApiError && e.unreachable && this.today?.date)) throw e;
       this.fail(e);
       const date = this.today.date;
-      const folder = this.pageList.find((p) => !p.parent_id && !p.template && p.title === DAILY_FOLDER) || this.createPage(DAILY_FOLDER, "");
+      const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
+        || this.createPage(DAILY_FOLDER, "", null, "folder");
       const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
       const body = template?.body ? template.body.replaceAll("{{date}}", date).replaceAll("{{title}}", date) : "";
       return this.createPage(date, body, folder.id);
@@ -1091,7 +1113,22 @@ export class Store extends EventTarget {
     return [...this.notifications.values()].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
   }
   get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
-  get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at).sort(byRecent); }
+  // Notes only; folders and sections are in `pageTree`.
+  get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
+  // Active pages, folders and sections by parent id ("" for the top level),
+  // sections first, then folders, then notes, each by position and title.
+  // A page whose parent is gone sits at the top level.
+  get pageTree() {
+    const active = [...this.pages.values()].filter((p) => !p.archived_at);
+    const ids = new Set(active.map((p) => p.id));
+    const tree = new Map<string, Page[]>();
+    for (const p of active) {
+      const key = p.parent_id && ids.has(p.parent_id) ? p.parent_id : "";
+      tree.set(key, [...(tree.get(key) || []), p]);
+    }
+    for (const list of tree.values()) list.sort(byTreeOrder);
+    return tree;
+  }
   get archivedPages() { return [...this.pages.values()].filter((p) => p.archived_at).sort(byRecent); }
   project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
   get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }
@@ -1164,6 +1201,19 @@ function byPosition(a: { position?: number; created_at?: string }, b: { position
 
 function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
   return (b.updated_at || "").localeCompare(a.updated_at || "");
+}
+
+// Records from before kinds existed have none and are notes.
+export function isNote(page: Page) {
+  return !page.kind || page.kind === "page";
+}
+
+const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };
+
+function byTreeOrder(a: Page, b: Page) {
+  return KIND_ORDER[a.kind || "page"] - KIND_ORDER[b.kind || "page"]
+    || ((a.position as number) ?? 0) - ((b.position as number) ?? 0)
+    || a.title.localeCompare(b.title);
 }
 
 // The routine fields as the local record shows them until the server

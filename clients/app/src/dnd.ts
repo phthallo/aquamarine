@@ -10,6 +10,8 @@ export type Payload =
   | { type: "widget"; leaf: LeafNode; index: number }
   | { type: "kind"; kind: string }
   | { type: "page"; page_id: string }
+  // A folder moving within the page tree; it opens nowhere else.
+  | { type: "folder"; page_id: string }
   | { type: "project"; project_id: string }
   | { type: "task"; task_id: string | null }
   | { type: "tab"; index: number }

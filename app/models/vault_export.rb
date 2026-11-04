@@ -9,7 +9,7 @@ class VaultExport
   def to_zip
     used = Hash.new(0)
     Zip::OutputStream.write_buffer do |zip|
-      @account.pages.active.includes(:tags).find_each do |page|
+      @account.pages.active.notes.includes(:tags).find_each do |page|
         path = path_for(page)
         count = (used[path.downcase] += 1)
         path = path.sub(/\.md\z/, " (#{count}).md") if count > 1
@@ -22,7 +22,7 @@ class VaultExport
   private
 
   def path_for(page)
-    (page.ancestors.map { |a| file_name(a.display_title) } + [ "#{file_name(page.display_title)}.md" ]).join("/")
+    (page.ancestors.reject(&:section?).map { |a| file_name(a.display_title) } + [ "#{file_name(page.display_title)}.md" ]).join("/")
   end
 
   def file_name(title)

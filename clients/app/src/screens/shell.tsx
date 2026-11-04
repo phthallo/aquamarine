@@ -1,6 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, type LucideProps } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, type LucideProps } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -10,6 +10,7 @@ import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
 import { attempt } from "../notify";
 import { pageScreen } from "./pages";
+import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
 import { Search as SearchScreen } from "./search";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
@@ -37,7 +38,8 @@ export interface Nav {
   newTask(patch?: Partial<Task>): void;
   routine(id: string): void;
   page(id: string): void;
-  newPage(title?: string): void;
+  // A new page, made in `parentId` (a folder or section) once it is saved.
+  newPage(title?: string, parentId?: string): void;
   // Opens today's daily note, making it when there is none yet.
   daily(): void;
   capture(): void;
@@ -96,6 +98,7 @@ export function Shell(props: { store: Store }) {
   const [notifOpen, setNotifOpen] = createSignal(false);
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
+  let pendingParent: string | null = null;
 
   const nav: Nav = {
     go: (path) => { location.hash = `#/${path}`; },
@@ -108,8 +111,9 @@ export function Shell(props: { store: Store }) {
     newTask: (patch) => taskEditor(s, { patch }),
     routine: (id) => nav.go(`routines/${id}`),
     page: (id) => nav.go(`page/${id}`),
-    newPage: (title) => {
+    newPage: (title, parentId) => {
       pendingTitle = title || null;
+      pendingParent = parentId || null;
       if (route() === "page/new") navigate(true);
       else nav.go("page/new");
     },
@@ -146,8 +150,9 @@ export function Shell(props: { store: Store }) {
     }
     if (head === "page" && id === "new") {
       const title = pendingTitle;
-      pendingTitle = null;
-      return pageScreen(s, nav, null, title || undefined);
+      const parent = pendingParent;
+      pendingTitle = pendingParent = null;
+      return pageScreen(s, nav, null, title || undefined, parent || undefined);
     }
     return screenFor(s, nav, path);
   }
@@ -211,7 +216,7 @@ export function Shell(props: { store: Store }) {
 
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
-  const pages = () => store().pageList.slice(0, 40) as Page[];
+  let tree: { create(kind: "folder" | "section"): void } | undefined;
   const badge = (key: string) => (key === "inbox" ? store().inbox.length : 0);
   // Following a notification or a search result closes the popup it came from.
   const popNav: Nav = {
@@ -264,21 +269,12 @@ export function Shell(props: { store: Store }) {
         <div class="tree-head">
           Pages
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
+          <button class="icon-btn" onClick={() => tree?.create("section")} title="New section" aria-label="New section"><Rows3 size={13} /></button>
+          <button class="icon-btn" onClick={() => tree?.create("folder")} title="New folder" aria-label="New folder"><FolderPlus size={13} /></button>
           <button class="icon-btn" onClick={() => nav.newPage()} title="New page" aria-label="New page"><Plus size={14} /></button>
         </div>
         <div class="tree">
-          <nav>
-            <For each={pages()} fallback={<div class="empty">No pages yet</div>}>{(p) => (
-              <a
-                href={`#/page/${p.id}`}
-                aria-current={activePage() === p.id ? "page" : undefined}
-                class={p.parent_id ? "depth-1" : ""}
-                {...draggable({ type: "page", page_id: p.id }, p.title)}
-              >
-                <Glyph of={p.icon || FileText} />{p.title}
-              </a>
-            )}</For>
-          </nav>
+          <PageTree store={s} nav={nav} active={activePage()} register={(h) => (tree = h)} />
         </div>
       </aside>
       <main class="content">{ws.el}</main>

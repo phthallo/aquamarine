@@ -22,6 +22,26 @@ class PageTest < ActiveSupport::TestCase
     assert_not root.valid?
   end
 
+  test "sections stay at the top level and folders never sit under a note" do
+    section = Page.create!(title: "Work", kind: "section")
+    folder = Page.create!(title: "Specs", kind: "folder", parent: section)
+    note = Page.create!(title: "Note", parent: folder)
+    assert Page.new(title: "Nested", kind: "folder", parent: folder).valid?
+    assert_not Page.new(title: "Inner", kind: "section", parent: folder).valid?
+    assert_not Page.new(title: "Inner", kind: "section", parent: section).valid?
+    assert_not Page.new(title: "Under note", kind: "folder", parent: note).valid?
+  end
+
+  test "archiving a folder moves what it held up a level" do
+    section = Page.create!(title: "Work", kind: "section")
+    folder = Page.create!(title: "Specs", kind: "folder", parent: section)
+    note = Page.create!(title: "Note", parent: folder)
+    folder.archive!
+    assert_equal section, note.reload.parent
+    section.archive!
+    assert_nil note.reload.parent_id
+  end
+
   test "templates duplicate with placeholders expanded" do
     template = Page.create!(title: "Weekly review", template: true, body: "# Week of {{date}}", tag_names: "review")
     copy = template.duplicate_from_template

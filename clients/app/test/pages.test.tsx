@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { pageScreen } from "../src/screens/pages";
+import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -70,5 +70,44 @@ describe("page", () => {
     const id = store.serverId(route.slice("page/".length));
     expect([...store.pages.keys()]).toEqual([id]);
     expect(store.pages.get(id)?.body).toBe("first and second");
+  });
+});
+
+describe("pages tree", () => {
+  const at = "2026-11-01T10:00:00Z";
+  const tree = [
+    { id: "s1", kind: "section", title: "Work", parent_id: null, updated_at: at },
+    { id: "f1", kind: "folder", title: "Specs", parent_id: "s1", updated_at: at },
+    { id: "n1", kind: "page", title: "API", parent_id: "f1", updated_at: at },
+    { id: "n2", kind: "page", title: "Loose", parent_id: null, updated_at: at }
+  ];
+
+  it("shows loose pages, then sections holding closed folders that open on click", async () => {
+    const server = fakeServer({ pages: tree });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pagesScreen(store, nav);
+    document.body.append(screen.el);
+    await wait(20);
+    const titles = () => [...screen.el.querySelectorAll(".page-tree .title")].map((t) => t.textContent);
+    expect(titles()).toEqual(["Loose", "Work", "Specs"]);
+    q<HTMLElement>(screen.el, ".tree-row.folder").click();
+    expect(titles()).toEqual(["Loose", "Work", "Specs", "API"]);
+    expect(store.pageList.map((p) => p.id)).toEqual(["n1", "n2"]);
+    screen.dispose!();
+  });
+
+  it("keeps sections at the top level and moves a folder's pages up when it is archived", async () => {
+    const server = fakeServer({ pages: tree });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    store.movePage("s1", "f1");
+    store.movePage("f1", "n2");
+    expect(store.pages.get("s1")?.parent_id).toBeNull();
+    expect(store.pages.get("f1")?.parent_id).toBe("s1");
+    store.movePage("n2", "f1");
+    expect(store.pages.get("n2")?.parent_id).toBe("f1");
+    await store.archivePage("f1");
+    expect(store.pageTree.get("s1")?.map((p) => p.id)).toEqual(["n1", "n2"]);
   });
 });

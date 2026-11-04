@@ -15,7 +15,7 @@
 //   <vault>/.aquamarine/index.json    which file holds which page, and the
 //                                     hash of what was written to it
 
-import type { Store } from "./store";
+import { isNote, type Store } from "./store";
 import type { LocalFs } from "./platform";
 import type { Page, Task } from "./types";
 
@@ -32,12 +32,13 @@ export function fileName(title: string | null | undefined) {
   return (title || "").replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
 }
 
-// "Parent/Child/Title.md", as the server's vault export names it.
+// "Folder/Parent/Title.md", as the server's vault export names it. Sections
+// have no folder on disk.
 export function pagePath(page: Page, pages: Map<string, Page>, used = new Map<string, number>()) {
   const parts: string[] = [];
   for (let p: Page | undefined = page; p; p = p.parent_id ? pages.get(p.parent_id) : undefined) {
     if (parts.length > 50) break;
-    parts.unshift(fileName(p.title));
+    if (p.kind !== "section") parts.unshift(fileName(p.title));
   }
   let path = parts.join("/") + ".md";
   const key = path.toLowerCase();
@@ -200,14 +201,14 @@ export class Vault extends EventTarget {
     const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // The page list leaves bodies out; fetch the ones not seen yet.
     for (const page of pages.values()) {
-      if (page.body != null) continue;
+      if (page.body != null || !isNote(page)) continue;
       const full = await store.api.page(page.id);
       store.pages.set(page.id, { ...page, ...full });
       pages.set(page.id, store.pages.get(page.id)!);
     }
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
-    for (const page of [...pages.values()].sort((a, b) => a.title.localeCompare(b.title))) {
+    for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
       const path = pagePath(page, pages, used);
       const text = pageMarkdown(page);
       const old = index.pages[page.id];
@@ -253,15 +254,20 @@ export class Vault extends EventTarget {
       } else {
         const parts = rel.split("/");
         const title = parts.pop()!.replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
-        const parentPath = parts.length ? parts.join("/") + ".md" : null;
-        const parent = parentPath ? Object.entries(index.pages).find(([, e]) => e.path === parentPath)?.[0] : null;
-        let page = await store.createPage(title, text);
-        if (parent) page = await store.updatePage(page.id, { parent_id: parent });
+        const parent = parts.length ? this.parentFor(parts.join("/"), index) : null;
+        const page = store.createPage(title, text, parent);
         index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at };
       }
       touched = true;
     }
     if (touched) await this.writeIndex();
+  }
+
+  // The folder a directory stands for, or the note it is named after.
+  parentFor(dir: string, index: Index) {
+    const pages = this.store.pages;
+    const folder = [...pages.values()].find((p) => p.kind === "folder" && !p.archived_at && pagePath(p, pages) === `${dir}.md`);
+    return folder?.id ?? Object.entries(index.pages).find(([, e]) => e.path === `${dir}.md`)?.[0] ?? null;
   }
 
   // Note paths under `dir`, relative to the vault, skipping hidden entries.

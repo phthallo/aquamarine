@@ -6,37 +6,27 @@ import type { Page } from "../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
-import { draggable } from "../dnd";
+import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
-import { tagChipClass } from "../views/task_views";
 
-// Pages by last edit, with the archived ones below.
+// Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily"> }) {
   const store = useStore(props.store);
+  let tree: { create(kind: "folder" | "section"): void } | undefined;
   return (
     <>
       <header>
         <h1>Pages</h1>
         <div class="actions">
           <Button size="sm" variant="outline" onClick={() => props.nav.daily()}>Daily note</Button>
+          <Button size="sm" variant="outline" onClick={() => tree?.create("section")}>New section</Button>
+          <Button size="sm" variant="outline" onClick={() => tree?.create("folder")}>New folder</Button>
           <Button size="sm" variant="outline" onClick={() => props.nav.newPage()}>New page</Button>
         </div>
       </header>
-      <For each={store().pageList} fallback={<div class="empty">No pages yet</div>}>{(p) => (
-        <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
-          <span class="icon">{p.icon || "▭"}</span>
-          <span class="title">{p.title}</span>
-          <Show when={p.favorite}><span class="star" title="Favorite">★</span></Show>
-          <Show when={p.tags?.length}>
-            <span class="tags">
-              <For each={p.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
-            </span>
-          </Show>
-          <span class="when">{fmtRelative(p.updated_at)}</span>
-        </a>
-      )}</For>
+      <PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />
       <Show when={store().archivedPages.length}>
         <section class="section">
           <h2>Archived <span class="count">{store().archivedPages.length}</span></h2>
@@ -66,7 +56,17 @@ interface PageHandle {
 
 // Viewer and editor for one page. Edits save a moment after typing stops,
 // like Obsidian; the toggle switches between rendered and source views.
-export function PageView(props: { store: Store; nav: PageNav; id: string | null; initialTitle?: string; register?: (handle: PageHandle) => void }) {
+interface PageViewProps {
+  store: Store;
+  nav: PageNav;
+  id: string | null;
+  initialTitle?: string;
+  // The folder or section a new page is made in.
+  parentId?: string;
+  register?: (handle: PageHandle) => void;
+}
+
+export function PageView(props: PageViewProps) {
   const store = useStore(props.store);
   const known = () => (props.id ? store().pages.get(store().serverId(props.id)) : undefined);
   // Before the first sync the page list is empty, so a deep link waits for
@@ -79,7 +79,7 @@ export function PageView(props: { store: Store; nav: PageNav; id: string | null;
   );
 }
 
-function PageEditor(props: { store: Store; nav: PageNav; id: string | null; initialTitle?: string; register?: (handle: PageHandle) => void }) {
+function PageEditor(props: PageViewProps) {
   const store = useStore(props.store);
   // A page made on this device keeps its local id in the route; the store
   // maps it to the server's once the create has gone through.
@@ -119,7 +119,7 @@ function PageEditor(props: { store: Store; nav: PageNav; id: string | null; init
       if (id) {
         await props.store.updatePage(id, attrs);
       } else {
-        const made = await props.store.createPage(attrs.title, attrs.body);
+        const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
         setPageId(made.id);
         if (!disposed) props.nav.replace(`page/${made.id}`);
       }
@@ -334,8 +334,8 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   );
 }
 
-export function pageScreen(store: Store, nav: Nav, id: string | null, initialTitle?: string): Screen {
+export function pageScreen(store: Store, nav: Nav, id: string | null, initialTitle?: string, parentId?: string): Screen {
   let handle: PageHandle | undefined;
-  const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} register={(h) => (handle = h)} />, "doc");
+  const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} parentId={parentId} register={(h) => (handle = h)} />, "doc");
   return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false };
 }
