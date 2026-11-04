@@ -30,9 +30,13 @@ export function normalizeFilter(filter: unknown): TaskFilter {
   return out;
 }
 
-export function filterActive(filter: unknown) {
+export function filterCount(filter: unknown) {
   const f = normalizeFilter(filter);
-  return KEYS.some((key) => f[key] !== EMPTY_FILTER[key]);
+  return KEYS.filter((key) => f[key] !== EMPTY_FILTER[key]).length;
+}
+
+export function filterActive(filter: unknown) {
+  return filterCount(filter) > 0;
 }
 
 export function filterTasks(tasks: Task[], filter: unknown, tz?: string) {

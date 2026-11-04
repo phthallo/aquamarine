@@ -1,6 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, type LucideProps } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Check, type LucideProps } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -297,10 +297,11 @@ export function Shell(props: { store: Store }) {
       <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>
           <DialogTitle>Workspaces</DialogTitle>
-          <div class="list">
+          <div class="workspace-list">
             <For each={store().accounts}>{(a) => (
-              <button onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
-                {a.name}{a.id === s.accountId ? " ✓" : ""}
+              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
+                {a.name}
+                <Show when={a.id === s.accountId}><Check size={14} /></Show>
               </button>
             )}</For>
           </div>

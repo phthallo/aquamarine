@@ -6,8 +6,8 @@ import type { Task } from "../types";
 import { attempt } from "../notify";
 import { autoplan } from "./tasks";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
-import { normalizeFilter, filterActive, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
-import { ListFilter } from "lucide-solid";
+import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
+import { ChevronDown, ListFilter } from "lucide-solid";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -38,7 +38,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   const [view, setView] = createSignal<ViewId>(isViewId(props.initial) ? props.initial : (isViewId(props.store.pref("task_view")) ? props.store.pref("task_view") as ViewId : "list"));
   const [anchor, setAnchor] = createSignal<string | null>(null);
   const [local, setLocal] = createSignal(normalizeFilter(props.filter));
-  // The filter bar stays hidden until asked for, or while a filter is set.
+  // The filter bar stays collapsed until asked for, even while a filter is
+  // set; the toggle shows when one is.
   const [showFilter, setShowFilter] = createSignal(false);
   // The global filter as edited here until the preference catches up.
   const [unsaved, setUnsaved] = createSignal<TaskFilter | null>(null);
@@ -103,7 +104,14 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
           </div>
         </header>
       </Show>
-      <Show when={props.compact || showFilter() || filterActive(filter())}>
+      <Show when={props.compact}>
+        <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={() => setShowFilter(!showFilter())}>
+          <ListFilter size={13} />
+          <span>{filterCount(filter()) ? `Filters · ${filterCount(filter())}` : "Filters"}</span>
+          <ChevronDown size={13} class="chev" />
+        </button>
+      </Show>
+      <Show when={showFilter()}>
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
       </Show>
       <TaskView

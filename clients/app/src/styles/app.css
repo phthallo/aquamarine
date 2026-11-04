@@ -23,8 +23,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .gate .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--ink-2); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .gate .error { color: var(--danger); font-size: 13px; }
-.gate .list button { width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 6px; cursor: pointer; }
-.gate .list button:hover { background: var(--surface-2); }
+.gate .list button, .workspace-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; margin-bottom: 6px; cursor: pointer; }
+.gate .list button:hover, .workspace-list button:hover { background: var(--surface-2); }
+.workspace-list button svg { color: var(--accent); }
 .gate .card.wide { width: min(100%, 520px); }
 
 /* Onboarding */
@@ -170,6 +171,11 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body.tasks { padding: 0; }
 .compact-views { padding: 6px 8px; }
 .compact-views .vfilter { margin: 0 0 6px; }
+.vfilter-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 2px 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font: inherit; font-size: 12px; cursor: pointer; }
+.vfilter-toggle:hover { color: var(--ink); background: var(--surface); }
+.vfilter-toggle.on { color: var(--accent); }
+.vfilter-toggle .chev { transition: transform 120ms var(--ease-out); }
+.vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
 .compact-views .vfilter input[type="date"] { display: none; }
 
 .divider { background: transparent; position: relative; z-index: 1; transition: background-color 120ms var(--ease-out); }
@@ -288,12 +294,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side .tree-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 2px;
   padding: 10px 16px 2px;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
 }
+.side .tree-head .icon-btn:first-of-type { margin-left: auto; }
 .side .tree-head .icon-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
 .side .tree { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
 .side .tree a { padding: 4px 8px; font-size: 13px; }
