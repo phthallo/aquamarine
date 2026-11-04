@@ -80,7 +80,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
             <div class="step-name">{s().task_title || "Focus"}</div>
             <div class={timing()!.over ? "clock over" : "clock"}>{fmtClock(timing()!.left)}</div>
             <div class="pace">{s().planned_minutes} min planned</div>
-            <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ width: `${timing()!.fill}%` }} /></div>
+            <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ transform: `scaleX(${timing()!.fill / 100})` }} /></div>
             <div class="controls">
               <Button variant="outline" onClick={() => act(() => props.store.stretchFocus(s().id, 5))} disabled={busy()}>+5</Button>
               <Button variant="outline" onClick={() => act(() => props.store.stretchFocus(s().id, -5))} disabled={busy()}>-5</Button>

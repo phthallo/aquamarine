@@ -322,7 +322,7 @@ export function Shell(props: { store: Store }) {
         <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} openSearch={() => setSearchOpen(true)} openNotifications={() => setNotifOpen(true)} />
       </Show>
       <Dialog open={searchOpen()} onOpenChange={setSearchOpen}>
-        <DialogContent class="search-pop block max-w-[680px] top-[10vh] translate-y-0" closeButton={false}>
+        <DialogContent class="search-pop block max-w-[680px] top-[10vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
           <DialogTitle class="sr-only">Search</DialogTitle>
           {/* A task row opens its sheet itself; the search closes under it. */}
           <div onClick={(e) => { if ((e.target as HTMLElement).closest(".task:not(.check-btn)") && !(e.target as HTMLElement).closest(".check-btn")) setSearchOpen(false); }}>
@@ -401,7 +401,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearc
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0" closeButton={false}>
+      <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
         <input
           type="search"
           placeholder="Go to a page, task or routine"

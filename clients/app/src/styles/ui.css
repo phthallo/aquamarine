@@ -4,7 +4,9 @@
    accent, font, density and custom CSS apply to them too. */
 
 /* Utilities stay out of a cascade layer so they beat the shared
-   stylesheet's unlayered element rules. */
+   stylesheet's unlayered element rules. The same cascade lets the shared
+   stylesheet's --ease-out and --ease-in-out replace the theme's, so the
+   ease-out and ease-in-out utilities use the design system's curves. */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css";
 @import "tw-animate-css";
@@ -84,13 +86,9 @@
   --font-*: initial;
   --font-sans: var(--font);
   --font-mono: var(--font-mono);
+}
 
-  @keyframes content-show {
-    from { opacity: 0; transform: scale(0.96); }
-    to { opacity: 1; transform: scale(1); }
-  }
-  @keyframes content-hide {
-    from { opacity: 1; transform: scale(1); }
-    to { opacity: 0; transform: scale(0.96); }
-  }
+/* Without preflight the `border` utility would draw in currentColor. */
+@layer base {
+  *, ::before, ::after { border-color: var(--color-border); }
 }

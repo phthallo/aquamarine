@@ -30,6 +30,8 @@
   --row: 40px;
   --sidebar: 220px;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   color-scheme: light;
 }
 
@@ -254,7 +256,9 @@ details[open] > summary::before { content: "▾ "; }
   white-space: nowrap;
   text-decoration: none;
   line-height: 1;
+  transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out), transform 120ms var(--ease-out);
 }
+.btn:active, .btn-primary:active, .btn-danger:active, .btn-quiet:active, .icon-btn:active { transform: scale(0.97); }
 .btn:hover { background: var(--surface); text-decoration: none; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn-primary:hover { filter: brightness(1.08); text-decoration: none; }
@@ -267,7 +271,7 @@ details[open] > summary::before { content: "▾ "; }
 .btn[disabled], .btn-primary[disabled] { opacity: 0.5; cursor: default; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
 button.link:hover { text-decoration: underline; }
-.icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; }
+.icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color 120ms var(--ease-out), transform 120ms var(--ease-out); }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
 
 /* Forms */
@@ -323,8 +327,10 @@ select { appearance: auto; }
 .check-btn {
   width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line-strong); background: var(--bg);
   cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: transparent; flex: none;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
 .check-btn:hover { border-color: var(--accent); color: var(--accent); }
+.check-btn:active { transform: scale(0.9); }
 .check-btn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); line-height: 1.6; white-space: nowrap; }
 .chip.proj { background: color-mix(in srgb, var(--c) 14%, var(--bg)); color: var(--c); }
@@ -585,7 +591,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .onboard .progress i { height: 3px; flex: 1; background: var(--line); border-radius: 2px; }
 .onboard .progress i.on { background: var(--accent); }
 
+/* Near-zero rather than none, so animationend still fires for components
+   that wait for their exit animation before unmounting. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; animation: none !important; }
+  *, *::before, *::after { transition-duration: 1ms !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
 }
 @media print { .sidebar, .topbar .actions { display: none; } .shell { display: block; } }
