@@ -55,7 +55,7 @@ describe("workspace", () => {
     expect(root.style.gridTemplateColumns).toBe("minmax(0, 0.2fr) auto minmax(0, 0.6fr) auto minmax(0, 0.2fr)");
     expect([...root.children].map((c) => c.className)).toEqual(["leaf", "divider v", "split", "divider v", "leaf"]);
     expect(root.children[2].dataset.dir).toBe("col");
-    expect(root.children[2].style.gridTemplateRows).toBe(`minmax(0, ${1 / 6}fr) auto minmax(0, ${4 / 6}fr) auto minmax(0, ${1 / 6}fr)`);
+    expect(root.children[2].style.gridTemplateRows).toBe(`minmax(0, 0.1667fr) auto minmax(0, 0.6667fr) auto minmax(0, 0.1667fr)`);
     expect(ws.el.querySelector(".leaf .empty").textContent).toBe("No note open.");
     expect(ws.el.classList.contains("has-toc")).toBe(true);
     ws.setRoute("page/p1");
@@ -68,7 +68,8 @@ describe("workspace", () => {
   it("keeps the layout as a preference when a widget is removed or a leaf hidden", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     ws.el.querySelector('.leaf [aria-label="Hide"]').click();
-    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe("minmax(0, 0.4fr) auto minmax(0, 0.3fr)");
+    // The hidden leaf keeps its share in the layout; the shown tracks still fill the row.
+    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.5714fr) auto minmax(0, 0.4286fr)`);
     ws.el.querySelector('.leaf [aria-label="Remove"]').click();
     expect(ws.el.firstElementChild.className).toBe("leaf main-leaf");
     await wait(450);

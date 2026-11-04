@@ -296,6 +296,9 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
     if (shown.length === 1) return render(shown[0]);
     const parts = [];
     const tracks = [];
+    // Shares are saved for every child, hidden ones included; the shown ones
+    // must sum to 1, or fr tracks below 1 in total leave the rest empty.
+    const total = shown.reduce((sum, c) => sum + node.sizes[node.children.indexOf(c)], 0) || 1;
     shown.forEach((child, i) => {
       if (i) {
         const before = shown[i - 1];
@@ -308,7 +311,7 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
         tracks.push("auto");
       }
       parts.push(render(child));
-      tracks.push(track(node.sizes[node.children.indexOf(child)]));
+      tracks.push(track(node.sizes[node.children.indexOf(child)] / total));
     });
     const splitEl = h("div.split", { dataset: { dir: node.dir } }, parts);
     splitEl.style[node.dir === "row" ? "gridTemplateColumns" : "gridTemplateRows"] = tracks.join(" ");
@@ -316,7 +319,7 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
   }
 
   // A plain `fr` track cannot shrink below its content; the leaf scrolls instead.
-  const track = (size) => `minmax(0, ${size}fr)`;
+  const track = (size) => `minmax(0, ${Number(size.toFixed(4))}fr)`;
 
   function renderLeaf(leaf) {
     const widget = leaf.widgets[leaf.active];
