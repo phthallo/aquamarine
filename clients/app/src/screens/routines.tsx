@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/ui/dial
 import { Button } from "~/ui/button";
 import { Field } from "./shared_fields";
 import { attempt } from "../notify";
+import { draggable } from "../dnd";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
 import { confirm } from "./confirm";
 import { PROJECT_COLORS } from "./projects";
@@ -52,6 +53,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
         <div
           class={`routine-row c-${r.color || "blue"}`}
           tabIndex={0}
+          {...draggable({ type: "routine", routine_id: r.id }, r.name)}
           onClick={() => routineEditor(props.store, r.id)}
           onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) routineEditor(props.store, r.id); }}
         >

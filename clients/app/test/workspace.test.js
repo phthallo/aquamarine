@@ -31,11 +31,13 @@ const pages = [
   { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], tags: [], updated_at: "2026-11-02T00:00:00Z" }
 ];
 const tasks = [{ id: "t1", title: "Pack", status: "inbox", position: 1, tags: ["trip"] }];
+const projects = [{ id: "pr1", name: "Garden", color: "green", keyword: null, archived_at: null, position: 0 }];
+const routines = [{ id: "r1", name: "Morning", steps: [] }];
 const leaf = (...widgets) => ({ type: "leaf", widgets, active: 0 });
 const kinds = (ws) => leaves(ws.layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 
 async function setup(layout) {
-  const server = fakeServer({ tasks, pages, preferences: layout ? { layout } : {} });
+  const server = fakeServer({ tasks, pages, projects, routines, preferences: layout ? { layout } : {} });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   let changes = 0;
@@ -206,6 +208,23 @@ describe("workspace", () => {
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "projects", "calendar"]);
     expect(ws.layout.active).toBe(2);
     expect(tabChanges()).toBe(2);
+  });
+
+  it("opens projects and filtered lists as task lists and routines as routine widgets", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    // A project on the tab strip opens its task list, named after it.
+    drag({ type: "project", project_id: "pr1" }, ws.el.querySelector(".tab-list"));
+    expect(ws.layout.tabs[1]).toEqual({ route: "tasks/list", filter: { project_id: "pr1" } });
+    expect(ws.el.querySelectorAll(".tab .label")[1].textContent).toBe("Garden");
+    // A tag from the tags widget, stacked in a pane, keeps its filter.
+    drag({ type: "route", route: "tasks/list", filter: { tag: "trip" } }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));
+    expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "tasks", view: "list", filter: { tag: "trip" } });
+    expect(ws.el.querySelector('.wtab[aria-selected="true"] .title').textContent).toBe("#trip");
+    // A routine has no tab form, so the main view's middle docks it on the right.
+    drag({ type: "routine", routine_id: "r1" }, ws.el.querySelector(".main-leaf .leaf-body"));
+    expect(kinds(ws)).toEqual(["counts+tasks", "main", "routine"]);
+    expect(ws.layout.root.children[2].widgets[0]).toEqual({ kind: "routine", routine_id: "r1" });
   });
 
   it("docks a widget to a screen edge with Shift+arrows", async () => {

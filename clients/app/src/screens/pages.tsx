@@ -6,6 +6,7 @@ import type { Page } from "../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
+import { draggable } from "../dnd";
 import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
@@ -24,7 +25,7 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
         </div>
       </header>
       <For each={store().pageList} fallback={<div class="empty">No pages yet</div>}>{(p) => (
-        <a class="page-row" href={`#/page/${p.id}`}>
+        <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
           <span class="icon">{p.icon || "▭"}</span>
           <span class="title">{p.title}</span>
           <Show when={p.favorite}><span class="star" title="Favorite">★</span></Show>

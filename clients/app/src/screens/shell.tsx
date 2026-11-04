@@ -241,7 +241,7 @@ export function Shell(props: { store: Store }) {
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <span class="caret">▾</span>
           </button>
-          <button class="tool" onClick={() => setSearchOpen(true)} title="Search (Ctrl Shift F)" aria-label="Search"><Search size={16} /></button>
+          <button class="tool" onClick={() => setSearchOpen(true)} title="Search (Ctrl Shift F)" aria-label="Search" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
             <PopoverTrigger as="button" class="tool" title="Notifications" aria-label="Notifications">
               <Bell size={16} />
@@ -289,9 +289,9 @@ export function Shell(props: { store: Store }) {
         </button>
         <span class="spacer" />
         <Show when={store().runningFocus}>{(f) => (
-          <a href="#/focus" aria-current={current("focus")} class="running"><Timer size={12} />{f().task_title || "Focus"}</a>
+          <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
         )}</Show>
-        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings"><Settings size={13} /></a>
+        <a href="#/settings" aria-current={current("settings")} title="Settings" aria-label="Settings" {...draggable({ type: "route", route: "settings" }, "Settings")}><Settings size={13} /></a>
       </footer>
 
       <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>

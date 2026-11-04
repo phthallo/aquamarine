@@ -5,6 +5,7 @@ import type { Nav } from "./shell";
 import type { CalendarEvent, Task } from "../types";
 import { fmtDate, fmtTime } from "../format";
 import { TaskRow, autoplan } from "./tasks";
+import { draggable } from "../dnd";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -43,7 +44,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           <>
             <Show when={d().next_task}>
               {(next) => (
-                <div class="next-up" title="Next task" onClick={() => props.nav.task(next().id)}>
+                <div class="next-up" title="Next task" onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
                   <div class="title">{next().title}</div>
                   <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
                 </div>
@@ -52,7 +53,7 @@ export function Today(props: { store: Store; nav: Nav }) {
             <Show when={d().routines?.length}>
               <Section title="Routines">
                 <For each={d().routines}>{(r) => (
-                  <button class="routine-pill" onClick={() => props.nav.routine(r.id)}>
+                  <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
                     <span class="icon">{r.icon || "◷"}</span>
                     <span>{r.name}</span>
                     <span class="when">{r.finish_by ? `by ${r.finish_by}` : ""}</span>
@@ -74,7 +75,7 @@ export function Today(props: { store: Store; nav: Nav }) {
               </Section>
             </Show>
             <Show when={d().inbox_count}>
-              <div class="section"><button class="link" onClick={() => props.nav.go("inbox")}>{d().inbox_count} in inbox</button></div>
+              <div class="section"><button class="link" onClick={() => props.nav.go("inbox")} {...draggable({ type: "route", route: "inbox" }, "Inbox")}>{d().inbox_count} in inbox</button></div>
             </Show>
           </>
         )}

@@ -7,6 +7,7 @@ import type { Calendar, CalendarDay, CalendarEvent, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
+import { draggable } from "../dnd";
 import { confirm } from "./confirm";
 import { Field, LocationField } from "./shared_fields";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
@@ -135,7 +136,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   <button type="button" class="block event" title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
                 )}</For>
                 <For each={day.due}>{(task) => (
-                  <button type="button" class="block" title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)}>{task.title}</button>
+                  <button type="button" class="block" title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
                 )}</For>
               </div>
             )}</For>
@@ -157,6 +158,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     style={blockStyle(block, firstHour())}
                     title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
                     onClick={() => open(block.item)}
+                    {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
                   >
                     <span class="n">{block.item.kind === "event" ? block.item.event.title : block.item.task.title}</span>
                     <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>

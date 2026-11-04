@@ -116,7 +116,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     return host ? host.widgets().map((w) => ({ kind: host.widgetKind(w), name: w.name, icon: PUZZLE, component: ExtensionWidget })) : [];
   };
   const widgetByKind = (kind: string) => builtinByKind(kind) || (kind === SCREEN_WIDGET.kind ? SCREEN_WIDGET : kind.startsWith("ext:") ? extensionDefs().find((d) => d.kind === kind) || null : null);
-  const widgetTitle = (s: Store, w: Widget) => (w.kind === SCREEN_WIDGET.kind ? tabName({ route: w.route || "today" }) : w.kind.startsWith("ext:") ? widgetByKind(w.kind)?.name || w.kind : builtinTitle(s, w));
+  const widgetTitle = (s: Store, w: Widget) => {
+    if (w.kind === SCREEN_WIDGET.kind) return tabName({ route: w.route || "today" });
+    const f = w.filter as Record<string, unknown> | undefined;
+    if (w.kind === "tasks" && (f?.tag || f?.from || f?.project_id)) return tabName({ route: "tasks/list", filter: w.filter as Record<string, unknown> });
+    if (w.kind.startsWith("ext:")) return widgetByKind(w.kind)?.name || w.kind;
+    return builtinTitle(s, w);
+  };
 
   const tools = {
     openTab: (path: string, extra: Record<string, unknown> = {}) => {
@@ -152,14 +158,15 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // The main view's tab strip takes a tab to reorder, a note or sidebar
   // entry to open, and a widget that has a route.
   function acceptsTab(p: Payload) {
-    return p.type === "tab" || p.type === "page" || p.type === "route" || (p.type === "widget" && !!routeFor(widgetOf(p)));
+    return p.type === "tab" || !!tabFor(p) || (p.type === "widget" && !!routeFor(widgetOf(p)));
   }
   function dropOnTabs(p: Payload, at: number) {
+    const tab = tabFor(p);
     if (p.type === "tab") {
       moveTab(layout, p.index, at);
       changed();
-    } else if (p.type === "page" || p.type === "route") {
-      openTabIn(layout, p.type === "page" ? `page/${p.page_id}` : p.route);
+    } else if (tab) {
+      openTabIn(layout, tab.route, tab.filter ? { filter: tab.filter } : {});
       changed();
       onTabChange();
     } else if (p.type === "widget") {
@@ -181,6 +188,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (widget.kind === SCREEN_WIDGET.kind) return widget.route || null;
     return null;
   }
+  // The tab a dragged record opens as, when it has one.
+  function tabFor(p: Payload): Tab | null {
+    if (p.type === "page") return { route: `page/${p.page_id}` };
+    if (p.type === "route") return { route: p.route, ...(p.filter ? { filter: p.filter } : {}) };
+    if (p.type === "project") return { route: "tasks/list", filter: { project_id: p.project_id } };
+    return null;
+  }
   // The widget form of a tab: a note, a task list, or the whole screen.
   function widgetFromRoute(tab: Tab | undefined): Widget | null {
     if (!tab) return null;
@@ -198,7 +212,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (p.type === "page") return { kind: "note", page_id: p.page_id };
     if (p.type === "task") return { kind: "task", task_id: p.task_id || "pending" };
     if (p.type === "tab") return widgetFromRoute(layout.tabs[p.index]);
-    if (p.type === "route") return widgetFromRoute({ route: p.route });
+    if (p.type === "route" || p.type === "project") return widgetFromRoute(tabFor(p)!);
+    if (p.type === "routine") return { kind: "routine", routine_id: p.routine_id };
     if (p.type === "kind") return widgetByKind(p.kind) ? { kind: p.kind } : null;
     return null;
   }
@@ -206,7 +221,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function accepts(node: LayoutNode, zone: Zone, p: Payload, reorder = false) {
     // A sync during the drag may have replaced the tree the payload points into.
     if (p.type === "widget" && !leaves(layout).includes(p.leaf)) return false;
-    if (node.type === "main" && zone === "center") return p.type === "page" || p.type === "route" || (p.type === "widget" && !!routeFor(widgetOf(p)));
+    if (node.type === "main" && zone === "center") return !!tabFor(p) || (p.type === "widget" && !!routeFor(widgetOf(p)));
     if (p.type === "widget" && zone === "center" && p.leaf === node && !reorder) return false;
     // Splitting a leaf with its only widget on its own edge changes nothing.
     if (p.type === "widget" && zone !== "center" && p.leaf === node && node.type === "leaf" && node.widgets.length === 1) return false;
@@ -246,8 +261,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tasks") {
-      const tag = tab.filter?.tag;
-      return tag ? `#${tag}` : tab.filter?.from ? String(tab.filter.from) : ROUTE_NAMES.tasks;
+      const { tag, from, project_id } = tab.filter || {};
+      if (tag) return `#${tag}`;
+      if (project_id) return store.projects.get(String(project_id))?.name || "Project";
+      return from ? String(from) : ROUTE_NAMES.tasks;
     }
     return ROUTE_NAMES[head] || head;
   }

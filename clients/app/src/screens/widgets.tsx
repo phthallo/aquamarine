@@ -6,6 +6,7 @@ import type { Nav } from "./shell";
 import type { Page, Task } from "../types";
 import type { Widget } from "../layout";
 import { attempt } from "../notify";
+import { draggable } from "../dnd";
 import { fmtRelative, isoDate } from "../format";
 import { render, outline, linkTargets } from "../markdown";
 import { TaskRow } from "./tasks";
@@ -161,7 +162,7 @@ function LinksWidget(props: WidgetProps) {
     return ([...store().pages.values()] as Page[]).filter((q) => q.id !== p.id && targetsOf(q).has(title)).sort((a, b) => a.title.localeCompare(b.title));
   };
   const Link = (p: { label: string; target: Page | null }) => (
-    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }}>{p.target?.title || p.label}</a>
+    <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, p.target.title) : {})}>{p.target?.title || p.label}</a>
   );
   return (
     <div class="widget-body">
@@ -188,7 +189,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
-            <button class="tag" onClick={() => props.tools.openTab("tasks/list", { filter: { tag: name } })}>#{name}<span class="count">{n}</span></button>
+            <button class="tag" onClick={() => props.tools.openTab("tasks/list", { filter: { tag: name } })} {...draggable({ type: "route", route: "tasks/list", filter: { tag: name } }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
@@ -236,6 +237,7 @@ function CalendarWidget(props: WidgetProps) {
             <button
               class={[ymd === today() ? "today" : "", busy().has(ymd!) ? "busy" : ""].join(" ").trim()}
               onClick={() => props.tools.openTab("tasks/list", { filter: { from: ymd, to: ymd } })}
+              {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
             >{Number(ymd!.slice(8))}</button>
           </Show>
         )}</For>
@@ -330,7 +332,7 @@ function CountsWidget(props: WidgetProps) {
   const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
   const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;
   const Count = (p: { n: number; label: string; route: string; filter?: Record<string, unknown> }) => (
-    <button class="count" onClick={() => props.tools.openTab(p.route, p.filter ? { filter: p.filter } : {})}><b>{p.n}</b>{p.label}</button>
+    <button class="count" onClick={() => props.tools.openTab(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><b>{p.n}</b>{p.label}</button>
   );
   return (
     <div class="widget-body">
@@ -351,7 +353,7 @@ function RecentWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <For each={pages()} fallback={<Empty text="No pages yet" />}>{(p) => (
-        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
+        <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }} {...draggable({ type: "page", page_id: p.id }, p.title)}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
     </div>
   );

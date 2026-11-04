@@ -6,6 +6,7 @@ import type { Answer, SearchResults } from "../types";
 import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { TaskRow } from "./tasks";
+import { draggable } from "../dnd";
 import { fmtRelative } from "../format";
 import { render } from "../markdown";
 
@@ -100,7 +101,7 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
             <section class="section">
               <h2>From</h2>
               <For each={a().sources}>{(p) => (
-                <a class="page-row" href={`#/page/${p.id}`}>
+                <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
                   <span class="icon">{p.icon || "▭"}</span>
                   <span class="title">{p.title}</span>
                 </a>
@@ -118,7 +119,7 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
               <section class="section">
                 <h2>Pages <span class="count">{r().pages.length}</span></h2>
                 <For each={r().pages}>{(p) => (
-                  <a class="page-row" href={`#/page/${p.id}`}>
+                  <a class="page-row" href={`#/page/${p.id}`} {...draggable({ type: "page", page_id: p.id }, p.title)}>
                     <span class="icon">{p.icon || "▭"}</span>
                     <span class="title">{p.title}</span>
                     <span class="when">{fmtRelative(p.updated_at)}</span>
@@ -136,7 +137,7 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
               <section class="section">
                 <h2>Projects</h2>
                 <For each={r().projects}>{(p) => (
-                  <button type="button" class="page-row" onClick={() => props.nav.openTab("tasks/list", { filter: { project_id: p.id } })}>
+                  <button type="button" class="page-row" onClick={() => props.nav.openTab("tasks/list", { filter: { project_id: p.id } })} {...draggable({ type: "project", project_id: p.id }, p.name)}>
                     <span class="icon"><span class="dot" style={p.color ? { background: p.color } : undefined} /></span>
                     <span class="title">{p.name}</span>
                   </button>
@@ -147,7 +148,7 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
               <section class="section">
                 <h2>Routines</h2>
                 <For each={r().routines}>{(routine) => (
-                  <a class="page-row" href={`#/routines/${routine.id}`}>
+                  <a class="page-row" href={`#/routines/${routine.id}`} {...draggable({ type: "routine", routine_id: routine.id }, routine.name)}>
                     <span class="icon">{routine.icon || "◷"}</span>
                     <span class="title">{routine.name}</span>
                   </a>
