@@ -4,7 +4,7 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Field } from "./shared_fields";
 import { attempt } from "../notify";
@@ -40,8 +40,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
   const store = useStore(props.store);
   const meta = (r: Routine) => [
     `${(r.steps || []).length} steps`,
-    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : "",
-    r.finish_by ? `by ${r.finish_by}` : ""
+    r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""
   ].filter(Boolean).join(" · ");
   return (
     <>
@@ -85,8 +84,8 @@ export function routinesScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <Routines store={store} nav={nav} />, "page routines");
 }
 
-// Makes a routine, or edits the one with `id`: name, icon, colour, finish-by
-// time, days, cues and the steps. Resolves once the dialog closes.
+// Makes a routine, or edits the one with `id`: name, icon, colour, days, cues
+// and the steps. Resolves once the dialog closes.
 export function routineEditor(store: Store, id: string | null = null): Promise<void> {
   return new Promise((resolve) => {
     const dispose = render(() => {
@@ -127,7 +126,6 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   const [name, setName] = createSignal(r?.name || "");
   const [icon, setIcon] = createSignal(r?.icon || "");
   const [color, setColor] = createSignal(r?.color || "blue");
-  const [finishBy, setFinishBy] = createSignal(r?.finish_by || "");
   const [days, setDays] = createSignal<string[]>(r?.days || DAYS.slice(0, 5));
   const [halfwayCue, setHalfwayCue] = createSignal(r?.halfway_cue ?? true);
   const [sound, setSound] = createSignal(r?.sound ?? true);
@@ -154,7 +152,8 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
       id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
-    return { name: name().trim(), icon: icon().trim() || null, color: color(), finish_by: finishBy() || null, days: days(), halfway_cue: halfwayCue(), sound: sound(), steps_attributes };
+    // finish_by is retired; saving clears any old value so its reminder stops.
+    return { name: name().trim(), icon: icon().trim() || null, color: color(), finish_by: null, days: days(), halfway_cue: halfwayCue(), sound: sound(), steps_attributes };
   }
 
   async function save(e: SubmitEvent) {
@@ -188,9 +187,6 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
           </Field>
         </div>
         <div class="form-grid">
-          <Field id="routine-finish_by" label="Finish by" after={<span class="hint">Optional. Paces a run that starts late.</span>}>
-            <input type="time" id="routine-finish_by" value={finishBy()} onInput={(e) => setFinishBy(e.currentTarget.value)} />
-          </Field>
           <Field id="routine-color" label="Colour">
             <select id="routine-color" value={color()} onInput={(e) => setColor(e.currentTarget.value)}>
               <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
@@ -240,7 +236,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
 }
 
 // A routine run: one step at a time with a countdown against the step's
-// predicted time, and the whole run against the finish-by time.
+// predicted time, and an estimated finish from the steps still to do.
 export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: string }) {
   const store = useStore(props.store);
   const routine = () => store().routines.get(props.id) as Routine | undefined;
@@ -251,7 +247,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
   let disposed = false;
   onCleanup(() => { disposed = true; clearInterval(tick); });
 
-  // Resumes the run in progress, or asks for a finish-by time and starts one.
+  // Resumes the run in progress, or starts one.
   onMount(async () => {
     const r = routine();
     if (!r) return;
@@ -264,10 +260,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
     if (running) {
       setRun(running);
     } else {
-      const finishBy = await askFinishBy(r, store().timeFormat);
-      if (disposed) return;
-      if (finishBy === null) return props.nav.go("routines");
-      const ok = await attempt(async () => { setRun((await props.store.api.startRun(props.id, finishBy)) as Run); });
+      const ok = await attempt(async () => { setRun((await props.store.api.startRun(props.id)) as Run); });
       if (disposed) return;
       if (!ok) return props.nav.go("routines");
     }
@@ -297,16 +290,11 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
     const left = predicted - elapsed;
     const over = predicted > 0 && left < 0;
     const fill = predicted > 0 ? Math.min(100, (elapsed / predicted) * 100) : 0;
-    const target = r.target_finish_at ? new Date(r.target_finish_at) : null;
     const remaining = r.steps.filter((s) => !s.outcome && s.id !== r.current_step_run_id).reduce((sum, s) => sum + (s.predicted_seconds || 0), 0);
-    const eta = new Date(at + (Math.max(0, left) + remaining) * 1000);
-    const behind = !!target && eta > target;
-    const paceText = target
-      ? (behind
-        ? `Finishing ${fmtClock(Math.round((eta.getTime() - target.getTime()) / 1000))} late, after ${fmtTime(target.toISOString(), store().timeFormat)}`
-        : `On track for ${fmtTime(target.toISOString(), store().timeFormat)}`)
-      : `About ${fmtSecondsShort(Math.max(0, left) + remaining)} left`;
-    return { current, over, fill, behind, paceText, clockText: predicted > 0 ? fmtClock(left) : fmtClock(elapsed) };
+    const leftTotal = Math.max(0, left) + remaining;
+    const eta = new Date(at + leftTotal * 1000).toISOString();
+    const paceText = `Done around ${fmtTime(eta, store().timeFormat)} · ${fmtSecondsShort(leftTotal)} left`;
+    return { current, over, fill, paceText, clockText: predicted > 0 ? fmtClock(left) : fmtClock(elapsed) };
   });
 
   const total = () => run()!.steps.reduce((sum, s) => sum + (s.elapsed_seconds || 0), 0);
@@ -314,7 +302,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
   return (
     <Show when={routine()} fallback={<div class="empty">This routine was deleted.</div>}>
       {(r) => (
-        <div class="focus">
+        <div class="focus run">
           <Show when={run()} fallback={<><div class="step-icon">{r().icon || "◷"}</div><div class="step-name">{r().name}</div></>}>
             {(current) => (
               <Show
@@ -331,7 +319,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
                 <div class="step-icon">{timing()!.current?.icon || r().icon || "◷"}</div>
                 <div class="step-name">{timing()!.current?.name || r().name}</div>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
-                <div class={timing()!.behind ? "pace behind" : "pace"}>{timing()!.paceText}</div>
+                <div class="pace">{timing()!.paceText}</div>
                 <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ width: `${timing()!.fill}%` }} /></div>
                 <div class="controls">
                   <Button size="lg" onClick={() => act(() => props.store.api.advanceRun(props.id, current().id, "done"))} disabled={busy()}>Done</Button>
@@ -359,46 +347,4 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
 
 export function routineRunScreen(store: Store, nav: Nav, id: string): Screen {
   return mountScreen(() => <RoutineRun store={store} nav={nav} id={id} />);
-}
-
-// Asks when the routine should be finished. Resolves with an ISO time,
-// undefined for no target, or null when dismissed.
-export function askFinishBy(routine: Routine, timeFormat: string): Promise<string | undefined | null> {
-  return new Promise((resolve) => {
-    const now = new Date();
-    const dispose = render(() => {
-      const [value, setValue] = createSignal(routine.finish_by || "");
-      const close = (result: string | undefined | null) => {
-        queueMicrotask(dispose);
-        resolve(result);
-      };
-      const go = () => {
-        if (!value()) return close(undefined);
-        const [hh, mm] = value().split(":").map(Number);
-        const at = new Date(now);
-        at.setHours(hh, mm, 0, 0);
-        if (at < now) at.setDate(at.getDate() + 1);
-        close(at.toISOString());
-      };
-      return (
-        <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
-          <DialogContent class="finish-by" closeButton={false}>
-            <DialogTitle>{routine.name}</DialogTitle>
-            <DialogDescription>
-              {(routine.steps || []).length} steps, about {fmtSecondsShort(routine.predicted_seconds || 0)}. Now {fmtTime(now.toISOString(), timeFormat)}.
-            </DialogDescription>
-            <form class="stack" onSubmit={(e) => { e.preventDefault(); go(); }}>
-              <Field id="finish-by" label="Finish by">
-                <input type="time" id="finish-by" value={value()} onInput={(e) => setValue(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
-              </Field>
-              <div class="form-actions">
-                <Button type="submit">Start</Button>
-                <Button type="button" variant="outline" onClick={() => close(null)}>Cancel</Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
-      );
-    }, document.createElement("div"));
-  });
 }

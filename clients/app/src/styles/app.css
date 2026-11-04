@@ -383,6 +383,16 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .focus .steps .step .dur { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .focus .finished { font-size: 20px; font-weight: 600; margin: 24px 0 8px; }
 
+/* The run fits one screen: header parts shrink first, the step list scrolls. */
+.focus.run { display: flex; flex-direction: column; align-items: center; padding-top: 0; max-height: calc(100dvh - 136px); }
+.focus.run .step-icon { font-size: 32px; line-height: 1; }
+.focus.run .step-name { font-size: 24px; margin: 6px 0 0; }
+.focus.run .clock { font-size: 48px; line-height: 1.1; margin: 8px 0 2px; }
+.focus.run .bar-track { width: 100%; margin: 12px auto; }
+.focus.run .controls { flex-wrap: wrap; margin: 4px 0 16px; }
+.focus.run .steps { width: 100%; min-height: 0; overflow-y: auto; }
+.widget-body.screen .focus.run { max-height: calc(100cqh - 64px); }
+
 /* Focus session history */
 .focus .history { text-align: left; max-width: 420px; margin: 24px auto 0; }
 .focus .history .row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; font-size: 14px; color: var(--ink-2); border: 0; background: none; border-radius: var(--radius); cursor: pointer; }
