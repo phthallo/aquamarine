@@ -81,7 +81,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
   props.ref?.({ get filter() { return filter(); }, get view() { return view(); } });
 
   const tasks = () => [...store().tasks.values()];
-  const projects = () => [...store().projects.values()];
+  const projects = () => store().projectList;
   return (
     <>
       <Show when={!props.compact}>

@@ -114,7 +114,10 @@ Rails.application.routes.draw do
       resources :tasks, only: %i[index show create update destroy] do
         member { post :complete; post :reopen }
       end
-      resources :projects, only: %i[index]
+      resources :projects, except: %i[new edit] do
+        member { post :archive; post :restore }
+        collection { post :reorder }
+      end
       resources :pages, only: %i[index show create update]
       resources :captures, only: :create
       resource :parse, only: :create

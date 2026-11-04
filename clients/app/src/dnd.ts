@@ -10,6 +10,7 @@ export type Payload =
   | { type: "widget"; leaf: LeafNode; index: number }
   | { type: "kind"; kind: string }
   | { type: "page"; page_id: string }
+  | { type: "project"; project_id: string }
   | { type: "task"; task_id: string | null }
   | { type: "tab"; index: number };
 

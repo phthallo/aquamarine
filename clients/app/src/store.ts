@@ -25,6 +25,9 @@ type Entry =
   | { kind: "capture"; id: string; text: string }
   | { kind: "page.create"; id: string; title: string; body: string }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
+  | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
+  | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
+  | { kind: "project.reorder"; ids: string[] }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
 const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
@@ -403,18 +406,26 @@ export class Store extends EventTarget {
       if ("id" in entry && isLocal(entry.id)) {
         this.tasks.delete(entry.id);
         this.pages.delete(entry.id);
+        this.projects.delete(entry.id);
       } else if (entry.kind.startsWith("task.") && "id" in entry) {
         const task = await this.api.task(entry.id);
         if (task.parent_id == null) this.tasks.set(task.id, task);
       } else if (entry.kind === "page.update") {
         this.pages.set(entry.id, await this.api.page(entry.id));
+      } else if (entry.kind === "project.reorder") {
+        this.replaceRecords(this.projects, await this.api.projects());
+      } else if (entry.kind.startsWith("project.") && "id" in entry) {
+        this.projects.set(entry.id, await this.api.project(entry.id));
       } else if (entry.kind === "prefs") {
         this.me = await this.api.me();
       }
     } catch (e) {
       // A deleted record answers 404; the next refresh settles it.
       if (!(e instanceof ApiError)) throw e;
-      if (e.status === 404 && "id" in entry) this.tasks.delete(entry.id);
+      if (e.status === 404 && "id" in entry) {
+        this.tasks.delete(entry.id);
+        this.projects.delete(entry.id);
+      }
     } finally {
       this.snapshot();
       this.changed();
@@ -480,6 +491,30 @@ export class Store extends EventTarget {
         this.pages.set(page.id, page);
         break;
       }
+      case "project.create": {
+        const project = await api.createProject(entry.attrs);
+        this.adopt(entry.id, project.id);
+        this.projects.set(project.id, project);
+        break;
+      }
+      case "project.update":
+        this.projects.set(entry.id, await api.updateProject(entry.id, entry.attrs));
+        break;
+      case "project.archive":
+      case "project.restore": {
+        const project = await (entry.kind === "project.archive" ? api.archiveProject(entry.id) : api.restoreProject(entry.id));
+        this.projects.set(project.id, project);
+        break;
+      }
+      case "project.delete":
+        await api.deleteProject(entry.id);
+        break;
+      case "project.reorder":
+        await api.reorderProjects(entry.ids);
+        // A create that flushed before this answered with the server's
+        // position; the order sent is the one that holds now.
+        entry.ids.forEach((id, index) => { this.patchProject(id, { position: index }); });
+        break;
       case "prefs":
         this.me = await api.updatePreferences(entry.prefs);
         break;
@@ -490,7 +525,7 @@ export class Store extends EventTarget {
   // move over to it.
   private adopt(local: string, id: string) {
     this.adopted.set(local, id);
-    for (const map of [this.tasks, this.pages] as Map<string, any>[]) {
+    for (const map of [this.tasks, this.pages, this.projects] as Map<string, any>[]) {
       const record = map.get(local);
       if (record) {
         map.delete(local);
@@ -499,6 +534,7 @@ export class Store extends EventTarget {
     }
     for (const entry of this.outbox) {
       if ("id" in entry && entry.id === local) entry.id = id;
+      if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
@@ -582,6 +618,57 @@ export class Store extends EventTarget {
     return page;
   }
 
+  async createProject(attrs: Partial<Project>) {
+    const project: Project = { color: "gray", keyword: null, archived_at: null, position: this.projects.size, ...attrs, id: localId(), updated_at: new Date().toISOString() } as Project;
+    this.projects.set(project.id, project);
+    this.enqueue({ kind: "project.create", id: project.id, attrs });
+    return project;
+  }
+
+  async updateProject(id: string, attrs: Partial<Project>) {
+    const project = this.patchProject(id, attrs);
+    this.enqueue({ kind: "project.update", id, attrs });
+    return project;
+  }
+
+  async archiveProject(id: string) {
+    const project = this.patchProject(id, { archived_at: new Date().toISOString() });
+    this.enqueue({ kind: "project.archive", id });
+    return project;
+  }
+
+  async restoreProject(id: string) {
+    const project = this.patchProject(id, { archived_at: null });
+    this.enqueue({ kind: "project.restore", id });
+    return project;
+  }
+
+  // Tasks keep existing without the project; the server clears their project_id.
+  async deleteProject(id: string) {
+    this.projects.delete(id);
+    for (const task of this.tasks.values()) if (task.project_id === id) this.tasks.set(task.id, { ...task, project_id: null });
+    if (isLocal(id)) {
+      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "project.delete", id });
+  }
+
+  // Puts the active projects in the order of `ids`.
+  async reorderProjects(ids: string[]) {
+    ids.forEach((id, index) => { this.patchProject(id, { position: index }); });
+    this.enqueue({ kind: "project.reorder", ids });
+  }
+
+  private patchProject(id: string, attrs: Partial<Project>): Project {
+    const known = this.projects.get(id);
+    const project = { ...(known || { id, name: "" }), ...attrs, id, updated_at: new Date().toISOString() } as Project;
+    if (known) this.projects.set(id, project);
+    return project;
+  }
+
   async updatePreferences(prefs: Record<string, unknown>) {
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, preferences: { ...this.me.account.preferences, ...prefs } } };
     this.enqueue({ kind: "prefs", prefs });
@@ -596,6 +683,8 @@ export class Store extends EventTarget {
     return [...this.pages.values()].filter((p) => !p.archived_at).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   }
   project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
+  get projectList() { return [...this.projects.values()].filter((p) => !p.archived_at).sort(byPosition); }
+  get archivedProjects() { return [...this.projects.values()].filter((p) => p.archived_at).sort(byPosition); }
   pageByTitle(title: string) {
     const wanted = title.trim().toLowerCase();
     return this.pageList.find((p) => p.title.toLowerCase() === wanted) || null;

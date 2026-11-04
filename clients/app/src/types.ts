@@ -86,7 +86,10 @@ export interface Project {
   id: string;
   name: string;
   color?: string | null;
+  keyword?: string | null;
+  position?: number;
   archived_at?: string | null;
+  updated_at?: string;
   [key: string]: unknown;
 }
 

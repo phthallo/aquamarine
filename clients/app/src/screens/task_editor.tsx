@@ -219,7 +219,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         <Field id="task-project_id" label="Project">
           <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
             <option value="">No project</option>
-            <For each={[...store().projects.values()]}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+            <For each={store().projectList}>{(p) => <option value={p.id}>{p.name}</option>}</For>
           </select>
         </Field>
         <Field id="task-recurrence" label="Repeat">

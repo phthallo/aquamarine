@@ -10,6 +10,7 @@ import { inboxScreen } from "./inbox";
 import { calendarScreen } from "./calendar";
 import { routinesScreen, routineRunScreen } from "./routines";
 import { pagesScreen, pageScreen } from "./pages";
+import { projectsScreen } from "./projects";
 import { settingsScreen } from "./settings";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
@@ -52,6 +53,7 @@ const NAV: [string, string, string][] = [
   ["inbox", "Inbox", "▤"],
   ["tasks", "Tasks", "▦"],
   ["calendar", "Calendar", "▣"],
+  ["projects", "Projects", "◫"],
   ["routines", "Routines", "◷"],
   ["pages", "Pages", "▭"]
 ];
@@ -118,7 +120,7 @@ export function Shell(props: { store: Store }) {
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
+      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
     };
     return (builders[head] || todayScreen)(s, nav);
   }

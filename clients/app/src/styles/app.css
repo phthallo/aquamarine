@@ -313,6 +313,17 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .routine-row .name { font-size: 15px; font-weight: 500; }
 .routine-row .meta { font-size: 12px; color: var(--ink-3); }
 
+/* Projects */
+.projects .project-row { cursor: grab; }
+.projects .project-row.drag-source { opacity: 0.4; }
+.projects .project-row.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.projects .project-row.drop-after { box-shadow: 0 2px 0 var(--accent); }
+.projects .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.projects .project-row.archived .name { color: var(--ink-3); }
+.projects .new-project { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.projects .new-project input[type="text"] { flex: 1; }
+.projects .new-project select { width: auto; }
+
 /* Page editor and viewer */
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 120px; }
 .doc .title-input { font-size: 32px; font-weight: 700; border: 0; background: none; width: 100%; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; }

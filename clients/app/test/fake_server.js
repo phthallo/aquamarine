@@ -11,7 +11,7 @@ export function fakeServer(options = {}) {
     tasks: options.tasks || [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }],
     pages: options.pages || [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
     routines: options.routines || [],
-    projects: [],
+    projects: options.projects || [],
     requests: [],
     unauthorized: false,
     down: false
@@ -60,7 +60,29 @@ export function fakeServer(options = {}) {
     }
     if (path === "/today") return json({ date: "2026-11-03", scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/tasks" && method === "GET") return json(state.tasks);
-    if (path === "/projects") return json(state.projects);
+    if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));
+    if (path === "/projects" && method === "POST") {
+      const project = { id: `pr${state.projects.length + 1}`, color: "gray", keyword: null, archived_at: null, position: state.projects.length, ...body };
+      state.projects.push(project);
+      return json(project, 201);
+    }
+    if (path === "/projects/reorder") {
+      for (const p of state.projects) p.position = body.ids.indexOf(p.id);
+      return json(null, 204);
+    }
+    const projectMatch = path.match(/^\/projects\/([^/]+)(?:\/(archive|restore))?$/);
+    if (projectMatch) {
+      const project = state.projects.find((p) => p.id === projectMatch[1]);
+      if (!project) return json({ error: "not found" }, 404);
+      if (projectMatch[2] === "archive") project.archived_at = "2026-11-03T12:00:00Z";
+      if (projectMatch[2] === "restore") project.archived_at = null;
+      if (method === "PATCH") Object.assign(project, body);
+      if (method === "DELETE") {
+        state.projects = state.projects.filter((p) => p !== project);
+        return json(null, 204);
+      }
+      return json(project);
+    }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {
       const page = { id: `p${state.pages.length + 1}`, title: body.title, body: body.body || "", updated_at: "2026-11-03T10:00:00Z" };

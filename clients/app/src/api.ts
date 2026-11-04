@@ -121,7 +121,15 @@ export class Api {
 
   // Records
   tasks() { return this.get<Task[]>("/tasks"); }
-  projects() { return this.get<Project[]>("/projects"); }
+  // Archived projects come too, so the projects screen can restore them.
+  projects() { return this.get<Project[]>("/projects", { archived: "1" }); }
+  project(id: string) { return this.get<Project>(`/projects/${id}`); }
+  createProject(attrs: Partial<Project>) { return this.post<Project>("/projects", attrs); }
+  updateProject(id: string, attrs: Partial<Project>) { return this.patch<Project>(`/projects/${id}`, attrs); }
+  archiveProject(id: string) { return this.post<Project>(`/projects/${id}/archive`); }
+  restoreProject(id: string) { return this.post<Project>(`/projects/${id}/restore`); }
+  reorderProjects(ids: string[]) { return this.post("/projects/reorder", { ids }); }
+  deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   pages() { return this.get<Page[]>("/pages"); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
   createPage(title: string, body: string) { return this.post<Page>("/pages", { title, body }); }

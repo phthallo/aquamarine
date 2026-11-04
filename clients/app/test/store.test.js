@@ -216,6 +216,28 @@ describe("outbox", () => {
     expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
   });
 
+  it("reorders and archives projects locally and sends the writes, with the new project's server id, once back online", async () => {
+    const projects = [{ id: "pr1", name: "Work", position: 0, archived_at: null }, { id: "pr2", name: "Home", position: 1, archived_at: null }];
+    const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const made = await store.createProject({ name: "Side", color: "rose" });
+    await store.reorderProjects([made.id, "pr2", "pr1"]);
+    await store.archiveProject("pr1");
+    await store.flush();
+    expect(store.pending).toBe(3);
+    expect(store.projectList.map((p) => p.name)).toEqual(["Side", "Home"]);
+    expect(store.archivedProjects.map((p) => p.name)).toEqual(["Work"]);
+
+    server.state.down = false;
+    await store.sync();
+    expect(store.pending).toBe(0);
+    const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+    expect(sent.slice(1)).toEqual(["POST /projects", "POST /projects/reorder", "POST /projects/pr1/archive"]);
+    expect(server.state.requests.find((r) => r.path === "/projects/reorder").body.ids).toEqual(["pr3", "pr2", "pr1"]);
+    expect(store.projectList.map((p) => p.id)).toEqual(["pr3", "pr2"]);
+  });
+
   it("puts a record back to the server's version when the write is refused", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

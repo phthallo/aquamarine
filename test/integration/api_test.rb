@@ -132,6 +132,44 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_empty json
   end
 
+  test "projects are created, edited, reordered, archived and deleted" do
+    post api_v1_projects_path, headers: @headers, params: { name: "Work", color: "teal", keyword: " Work " }
+    assert_response :created
+    work = json["id"]
+    assert_equal "work", json["keyword"]
+    assert_equal 0, json["position"]
+    post api_v1_projects_path, headers: @headers, params: { name: "Home", color: "rose" }
+    home = json["id"]
+    assert_equal 1, json["position"]
+    post api_v1_projects_path, headers: @headers, params: { name: "", color: "neon" }
+    assert_response :unprocessable_entity
+    assert_match(/Name/, json["error"])
+
+    patch api_v1_project_path(work), headers: @headers, params: { name: "Office", color: "blue" }
+    assert_equal [ "Office", "blue" ], json.values_at("name", "color")
+
+    post reorder_api_v1_projects_path, headers: @headers, params: { ids: [ home, work ] }
+    assert_response :no_content
+    get api_v1_projects_path, headers: @headers
+    assert_equal [ "Home", "Office" ], json.map { _1["name"] }
+
+    post archive_api_v1_project_path(home), headers: @headers
+    assert_not_nil json["archived_at"]
+    get api_v1_projects_path, headers: @headers
+    assert_equal [ "Office" ], json.map { _1["name"] }
+    get api_v1_projects_path, headers: @headers, params: { archived: 1 }
+    assert_equal [ "Home", "Office" ], json.map { _1["name"] }
+    post restore_api_v1_project_path(home), headers: @headers
+    assert_nil json["archived_at"]
+
+    task = as_account(@account) { @account.tasks.create!(title: "Report", project_id: work) }
+    delete api_v1_project_path(work), headers: @headers
+    assert_response :no_content
+    assert_nil task.reload.project_id
+    get api_v1_project_path(work), headers: @headers
+    assert_response :not_found
+  end
+
   test "routines run from the api with time prediction" do
     routine = as_account(@account) { @account.routines.create!(name: "Evening", steps_attributes: [ { name: "Tidy", estimated_seconds: 300 }, { name: "Read", estimated_seconds: 600 } ]) }
     get api_v1_routines_path, headers: @headers
