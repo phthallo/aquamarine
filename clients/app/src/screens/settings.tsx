@@ -18,6 +18,7 @@ import { Import } from "./settings/import";
 import { AskKey } from "./settings/ask_key";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
+import { Extensions } from "./settings/extensions";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
@@ -83,6 +84,7 @@ export function Settings(props: { store: Store }) {
         <h2>Integrations</h2>
         <Connections store={props.store} />
       </div>
+      <Extensions store={props.store} />
       <div class="group">
         <h2>Export</h2>
         <Export store={props.store} />

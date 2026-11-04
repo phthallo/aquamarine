@@ -136,6 +136,11 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body .toc .l2 { padding-left: 10px; }
 .widget-body .toc .l3 { padding-left: 20px; }
 .widget-body .tag-cloud { display: flex; flex-wrap: wrap; gap: 4px; }
+.widget-body.ext p { margin: 0 0 6px; color: var(--ink-2); }
+.widget-body.ext button { font: inherit; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
+.widget-body.ext button:hover { color: var(--ink); }
+.ext-index { display: grid; gap: 8px; }
+.ext-entry { justify-content: space-between; }
 .widget-body .tag-cloud .tag { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 8px; font-size: 12px; color: var(--ink-2); cursor: pointer; display: inline-flex; gap: 5px; }
 .widget-body .tag-cloud .tag .count { color: var(--ink-3); }
 .widget-body .tag-cloud .tag:hover { border-color: var(--accent); color: var(--ink); }

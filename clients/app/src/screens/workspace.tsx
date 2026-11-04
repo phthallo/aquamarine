@@ -5,8 +5,13 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
-import { WIDGETS, widgetByKind, WidgetIcon, widgetTitle, pickRecord, type View } from "./widgets";
+import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
+import { hostFor } from "../extensions/host";
+import { ExtensionWidget } from "../extensions/widget";
+
+// Lucide "puzzle", for every extension widget in the tray.
+const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";
 
 // JSON with sorted keys, so a layout read back from the server (which does
 // not keep key order) compares equal to the one in memory.
@@ -44,6 +49,7 @@ export interface Workspace {
   main: HTMLElement;
   readonly layout: Layout;
   readonly activeTab: Tab;
+  view(): View;
   setRoute(path: string): void;
   setTabFilter(filter: unknown): void;
   setTabRoute(path: string): void;
@@ -105,6 +111,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const [head, id] = route().split("/");
     return { route: route(), pageId: head === "page" && id !== "new" ? id : null };
   };
+
+  // Built-in widgets, then the ones running extensions registered.
+  const extensionDefs = (): WidgetDef[] => {
+    const host = hostFor(store);
+    return host ? host.widgets().map((w) => ({ kind: host.widgetKind(w), name: w.name, icon: PUZZLE, component: ExtensionWidget })) : [];
+  };
+  const widgetByKind = (kind: string) => builtinByKind(kind) || (kind.startsWith("ext:") ? extensionDefs().find((d) => d.kind === kind) || null : null);
+  const widgetTitle = (s: Store, w: Widget) => (w.kind.startsWith("ext:") ? widgetByKind(w.kind)?.name || w.kind : builtinTitle(s, w));
 
   const tools = {
     openTab: (path: string, extra: Record<string, unknown> = {}) => {
@@ -280,7 +294,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         <button class="icon-btn" aria-label="Widgets" title="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e) => { e.stopPropagation(); setTrayOpen(!trayOpen()); }}>▣</button>
         <div class="tray" hidden={!trayOpen()}>
           <Show when={trayOpen()}>
-            <For each={WIDGETS}>{(def) => (
+            <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
               <button
                 class="widget-tile"
                 title="Drag anywhere, or click to add on the right"
@@ -453,6 +467,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     main,
     get layout() { return layout; },
     get activeTab() { return layout.tabs[layout.active]; },
+    view,
     // The shell reports where the active tab went.
     setRoute(path) {
       setRouteSignal(path);

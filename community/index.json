@@ -1,0 +1,9 @@
+[
+  {
+    "id": "word-count",
+    "name": "Word count",
+    "description": "A widget with the word, character and reading-time count of the open note.",
+    "author": "Aquamarine",
+    "url": "word-count/"
+  }
+]

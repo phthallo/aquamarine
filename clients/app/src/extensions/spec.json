@@ -1,0 +1,43 @@
+{
+  "apiVersion": 1,
+  "scopes": [
+    "read:notes", "write:notes",
+    "read:tasks", "write:tasks",
+    "read:projects", "write:projects",
+    "read:routines", "write:routines",
+    "read:tags", "write:tags",
+    "read:calendar", "write:calendar",
+    "read:focus", "write:focus",
+    "read:notifications", "write:notifications",
+    "read:workspace", "write:workspace",
+    "read:settings", "write:settings"
+  ],
+  "methods": [
+    { "name": "notes.list", "scope": "read:notes", "args": "", "returns": "Note[] without bodies", "description": "Every active page of the workspace, newest first." },
+    { "name": "notes.get", "scope": "read:notes", "args": "id", "returns": "Note with body", "description": "One page, loading its body when the app has not yet." },
+    { "name": "notes.search", "scope": "read:notes", "args": "query", "returns": "Note[]", "description": "Pages whose title or synced body contains the query." },
+    { "name": "notes.create", "scope": "write:notes", "args": "{ title, body }", "returns": "Note", "description": "Makes a page on the server." },
+    { "name": "notes.update", "scope": "write:notes", "args": "id, { title, body, tag_names }", "returns": "Note", "description": "Changes a page on the server." },
+    { "name": "tasks.list", "scope": "read:tasks", "args": "", "returns": "Task[]", "description": "The tasks the app has synced, open ones first." },
+    { "name": "tasks.get", "scope": "read:tasks", "args": "id", "returns": "Task", "description": "One task." },
+    { "name": "tasks.create", "scope": "write:tasks", "args": "{ title, notes, due_on, scheduled_at, priority, project_id, tags }", "returns": "Task", "description": "Makes a task on the server." },
+    { "name": "tasks.update", "scope": "write:tasks", "args": "id, attrs", "returns": "Task", "description": "Changes a task on the server." },
+    { "name": "tasks.complete", "scope": "write:tasks", "args": "id", "returns": "Task", "description": "Marks a task done." },
+    { "name": "tasks.reopen", "scope": "write:tasks", "args": "id", "returns": "Task", "description": "Reopens a done task." },
+    { "name": "routines.list", "scope": "read:routines", "args": "", "returns": "Routine[] with steps", "description": "Every routine the app has synced." },
+    { "name": "routines.get", "scope": "read:routines", "args": "id", "returns": "Routine", "description": "One routine with its steps." },
+    { "name": "routines.start", "scope": "write:routines", "args": "id", "returns": "RoutineRun", "description": "Starts a run of the routine." },
+    { "name": "tags.list", "scope": "read:tags", "args": "", "returns": "{ name, count }[]", "description": "Tags in use on synced pages and tasks, most used first." },
+    { "name": "workspace.info", "scope": "read:workspace", "args": "", "returns": "{ name, user, timezone }", "description": "The workspace's name, the signed-in person's name and the workspace timezone." },
+    { "name": "workspace.layout", "scope": "read:workspace", "args": "", "returns": "Layout", "description": "The saved pane layout (the `layout` preference)." },
+    { "name": "workspace.view", "scope": null, "args": "", "returns": "{ route, pageId }", "description": "What the active tab shows." },
+    { "name": "workspace.open", "scope": null, "args": "route", "returns": "", "description": "Opens a route in the active tab, such as `today` or `page/<id>`." },
+    { "name": "settings.get", "scope": null, "args": "", "returns": "object", "description": "The extension's own saved settings on this device." },
+    { "name": "settings.set", "scope": null, "args": "values", "returns": "object", "description": "Replaces the extension's saved settings on this device." }
+  ],
+  "registrations": [
+    { "name": "widgets.register", "args": "{ kind, name, render }", "description": "Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `note` is the open page when the extension holds `read:notes`. Elements with `data-command=\"<id>\"` run that command when clicked." },
+    { "name": "commands.register", "args": "{ id, name, run }", "description": "Adds a command to the palette (Ctrl+K), shown as \"<extension name>: <name>\"." },
+    { "name": "events.on", "args": "name, handler", "description": "Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`). Returns a function that stops listening." }
+  ]
+}

@@ -122,6 +122,36 @@ Updated 2026-11-04.
   The API lists each page's category and date. Vitest covers the
   frontmatter round trip; a Rails test covers the page JSON; screenshots
   of both editors on web and desktop.
+- Scoped API tokens (2026-11-04): a token carries a list of scopes,
+  `read:` or `write:` for each of ten families (notes, tasks, routines,
+  tags, projects, workspace, events, focus, search, settings). Existing
+  device tokens have no list and keep full access. The devices endpoint
+  mints tokens with a subset of the caller's scopes, with `kind:
+  "extension"` and an `extension_id` for extensions. Every API route checks
+  its scope before the action and answers 403 with the scopes it wanted;
+  search and the change feed show only the families the token can read.
+  A Rails test walks every route with a token missing the scope and one
+  holding it.
+- Extensions (2026-11-04): an extension is a folder with `manifest.json`
+  (id, name, version, minAppVersion, scopes, main) and a JavaScript entry.
+  The app installs from `.aquamarine/extensions/` in the vault folder or
+  from a community index (`community/index.json` in this repo, served at
+  `/extensions/`, with a contributor guide). Extension code runs in a Web
+  Worker made from a blob with fetch, XMLHttpRequest, WebSocket,
+  importScripts, IndexedDB and the other network and storage globals
+  removed, and talks to the app only through messages. The host answers
+  each `aquamarine.<family>.<method>` call after checking the scope the
+  manifest asked for, using a token minted for that extension that the
+  worker never sees; disabling revokes the token. Widgets return HTML that
+  DOMPurify strips to text markup and `data-command` buttons; commands
+  appear in the palette; settings are per extension. Settings has an
+  Extensions group to install, enable (showing the scopes), disable and
+  uninstall. The sample `word-count` extension installs from the index,
+  docks as a widget and counts the open note. 12 vitest tests cover the
+  manifest, scope denial inside the client API, install, enable, disable,
+  uninstall and the worker lockdown; screenshots of the Extensions group
+  and the widget in headless Firefox against the dev server, where the
+  worker ran in the real sandbox.
 
 ## Feature inventory (2026-11-03)
 
@@ -180,7 +210,8 @@ Out of scope (reason):
 - The Rust side of the desktop app has not compiled here: the machine lacks
   `webkit2gtk4.1-devel`, `libsoup3-devel` and `javascriptcoregtk4.1-devel`.
   The JavaScript builds and tests pass. Running the app against a server is
-  the owner's test.
+  the owner's test. The Tauri CSP now allows blob workers for extensions;
+  that line is untested here for the same reason.
 - Android: not covered since the Flutter app was removed. Tauri 2 can
   target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app

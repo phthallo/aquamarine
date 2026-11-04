@@ -1,6 +1,7 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, type LucideProps } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, type LucideProps } from "lucide-solid";
+import { hostFor } from "../extensions/host";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Routine, Task } from "../types";
@@ -132,6 +133,12 @@ export function Shell(props: { store: Store }) {
     const tab = ws.activeTab;
     if (tab.route === route()) navigate(true);
     else location.hash = `#/${tab.route}`;
+    hostFor(s)?.viewChanged(ws.view());
+  }
+  const host = hostFor(s);
+  if (host) {
+    host.view = () => ws.view();
+    host.open = (path) => nav.go(path);
   }
 
   function build(path: string, tab: any): Screen {
@@ -348,6 +355,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearc
     { label: "New page", kind: "Do", glyph: Plus, run: () => props.nav.newPage() },
     { label: "Daily note", kind: "Do", glyph: Sun, run: () => props.nav.daily() },
     { label: "Sync now", kind: "Do", glyph: RefreshCw, run: () => s.refresh() },
+    ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
     ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
     ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => props.nav.routine(r.id) })),
     ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))

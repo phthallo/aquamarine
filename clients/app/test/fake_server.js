@@ -84,7 +84,7 @@ export function fakeServer(options = {}) {
     }
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
-      const device = { id: `d${state.devices.length + 1}`, kind: "device", name: body.name || "Device", user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
+      const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
       state.devices.push(device);
       return json({ ...device, token: `tok-${device.id}` }, 201);
     }

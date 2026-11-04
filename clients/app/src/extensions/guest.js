@@ -1,0 +1,104 @@
+// The `aquamarine` object an extension sees. It runs inside the sandbox
+// (a Web Worker in the app, the same realm in tests) and reaches the app
+// only through `port`: every method is a message the host answers after
+// checking the extension's scopes. Plain JavaScript so the worker can run
+// it as is.
+//
+// Messages to the host: { t: "call", id, method, args }, { t: "register",
+// what: "widget" | "command", def }, { t: "result", id, value | error },
+// { t: "ready" }, { t: "error", message }.
+// Messages from the host: { t: "result", id, value | error }, { t: "render",
+// id, kind, ctx }, { t: "command", id, command }, { t: "event", name, data }.
+//
+// This object is a convenience, not the security boundary: the host checks
+// every message it receives, whatever code sent it.
+
+export function createGuest(port, { manifest, methods, appVersion, apiVersion }) {
+  let seq = 0;
+  const pending = new Map();
+  const widgets = new Map();
+  const commands = new Map();
+  const listeners = new Map();
+
+  const call = (method, args) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    port.post({ t: "call", id, method, args });
+  });
+  const fail = (error) => {
+    const e = new Error(error && error.message ? error.message : "call failed");
+    if (error && error.scope) e.scope = error.scope;
+    return e;
+  };
+  const answer = (id, work) => Promise.resolve().then(work).then(
+    (value) => port.post({ t: "result", id, value: value == null ? null : value }),
+    (e) => port.post({ t: "result", id, error: { message: String((e && e.message) || e) } })
+  );
+
+  port.onMessage((m) => {
+    if (!m || typeof m !== "object") return;
+    if (m.t === "result") {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      m.error ? p.reject(fail(m.error)) : p.resolve(m.value);
+    } else if (m.t === "render") {
+      answer(m.id, () => { const w = widgets.get(m.kind); return w ? w.render(m.ctx) : ""; });
+    } else if (m.t === "command") {
+      answer(m.id, () => { const c = commands.get(m.command); if (c) return c.run(); });
+    } else if (m.t === "event") {
+      for (const fn of listeners.get(m.name) || []) {
+        try { fn(m.data); } catch (e) { port.post({ t: "error", message: String((e && e.message) || e) }); }
+      }
+    }
+  });
+
+  const namespaces = {};
+  for (const name of methods) {
+    const [space, fn] = name.split(".");
+    (namespaces[space] ||= {})[fn] = (...args) => call(name, args);
+  }
+  const text = (value, what) => {
+    if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
+    return value;
+  };
+
+  namespaces.widgets = {
+    register(def) {
+      if (!def || typeof def.render !== "function") throw new Error("a widget needs a render function");
+      const kind = text(def.kind, "widget kind");
+      widgets.set(kind, def);
+      port.post({ t: "register", what: "widget", def: { kind, name: text(def.name, "widget name") } });
+    }
+  };
+  namespaces.commands = {
+    register(def) {
+      if (!def || typeof def.run !== "function") throw new Error("a command needs a run function");
+      const id = text(def.id, "command id");
+      commands.set(id, def);
+      port.post({ t: "register", what: "command", def: { id, name: text(def.name, "command name") } });
+    }
+  };
+  namespaces.events = {
+    on(name, fn) {
+      text(name, "event name");
+      if (typeof fn !== "function") throw new Error("an event handler must be a function");
+      const list = listeners.get(name) || [];
+      list.push(fn);
+      listeners.set(name, list);
+      return () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
+    }
+  };
+  for (const space of Object.values(namespaces)) Object.freeze(space);
+  return Object.freeze({ apiVersion, app: Object.freeze({ version: appVersion }), manifest: Object.freeze({ ...manifest }), ...namespaces });
+}
+
+// Runs the extension's own code with `aquamarine` as its only binding.
+export function runExtension(api, code, port) {
+  try {
+    new Function("aquamarine", code)(api);
+    port.post({ t: "ready" });
+  } catch (e) {
+    port.post({ t: "error", message: String((e && e.message) || e) });
+  }
+}

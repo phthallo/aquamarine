@@ -1,0 +1,541 @@
+// Installs, runs and polices extensions. Each enabled extension runs in a
+// sandbox and reaches the app only through messages this host answers
+// after checking the extension's scopes. Reads are served from the store;
+// anything that goes to the server uses a token minted for that extension
+// with just its scopes, and the sandbox never sees the token.
+//
+// Storage: `ext_installed` (ids installed from an index), `ext:<id>` (that
+// extension's manifest and code), `ext_enabled`, `ext_token:<id>`,
+// `ext_device:<id>`, `ext_settings:<id>`, `ext_index_url`.
+import spec from "./spec.json";
+import { validateManifest, validateIndex, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
+import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
+import { Api } from "../api";
+import type { Store } from "../store";
+import type { LocalFs } from "../platform";
+import type { Page, Task } from "../types";
+import type { View } from "../screens/widgets";
+
+const CODE_LIMIT = 512 * 1024;
+const RENDER_LIMIT = 200 * 1024;
+const SETTINGS_LIMIT = 64 * 1024;
+const CALL_TIMEOUT = 5000;
+const FOLDER = ".aquamarine/extensions";
+const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
+
+export type Source = "index" | "folder";
+
+export interface Installed {
+  manifest: Manifest;
+  code: string;
+  source: Source;
+}
+
+export interface WidgetEntry { extensionId: string; kind: string; name: string }
+export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
+
+export interface ExtensionState {
+  id: string;
+  manifest: Manifest;
+  source: Source;
+  enabled: boolean;
+  running: boolean;
+  error: string | null;
+}
+
+export class ScopeError extends Error {
+  scope: string;
+  constructor(name: string, scope: string) {
+    super(`${name} does not have the ${scope} scope`);
+    this.scope = scope;
+  }
+}
+
+interface Running {
+  manifest: Manifest;
+  sandbox: Sandbox;
+  api: Api;
+  widgets: Map<string, WidgetEntry>;
+  commands: Map<string, CommandEntry>;
+  seq: number;
+  pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>;
+}
+
+export interface HostOptions {
+  fs?: LocalFs | null;
+  fetch?: typeof globalThis.fetch;
+  sandbox?: SandboxFactory;
+}
+
+// Handlers reach the host's private helpers, so `this` is typed loosely.
+type Handler = (this: any, ext: Running, args: unknown[]) => unknown;
+
+const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.methods.map((m) => [m.name, m.scope]));
+
+const str = (value: unknown, what: string) => {
+  if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
+  return value;
+};
+const obj = (value: unknown, what: string) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${what} must be an object`);
+  return value as Record<string, unknown>;
+};
+const pick = (value: unknown, keys: string[], what: string) => {
+  const source = obj(value, what);
+  return Object.fromEntries(keys.filter((k) => k in source).map((k) => [k, source[k]]));
+};
+const withoutBody = ({ body: _body, ...page }: Page) => page;
+
+const HOSTS = new WeakMap<object, ExtensionHost>();
+export function hostFor(store: object): ExtensionHost | null {
+  return HOSTS.get(store) || null;
+}
+
+export class ExtensionHost extends EventTarget {
+  store: Store;
+  fs: LocalFs | null;
+  fetchFn: typeof globalThis.fetch;
+  makeSandbox: SandboxFactory;
+  installed = new Map<string, Installed>();
+  running = new Map<string, Running>();
+  errors = new Map<string, string>();
+  loaded = false;
+  // The shell sets these: what the active tab shows, and a way to open a route.
+  view: (() => View) | null = null;
+  open: ((route: string) => void) | null = null;
+  private changeQueued = false;
+
+  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox }: HostOptions = {}) {
+    super();
+    this.store = store;
+    this.fs = fs;
+    this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
+    this.makeSandbox = sandbox;
+    HOSTS.set(store, this);
+    store.subscribe(() => this.storeChanged());
+  }
+
+  // Lifecycle ----------------------------------------------------------------
+
+  private storeChanged() {
+    if (!this.store.signedIn) {
+      if (this.running.size) this.revokeAll();
+      this.loaded = false;
+      return;
+    }
+    if (!this.loaded && this.store.hasWorkspace) { this.load(); return; }
+    if (this.changeQueued) return;
+    this.changeQueued = true;
+    queueMicrotask(() => {
+      this.changeQueued = false;
+      this.broadcast("change", null);
+    });
+  }
+
+  // Reads what is installed and starts what is enabled.
+  async load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    this.installed.clear();
+    for (const id of this.list("ext_installed")) {
+      const saved = this.store.read(`ext:${id}`);
+      if (!saved) continue;
+      try {
+        const { manifest, code } = JSON.parse(saved);
+        this.installed.set(id, { manifest: validateManifest(manifest), code: String(code), source: "index" });
+      } catch (e) {
+        this.errors.set(id, (e as Error).message);
+      }
+    }
+    await this.scanFolder();
+    for (const id of this.list("ext_enabled")) {
+      if (!this.installed.has(id)) continue;
+      if (!this.store.read(`ext_token:${id}`)) { this.errors.set(id, "Enable it again to give it a token."); continue; }
+      this.start(id);
+    }
+    this.changed();
+  }
+
+  // Extensions unpacked into the vault folder: <vault>/.aquamarine/extensions/<name>/.
+  async scanFolder() {
+    const vault = this.store.vault;
+    if (!this.fs || !vault?.enabled) return;
+    const dir = `${vault.path}/${FOLDER}`;
+    let entries;
+    try { entries = await this.fs.readDir(dir); } catch { return; }
+    for (const entry of entries) {
+      if (!entry.isDirectory) continue;
+      try {
+        const manifest = validateManifest(JSON.parse(await this.fs.readText(`${dir}/${entry.name}/manifest.json`)));
+        const code = await this.fs.readText(`${dir}/${entry.name}/${manifest.main}`);
+        if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+        this.installed.set(manifest.id, { manifest, code, source: "folder" });
+      } catch (e) {
+        this.errors.set(entry.name, `${entry.name}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  async rescan() {
+    for (const [id, ext] of this.installed) if (ext.source === "folder") this.installed.delete(id);
+    await this.scanFolder();
+    this.changed();
+  }
+
+  get folder() {
+    const vault = this.store.vault;
+    return this.fs && vault?.enabled ? `${vault.path}/${FOLDER}` : null;
+  }
+
+  states(): ExtensionState[] {
+    const enabled = this.list("ext_enabled");
+    return [...this.installed.values()]
+      .map(({ manifest, source }) => ({ id: manifest.id, manifest, source, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
+      .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
+  }
+
+  // Problems with folders that did not load as extensions.
+  folderErrors() {
+    return [...this.errors.entries()].filter(([id]) => !this.installed.has(id)).map(([, message]) => message);
+  }
+
+  // Index and install --------------------------------------------------------
+
+  get indexUrl() {
+    return this.store.read("ext_index_url") || `${this.store.server}/extensions/index.json`;
+  }
+
+  setIndexUrl(url: string) {
+    const trimmed = url.trim();
+    if (trimmed && !/^https?:\/\//.test(trimmed)) throw new Error("The index address must start with http:// or https://");
+    this.store.write("ext_index_url", trimmed || null);
+    this.changed();
+  }
+
+  async index(): Promise<IndexEntry[]> {
+    return validateIndex(await (await this.fetchOk(this.indexUrl)).json());
+  }
+
+  async install(entry: IndexEntry) {
+    const base = new URL(entry.url.endsWith("/") ? entry.url : `${entry.url}/`, this.indexUrl);
+    if (!/^https?:$/.test(base.protocol)) throw new Error("Extensions install over http or https only");
+    const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", base).href)).json());
+    if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
+    const current = this.installed.get(manifest.id);
+    if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the vault folder`);
+    const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
+    if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
+    this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code }));
+    this.setList("ext_installed", [...new Set([...this.list("ext_installed"), manifest.id])]);
+    this.installed.set(manifest.id, { manifest, code, source: "index" });
+    this.errors.delete(manifest.id);
+    if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
+    this.changed();
+    return manifest;
+  }
+
+  async uninstall(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext) return;
+    if (ext.source === "folder") throw new Error("Remove its folder from the vault to uninstall it");
+    await this.disable(id);
+    this.installed.delete(id);
+    this.errors.delete(id);
+    this.store.write(`ext:${id}`, null);
+    this.store.write(`ext_settings:${id}`, null);
+    this.setList("ext_installed", this.list("ext_installed").filter((i) => i !== id));
+    this.changed();
+  }
+
+  // Index pages and extension files are fetched without the user's token.
+  private async fetchOk(url: string) {
+    const response = await this.fetchFn(url, { headers: { Accept: "application/json, text/javascript" } });
+    if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+    return response;
+  }
+
+  // Enable and disable -------------------------------------------------------
+
+  // Mints a token with the manifest's scopes, then starts the extension.
+  async enable(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext) throw new Error("That extension is not installed");
+    if (!this.store.read(`ext_token:${id}`)) {
+      const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
+        name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
+      });
+      this.store.write(`ext_token:${id}`, device.token);
+      this.store.write(`ext_device:${id}`, device.id);
+    }
+    this.setList("ext_enabled", [...new Set([...this.list("ext_enabled"), id])]);
+    this.errors.delete(id);
+    this.start(id);
+    this.changed();
+  }
+
+  // Stops the extension and revokes its token on the server.
+  async disable(id: string) {
+    this.stop(id);
+    this.setList("ext_enabled", this.list("ext_enabled").filter((i) => i !== id));
+    const device = this.store.read(`ext_device:${id}`);
+    this.store.write(`ext_token:${id}`, null);
+    this.store.write(`ext_device:${id}`, null);
+    this.changed();
+    if (device) {
+      try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
+    }
+  }
+
+  // Sign-out: the extension tokens go with the user's.
+  private revokeAll() {
+    for (const [id, ext] of this.running) {
+      this.stop(id);
+      ext.api.delete("/session").catch(() => {});
+      this.store.write(`ext_token:${id}`, null);
+      this.store.write(`ext_device:${id}`, null);
+    }
+  }
+
+  private start(id: string) {
+    const ext = this.installed.get(id);
+    const token = this.store.read(`ext_token:${id}`);
+    if (!ext || !token || this.running.has(id)) return;
+    const { manifest } = ext;
+    const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
+    const sandbox = this.makeSandbox(ext.code, {
+      manifest: { id: manifest.id, name: manifest.name, version: manifest.version },
+      methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
+    });
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), seq: 0, pending: new Map() };
+    this.running.set(id, running);
+    sandbox.onMessage((m) => this.receive(running, m));
+  }
+
+  private stop(id: string) {
+    const ext = this.running.get(id);
+    if (!ext) return;
+    ext.sandbox.terminate();
+    for (const p of ext.pending.values()) { clearTimeout(p.timer); p.reject(new Error("the extension was stopped")); }
+    this.running.delete(id);
+    this.changed();
+  }
+
+  // Messages -------------------------------------------------------------------
+
+  private receive(ext: Running, m: any) {
+    if (!m || typeof m !== "object" || this.running.get(ext.manifest.id) !== ext) return;
+    switch (m.t) {
+      case "call":
+        this.call(ext, m.method, Array.isArray(m.args) ? m.args : []).then(
+          (value) => ext.sandbox.post({ t: "result", id: m.id, value: value ?? null }),
+          (e) => ext.sandbox.post({ t: "result", id: m.id, error: { message: e.message, ...(e instanceof ScopeError ? { scope: e.scope } : {}) } })
+        );
+        break;
+      case "register":
+        this.register(ext, m.what, m.def);
+        break;
+      case "result": {
+        const p = ext.pending.get(m.id);
+        if (!p) return;
+        ext.pending.delete(m.id);
+        clearTimeout(p.timer);
+        m.error ? p.reject(new Error(String(m.error.message || "failed"))) : p.resolve(m.value);
+        break;
+      }
+      case "error":
+        this.errors.set(ext.manifest.id, String(m.message));
+        this.changed();
+        break;
+      case "ready":
+        this.changed();
+        break;
+    }
+  }
+
+  private register(ext: Running, what: unknown, def: unknown) {
+    try {
+      const d = obj(def, "registration");
+      const name = str(d.name, "name").slice(0, 60);
+      if (what === "widget") {
+        const kind = str(d.kind, "widget kind");
+        if (!KIND.test(kind)) throw new Error("widget kind must be lowercase letters, digits and dashes");
+        if (ext.widgets.size >= 10) throw new Error("an extension may register at most 10 widgets");
+        ext.widgets.set(kind, { extensionId: ext.manifest.id, kind, name });
+      } else if (what === "command") {
+        const id = str(d.id, "command id");
+        if (!KIND.test(id)) throw new Error("command id must be lowercase letters, digits and dashes");
+        if (ext.commands.size >= 20) throw new Error("an extension may register at most 20 commands");
+        ext.commands.set(id, { extensionId: ext.manifest.id, extensionName: ext.manifest.name, id, name });
+      }
+      this.changed();
+    } catch (e) {
+      this.errors.set(ext.manifest.id, (e as Error).message);
+      this.changed();
+    }
+  }
+
+  private ask(ext: Running, message: Record<string, unknown>) {
+    return new Promise<unknown>((resolve, reject) => {
+      const id = ++ext.seq;
+      const timer = setTimeout(() => { ext.pending.delete(id); reject(new Error(`${ext.manifest.name} did not answer in time`)); }, CALL_TIMEOUT);
+      ext.pending.set(id, { resolve, reject, timer });
+      ext.sandbox.post({ ...message, id });
+    });
+  }
+
+  private broadcast(name: string, data: unknown) {
+    for (const ext of this.running.values()) ext.sandbox.post({ t: "event", name, data });
+  }
+
+  viewChanged(view: View) {
+    this.broadcast("view", view);
+  }
+
+  // Widgets and commands -----------------------------------------------------
+
+  widgetKind(entry: WidgetEntry) { return `ext:${entry.extensionId}:${entry.kind}`; }
+
+  widgets(): WidgetEntry[] {
+    return [...this.running.values()].flatMap((ext) => [...ext.widgets.values()]);
+  }
+
+  widget(kind: string): WidgetEntry | null {
+    const [prefix, extensionId, extKind] = kind.split(":");
+    if (prefix !== "ext") return null;
+    return this.running.get(extensionId)?.widgets.get(extKind) || null;
+  }
+
+  commands(): CommandEntry[] {
+    return [...this.running.values()].flatMap((ext) => [...ext.commands.values()]);
+  }
+
+  async runCommand(extensionId: string, command: string) {
+    const ext = this.running.get(extensionId);
+    if (!ext?.commands.has(command)) throw new Error("That command is gone");
+    await this.ask(ext, { t: "command", command });
+  }
+
+  // The widget's HTML for what the active tab shows. `note` goes along
+  // only when the extension may read notes.
+  async render(extensionId: string, kind: string, view: View): Promise<string> {
+    const ext = this.running.get(extensionId);
+    if (!ext?.widgets.has(kind)) return "";
+    const note = view.pageId && ext.manifest.scopes.includes("read:notes") ? this.store.pages.get(view.pageId) || null : null;
+    const html = await this.ask(ext, { t: "render", kind, ctx: { view, note } });
+    return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
+  }
+
+  // API ------------------------------------------------------------------------
+
+  // Checks the scope, then runs the method. Public so tests can call it as
+  // the sandbox would.
+  async call(ext: Running | string, method: unknown, args: unknown[]): Promise<unknown> {
+    const running = typeof ext === "string" ? this.running.get(ext) : ext;
+    if (!running) throw new Error("the extension is not running");
+    if (typeof method !== "string" || !(method in METHOD_SCOPES)) throw new Error(`unknown method ${JSON.stringify(method)}`);
+    const scope = METHOD_SCOPES[method];
+    if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
+    return HANDLERS[method].call(this, running, args);
+  }
+
+  private async fetchPage(ext: Running, id: string) {
+    const known = this.store.pages.get(id);
+    if (known && known.body != null) return known;
+    const page = await ext.api.page(id);
+    this.store.pages.set(id, page);
+    return page;
+  }
+
+  private adoptTask(task: Task) {
+    this.store.tasks.set(task.id, task);
+    this.store.changed();
+    return task;
+  }
+
+  // Storage helpers ----------------------------------------------------------
+
+  private list(key: string): string[] {
+    try { const v = JSON.parse(this.store.read(key) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; }
+  }
+  private setList(key: string, ids: string[]) { this.store.write(key, ids.length ? JSON.stringify(ids) : null); }
+
+  changed() {
+    this.dispatchEvent(new Event("change"));
+    this.store.changed();
+  }
+}
+
+// One handler per method in spec.json; `this` is the host.
+const HANDLERS: Record<string, Handler> = {
+  "notes.list"() { return this.store.pageList.map(withoutBody); },
+  "notes.get"(ext, [id]) { return this.fetchPage(ext, str(id, "id")); },
+  "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
+  async "notes.create"(ext, [attrs]) {
+    const a = pick(attrs, ["title", "body"], "note");
+    const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "");
+    this.store.pages.set(page.id, page);
+    this.store.changed();
+    return page;
+  },
+  async "notes.update"(ext, [id, attrs]) {
+    const page = await ext.api.updatePage(str(id, "id"), pick(attrs, ["title", "body", "tag_names"], "changes"));
+    this.store.pages.set(page.id, page);
+    this.store.changed();
+    return page;
+  },
+  "tasks.list"() {
+    const tasks = [...this.store.tasks.values()];
+    return [...tasks.filter((t) => t.status !== "done"), ...tasks.filter((t) => t.status === "done")];
+  },
+  "tasks.get"(_ext, [id]) {
+    const task = this.store.tasks.get(str(id, "id"));
+    if (!task) throw new Error("no such task");
+    return task;
+  },
+  async "tasks.create"(ext, [attrs]) {
+    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "task");
+    str(a.title, "title");
+    return this.adoptTask(await ext.api.createTask(a as Partial<Task>));
+  },
+  async "tasks.update"(ext, [id, attrs]) {
+    const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "changes");
+    return this.adoptTask(await ext.api.updateTask(str(id, "id"), a as Partial<Task>));
+  },
+  async "tasks.complete"(ext, [id]) { return this.adoptTask(await ext.api.completeTask(str(id, "id"))); },
+  async "tasks.reopen"(ext, [id]) { return this.adoptTask(await ext.api.reopenTask(str(id, "id"))); },
+  "routines.list"() { return this.store.routineList; },
+  "routines.get"(_ext, [id]) {
+    const routine = this.store.routines.get(str(id, "id"));
+    if (!routine) throw new Error("no such routine");
+    return routine;
+  },
+  async "routines.start"(ext, [id]) {
+    const run = await ext.api.startRun(str(id, "id"));
+    this.store.changed();
+    return run;
+  },
+  "tags.list"() {
+    const counts = new Map<string, number>();
+    for (const page of this.store.pageList) for (const tag of page.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+    for (const task of this.store.tasks.values()) for (const tag of task.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
+  },
+  "workspace.info"() { return { name: this.store.workspaceName, user: this.store.userName, timezone: this.store.pref("timezone") }; },
+  "workspace.layout"() { return this.store.preferences.layout ?? null; },
+  "workspace.view"() { return this.view?.() || { route: "", pageId: null }; },
+  "workspace.open"(_ext, [route]) {
+    const r = str(route, "route");
+    if (!ROUTE.test(r)) throw new Error("route must look like today or page/<id>");
+    this.open?.(r);
+  },
+  "settings.get"(ext) {
+    try { return JSON.parse(this.store.read(`ext_settings:${ext.manifest.id}`) || "{}"); } catch { return {}; }
+  },
+  "settings.set"(ext, [values]) {
+    const json = JSON.stringify(obj(values, "settings"));
+    if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
+    this.store.write(`ext_settings:${ext.manifest.id}`, json);
+    return JSON.parse(json);
+  }
+};

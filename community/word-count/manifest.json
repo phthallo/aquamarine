@@ -1,0 +1,10 @@
+{
+  "id": "word-count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "minAppVersion": "0.1.0",
+  "description": "A widget with the word, character and reading-time count of the open note.",
+  "author": "Aquamarine",
+  "scopes": ["read:notes"],
+  "main": "main.js"
+}

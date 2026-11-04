@@ -1,0 +1,87 @@
+import { createResource, createSignal, For, Show } from "solid-js";
+import { Button } from "~/ui/button";
+import { useStore } from "../../solid";
+import type { Store } from "../../store";
+import { Row } from "./row";
+import { attempt, note } from "../../notify";
+import { confirm } from "../confirm";
+import { hostFor, type ExtensionState } from "../../extensions/host";
+import type { IndexEntry } from "../../extensions/manifest";
+
+// "read:notes" as a sentence fragment for the permission prompt.
+export function scopeLabel(scope: string) {
+  const [verb, family] = scope.split(":");
+  return `${verb === "write" ? "Change" : "Read"} ${family}`;
+}
+
+export function Extensions(props: { store: Store }) {
+  const store = useStore(props.store);
+  const host = () => (store(), hostFor(props.store));
+  const states = () => host()?.states() || [];
+  const [index, { refetch }] = createResource(async () => {
+    const h = hostFor(props.store);
+    if (!h) return [] as IndexEntry[];
+    try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
+  });
+  const available = () => (index() || []).filter((entry) => !states().some((s) => s.id === entry.id));
+  const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
+
+  async function enable(state: ExtensionState) {
+    const scopes = state.manifest.scopes;
+    const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It gets a token with only these scopes.` : "It asks for no access to your data.";
+    if (await confirm(`Enable ${state.manifest.name}?`, { body, action: "Enable" })) await attempt(() => host()!.enable(state.id));
+  }
+  async function uninstall(state: ExtensionState) {
+    if (await confirm(`Uninstall ${state.manifest.name}?`, { body: "Its token is revoked and its settings on this device are removed.", action: "Uninstall", danger: true })) await attempt(() => host()!.uninstall(state.id));
+  }
+  async function saveIndex(e: Event) {
+    e.preventDefault();
+    await attempt(() => host()!.setIndexUrl(indexUrl() ?? ""));
+    setIndexUrl(null);
+    refetch();
+  }
+
+  return (
+    <div class="group" id="extensions">
+      <h2>Extensions</h2>
+      <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the vault folder."><span /></Row>}>{(state) => (
+        <Row
+          label={`${state.manifest.name} ${state.manifest.version}`}
+          hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the vault folder" : null, state.error].filter(Boolean).join(" · ")}
+        >
+          <div class="row">
+            <Show when={state.enabled} fallback={<Button size="sm" onClick={() => enable(state)}>Enable</Button>}>
+              <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.disable(state.id))}>Disable</Button>
+            </Show>
+            <Show when={state.source === "index"}><Button size="sm" variant="outline" onClick={() => uninstall(state)}>Uninstall</Button></Show>
+          </div>
+        </Row>
+      )}</For>
+      <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message}><span /></Row>}</For>
+      <Row label="Community index" hint={index.loading ? "Loading" : `${available().length} available at ${host()?.indexUrl || ""}`} block>
+        <Show when={indexUrl() == null} fallback={
+          <form class="row" onSubmit={saveIndex}>
+            <input type="url" placeholder="https://…/index.json (empty for the server's own)" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} />
+            <Button size="sm" type="submit">Save</Button>
+            <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
+          </form>
+        }>
+          <div class="ext-index">
+            <For each={available()}>{(entry) => (
+              <div class="row ext-entry">
+                <div><strong>{entry.name}</strong><div class="hint">{[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}</div></div>
+                <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
+              </div>
+            )}</For>
+            <div class="row">
+              <Button size="sm" variant="outline" onClick={() => refetch()}>Refresh</Button>
+              <Button size="sm" variant="outline" onClick={() => setIndexUrl(props.store.read("ext_index_url") || "")}>Change index</Button>
+              <Show when={host()?.folder}><Button size="sm" variant="outline" onClick={() => attempt(() => host()!.rescan())}>Rescan folder</Button></Show>
+            </div>
+          </div>
+        </Show>
+      </Row>
+      <Show when={host()?.folder}>{(folder) => <Row label="Vault folder" hint="Unpacked extensions here load on start."><span class="muted">{folder()}</span></Row>}</Show>
+    </div>
+  );
+}

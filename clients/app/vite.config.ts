@@ -2,9 +2,11 @@ import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const src = fileURLToPath(new URL("./src/", import.meta.url));
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
 // Tauri serves the built files from dist and runs the dev server on 1420.
 // The stylesheet and the task views come from the Rails app so the two
@@ -12,6 +14,8 @@ const src = fileURLToPath(new URL("./src/", import.meta.url));
 export default defineConfig({
   plugins: [solid(), tailwindcss()],
   clearScreen: false,
+  // Extensions compare their minAppVersion against this.
+  define: { __APP_VERSION__: JSON.stringify(version) },
   // Relative asset paths let one build serve Tauri and the Rails /app route.
   base: "./",
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
