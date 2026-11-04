@@ -35,7 +35,8 @@ module Api::V1::Serializer
       )
     when Tag then record.slice(:id, :name, :color)
     when Notification then record.slice(:id, :kind, :title, :body, :path, :read_at, :created_at)
-    when Session then record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :created_at).merge(current: record == Current.session)
+    when Session
+      record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :created_at, :scopes, :extension_id).merge(current: record == Current.session)
     when Passkey then record.slice(:id, :name, :created_at)
     when Webhook then record.slice(:id, :url, :events, :enabled, :last_delivered_at, :last_status, :created_at)
     when Membership

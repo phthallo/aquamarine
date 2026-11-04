@@ -1,10 +1,13 @@
 # JSON API used by the desktop app, the Android app and the browser extension.
 # Bearer tokens come from Settings > Devices; browser sessions work too.
+# A token with a scope list (an extension's or an MCP client's) only reaches
+# the controllers ApiScope::RULES grants it.
 class Api::V1::BaseController < ActionController::API
   include ActionController::Cookies
   include Authentication
 
   before_action :set_account
+  before_action :require_scope
 
   rescue_from ActiveRecord::RecordNotFound do
     render json: { error: "not found" }, status: :not_found
@@ -26,6 +29,26 @@ class Api::V1::BaseController < ActionController::API
     account_id = request.headers["X-Aquamarine-Account"].presence || params[:account_id].presence
     Current.account = account_id ? user.accounts.find(account_id) : user.accounts.order(:created_at).first
     render(json: { error: "no workspace" }, status: :forbidden) unless Current.account
+  end
+
+  def require_scope
+    session_record = Current.session
+    return if session_record.nil? || session_record.full?
+
+    required = ApiScope.required(controller_path, read: request.get? || request.head?)
+    if required.nil?
+      render json: { error: "this token cannot use #{controller_path.delete_prefix('api/v1/')}" }, status: :forbidden
+    elsif required.equal?(ApiScope::ANY_READ)
+      render json: { error: "a read scope is required", scopes: ApiScope::READ }, status: :forbidden unless session_record.allows_any?(ApiScope::READ)
+    else
+      missing = required.reject { session_record.allows?(_1) }
+      render json: { error: "scope #{missing.join(' ')} required", scopes: missing }, status: :forbidden if missing.any?
+    end
+  end
+
+  # Whether the token may read records of a family; a browser session may.
+  def can_read?(family)
+    Current.session.nil? || Current.session.allows?("read:#{family}")
   end
 
   def serialize(record)

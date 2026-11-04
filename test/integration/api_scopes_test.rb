@@ -1,0 +1,123 @@
+require "test_helper"
+
+# Scoped tokens: what a token with a scope list can and cannot reach. Full
+# tokens (no list) are what the rest of the suite uses, so their access is
+# covered there.
+class ApiScopesTest < ActionDispatch::IntegrationTest
+  # Sign-in and server description need no scope.
+  UNSCOPED = %w[api/v1/servers api/v1/sessions api/v1/profiles].freeze
+
+  setup do
+    @identity, @user, @account = create_workspace("scopes@aquamarine.test")
+    @full = device_headers(@identity, @account)
+  end
+
+  test "a token without scopes is refused on every API route" do
+    headers = scoped_headers
+    api_routes.each do |verb, path, controller|
+      process(verb, path, headers: headers)
+      assert_response :forbidden, "#{verb.upcase} #{path} (#{controller})"
+      assert_match(/scope|token/, json["error"], "#{verb.upcase} #{path}")
+    end
+  end
+
+  test "a token with every scope is refused on no API route" do
+    headers = scoped_headers(*ApiScope::ALL)
+    api_routes.each do |verb, path, controller|
+      process(verb, path, headers: headers)
+      refused = response.status == 401 || (response.status == 403 && json["error"].match?(/scope|token/))
+      assert_not refused, "#{verb.upcase} #{path} (#{controller}): #{response.body}"
+    end
+  end
+
+  test "a read scope opens its family's reads and nothing else" do
+    headers = scoped_headers("read:tasks")
+    get api_v1_tasks_path, headers: headers
+    assert_response :success
+    post api_v1_tasks_path, headers: headers, params: { title: "No" }
+    assert_response :forbidden
+    assert_equal [ "write:tasks" ], json["scopes"]
+    get api_v1_pages_path, headers: headers
+    assert_response :forbidden
+    assert_equal [ "read:notes" ], json["scopes"]
+
+    headers = scoped_headers("write:tasks")
+    post api_v1_tasks_path, headers: headers, params: { title: "Yes" }
+    assert_response :created
+    get api_v1_tasks_path, headers: headers
+    assert_response :forbidden
+  end
+
+  test "a scoped token cannot hand out a scope it lacks" do
+    headers = scoped_headers("write:settings", "read:tasks")
+    post api_v1_settings_devices_path, headers: headers, params: { name: "Wider", scopes: %w[read:tasks write:tasks] }
+    assert_response :forbidden
+    assert_match "write:tasks", json["error"]
+
+    post api_v1_settings_devices_path, headers: headers, params: { name: "Narrower", scopes: %w[read:tasks] }
+    assert_response :created
+    assert_equal %w[read:tasks], json["scopes"]
+    narrower = { "Authorization" => "Bearer #{json['token']}", "X-Aquamarine-Account" => @account.id }
+    get api_v1_tasks_path, headers: narrower
+    assert_response :success
+    get api_v1_settings_devices_path, headers: narrower
+    assert_response :forbidden
+
+    post api_v1_settings_devices_path, headers: headers, params: { name: "Same" }
+    assert_response :created
+    assert_equal %w[write:settings read:tasks], json["scopes"]
+  end
+
+  test "a full token hands out full tokens, scoped ones and extension tokens" do
+    post api_v1_settings_devices_path, headers: @full, params: { name: "Phone" }
+    assert_response :created
+    assert_nil json["scopes"]
+
+    post api_v1_settings_devices_path, headers: @full, params: { name: "Word count", kind: "extension", extension_id: "word-count", scopes: %w[read:notes] }
+    assert_response :created
+    assert_equal "extension", json["kind"]
+    assert_equal "word-count", json["extension_id"]
+    get api_v1_settings_devices_path, headers: @full
+    assert_equal %w[read:notes], json.find { _1["extension_id"] == "word-count" }["scopes"]
+
+    post api_v1_settings_devices_path, headers: @full, params: { name: "Bad", scopes: %w[read:everything] }
+    assert_response :unprocessable_entity
+  end
+
+  test "search and the change feed answer only the families the token reads" do
+    @account.pages.create!(title: "Milk notes", body: "about milk")
+    @account.tasks.create!(title: "Buy milk")
+
+    get api_v1_search_path, headers: scoped_headers("read:notes"), params: { q: "milk" }
+    assert_response :success
+    assert_equal [ "Milk notes" ], json["pages"].map { _1["title"] }
+    assert_empty json["tasks"]
+
+    get api_v1_changes_path, headers: @full, params: { since: 0 }
+    cursor = json["cursor"]
+    assert_equal %w[Page Task], json["changes"].map { _1["type"] }.uniq.sort
+
+    get api_v1_changes_path, headers: scoped_headers("read:tasks"), params: { since: 0 }
+    assert_response :success
+    assert_equal [ "Task" ], json["changes"].map { _1["type"] }.uniq
+    assert_equal cursor, json["cursor"]
+  end
+
+  private
+
+  def scoped_headers(*scopes)
+    token = @identity.sessions.create!(kind: "device", name: "Scoped", scopes: scopes).token
+    { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => @account.id, "Accept" => "application/json" }
+  end
+
+  # Every /api/v1 route as [verb, path with ids filled in, controller].
+  def api_routes
+    Rails.application.routes.routes.filter_map do |route|
+      path = route.path.spec.to_s.sub("(.:format)", "")
+      next unless path.start_with?("/api/v1/")
+      controller = route.defaults[:controller]
+      next if UNSCOPED.include?(controller)
+      [ route.verb.downcase.to_sym, path.gsub(/:\w+/) { SecureRandom.uuid }, controller ]
+    end
+  end
+end

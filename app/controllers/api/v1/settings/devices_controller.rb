@@ -1,12 +1,19 @@
-# Every session of the signed-in identity: device tokens and browser
-# sessions. The token of a new device is in the create response only.
+# Every session of the signed-in identity: device tokens, extension tokens
+# and browser sessions. The token of a new one is in the create response
+# only. A new token takes `scopes`; without them it is as wide as the
+# token asking, and a scoped token cannot hand out a scope it lacks.
 class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
   def index
     render json: Current.identity.sessions.order(created_at: :desc).map { serialize(_1) }
   end
 
   def create
-    device = Current.identity.sessions.create!(kind: "device", name: params[:name].presence || "Device")
+    scopes = params.key?(:scopes) ? Array(params[:scopes]).map(&:to_s) : Current.session&.scopes
+    unless scopes.nil? || Current.session.nil? || Current.session.allows_all?(scopes)
+      return render json: { error: "this token cannot grant #{(scopes - Current.session.scope_list).join(' ')}" }, status: :forbidden
+    end
+    kind = params[:kind].to_s == "extension" ? "extension" : "device"
+    device = Current.identity.sessions.create!(kind: kind, name: params[:name].presence || "Device", scopes: scopes, extension_id: params[:extension_id].presence)
     render json: serialize(device).merge(token: device.token), status: :created
   end
 

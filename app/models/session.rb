@@ -1,11 +1,12 @@
 class Session < ApplicationRecord
-  KINDS = %w[browser device].freeze
+  KINDS = %w[browser device extension].freeze
   BROWSER_LIFETIME = 30.days
 
   belongs_to :identity
   has_secure_token length: 36
 
   validates :kind, inclusion: { in: KINDS }
+  validate :scopes_are_known
 
   before_create :set_request_details
 
@@ -23,7 +24,33 @@ class Session < ApplicationRecord
     kind == "browser" && created_at < BROWSER_LIFETIME.ago
   end
 
+  # A token without a scope list has every scope.
+  def full?
+    scopes.nil?
+  end
+
+  def allows?(scope)
+    full? || scopes.include?(scope)
+  end
+
+  def allows_all?(required)
+    required.all? { allows?(_1) }
+  end
+
+  def allows_any?(candidates)
+    candidates.any? { allows?(_1) }
+  end
+
+  def scope_list
+    scopes || ApiScope::ALL
+  end
+
   private
+
+  def scopes_are_known
+    return if scopes.nil? || ApiScope.valid?(scopes)
+    errors.add(:scopes, "must be from #{ApiScope::ALL.join(', ')}")
+  end
 
   def set_request_details
     self.user_agent ||= Current.user_agent
