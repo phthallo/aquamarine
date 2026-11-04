@@ -28,6 +28,7 @@ Rails.application.routes.draw do
   scope ":account_id", as: :account do
     get "/", to: "starts#show", as: :root
     get "start", to: "starts#show", as: :start
+    get "app", to: "app#show", as: :app
     delete "/", to: "accounts#destroy", as: :delete
 
     resource :onboarding, only: %i[show update]
