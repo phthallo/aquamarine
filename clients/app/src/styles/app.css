@@ -195,8 +195,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .drop-overlay.line.right { left: auto; width: 4px; }
 .drop-overlay.line.top { bottom: auto; height: 4px; }
 .drop-overlay.line.bottom { top: auto; height: 4px; }
-.tab.drop-before, .wtab.drop-before { box-shadow: -2px 0 0 var(--accent); }
-.tab.drop-after, .wtab.drop-after { box-shadow: 2px 0 0 var(--accent); }
+/* Inset, because the tab lists scroll and clip anything drawn outside a tab. */
+.tabs.drop-active, .leaf-head.drop-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tab.drop-before, .wtab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+.tab.drop-after, .wtab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
 
 /* The widget tray drops down from the tab strip. */
 .tray { position: absolute; right: 8px; top: 100%; z-index: 4; width: min(360px, calc(100% - 16px)); padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.18)); display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; transform-origin: top right; animation: tray-in 150ms var(--ease-out); }

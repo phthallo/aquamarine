@@ -22,24 +22,20 @@ function stable(value: unknown): string {
   if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-// The band along each edge of a pane that splits it on a drop, as a share
-// of the pane; the rest of the pane adds a tab. Below `SMALL` the band is
-// too thin to aim for and the preview is a line on the edge instead.
-const EDGE = 0.2;
+// Below `SMALL` the half-pane preview is too thin to read and is drawn as a
+// line on the edge instead.
 const SMALL = 100;
 const SAVE_DELAY = 400;
 
 type Zone = Side | "center";
 
-// Where a drop at (x, y) over `rect` lands: left, right, top, bottom or center.
-export function zoneAt(rect: DOMRect, x: number, y: number): Zone {
+// The edge of `rect` nearest to (x, y), relative to its size: the side a
+// drop on a pane's body splits it on.
+export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   const px = (x - rect.left) / rect.width;
   const py = (y - rect.top) / rect.height;
-  if (px < EDGE) return "left";
-  if (px > 1 - EDGE) return "right";
-  if (py < EDGE) return "top";
-  if (py > 1 - EDGE) return "bottom";
-  return "center";
+  const edges: [Side, number][] = [["left", px], ["right", 1 - px], ["top", py], ["bottom", 1 - py]];
+  return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
 export interface Workspace {
@@ -133,19 +129,24 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     save
   };
 
-  // A horizontal list of tabs as a drop target: the insertion point comes
-  // from the pointer against each tab's middle and is marked on that tab.
+  // A header holding a horizontal list of tabs as a drop target: the
+  // insertion point comes from the pointer against each tab's middle and is
+  // marked on that tab.
   function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void) {
     const indexAt = (e: MouseEvent) => {
       const items = [...list.querySelectorAll(selector)];
       const i = items.findIndex((t) => { const r = t.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
       return i < 0 ? items.length : i;
     };
-    const clear = () => { for (const t of list.querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after"); };
+    const clear = () => {
+      list.classList.remove("drop-active");
+      for (const t of list.querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after");
+    };
     onCleanup(dropTarget(list, {
       accepts,
       over: (p, e) => {
         clear();
+        list.classList.add("drop-active");
         const i = indexAt(e);
         const items = list.querySelectorAll(selector);
         (items[i] || items[items.length - 1])?.classList.add(items[i] ? "drop-before" : "drop-after");
@@ -221,7 +222,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function accepts(node: LayoutNode, zone: Zone, p: Payload, reorder = false) {
     // A sync during the drag may have replaced the tree the payload points into.
     if (p.type === "widget" && !leaves(layout).includes(p.leaf)) return false;
-    if (node.type === "main" && zone === "center") return !!tabFor(p) || (p.type === "widget" && !!routeFor(widgetOf(p)));
     if (p.type === "widget" && zone === "center" && p.leaf === node && !reorder) return false;
     // Splitting a leaf with its only widget on its own edge changes nothing.
     if (p.type === "widget" && zone !== "center" && p.leaf === node && node.type === "leaf" && node.widgets.length === 1) return false;
@@ -229,7 +229,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   }
   async function drop(node: LayoutNode, zone: Zone, p: Payload, at?: number) {
     if (!accepts(node, zone, p, at != null)) return;
-    if (node.type === "main" && zone === "center") return dropOnTabs(p, layout.tabs.length);
     const target: Target = zone === "center" ? { leaf: node as LeafNode, at } : { node, side: zone };
     await place(p, target);
   }
@@ -292,8 +291,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function Tabs() {
     const s = useStore(store);
     return (
-      <div class="tabs">
-        <div class="tab-list" role="tablist" ref={(list) => listTarget(list, ".tab", acceptsTab, dropOnTabs)}>
+      <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
+        <div class="tab-list" role="tablist">
           <For each={(tick(), layout.tabs)}>{(tab, i) => (
             <button
               class="tab"
@@ -327,23 +326,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
-  // A node's body as a drop target. The pointer's place over it picks the
-  // zone, and an overlay previews the half the new leaf would take, or the
-  // whole body for a tab.
+  // A node's body as a drop target: a drop splits it on the edge nearest
+  // the pointer, and an overlay previews the half the new leaf would take.
+  // Adding a tab is the header's job.
   function dropBody(node: LayoutNode, body: HTMLElement) {
     const overlay = document.createElement("div");
     overlay.className = "drop-overlay";
     overlay.hidden = true;
     body.append(overlay);
-    let zone: Zone | null = null;
+    let zone: Side | null = null;
     onCleanup(dropTarget(body, {
-      accepts: (p) => !!widgetFor(p) || (node.type === "main" && p.type === "page"),
+      accepts: (p) => !!widgetFor(p),
       over: (p, e) => {
         const rect = body.getBoundingClientRect();
         zone = zoneAt(rect, e.clientX, e.clientY);
-        // The main view's middle only takes what can be a tab; a widget
-        // dropped there docks on the right, as a click in the tray does.
-        if (node.type === "main" && zone === "center" && !accepts(node, zone, p)) zone = "right";
         if (!accepts(node, zone, p)) { zone = null; overlay.hidden = true; return; }
         overlay.hidden = false;
         overlay.className = `drop-overlay ${zone}${Math.min(rect.width, rect.height) < SMALL ? " line" : ""}`;
@@ -399,8 +395,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const def = widgetByKind(widget.kind);
     return (
       <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} data-kind={widget.kind}>
-        <header class="leaf-head">
-          <div class="wtabs" role="tablist" ref={(tabs) => listTarget(tabs, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
+        <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
+          <div class="wtabs" role="tablist">
             <For each={leaf.widgets}>{(w, index) => (
               <button
                 class="wtab"
