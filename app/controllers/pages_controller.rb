@@ -3,6 +3,8 @@ class PagesController < ApplicationController
   before_action :set_page, only: %i[show edit update destroy archive restore favorite duplicate]
 
   def index
+    @tag = params[:tag].presence
+    @tagged = Current.account.pages.active.tagged(@tag).order(:title) if @tag
     @roots = Current.account.pages.active.roots.where(template: false).order(:position, :created_at).includes(:children)
     @templates = Current.account.pages.active.templates.order(:title)
     @favorites = Current.account.pages.active.favorites.order(:title)
@@ -11,9 +13,21 @@ class PagesController < ApplicationController
   end
 
   def show
-    @tasks = @page.tasks.open.ordered
-    @task = Task.new
-    @backlinks = @page.backlinks.active.order(:title)
+    respond_to do |format|
+      format.html do
+        @tasks = @page.tasks.open.ordered
+        @task = Task.new
+        @backlinks = @page.backlinks.active.order(:title)
+        @html = helpers.markdown(@page.body)
+        @outline = MarkdownRenderer.outline(@html)
+      end
+      format.md { send_data @page.body, filename: "#{@page.display_title.tr('/', '-')}.md", type: "text/markdown" }
+    end
+  end
+
+  def daily
+    page, created = Page.daily_note(Current.account, Time.zone.today)
+    redirect_to created ? edit_account_page_path(Current.account, page) : account_page_path(Current.account, page)
   end
 
   def new

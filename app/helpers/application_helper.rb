@@ -79,7 +79,7 @@ module ApplicationHelper
   end
 
   def tag_chip(tag_record)
-    tag.span(tag_record.name, class: "chip tag c-#{tag_record.color}")
+    link_to tag_record.name, account_pages_path(Current.account, tag: tag_record.name), class: "chip tag c-#{tag_record.color}"
   end
 
   def timezone_options

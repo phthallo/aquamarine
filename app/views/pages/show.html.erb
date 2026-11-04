@@ -15,6 +15,7 @@
     <% end %>
     <%= button_to @page.favorite ? "★" : "☆", favorite_account_page_path(account, @page), class: "icon-btn", title: @page.favorite ? "Unfavorite" : "Favorite", "aria-label": @page.favorite ? "Remove from favorites" : "Add to favorites" %>
     <%= link_to "Subpage", new_account_page_path(account, parent_id: @page.id), class: "btn-quiet" %>
+    <%= link_to "Download .md", account_page_path(account, @page, format: :md), class: "btn-quiet" %>
     <% if @page.archived? %>
       <%= button_to "Restore", restore_account_page_path(account, @page), class: "btn-quiet" %>
       <%= button_to "Delete", account_page_path(account, @page), method: :delete, class: "btn-danger", form: { data: { turbo_confirm: "Delete \"#{@page.display_title}\"? This cannot be undone." } } %>
@@ -32,7 +33,12 @@
     <% end %>
   </dl>
 <% end %>
-<article class="prose"><%= markdown(@page.body) %></article>
+<% if @outline.size >= 3 %>
+  <nav class="outline" aria-label="Outline">
+    <% @outline.each { |level, id, text| %><a href="#<%= id %>" class="l<%= level %>"><%= text %></a><% } %>
+  </nav>
+<% end %>
+<article class="prose"><%= @html %></article>
 <% if @page.body.blank? %><p class="empty"><%= link_to "Write something", edit_account_page_path(account, @page) %></p><% end %>
 
 <% if @page.children.any? %>

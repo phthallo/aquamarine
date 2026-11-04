@@ -21,6 +21,11 @@ class MarkdownRenderer
   # Obsidian tags: letters, digits, _, - and / with at least one non-digit.
   TAG = %r{(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)}
 
+  # Headings with ids from rendered HTML, as [level, id, text].
+  def self.outline(html)
+    Nokogiri::HTML5.fragment(html).css("h1[id], h2[id], h3[id]").map { |h| [ h.name[1].to_i, h["id"], h.text ] }
+  end
+
   def initialize(text, account:)
     @text = text.to_s
     @account = account
@@ -82,7 +87,7 @@ class MarkdownRenderer
     html = h(text)
     html = html.gsub(EMBED) { embed($1.strip, $2) }
     html = html.gsub(HIGHLIGHT, '<mark>\1</mark>')
-    html = html.gsub(TAG) { "<span class=\"chip tag\">#{$1}</span>" }
+    html = html.gsub(TAG) { "<a class=\"chip tag\" href=\"#{h(Rails.application.routes.url_helpers.account_pages_path(@account, tag: $1))}\">#{$1}</a>" }
     node.replace(Nokogiri::HTML5.fragment(html))
   end
 

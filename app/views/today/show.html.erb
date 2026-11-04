@@ -7,6 +7,7 @@
     <%= link_to "‹", account_today_path(account, date: @date - 1), class: "btn-quiet", "aria-label": "Previous day" %>
     <%= link_to "Today", account_today_path(account), class: "btn-quiet" if @date != Time.zone.today %>
     <%= link_to "›", account_today_path(account, date: @date + 1), class: "btn-quiet", "aria-label": "Next day" %>
+    <%= link_to "Daily note", account_daily_page_path(account), class: "btn-quiet" if @date == Time.zone.today && account.sidebar_sections.include?("pages") %>
     <%= button_to "Auto-plan", autoplan_account_tasks_path(account, date: @date), class: "btn", title: "Fill free time with open tasks" %>
     <%= link_to "Focus", new_account_focus_session_path(account), class: "btn-primary" %>
   </div>

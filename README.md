@@ -103,6 +103,12 @@ Settings > Import takes a vault zip or loose `.md` files (folders become
 parent pages) and Settings > Export writes the pages back out as a vault.
 The Android app opens `.md` files from other apps as new pages.
 
+A page shows an outline of its headings, downloads as a single `.md` file,
+and its tag chips open the list of pages with that tag. "Daily note" on the
+Pages and Today screens opens today's note (titled `YYYY-MM-DD` under a
+"Daily notes" page), creating it from a template called "Daily note" when
+one exists.
+
 ## AI
 
 No core path calls a model. The optional Ask page uses a workspace's own

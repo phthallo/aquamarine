@@ -22,7 +22,7 @@ class MarkdownRendererTest < ActiveSupport::TestCase
     html = render("![[Target]] ==important== #work/deep and `#not-a-tag` and x#no")
     assert_includes html, %(class="wikilink embed")
     assert_includes html, "<mark>important</mark>"
-    assert_includes html, %(<span class="chip tag">work/deep</span>)
+    assert_includes html, %(<a class="chip tag" href="/#{@account.id}/pages?tag=work%2Fdeep">work/deep</a>)
     assert_includes html, "<code>#not-a-tag</code>"
     assert_includes html, "x#no"
   end

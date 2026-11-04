@@ -29,6 +29,7 @@ class Page < ApplicationRecord
     q = "%#{sanitize_sql_like(query.to_s.strip)}%"
     where("title ILIKE :q OR body ILIKE :q", q: q)
   }
+  scope :tagged, ->(name) { joins(:tags).where(tags: { name: name }).distinct }
   scope :by_title_or_alias, ->(name) {
     where("LOWER(title) = :n OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = :n)", n: name.to_s.downcase)
   }
@@ -41,6 +42,22 @@ class Page < ApplicationRecord
 
   before_validation :apply_frontmatter, if: :body_changed?
   after_save :refresh_links, if: :saved_change_to_body?
+
+  DAILY_FOLDER = "Daily notes"
+  DAILY_TEMPLATE = "Daily note"
+
+  # The note for a day, titled like Obsidian's default (2026-11-03), kept
+  # under a "Daily notes" page and started from a "Daily note" template if
+  # the workspace has one. Returns [page, created].
+  def self.daily_note(account, date)
+    title = date.iso8601
+    existing = account.pages.active.where(template: false).find_by(title: title)
+    return [ existing, false ] if existing
+    folder = account.pages.active.roots.where(template: false).find_or_create_by!(title: DAILY_FOLDER)
+    template = account.pages.active.templates.find_by(title: DAILY_TEMPLATE)
+    page = account.pages.create!(title: title, parent: folder, body: template ? template.rendered_body(title) : "")
+    [ page, true ]
+  end
 
   def display_title
     title.presence || "Untitled"
@@ -101,8 +118,8 @@ class Page < ApplicationRecord
   end
 
   # Expands the local date placeholders a template uses.
-  def rendered_body
-    body.gsub("{{date}}", Time.zone.today.to_s).gsub("{{title}}", display_title)
+  def rendered_body(title = display_title)
+    body.gsub("{{date}}", Time.zone.today.to_s).gsub("{{title}}", title)
   end
 
   private

@@ -60,6 +60,7 @@ Rails.application.routes.draw do
     resources :focus_sessions, only: %i[new create show update] do
       member { post :finish }
     end
+    get "pages/daily", to: "pages#daily", as: :daily_page
     resources :pages do
       member { post :archive; post :restore; post :favorite; post :duplicate }
     end

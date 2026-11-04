@@ -448,6 +448,10 @@ select { appearance: auto; }
 .properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; background: var(--surface); border-radius: var(--radius); }
 .properties dt { color: var(--ink-3); }
 .properties dd { margin: 0; }
+.outline { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin: 0 0 16px; padding: 10px 12px; border-left: 2px solid var(--line); }
+.outline a { color: var(--ink-2); }
+.outline a.l2 { padding-left: 12px; }
+.outline a.l3 { padding-left: 24px; }
 .breadcrumbs { font-size: 13px; color: var(--ink-3); display: flex; gap: 6px; flex-wrap: wrap; }
 .breadcrumbs a { color: var(--ink-2); }
 

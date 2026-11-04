@@ -73,6 +73,40 @@ class NotesTest < ActionDispatch::IntegrationTest
     assert_select ".section a", text: "Plans"
   end
 
+  test "daily note is created once from the template and kept under Daily notes" do
+    as_account(@account) { @account.pages.create!(title: "Daily note", template: true, body: "# {{title}}\n\n- [ ] plan") }
+    get account_daily_page_path(@account)
+    note = @account.pages.find_by!(title: Time.zone.today.iso8601)
+    assert_redirected_to edit_account_page_path(@account, note)
+    assert_equal "Daily notes", note.parent.title
+    assert_equal "# #{Time.zone.today.iso8601}\n\n- [ ] plan", note.body
+
+    get account_daily_page_path(@account)
+    assert_redirected_to account_page_path(@account, note)
+    assert_equal 1, @account.pages.where(title: note.title).count
+  end
+
+  test "tag chips lead to the pages with that tag" do
+    page = as_account(@account) { @account.pages.create!(title: "Deep", body: "work on #focus things") }
+    as_account(@account) { @account.pages.create!(title: "Other", body: "no tags") }
+    get account_page_path(@account, page)
+    assert_select "a.chip.tag[href=?]", account_pages_path(@account, tag: "focus"), text: "focus"
+    get account_pages_path(@account, tag: "focus")
+    assert_select "#tagged h2", text: /#focus/
+    assert_select "#tagged a", text: "Deep"
+    assert_select "#tagged a", text: "Other", count: 0
+  end
+
+  test "a page downloads as markdown and shows an outline" do
+    page = as_account(@account) { @account.pages.create!(title: "Guide", body: "# One\n\n## Two\n\n## Three\n\ntext") }
+    get account_page_path(@account, page)
+    assert_select ".outline a[href='#two']", text: "Two"
+    get account_page_path(@account, page, format: :md)
+    assert_equal "text/markdown", response.media_type
+    assert_equal page.body, response.body
+    assert_match(/filename="Guide.md"/, response.headers["Content-Disposition"])
+  end
+
   test "another account cannot read a page through the api of this one" do
     _, _, other = create_workspace("stranger@aquamarine.test")
     page = as_account(other) { other.pages.create!(title: "Private", body: "x") }

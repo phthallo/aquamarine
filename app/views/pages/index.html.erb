@@ -4,11 +4,22 @@
   <h1>Pages</h1>
   <div class="actions">
     <%= link_to "New page", new_account_page_path(account), class: "btn-primary" %>
+    <%= link_to "Daily note", account_daily_page_path(account), class: "btn" %>
     <%= link_to "New template", new_account_page_path(account, template: 1), class: "btn-quiet" %>
   </div>
 </div>
 <div class="grid-2">
   <div>
+    <% if @tag %>
+      <section class="section" id="tagged">
+        <h2>#<%= @tag %> <span class="count"><%= @tagged.size %></span> <%= link_to "Clear", account_pages_path(account), class: "btn-quiet small" %></h2>
+        <% if @tagged.any? %>
+          <div class="page-tree"><% @tagged.each { |p| %><%= link_to "#{p.icon} #{p.display_title}".strip, account_page_path(account, p) %><% } %></div>
+        <% else %>
+          <p class="empty"><strong>No pages with this tag</strong></p>
+        <% end %>
+      </section>
+    <% end %>
     <% if @favorites.any? %>
       <section class="section">
         <h2>Favorites</h2>
