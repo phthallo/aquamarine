@@ -9,6 +9,8 @@ export interface Widget {
   page_id?: string;
   task_id?: string;
   routine_id?: string;
+  // The `screen` widget's route.
+  route?: string;
   view?: string;
   filter?: unknown;
 }

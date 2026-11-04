@@ -12,7 +12,9 @@ export type Payload =
   | { type: "page"; page_id: string }
   | { type: "project"; project_id: string }
   | { type: "task"; task_id: string | null }
-  | { type: "tab"; index: number };
+  | { type: "tab"; index: number }
+  // A sidebar entry: a route without a tab yet.
+  | { type: "route"; route: string };
 
 export interface DropHandlers {
   accepts(payload: Payload, e: MouseEvent): boolean;
