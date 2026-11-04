@@ -164,4 +164,18 @@ describe("sync", () => {
     expect(store.pref("theme")).toBe("dark");
     expect(server.state.requests.at(-1).headers["X-Aquamarine-Account"]).toBe("a1");
   });
+
+  it("creates, edits and deletes tasks, keeping subtasks out of the list", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const made = await store.createTask({ title: "Pack", due_on: "2026-11-04" });
+    const sub = await store.createTask({ title: "Socks", parent_id: made.id });
+    expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk", "Pack"]);
+    expect(sub.parent_id).toBe(made.id);
+    await store.updateTask(made.id, { title: "Pack bags" });
+    expect(store.tasks.get(made.id).title).toBe("Pack bags");
+    await store.deleteTask(made.id);
+    expect(store.tasks.has(made.id)).toBe(false);
+    expect(server.state.requests.at(-1)).toMatchObject({ method: "DELETE", path: `/tasks/${made.id}` });
+  });
 });

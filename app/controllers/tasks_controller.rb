@@ -113,7 +113,7 @@ class TasksController < ApplicationController
 
   def task_params
     permitted = params.require(:task).permit(:title, :notes, :project_id, :parent_id, :page_id, :priority, :duration_minutes,
-      :due_on, :scheduled_at, :recurrence, :board_column, :tag_names, :status)
+      :due_on, :scheduled_at, :recurrence, :board_column, :location, :category, :tag_names, :status)
     permitted[:project_id] = Current.account.projects.find(permitted[:project_id]).id if permitted[:project_id].present?
     permitted[:parent_id] = Current.account.tasks.find(permitted[:parent_id]).id if permitted[:parent_id].present?
     permitted[:page_id] = Current.account.pages.find(permitted[:page_id]).id if permitted[:page_id].present?

@@ -19,10 +19,14 @@ export function viewsScreen(store, nav, initial) {
       onOpen: (task) => nav.task(task.id),
       onToggle: (task) => attempt(() => (task.status === "done" ? store.reopenTask(task.id) : store.completeTask(task.id))),
       onMove: (task, patch) => attempt(() => move(task, patch)),
+      onAdd: (patch) => nav.newTask(patch),
       onNavigate: (to) => { anchor = to; draw(); }
     });
     replace(el,
-      h("header", [h("h1", "Tasks"), h("div.actions", h("button.btn.small", { onclick: () => nav.capture() }, "Capture"))]),
+      h("header", [h("h1", "Tasks"), h("div.actions", [
+        h("button.btn.small", { onclick: () => nav.newTask({}) }, "New task"),
+        h("button.btn.small", { onclick: () => nav.capture() }, "Capture")
+      ])]),
       h("div.vswitch", VIEWS.map((v) => h("button", { type: "button", "aria-pressed": v.id === view ? "true" : "false", onclick: () => pick(v.id) }, v.name))),
       body
     );

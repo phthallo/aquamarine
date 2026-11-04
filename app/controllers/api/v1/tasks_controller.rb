@@ -42,8 +42,10 @@ class Api::V1::TasksController < Api::V1::BaseController
   private
 
   def task_params
-    permitted = params.permit(:title, :notes, :project_id, :parent_id, :page_id, :priority, :duration_minutes, :due_on, :scheduled_at, :recurrence, :board_column, :tag_names, tags: [])
+    permitted = params.permit(:title, :notes, :project_id, :parent_id, :page_id, :priority, :duration_minutes, :due_on, :scheduled_at,
+      :recurrence, :board_column, :location, :category, :tag_names, tags: [])
     permitted[:tag_names] = permitted.delete(:tags).join(",") if permitted[:tags]
+    permitted[:recurrence] = nil if permitted.key?(:recurrence) && permitted[:recurrence].blank?
     permitted[:project_id] = account.projects.find(permitted[:project_id]).id if permitted[:project_id].present?
     permitted[:parent_id] = account.tasks.find(permitted[:parent_id]).id if permitted[:parent_id].present?
     permitted[:page_id] = account.pages.find(permitted[:page_id]).id if permitted[:page_id].present?

@@ -94,9 +94,16 @@ export class Api {
   run(routineId, runId) { return this.get(`/routines/${routineId}/runs/${runId}`); }
 
   capture(text) { return this.post("/captures", { text, source: "api" }); }
+  // Reads dates, times, repeats, places, durations, priorities, tags and
+  // project keywords out of one line with the server's capture rules.
+  parse(text) { return this.post("/parse", { text }); }
+  // The task with its subtasks.
+  task(id) { return this.get(`/tasks/${id}`); }
+  createTask(attrs) { return this.post("/tasks", attrs); }
   completeTask(id) { return this.post(`/tasks/${id}/complete`); }
   reopenTask(id) { return this.post(`/tasks/${id}/reopen`); }
   updateTask(id, attrs) { return this.patch(`/tasks/${id}`, attrs); }
+  deleteTask(id) { return this.delete(`/tasks/${id}`); }
 
   startRun(routineId, finishBy) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }
   advanceRun(routineId, runId, outcome) { return this.post(`/routines/${routineId}/runs/${runId}/advance`, { outcome }); }

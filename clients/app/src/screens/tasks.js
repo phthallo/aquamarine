@@ -1,5 +1,6 @@
 import { h, attempt, dialog } from "../dom.js";
-import { fmtTime, fmtMinutes, fmtDay, isoDate } from "../format.js";
+import { fmtTime, fmtMinutes, fmtDay } from "../format.js";
+import { taskEditor } from "./task_editor.js";
 
 // One task row with a check button. Clicking the row opens the task sheet.
 export function taskRow(store, task, { showTime = false, showDue = false } = {}) {
@@ -33,26 +34,7 @@ export function taskRow(store, task, { showTime = false, showDue = false } = {})
 }
 
 export function taskSheet(store, id) {
-  return dialog((close) => {
-    const task = store.tasks.get(id);
-    if (!task) return h("p.muted", "This task is gone.");
-    const done = task.status === "done";
-    const project = store.project(task.project_id);
-    const today = store.today?.date || isoDate(new Date());
-    const tomorrow = isoDate(new Date(new Date(`${today}T00:00:00`).getTime() + 86400000));
-    const run = async (action) => { if (await attempt(action)) close(); };
-    return h("div.stack", [
-      h("h2", task.title),
-      project || task.due_on ? h("div.muted", [project?.name, task.due_on ? `due ${fmtDay(task.due_on, today)}` : null].filter(Boolean).join(" · ")) : null,
-      task.notes ? h("div.notes", task.notes) : null,
-      h("div.row", [
-        h("button.btn-primary", { onclick: () => run(() => (done ? store.reopenTask(id) : store.completeTask(id))) }, done ? "Reopen" : "Done"),
-        done ? null : h("button.btn", { onclick: () => run(() => store.updateTask(id, { due_on: today })) }, "Due today"),
-        done ? null : h("button.btn", { onclick: () => run(() => store.updateTask(id, { due_on: tomorrow })) }, "Tomorrow"),
-        h("button.btn-quiet", { onclick: () => close() }, "Close")
-      ])
-    ]);
-  }, { className: "task-sheet" });
+  return taskEditor(store, { id });
 }
 
 // Quick capture. The server parses durations, dates and project keywords

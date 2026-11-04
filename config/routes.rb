@@ -117,6 +117,7 @@ Rails.application.routes.draw do
       resources :projects, only: %i[index]
       resources :pages, only: %i[index show create update]
       resources :captures, only: :create
+      resource :parse, only: :create
       resources :routines, only: %i[index show] do
         resources :runs, controller: "routine_runs", only: %i[create show] do
           member { post :advance; post :defer; post :abandon }

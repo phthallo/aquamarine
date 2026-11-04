@@ -54,6 +54,16 @@ Updated 2026-11-03.
 - Sync between clients: a task captured in the extension appeared on the
   earlier desktop build's Today, and one captured there appeared in the
   extension popup, through the shared backend.
+- Click to add and the task editor: every task view has a "+" on each
+  column, group, day and cell, and empty space there adds a task placed
+  where the click was. The editor (web `/app` and desktop) has title,
+  description, due date, scheduled time, minutes, priority, project,
+  repeat, tags, category, location and subtasks. As the title is typed the
+  server parses it through `POST /api/v1/parse` with the capture rules
+  ("tomorrow at 5pm", "every monday", "@ the office", "#tag", "!high") and
+  fills the fields the person has not set by hand; the title is saved
+  without those fragments. Rails parser tests for each phrase, vitest
+  editor tests, screenshots at 1200 and 1600 in light and dark.
 
 ## Feature inventory (2026-11-03)
 
@@ -104,7 +114,7 @@ Planned for this goal:
 Out of scope (reason):
 - Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
   scripts (no plugin runtime; notes stay plain Markdown).
-- Map view (no location data on tasks).
+- Map view (a task's location is free text, not coordinates).
 - Members, webhooks, passkeys, devices, integrations, import and export,
   and the Ask key stay web-only: they need OAuth redirects, WebAuthn or
   file uploads in a browser.

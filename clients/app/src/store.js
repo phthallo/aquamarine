@@ -308,15 +308,26 @@ export class Store extends EventTarget {
     return result.tasks;
   }
 
+  createTask(attrs) { return this.writeTask(() => this.api.createTask(attrs)); }
   completeTask(id) { return this.writeTask(() => this.api.completeTask(id)); }
   reopenTask(id) { return this.writeTask(() => this.api.reopenTask(id)); }
   updateTask(id, attrs) { return this.writeTask(() => this.api.updateTask(id, attrs)); }
 
-  async writeTask(call) {
-    const task = await call();
-    this.tasks.set(task.id, task);
+  async deleteTask(id) {
+    await this.api.deleteTask(id);
+    this.tasks.delete(id);
     this.changed();
     this.sync();
+  }
+
+  // Subtasks stay out of the map, as in the change feed; their parent's
+  // editor loads them from the server.
+  async writeTask(call) {
+    const task = await call();
+    if (task.parent_id == null) this.tasks.set(task.id, task);
+    this.changed();
+    this.sync();
+    return task;
   }
 
   // Fetches a page with its body; the list endpoint leaves bodies out.

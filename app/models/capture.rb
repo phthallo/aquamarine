@@ -30,8 +30,9 @@ class Capture < ApplicationRecord
   def parse_line(line)
     parsed = CaptureParser.new(line, account: account).parse
     {
-      title: parsed[:title], project: parsed[:project], due_on: parsed[:due_on],
-      duration_minutes: parsed[:duration_minutes], priority: parsed[:priority], tag_names: parsed[:tags].join(",")
+      title: parsed[:title], project: parsed[:project], due_on: parsed[:due_on], scheduled_at: parsed[:scheduled_at],
+      duration_minutes: parsed[:duration_minutes], priority: parsed[:priority], tag_names: parsed[:tags].join(","),
+      recurrence: parsed[:recurrence], location: parsed[:location]
     }
   end
 end

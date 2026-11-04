@@ -6,6 +6,7 @@ import { routinesScreen, routineRunScreen } from "./routines.js";
 import { pagesScreen, pageScreen } from "./pages.js";
 import { settingsScreen } from "./settings.js";
 import { captureDialog, taskSheet } from "./tasks.js";
+import { taskEditor } from "./task_editor.js";
 import { viewsScreen } from "./views.js";
 import { newWorkspace } from "./gate.js";
 
@@ -35,6 +36,7 @@ export function shell(store) {
       drawSide();
     },
     task: (id) => taskSheet(store, id),
+    newTask: (patch) => taskEditor(store, { patch }),
     routine: (id) => nav.go(`routines/${id}`),
     page: (id) => nav.go(`page/${id}`),
     newPage: (title) => {

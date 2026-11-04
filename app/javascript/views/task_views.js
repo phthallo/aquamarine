@@ -30,6 +30,7 @@ export function renderTaskView(view, tasks, options = {}) {
     onOpen: options.onOpen,
     onToggle: options.onToggle,
     onMove: options.onMove,
+    onAdd: options.onAdd,
     onNavigate: options.onNavigate
   };
   ctx.today = options.today || dayOf(new Date(), ctx.tz);
@@ -42,23 +43,26 @@ export function renderTaskView(view, tasks, options = {}) {
 function list(tasks, ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const weekEnd = endOfWeek(ctx.today, ctx.weekStart);
+  const tomorrow = addDays(ctx.today, 1);
   const groups = [
-    ["Overdue", (d) => d && d < ctx.today],
-    ["Today", (d) => d === ctx.today],
-    ["This week", (d) => d && d <= weekEnd],
-    ["Later", (d) => d != null],
-    ["No date", () => true]
+    ["Overdue", (d) => d && d < ctx.today, null],
+    ["Today", (d) => d === ctx.today, () => ({ due_on: ctx.today })],
+    ["This week", (d) => d && d <= weekEnd, () => ({ due_on: tomorrow <= weekEnd ? tomorrow : ctx.today })],
+    ["Later", (d) => d != null, () => ({ due_on: addDays(weekEnd, 1) })],
+    ["No date", () => true, () => ({})]
   ];
   const sections = [];
   let rest = open;
-  for (const [name, test] of groups) {
+  for (const [name, test, add] of groups) {
     const hit = rest.filter((t) => test(taskDay(t, ctx.tz)));
     rest = rest.filter((t) => !hit.includes(t));
-    if (hit.length) sections.push(group(name, hit, ctx));
+    if (hit.length) sections.push(group(name, hit, ctx, add));
   }
+  // With nothing open there is still one place to add a task.
+  if (!sections.length) sections.push(group("No date", [], ctx, groups[4][2]));
   const done = recentlyDone(tasks, 20);
   if (done.length) sections.push(group("Done", done, ctx));
-  return sections.length ? el("div.vlist", sections) : el("div.empty", "No tasks yet");
+  return el("div.vlist", sections);
 }
 
 function kanban(tasks, ctx) {
@@ -98,8 +102,12 @@ function planner(tasks, ctx) {
 function skyline(tasks, ctx) {
   const open = sortByDay(tasks.filter(notDone), ctx.tz);
   const names = ["Today", "This week", "This month", "This year", "Someday"];
+  // Where a task made in each column starts: today, tomorrow, after this
+  // week, next month (unless that is next year), and no date.
+  const december = parseYmd(ctx.today).getMonth() === 11;
+  const days = [ctx.today, addDays(ctx.today, 1), addDays(endOfWeek(ctx.today, ctx.weekStart), 1), december ? null : nextMonth(ctx.today), null];
   return board(names.map((name, i) =>
-    column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, { showDay: i > 0 })));
+    column(name, open.filter((t) => skylineBucket(t, ctx.today, ctx.weekStart, ctx.tz) === i), ctx, null, { showDay: i > 0 }, () => (days[i] ? { due_on: days[i] } : {}))));
 }
 
 function stream(tasks, ctx) {
@@ -108,7 +116,7 @@ function stream(tasks, ctx) {
   const upcoming = open.filter((t) => { const d = taskDay(t, ctx.tz); return d && d >= ctx.today; });
   return board([
     column("Missed", missed, ctx),
-    column("Upcoming", upcoming, ctx),
+    column("Upcoming", upcoming, ctx, null, {}, () => ({ due_on: ctx.today })),
     column("Completed", recentlyDone(tasks, 30), ctx, null, { showDay: false })
   ]);
 }
@@ -120,7 +128,8 @@ function workload(tasks, ctx) {
     const cards = open.filter((t) => workloadBucket(t) === i);
     const total = cards.reduce((sum, t) => sum + (t.duration_minutes || 0), 0);
     const head = el("span", [size, total ? el("small", minutes(total)) : null]);
-    return column(head, cards, ctx);
+    const sized = WORKLOAD[i] && (WORKLOAD[i][1] === Infinity ? 240 : WORKLOAD[i][1]);
+    return column(head, cards, ctx, null, {}, () => (sized ? { duration_minutes: sized } : {}));
   }));
 }
 
@@ -157,7 +166,8 @@ function calendar(tasks, ctx) {
       heads,
       cells.map((day) => {
         const cell = el("div.vcal-day", {
-          class: [day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" ")
+          class: [day.slice(0, 7) !== first.slice(0, 7) ? "outside" : "", day === ctx.today ? "today" : ""].join(" "),
+          onclick: ctx.onAdd ? (e) => { if (!e.target.closest(".vcard")) ctx.onAdd({ due_on: day }); } : null
         }, [
           el("div.n", String(parseYmd(day).getDate())),
           (byDay.get(day) || []).map((t) => card(t, ctx, { showDay: false, compact: true }))
@@ -171,15 +181,41 @@ function calendar(tasks, ctx) {
 
 // Pieces ------------------------------------------------------------------
 
-function column(head, cards, ctx, patch, cardOptions) {
+// `patch` moves a dropped task into the column; `add` gives the fields a
+// task made here starts with. A column that takes drops takes new tasks
+// the same way unless told otherwise.
+function column(head, cards, ctx, patch, cardOptions, add = patch && (() => patch({}))) {
   const body = el("div.vcards", cards.length ? cards.map((t) => card(t, ctx, cardOptions)) : el("div.vnone"));
-  const node = el("section.vcol", [el("h2", [typeof head === "string" ? el("span", head) : head, el("span.count", String(cards.length))]), body]);
+  const node = el("section.vcol", [
+    el("h2", [typeof head === "string" ? el("span", head) : head, el("span.count", String(cards.length)), addButton(ctx, add)]),
+    body
+  ]);
   if (patch) dropZone(node, ctx, patch);
+  addOnEmptySpace(body, ctx, add);
   return node;
 }
 
-function group(name, cards, ctx) {
-  return el("section.vgroup", [el("h2", [name, el("span.count", String(cards.length))]), cards.map((t) => card(t, ctx))]);
+function group(name, cards, ctx, add) {
+  const node = el("section.vgroup", [
+    el("h2", [name, el("span.count", String(cards.length)), addButton(ctx, add)]),
+    cards.length ? cards.map((t) => card(t, ctx)) : el("div.vnone")
+  ]);
+  addOnEmptySpace(node, ctx, add);
+  return node;
+}
+
+function addButton(ctx, add) {
+  if (!ctx.onAdd || !add) return null;
+  return el("button.vadd", { type: "button", "aria-label": "Add task", onclick: () => ctx.onAdd(add()) }, "+");
+}
+
+// Clicking the empty part of a column, not a card, also adds a task there.
+function addOnEmptySpace(node, ctx, add) {
+  if (!ctx.onAdd || !add) return;
+  node.classList.add("addable");
+  node.addEventListener("click", (e) => {
+    if (e.target === node || e.target.classList.contains("vnone")) ctx.onAdd(add());
+  });
 }
 
 function nav(ctx, label, back, forward) {
@@ -328,6 +364,11 @@ export function ymd(d) {
 export function parseYmd(s) {
   const [y, m, d] = s.split("-").map(Number);
   return new Date(y, m - 1, d);
+}
+
+function nextMonth(s) {
+  const d = parseYmd(s);
+  return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
 }
 
 export function addDays(s, n) {

@@ -117,6 +117,37 @@ describe("rendering", () => {
     expect(movable.querySelector(".vcard").getAttribute("draggable")).toBe("true");
   });
 
+  it("adds a task placed where the click was, in every view", () => {
+    const added = [];
+    const render = (view, extra = {}) => renderTaskView(view, tasks, { today, projects, onAdd: (p) => added.push(p), ...extra });
+    const plus = (node, n) => node.querySelectorAll(".vadd")[n].click();
+
+    plus(render("kanban"), 2);
+    plus(render("grid"), 0);
+    plus(render("planner", { anchor: today }), 1);
+    const skyline = render("skyline");
+    [0, 1, 2, 3, 4].forEach((n) => plus(skyline, n));
+    plus(render("stream"), 0);
+    plus(render("workload"), 2);
+    plus(render("matrix"), 0);
+    plus(render("list"), 0);
+    render("calendar", { anchor: today }).querySelector(".vcal-day.today").click();
+    expect(added).toEqual([
+      { board_column: 2 }, { project_id: "p1" }, { due_on: "2026-11-04" },
+      { due_on: today }, { due_on: "2026-11-04" }, { due_on: "2026-11-09" }, { due_on: "2026-12-01" }, {},
+      { due_on: today }, { duration_minutes: 60 }, { priority: 2, due_on: today }, { due_on: today }, { due_on: today }
+    ]);
+
+    added.length = 0;
+    const kanban = render("kanban");
+    kanban.querySelector(".vcard").click();
+    kanban.querySelectorAll(".vcards")[1].querySelector(".vnone").click();
+    kanban.querySelectorAll(".vcards")[0].click();
+    expect(added).toEqual([{ board_column: 1 }, { board_column: 0 }]);
+    expect(renderTaskView("kanban", tasks, { today, projects }).querySelector(".vadd")).toBeNull();
+    expect(renderTaskView("list", [], { today, projects, onAdd: () => {} }).querySelectorAll(".vadd").length).toBe(1);
+  });
+
   it("shows the month around the anchor and navigates", () => {
     const seen = [];
     const node = renderTaskView("calendar", tasks, { today, anchor: "2026-11-15", projects, onNavigate: (d) => seen.push(d) });

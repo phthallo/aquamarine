@@ -22,7 +22,7 @@ export function fakeServer(options = {}) {
     cursor: state.cursor
   };
 
-  const json = (body, status = 200) => new Response(body === null ? "" : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
   async function fetch(url, init = {}) {
     const u = new URL(url);
@@ -86,6 +86,32 @@ export function fakeServer(options = {}) {
       const task = state.tasks.find((t) => t.id === complete[1]);
       task.status = complete[2] === "complete" ? "done" : "inbox";
       return json(task);
+    }
+    // A stand-in for the server's parser: "!high", "#tag", "@ place" and "tomorrow".
+    if (path === "/parse") {
+      let title = body.text;
+      const out = { due_on: null, scheduled_at: null, duration_minutes: null, priority: 0, tags: [], project_id: null, recurrence: null, location: null };
+      title = title.replace(/\s!high\b/, () => { out.priority = 3; return ""; });
+      title = title.replace(/\s#(\w+)/g, (_, t) => { out.tags.push(t); return ""; });
+      title = title.replace(/\btomorrow\b/, () => { out.due_on = "2026-11-04"; return ""; });
+      title = title.replace(/\s@\s?([^,]+)/, (_, p) => { out.location = p.trim(); return ""; });
+      return json({ ...out, title: title.replace(/\s+/g, " ").trim() });
+    }
+    if (path === "/tasks" && method === "POST") {
+      const task = { id: `t${state.tasks.length + 1}`, status: "inbox", position: 99, tags: [], priority: 0, ...body };
+      state.tasks.push(task);
+      return json(task, 201);
+    }
+    const one = path.match(/^\/tasks\/([^/]+)$/);
+    if (one) {
+      const task = state.tasks.find((t) => t.id === one[1]);
+      if (!task) return json({ error: "Not found" }, 404);
+      if (method === "GET") return json({ ...task, subtasks: state.tasks.filter((t) => t.parent_id === task.id) });
+      if (method === "PATCH") return json(Object.assign(task, body));
+      if (method === "DELETE") {
+        state.tasks = state.tasks.filter((t) => t.id !== task.id && t.parent_id !== task.id);
+        return json(null, 204);
+      }
     }
     return json({ error: `No route ${method} ${path}` }, 404);
   }

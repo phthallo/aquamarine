@@ -26,9 +26,26 @@ export default class extends Controller {
       onOpen: (task) => window.Turbo.visit(this.taskUrlValue.replace("TASK_ID", task.id)),
       onToggle: (task) => this.run([[task.status === "done" ? "reopen" : "complete"]], task),
       onMove: (task, patch) => this.run(planMove(task, patch), task),
+      onAdd: (patch) => this.add(patch),
       onNavigate: (anchor) => { this.anchor = anchor; this.draw() }
     })
     this.element.replaceChildren(node)
+  }
+
+  // The desktop client has the full editor; here one line is enough, parsed
+  // by the server like a capture, placed where the click was.
+  async add(patch) {
+    const title = window.prompt("New task")?.trim()
+    if (!title) return
+    try {
+      const parsed = await this.api("POST", "/api/v1/parse", { text: title })
+      const attrs = { ...patch, ...Object.fromEntries(Object.entries(parsed).filter(([, v]) => v != null && v !== 0 && !(Array.isArray(v) && !v.length))) }
+      const task = await this.api("POST", "/api/v1/tasks", attrs)
+      this.tasks.set(task.id, task)
+    } catch (e) {
+      console.error(e)
+    }
+    this.draw()
   }
 
   async run(steps, task) {

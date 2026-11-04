@@ -91,6 +91,27 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal 2, @account.tasks.count
   end
 
+  test "parse fills task fields from one line without creating a task" do
+    project = as_account(@account) { @account.projects.create!(name: "Work", keyword: "work") }
+    post api_v1_parse_path, headers: @headers, params: { text: "Call mum tomorrow at 5pm 20m !high #work #family @ the office" }
+    assert_response :success
+    assert_equal "Call mum", json["title"]
+    assert_equal 20, json["duration_minutes"]
+    assert_equal 3, json["priority"]
+    assert_equal [ "family" ], json["tags"]
+    assert_equal project.id, json["project_id"]
+    assert_equal "the office", json["location"]
+    assert_equal Date.tomorrow.iso8601, json["due_on"]
+    assert_match(/T17:00:00/, json["scheduled_at"])
+    assert_equal 0, @account.tasks.count
+
+    post api_v1_tasks_path, headers: @headers, params: { title: "Here", location: "the office", category: "errand", recurrence: "" }
+    assert_response :created
+    assert_equal "the office", json["location"]
+    assert_equal "errand", json["category"]
+    assert_nil json["recurrence"]
+  end
+
   test "pages list, show and update" do
     page = as_account(@account) { @account.pages.create!(title: "Notes", body: "hello [[Trip#Day 1|the trip]]") }
     get api_v1_pages_path, headers: @headers
