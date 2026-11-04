@@ -10,22 +10,34 @@ import { taskDay } from "views/task_views";
 // what the active tab shows (its route and page id), and returns an element
 // with an update function.
 //
-// `needs` names a record the person picks when adding the widget.
+// `needs` names a record the person picks when adding the widget. `icon`
+// is the widget's Lucide icon as SVG path data (ISC licence).
 export const WIDGETS = [
-  { kind: "toc", name: "Table of contents", build: tocWidget },
-  { kind: "links", name: "Links", build: linksWidget },
-  { kind: "tags", name: "Tags", build: tagsWidget },
-  { kind: "calendar", name: "Calendar", build: calendarWidget },
-  { kind: "tasks", name: "Task list", build: tasksWidget },
-  { kind: "note", name: "Note", needs: "page", build: noteWidget },
-  { kind: "task", name: "Task", needs: "task", build: taskWidget },
-  { kind: "routine", name: "Routine", needs: "routine", build: routineWidget },
-  { kind: "counts", name: "Counts", build: countsWidget },
-  { kind: "recent", name: "Recent pages", build: recentWidget }
+  { kind: "toc", name: "Table of contents", icon: "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13", build: tocWidget },
+  { kind: "links", name: "Links", icon: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", build: linksWidget },
+  { kind: "tags", name: "Tags", icon: "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42zM7.5 7.5h.01", build: tagsWidget },
+  { kind: "calendar", name: "Calendar", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", build: calendarWidget },
+  { kind: "tasks", name: "Task list", icon: "M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8", build: tasksWidget },
+  { kind: "note", name: "Note", icon: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8", needs: "page", build: noteWidget },
+  { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", build: taskWidget },
+  { kind: "routine", name: "Routine", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", needs: "routine", build: routineWidget },
+  { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", build: countsWidget },
+  { kind: "recent", name: "Recent pages", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", build: recentWidget }
 ];
 
 export function widgetByKind(kind) {
   return WIDGETS.find((w) => w.kind === kind) || null;
+}
+
+export function widgetIcon(def) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", def.icon);
+  svg.append(path);
+  return svg;
 }
 
 // The title shown in a widget's header: the record's name where one is picked.

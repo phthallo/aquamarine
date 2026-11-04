@@ -27,8 +27,7 @@ function check(ws, log) {
   expect(ws.el.children.length, log).toBe(1);
   expect(ws.el.querySelectorAll(".main").length, log).toBe(1);
   expect(ws.el.querySelectorAll(".tabs").length, log).toBe(1);
-  const visible = leaves(ws.layout).filter((n) => n.type === "main" || !n.hidden).length;
-  expect(ws.el.querySelectorAll(".leaf").length, log).toBe(visible);
+  expect(ws.el.querySelectorAll(".leaf").length, log).toBe(leaves(ws.layout).length);
   for (const leaf of ws.el.querySelectorAll(".leaf")) expect(leaf.querySelector(".leaf-head, .tabs"), log).toBeTruthy();
   for (const split of ws.el.querySelectorAll(".split")) {
     const kids = [...split.children];
@@ -41,7 +40,7 @@ function check(ws, log) {
   expect(document.querySelector(".drag-ghost"), log).toBeNull();
 }
 
-it("keeps the drawn tree consistent through random drags, drops, hides and removals", async () => {
+it("keeps the drawn tree consistent through random drags, drops, resizes and removals", async () => {
   const server = fakeServer({ tasks: [], pages, preferences: {} });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
@@ -49,7 +48,7 @@ it("keeps the drawn tree consistent through random drags, drops, hides and remov
   document.body.append(ws.el);
   ws.setRoute("today");
   const q = (s) => [...ws.el.querySelectorAll(s)];
-  const tray = () => { if (ws.el.querySelector(".tray").hidden) ws.el.querySelector('[aria-label="Widgets"]').click(); return q(".tray .chip-btn"); };
+  const tray = () => { if (ws.el.querySelector(".tray").hidden) ws.el.querySelector('[aria-label="Widgets"]').click(); return q(".tray .widget-tile"); };
   const targets = () => q(".leaf-body, .wtabs, .tab-list").map((el) => { el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }); return el; });
   const dropOn = (from, to) => {
     const x = rand(100);
@@ -65,9 +64,8 @@ it("keeps the drawn tree consistent through random drags, drops, hides and remov
     let step = "";
     if (op === 0) { const c = pick(tray().filter((c) => ["Table of contents", "Links", "Tags", "Counts", "Recent pages", "Calendar"].includes(c.textContent))); step = `chip ${c.textContent}`; c.click(); }
     else if (op === 1 && q('[aria-label="Remove"]').length) { step = "remove"; pick(q('[aria-label="Remove"]')).click(); }
-    else if (op === 2 && q('[aria-label="Hide"]').length) { step = "hide"; pick(q('[aria-label="Hide"]')).click(); }
-    else if (op === 3) { const shows = tray().filter((c) => c.textContent.startsWith("Show ")); if (shows.length) { step = "show"; pick(shows).click(); } }
-    else if (op === 4 && q(".wtab").length) step = "widget to " + dropOn(pick(q(".wtab")), pick(targets()));
+    else if (op === 2 && q(".divider").length) { step = "resize"; const d = pick(q(".divider")); d.dispatchEvent(pointer("pointerdown", 50, 50)); d.dispatchEvent(pointer("pointermove", 50 + rand(60) - 30, 50 + rand(60) - 30)); d.dispatchEvent(pointer("pointerup", 50, 50)); }
+    else if ((op === 3 || op === 4) && q(".wtab").length) step = "widget to " + dropOn(pick(q(".wtab")), pick(targets()));
     else if (op === 5) step = "page to " + dropOn({ type: "page", page_id: "p1" }, pick(targets()));
     else if (op === 6) step = "tab to " + dropOn(pick(q(".tab")), pick(targets()));
     else if (op === 7) { step = "open tab"; ws.openTab(pick(["page/p1", "tasks/list", "inbox"])); ws.setRoute(ws.activeTab.route); }

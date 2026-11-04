@@ -92,16 +92,16 @@ Updated 2026-11-03.
   Tauri window has its own drag and drop turned off): the pane under the
   pointer previews the drop as in VS Code, half the pane for a split on
   that edge, the whole pane for a new tab, a line on a pane too small to
-  aim at; the tab row of a pane takes a drop at a position. A new pane
-  beside the main view takes at most 30% of the row.
-  A widget tab, a page in the sidebar, a task row, a main-view tab or a
-  chip from the widget tray all drop the same way; a note or task-list
-  widget dropped on the main view's tab strip or middle becomes a tab;
-  tabs drag to reorder. Shift+arrows on a widget tab dock it to an edge
-  of the screen. Each pane hides from its header and returns from the
-  tray; dividers drag to resize. Layouts saved with the earlier four
-  fixed panes are read into the tree. Saved per workspace as the `layout`
-  preference. Vitest covers the layout model and the workspace;
+  aim at; the tab row of a pane takes a drop at a position. A pane added
+  from the tray by a click takes at most 30% of the row.
+  A widget tab, a page in the sidebar, a task row, a main-view tab or an
+  icon tile from the widget tray all drop the same way; a note or
+  task-list widget dropped on the main view's tab strip or middle becomes
+  a tab, any other widget dropped on its middle docks on the right; tabs
+  drag to reorder. Shift+arrows on a widget tab dock it to an edge of the
+  screen. Dividers drag to resize. Layouts saved with the earlier four
+  fixed panes are read into the tree; panes hidden by an earlier version
+  are dropped. Saved per workspace as the `layout` preference. Vitest covers the layout model and the workspace;
   screenshots of a note with panes on three sides and of a drag in
   progress at 1200 and 1600, light and dark.
 - Shared fields: tags, category and a date come from one module

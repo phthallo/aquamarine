@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeLayout, leaves, mainNode, nodeHidden, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, toggleLeaf, moveTab, openTab, closeTab } from "../src/layout.js";
+import { normalizeLayout, leaves, mainNode, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab, closeTab } from "../src/layout.js";
 
 const kinds = (layout) => leaves(layout).map((n) => (n.type === "main" ? "main" : n.widgets.map((w) => w.kind).join("+")));
 
@@ -18,10 +18,11 @@ describe("layout", () => {
   it("reads a layout saved with four side panes", () => {
     const layout = normalizeLayout({ panes: { left: { widgets: [{ kind: "toc" }], size: 300 }, bottom: { widgets: [{ kind: "tasks" }], hidden: true }, top: { widgets: [] } } });
     expect(layout.root.dir).toBe("row");
-    expect(kinds(layout)).toEqual(["toc", "main", "tasks"]);
+    // A pane hidden in the old shape is dropped.
+    expect(kinds(layout)).toEqual(["toc", "main"]);
     expect(layout.root.sizes[0]).toBeCloseTo(0.2);
-    expect(leaves(layout)[2].hidden).toBe(true);
     expect(mainNode(layout).type).toBe("main");
+    expect(normalizeLayout({ root: { type: "split", dir: "row", children: [{ type: "leaf", widgets: [{ kind: "tags" }], hidden: true }, { type: "main" }], sizes: [0.5, 0.5] } }).root).toEqual({ type: "main" });
   });
 
   it("docks widgets by splitting, joining a split in the same direction", () => {
@@ -78,18 +79,13 @@ describe("layout", () => {
     expect(kinds(layout)).toEqual(["toc+links+tags", "main"]);
   });
 
-  it("resizes within limits, hides leaves and reorders tabs", () => {
+  it("resizes within limits and reorders tabs", () => {
     const layout = normalizeLayout(null);
-    const right = dockWidget(layout, { kind: "links" }, layout.root, "right");
+    dockWidget(layout, { kind: "links" }, layout.root, "right");
     resizeSplit(layout, layout.root, 0, 0.2);
     expect(layout.root.sizes).toEqual([0.7, 0.3]);
     resizeSplit(layout, layout.root, 0, 0.9);
     expect(layout.root.sizes[1]).toBeCloseTo(0.08);
-    toggleLeaf(layout, right);
-    expect(nodeHidden(right)).toBe(true);
-    expect(nodeHidden(layout.root)).toBe(false);
-    toggleLeaf(layout, right);
-    expect(right.hidden).toBeUndefined();
 
     layout.tabs = [{ route: "today" }, { route: "inbox" }, { route: "pages" }];
     layout.active = 1;

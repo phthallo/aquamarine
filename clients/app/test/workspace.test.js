@@ -65,21 +65,17 @@ describe("workspace", () => {
     expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
   });
 
-  it("keeps the layout as a preference when a widget is removed or a leaf hidden", async () => {
+  it("keeps the layout as a preference when a widget is removed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
-    ws.el.querySelector('.leaf [aria-label="Hide"]').click();
-    // The hidden leaf keeps its share in the layout; the shown tracks still fill the row.
-    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.5714fr) auto minmax(0, 0.4286fr)`);
-    ws.el.querySelector('.leaf [aria-label="Remove"]').click();
-    expect(ws.el.firstElementChild.className).toBe("leaf main-leaf");
+    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.3fr) auto minmax(0, 0.4fr) auto minmax(0, 0.3fr)`);
+    ws.el.querySelector('[data-kind="links"] [aria-label="Remove"]').click();
+    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.4286fr) auto minmax(0, 0.5714fr)`);
     await wait(450);
     const saved = store.preferences.layout.root;
-    expect(saved.children).toEqual([{ type: "leaf", widgets: [{ kind: "tags" }], active: 0, hidden: true }, { type: "main" }]);
+    expect(saved.children).toEqual([{ type: "leaf", widgets: [{ kind: "tags" }], active: 0 }, { type: "main" }]);
     expect(saved.sizes[0]).toBeCloseTo(0.3 / 0.7);
-    ws.el.querySelector('[aria-label="Widgets"]').click();
-    ws.el.querySelector(".tray .chip-btn[title]") && [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Show Tags").click();
-    expect(kinds(ws)).toEqual(["tags", "main"]);
-    expect(ws.el.firstElementChild.className).toBe("split");
+    ws.el.querySelector('[data-kind="tags"] [aria-label="Remove"]').click();
+    expect(ws.el.firstElementChild.className).toBe("leaf main-leaf");
   });
 
   it("opens, switches and closes tabs, reporting each change", async () => {
@@ -202,7 +198,7 @@ describe("workspace", () => {
     const { ws } = await setup();
     ws.setRoute("today");
     ws.el.querySelector('[aria-label="Widgets"]').click();
-    [...ws.el.querySelectorAll(".tray .chip-btn")].find((c) => c.textContent === "Recent pages").click();
+    [...ws.el.querySelectorAll(".tray .widget-tile")].find((c) => c.textContent === "Recent pages").click();
     await wait(10);
     expect(kinds(ws)).toEqual(["main", "recent"]);
   });

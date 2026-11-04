@@ -1,6 +1,6 @@
 import { h, replace, attempt, debounce } from "../dom.js";
-import { normalizeLayout, leaves, nodeHidden, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, toggleLeaf, moveTab, openTab as openTabIn, closeTab as closeTabIn } from "../layout.js";
-import { WIDGETS, widgetByKind, widgetTitle, pickRecord } from "./widgets.js";
+import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn } from "../layout.js";
+import { WIDGETS, widgetByKind, widgetIcon, widgetTitle, pickRecord } from "./widgets.js";
 import { draggable, dropTarget, bridgeTaskDrag } from "../dnd.js";
 
 // JSON with sorted keys, so a layout read back from the server (which does
@@ -217,18 +217,11 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
     drawTabs();
   }
   function drawTray() {
-    const chip = (text, attrs) => h("button.chip-btn", attrs, text);
-    const hidden = leaves(layout).filter((n) => n.type === "leaf" && n.hidden);
-    replace(tray,
-      h("div.tray-row", WIDGETS.map((def) => chip(def.name, {
-        title: "Drag anywhere, or click to add on the right",
-        onclick: () => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" }),
-        ...draggable({ type: "kind", kind: def.kind }, def.name)
-      }))),
-      h("div.tray-row", hidden.map((leaf) => chip(`Show ${widgetTitle(store, leaf.widgets[leaf.active])}`, {
-        onclick: () => { toggleLeaf(layout, leaf, false); changed({ structure: true }); }
-      })))
-    );
+    replace(tray, WIDGETS.map((def) => h("button.widget-tile", {
+      title: "Drag anywhere, or click to add on the right",
+      onclick: () => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" }),
+      ...draggable({ type: "kind", kind: def.kind }, def.name)
+    }, [widgetIcon(def), h("span.label", def.name)])));
   }
   document.addEventListener("click", (e) => {
     if (!tray.hidden && !strip.contains(e.target)) toggleTray();
@@ -287,7 +280,7 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
     for (const w of built.values()) w.dispose?.();
     built.clear();
     replace(el, render(layout.root));
-    el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && !n.hidden && n.widgets.some((w) => w.kind === "toc")));
+    el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc")));
   }
 
   function render(node) {
@@ -295,34 +288,31 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
       return h("div.leaf.main-leaf", [strip, dropBody(node, h("div.leaf-body", main))]);
     }
     if (node.type === "leaf") return renderLeaf(node);
-    const shown = node.children.filter((c) => !nodeHidden(c));
-    if (shown.length === 1) return render(shown[0]);
     const parts = [];
-    const tracks = [];
-    // Shares are saved for every child, hidden ones included; the shown ones
-    // must sum to 1, or fr tracks below 1 in total leave the rest empty.
-    const total = shown.reduce((sum, c) => sum + node.sizes[node.children.indexOf(c)], 0) || 1;
-    shown.forEach((child, i) => {
+    node.children.forEach((child, i) => {
       if (i) {
-        const before = shown[i - 1];
         parts.push(h("div.divider", {
           class: node.dir === "row" ? "v" : "h",
           role: "separator",
           "aria-orientation": node.dir === "row" ? "vertical" : "horizontal",
-          onpointerdown: (e) => startResize(e, node, node.children.indexOf(before), node.children.indexOf(child))
+          onpointerdown: (e) => startResize(e, node, i - 1, i)
         }));
-        tracks.push("auto");
       }
       parts.push(render(child));
-      tracks.push(track(node.sizes[node.children.indexOf(child)] / total));
     });
     const splitEl = h("div.split", { dataset: { dir: node.dir } }, parts);
-    splitEl.style[node.dir === "row" ? "gridTemplateColumns" : "gridTemplateRows"] = tracks.join(" ");
+    splitEl.style[node.dir === "row" ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(node);
     return splitEl;
   }
 
-  // A plain `fr` track cannot shrink below its content; the leaf scrolls instead.
-  const track = (size) => `minmax(0, ${Number(size.toFixed(4))}fr)`;
+  // The grid template for a split. Shares are scaled to sum to 1: fr
+  // tracks below 1 in total leave the rest of the row empty. A plain `fr`
+  // track cannot shrink below its content, so each is a minmax and the leaf
+  // scrolls instead.
+  function tracks(split) {
+    const total = split.sizes.reduce((a, b) => a + b, 0) || 1;
+    return split.sizes.map((s) => `minmax(0, ${Number((s / total).toFixed(4))}fr)`).join(" auto ");
+  }
 
   function renderLeaf(leaf) {
     const widget = leaf.widgets[leaf.active];
@@ -347,10 +337,7 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
     listTarget(tabs, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at));
     built.set(widget, { ...made, titles });
     return h("section.leaf", { "data-kind": widget.kind, class: leaf.widgets.length > 1 ? "many" : "" }, [
-      h("header.leaf-head", [
-        tabs,
-        h("button.icon-btn", { "aria-label": "Hide", title: "Hide (show again from the widget tray)", onclick: () => { toggleLeaf(layout, leaf, true); changed({ structure: true }); } }, "–")
-      ]),
+      h("header.leaf-head", tabs),
       dropBody(leaf, h("div.leaf-body", made.el))
     ]);
   }
@@ -394,10 +381,8 @@ export function workspace(store, nav, { onTabChange, restoreTab = false }) {
       const delta = (row ? ev.clientX - start.x : ev.clientY - start.y) / total;
       split.sizes[a] = start.a;
       split.sizes[b] = start.b;
-      resizeSplit(layout, split, a, delta, b);
-      const tracks = [];
-      split.children.forEach((c, i) => { if (nodeHidden(c)) return; if (tracks.length) tracks.push("auto"); tracks.push(track(split.sizes[i])); });
-      splitEl.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks.join(" ");
+      resizeSplit(layout, split, a, delta);
+      splitEl.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
     };
     const up = () => {
       divider.classList.remove("dragging");

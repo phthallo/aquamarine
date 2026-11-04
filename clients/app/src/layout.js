@@ -6,7 +6,7 @@
 //
 // node = { type: "split", dir: "row" | "col", children: [node], sizes: [fraction] }
 //      | { type: "main" }
-//      | { type: "leaf", widgets: [widget], active: 0, hidden?: true }
+//      | { type: "leaf", widgets: [widget], active: 0 }
 
 const MIN_SHARE = 0.08;
 // A leaf docked on the edge of a whole row of panes takes this much of it
@@ -34,11 +34,11 @@ function normalizeNode(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (raw.type === "main") return { type: "main" };
   if (raw.type === "leaf") {
+    // Older layouts could hide a leaf; those leaves are dropped.
+    if (raw.hidden === true) return null;
     const widgets = (Array.isArray(raw.widgets) ? raw.widgets : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
     if (!widgets.length) return null;
-    const leaf = { type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) };
-    if (raw.hidden === true) leaf.hidden = true;
-    return leaf;
+    return { type: "leaf", widgets, active: Math.min(Math.max(0, Number(raw.active) || 0), widgets.length - 1) };
   }
   if (raw.type === "split" && Array.isArray(raw.children)) {
     const children = [];
@@ -61,8 +61,8 @@ function fromPanes(panes) {
   const leaf = (side) => {
     const pane = panes[side];
     const widgets = (Array.isArray(pane?.widgets) ? pane.widgets : []).filter((w) => w && typeof w.kind === "string").map((w) => ({ ...w }));
-    if (!widgets.length) return null;
-    return { type: "leaf", widgets, active: 0, ...(pane.hidden ? { hidden: true } : {}) };
+    if (!widgets.length || pane.hidden) return null;
+    return { type: "leaf", widgets, active: 0 };
   };
   const part = (side, across) => Math.min(0.4, Math.max(MIN_SHARE, (Number(panes[side]?.size) || 240) / across));
   let node = { type: "main" };
@@ -111,12 +111,6 @@ export function mainNode(layout) {
   return leaves(layout).find((n) => n.type === "main");
 }
 
-export function nodeHidden(node) {
-  if (node.type === "leaf") return node.hidden === true;
-  if (node.type === "split") return node.children.every(nodeHidden);
-  return false;
-}
-
 // Splits `node` on `side`, giving half of its space to a new leaf holding
 // `widget`. A split in the same direction gains a sibling of DOCK_SHARE
 // instead of a nested split. Returns the new leaf.
@@ -150,7 +144,6 @@ export function addWidget(layout, leaf, widget, at) {
   const i = at == null ? leaf.widgets.length : Math.min(Math.max(0, at), leaf.widgets.length);
   leaf.widgets.splice(i, 0, widget);
   leaf.active = i;
-  delete leaf.hidden;
   return widget;
 }
 
@@ -196,19 +189,12 @@ export function moveWidget(layout, from, index, target) {
   return dockWidget(layout, widget, target.node, target.side).widgets[0];
 }
 
-// Moves the divider between children `a` and `b` of a split by a share of
-// the split's size. `b` is the next child unless a hidden one lies between.
-export function resizeSplit(layout, split, a, delta, b = a + 1) {
-  const d = Math.max(MIN_SHARE - split.sizes[a], Math.min(split.sizes[b] - MIN_SHARE, delta));
+// Moves the divider after child `a` of a split by a share of the split's size.
+export function resizeSplit(layout, split, a, delta) {
+  const d = Math.max(MIN_SHARE - split.sizes[a], Math.min(split.sizes[a + 1] - MIN_SHARE, delta));
   split.sizes[a] += d;
-  split.sizes[b] -= d;
+  split.sizes[a + 1] -= d;
   return split;
-}
-
-export function toggleLeaf(layout, leaf, hidden = !leaf.hidden) {
-  if (hidden) leaf.hidden = true;
-  else delete leaf.hidden;
-  return leaf;
 }
 
 export function moveTab(layout, from, to) {
