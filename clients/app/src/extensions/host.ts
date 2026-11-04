@@ -20,6 +20,8 @@ const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
 const SETTINGS_LIMIT = 64 * 1024;
 const CALL_TIMEOUT = 5000;
+// A command may read every note; a render must not hold a pane that long.
+const COMMAND_TIMEOUT = 120_000;
 const FOLDER = ".aquamarine/extensions";
 const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
@@ -77,6 +79,11 @@ const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
   return value;
 };
+// Record ids go into request paths, so only a UUID passes.
+const id = (value: unknown) => {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new Error("id must be a record id");
+  return value;
+};
 const obj = (value: unknown, what: string) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${what} must be an object`);
   return value as Record<string, unknown>;
@@ -101,6 +108,7 @@ export class ExtensionHost extends EventTarget {
   running = new Map<string, Running>();
   errors = new Map<string, string>();
   loaded = false;
+  private account: string | null = null;
   // The shell sets these: what the active tab shows, and a way to open a route.
   view: (() => View) | null = null;
   open: ((route: string) => void) | null = null;
@@ -125,6 +133,12 @@ export class ExtensionHost extends EventTarget {
       return;
     }
     if (!this.loaded && this.store.hasWorkspace) { this.load(); return; }
+    if (this.loaded && this.store.accountId !== this.account) {
+      // Each extension's API client is bound to one workspace.
+      this.account = this.store.accountId;
+      for (const id of [...this.running.keys()]) this.stop(id);
+      this.startEnabled();
+    }
     if (this.changeQueued) return;
     this.changeQueued = true;
     queueMicrotask(() => {
@@ -137,6 +151,7 @@ export class ExtensionHost extends EventTarget {
   async load() {
     if (this.loaded) return;
     this.loaded = true;
+    this.account = this.store.accountId;
     this.installed.clear();
     for (const id of this.list("ext_installed")) {
       const saved = this.store.read(`ext:${id}`);
@@ -149,12 +164,19 @@ export class ExtensionHost extends EventTarget {
       }
     }
     await this.scanFolder();
+    this.startEnabled();
+    this.changed();
+  }
+
+  // An enabled extension whose folder is gone is disabled so its token is
+  // revoked; one whose manifest now asks for more than it was granted waits
+  // to be enabled again.
+  private startEnabled() {
     for (const id of this.list("ext_enabled")) {
-      if (!this.installed.has(id)) continue;
+      if (!this.installed.has(id)) { this.disable(id); continue; }
       if (!this.store.read(`ext_token:${id}`)) { this.errors.set(id, "Enable it again to give it a token."); continue; }
       this.start(id);
     }
-    this.changed();
   }
 
   // Extensions unpacked into the vault folder: <vault>/.aquamarine/extensions/<name>/.
@@ -178,8 +200,9 @@ export class ExtensionHost extends EventTarget {
   }
 
   async rescan() {
-    for (const [id, ext] of this.installed) if (ext.source === "folder") this.installed.delete(id);
+    for (const [id, ext] of this.installed) if (ext.source === "folder") { this.stop(id); this.installed.delete(id); }
     await this.scanFolder();
+    this.startEnabled();
     this.changed();
   }
 
@@ -267,6 +290,7 @@ export class ExtensionHost extends EventTarget {
       });
       this.store.write(`ext_token:${id}`, device.token);
       this.store.write(`ext_device:${id}`, device.id);
+      this.store.write(`ext_scopes:${id}`, JSON.stringify(ext.manifest.scopes));
     }
     this.setList("ext_enabled", [...new Set([...this.list("ext_enabled"), id])]);
     this.errors.delete(id);
@@ -281,19 +305,22 @@ export class ExtensionHost extends EventTarget {
     const device = this.store.read(`ext_device:${id}`);
     this.store.write(`ext_token:${id}`, null);
     this.store.write(`ext_device:${id}`, null);
+    this.store.write(`ext_scopes:${id}`, null);
     this.changed();
     if (device) {
       try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
     }
   }
 
-  // Sign-out: the extension tokens go with the user's.
+  // Sign-out: every extension token goes with the user's, running or not.
   private revokeAll() {
-    for (const [id, ext] of this.running) {
+    for (const id of new Set([...this.list("ext_enabled"), ...this.running.keys()])) {
       this.stop(id);
-      ext.api.delete("/session").catch(() => {});
+      const token = this.store.read(`ext_token:${id}`);
+      if (token) new Api({ server: this.store.server!, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
       this.store.write(`ext_token:${id}`, null);
       this.store.write(`ext_device:${id}`, null);
+      this.store.write(`ext_scopes:${id}`, null);
     }
   }
 
@@ -302,6 +329,9 @@ export class ExtensionHost extends EventTarget {
     const token = this.store.read(`ext_token:${id}`);
     if (!ext || !token || this.running.has(id)) return;
     const { manifest } = ext;
+    const granted = this.list(`ext_scopes:${id}`);
+    const added = manifest.scopes.filter((s) => !granted.includes(s));
+    if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
     const sandbox = this.makeSandbox(ext.code, {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version },
@@ -375,10 +405,10 @@ export class ExtensionHost extends EventTarget {
     }
   }
 
-  private ask(ext: Running, message: Record<string, unknown>) {
+  private ask(ext: Running, message: Record<string, unknown>, timeout = CALL_TIMEOUT) {
     return new Promise<unknown>((resolve, reject) => {
       const id = ++ext.seq;
-      const timer = setTimeout(() => { ext.pending.delete(id); reject(new Error(`${ext.manifest.name} did not answer in time`)); }, CALL_TIMEOUT);
+      const timer = setTimeout(() => { ext.pending.delete(id); reject(new Error(`${ext.manifest.name} did not answer in time`)); }, timeout);
       ext.pending.set(id, { resolve, reject, timer });
       ext.sandbox.post({ ...message, id });
     });
@@ -413,7 +443,7 @@ export class ExtensionHost extends EventTarget {
   async runCommand(extensionId: string, command: string) {
     const ext = this.running.get(extensionId);
     if (!ext?.commands.has(command)) throw new Error("That command is gone");
-    await this.ask(ext, { t: "command", command });
+    await this.ask(ext, { t: "command", command }, COMMAND_TIMEOUT);
   }
 
   // The widget's HTML for what the active tab shows. `note` goes along
@@ -433,7 +463,7 @@ export class ExtensionHost extends EventTarget {
   async call(ext: Running | string, method: unknown, args: unknown[]): Promise<unknown> {
     const running = typeof ext === "string" ? this.running.get(ext) : ext;
     if (!running) throw new Error("the extension is not running");
-    if (typeof method !== "string" || !(method in METHOD_SCOPES)) throw new Error(`unknown method ${JSON.stringify(method)}`);
+    if (typeof method !== "string" || !Object.hasOwn(METHOD_SCOPES, method)) throw new Error(`unknown method ${JSON.stringify(method)}`);
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
     return HANDLERS[method].call(this, running, args);
@@ -470,7 +500,7 @@ export class ExtensionHost extends EventTarget {
 // the table fails the build's tests when the spec names a method with none.
 const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
-  "notes.get"(ext, [id]) { return this.fetchPage(ext, str(id, "id")); },
+  "notes.get"(ext, [pageId]) { return this.fetchPage(ext, id(pageId)); },
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body"], "note");
@@ -479,8 +509,8 @@ const HANDLERS: Record<string, Handler> = {
     this.store.changed();
     return page;
   },
-  async "notes.update"(ext, [id, attrs]) {
-    const page = await ext.api.updatePage(str(id, "id"), pick(attrs, ["title", "body", "tag_names"], "changes"));
+  async "notes.update"(ext, [pageId, attrs]) {
+    const page = await ext.api.updatePage(id(pageId), pick(attrs, ["title", "body", "tag_names"], "changes"));
     this.store.pages.set(page.id, page);
     this.store.changed();
     return page;
@@ -489,8 +519,8 @@ const HANDLERS: Record<string, Handler> = {
     const tasks = [...this.store.tasks.values()];
     return [...tasks.filter((t) => t.status !== "done"), ...tasks.filter((t) => t.status === "done")];
   },
-  "tasks.get"(_ext, [id]) {
-    const task = this.store.tasks.get(str(id, "id"));
+  "tasks.get"(_ext, [taskId]) {
+    const task = this.store.tasks.get(id(taskId));
     if (!task) throw new Error("no such task");
     return task;
   },
@@ -499,20 +529,20 @@ const HANDLERS: Record<string, Handler> = {
     str(a.title, "title");
     return this.adoptTask(await ext.api.createTask(a as Partial<Task>));
   },
-  async "tasks.update"(ext, [id, attrs]) {
+  async "tasks.update"(ext, [taskId, attrs]) {
     const a = pick(attrs, ["title", "notes", "due_on", "scheduled_at", "priority", "project_id", "tags"], "changes");
-    return this.adoptTask(await ext.api.updateTask(str(id, "id"), a as Partial<Task>));
+    return this.adoptTask(await ext.api.updateTask(id(taskId), a as Partial<Task>));
   },
-  async "tasks.complete"(ext, [id]) { return this.adoptTask(await ext.api.completeTask(str(id, "id"))); },
-  async "tasks.reopen"(ext, [id]) { return this.adoptTask(await ext.api.reopenTask(str(id, "id"))); },
+  async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
+  async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
   "routines.list"() { return this.store.routineList; },
-  "routines.get"(_ext, [id]) {
-    const routine = this.store.routines.get(str(id, "id"));
+  "routines.get"(_ext, [routineId]) {
+    const routine = this.store.routines.get(id(routineId));
     if (!routine) throw new Error("no such routine");
     return routine;
   },
-  async "routines.start"(ext, [id]) {
-    const run = await ext.api.startRun(str(id, "id"));
+  async "routines.start"(ext, [routineId]) {
+    const run = await ext.api.startRun(id(routineId));
     this.store.changed();
     return run;
   },

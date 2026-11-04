@@ -142,14 +142,18 @@ Updated 2026-11-04.
   removed, and talks to the app only through messages. The host answers
   each `aquamarine.<family>.<method>` call after checking the scope the
   manifest asked for, using a token minted for that extension that the
-  worker never sees; disabling revokes the token. Widgets return HTML that
+  worker never sees; disabling or signing out revokes the token, and an
+  extension whose manifest later asks for a scope it was not granted stays
+  stopped until it is enabled again. Record ids must be UUIDs before they
+  reach a request path. Widgets return HTML that
   DOMPurify strips to text markup and `data-command` buttons; commands
   appear in the palette; settings are per extension. Settings has an
   Extensions group to install, enable (showing the scopes), disable and
   uninstall. The sample `word-count` extension installs from the index,
-  docks as a widget and counts the open note. 12 vitest tests cover the
-  manifest, scope denial inside the client API, install, enable, disable,
-  uninstall and the worker lockdown; screenshots of the Extensions group
+  docks as a widget and counts the open note. 14 vitest tests cover the
+  manifest, scope denial inside the client API, id validation, scope
+  changes after enable, install, enable, disable, uninstall and the worker
+  lockdown; screenshots of the Extensions group
   and the widget in headless Firefox against the dev server, where the
   worker ran in the real sandbox.
 - MCP server (2026-11-04): `POST /mcp` is a streamable HTTP MCP endpoint

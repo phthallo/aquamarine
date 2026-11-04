@@ -126,8 +126,8 @@ server; `tools/list` shows only the tools the token can call.
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?` | Change a note's title, body, parent or tags. |
 | `tasks_list` | `read:tasks` | `status?`, `date?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
-| `tasks_create` | `write:tasks` | `title`, `notes?`, `status?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Create a task. |
-| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `status?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Change a task's fields. |
+| `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Create a task. |
+| `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Change a task's fields. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |

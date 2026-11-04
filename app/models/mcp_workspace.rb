@@ -10,8 +10,7 @@ class McpWorkspace
   TAGS = { type: "array", items: { type: "string" }, description: "Tag names; replaces the record's tags" }.freeze
 
   TASK_FIELDS = {
-    title: TEXT, notes: { type: "string", description: "Markdown" },
-    status: { type: "string", enum: Task::STATUSES }, priority: { type: "integer", minimum: 0, maximum: 3 },
+    title: TEXT, notes: { type: "string", description: "Markdown" }, priority: { type: "integer", minimum: 0, maximum: 3 },
     due_on: { type: "string", description: "YYYY-MM-DD" }, scheduled_at: { type: "string", description: "ISO 8601 time" },
     duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS
   }.freeze
@@ -178,7 +177,7 @@ class McpWorkspace
   end
 
   def task_attrs(args)
-    attrs = args.slice(:title, :notes, :status, :priority, :due_on, :scheduled_at, :duration_minutes)
+    attrs = args.slice(:title, :notes, :priority, :due_on, :scheduled_at, :duration_minutes)
     attrs[:project_id] = @account.projects.find(args[:project_id]).id if args[:project_id].present?
     attrs[:page_id] = @account.pages.find(args[:page_id]).id if args[:page_id].present?
     attrs[:parent_id] = @account.tasks.find(args[:parent_id]).id if args[:parent_id].present?

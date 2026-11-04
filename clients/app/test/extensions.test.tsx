@@ -139,6 +139,27 @@ describe("the aquamarine object", () => {
     expect(await call("workspace.view")).toEqual({ route: "", pageId: null });
   });
 
+  it("only takes record ids where the API path takes one", async () => {
+    const { call, server } = await running("", ["write:tasks", "read:notes"]);
+    await expect(call("tasks.complete", "../tasks/autoplan?")).rejects.toThrow(/record id/);
+    await expect(call("notes.get", "../changes?since=0&")).rejects.toThrow(/record id/);
+    expect(server.state.requests.some((r: any) => r.path.includes("autoplan") || r.path.includes("changes"))).toBe(false);
+  });
+
+  it("does not start an extension whose manifest asks for more than it was granted", async () => {
+    const { host, store, call } = await running("", ["read:notes"]);
+    const saved = JSON.parse(store.read("ext:probe")!);
+    saved.manifest.scopes = ["read:notes", "read:tasks"];
+    store.write("ext:probe", JSON.stringify(saved));
+    const again = new Store(store.storage, { fetch: store.fetchFn });
+    await again.refresh();
+    const host2 = new ExtensionHost(again, { fetch: host.fetchFn, sandbox: inlineSandbox });
+    await host2.load();
+    await settle();
+    expect(host2.states()[0]).toMatchObject({ id: "probe", enabled: true, running: false, error: expect.stringMatching(/read:tasks/) });
+    expect(await call("notes.list")).toBeInstanceOf(Array);
+  });
+
   it("writes with the extension's own token, not the user's", async () => {
     const { call, server, store } = await running("", ["write:tasks"]);
     const task = (await call("tasks.create", { title: "From probe", tags: ["x"], evil: "dropped" })) as any;
