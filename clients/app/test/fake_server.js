@@ -14,6 +14,11 @@ export function fakeServer(options = {}) {
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
     notifications: options.notifications || [],
+    devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
+    webhooks: options.webhooks || [],
+    members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
+    invitations: options.invitations || [],
+    passkeys: options.passkeys || [],
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false
@@ -60,6 +65,40 @@ export function fakeServer(options = {}) {
       Object.assign(me.account.preferences, body.preferences);
       return json({ ...me, cursor: state.cursor });
     }
+    if (path === "/settings/devices" && method === "GET") return json(state.devices);
+    if (path === "/settings/devices" && method === "POST") {
+      const device = { id: `d${state.devices.length + 1}`, kind: "device", name: body.name || "Device", user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };
+      state.devices.push(device);
+      return json({ ...device, token: `tok-${device.id}` }, 201);
+    }
+    const device = path.match(/^\/settings\/devices\/([^/]+)$/);
+    if (device && method === "DELETE") {
+      if (state.devices.find((d) => d.id === device[1])?.current) return json({ error: "This device is the one you are using. Sign out instead." }, 422);
+      state.devices = state.devices.filter((d) => d.id !== device[1]);
+      return json(null, 204);
+    }
+    if (path === "/settings/webhooks" && method === "GET") return json(state.webhooks);
+    if (path === "/settings/webhooks" && method === "POST") {
+      const webhook = { id: `w${state.webhooks.length + 1}`, url: body.url, events: body.events, enabled: true, last_delivered_at: null, last_status: null, created_at: new Date().toISOString() };
+      state.webhooks.push(webhook);
+      return json({ ...webhook, secret: `secret-${webhook.id}` }, 201);
+    }
+    const webhook = path.match(/^\/settings\/webhooks\/([^/]+)$/);
+    if (webhook) {
+      const record = state.webhooks.find((w) => w.id === webhook[1]);
+      if (!record) return json({ error: "not found" }, 404);
+      if (method === "PATCH") return json(Object.assign(record, body));
+      if (method === "DELETE") {
+        state.webhooks = state.webhooks.filter((w) => w.id !== record.id);
+        return json(null, 204);
+      }
+    }
+    if (path === "/settings/members") return json({ members: state.members, invitations: state.invitations });
+    if (path === "/settings/invitations" && method === "POST") {
+      state.invitations.push({ id: `i${state.invitations.length + 1}`, email_address: body.email_address, created_at: new Date().toISOString() });
+      return json({ members: state.members, invitations: state.invitations }, 201);
+    }
+    if (path === "/settings/passkeys") return json(state.passkeys);
     if (path === "/today") return json({ date: "2026-11-03", scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
     if (path === "/tasks" && method === "GET") return json(state.tasks);
     if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));

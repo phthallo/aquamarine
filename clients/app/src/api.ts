@@ -1,4 +1,6 @@
-import type { Answer, Calendar, CalendarEvent, Change, FocusSession, Me, Notification, Page, Parsed, Project, Report, Routine, SearchResults, Task, Today } from "./types";
+import type {
+  Answer, Calendar, CalendarEvent, Change, Device, FocusSession, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Report, Routine, SearchResults, Task, Today, Webhook
+} from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -177,4 +179,30 @@ export class Api {
   notifications() { return this.get<Notification[]>("/notifications"); }
   updateNotification(id: string, read: boolean) { return this.patch<Notification>(`/notifications/${id}`, { read }); }
   readAllNotifications() { return this.post<Notification[]>("/notifications/read_all"); }
+
+  // Settings
+  // Every session of the signed-in identity; the one making the request has `current`.
+  devices() { return this.get<Device[]>("/settings/devices"); }
+  // The token is in this answer only.
+  createDevice(name: string) { return this.post<Device>("/settings/devices", { name }); }
+  deleteDevice(id: string) { return this.delete(`/settings/devices/${id}`); }
+  webhooks() { return this.get<Webhook[]>("/settings/webhooks"); }
+  // The secret is in this answer only.
+  createWebhook(url: string, events: string[]) { return this.post<Webhook>("/settings/webhooks", { url, events }); }
+  updateWebhook(id: string, attrs: Partial<Pick<Webhook, "url" | "events" | "enabled">>) { return this.patch<Webhook>(`/settings/webhooks/${id}`, attrs); }
+  deleteWebhook(id: string) { return this.delete(`/settings/webhooks/${id}`); }
+  members() { return this.get<Members>("/settings/members"); }
+  removeMember(id: string) { return this.delete(`/settings/members/${id}`); }
+  // Answers the members list: an address with a profile joins at once, any
+  // other gets an emailed invitation.
+  invite(email: string) { return this.post<Members>("/settings/invitations", { email_address: email }); }
+  deleteInvitation(id: string) { return this.delete(`/settings/invitations/${id}`); }
+  passkeys() { return this.get<Passkey[]>("/settings/passkeys"); }
+  // Registration: options, then the browser's attestation with the options' challenge_token.
+  passkeyOptions() { return this.post<PasskeyOptions>("/settings/passkeys/options"); }
+  registerPasskey(credential: unknown, challengeToken: string, name: string) {
+    return this.post<Passkey>("/settings/passkeys", { credential, challenge_token: challengeToken, name });
+  }
+  renamePasskey(id: string, name: string) { return this.patch<Passkey>(`/settings/passkeys/${id}`, { name }); }
+  deletePasskey(id: string) { return this.delete(`/settings/passkeys/${id}`); }
 }

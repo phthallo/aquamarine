@@ -138,6 +138,15 @@ Rails.application.routes.draw do
       get "search", to: "searches#show"
       get "report", to: "reports#show"
       post "ask", to: "asks#create"
+      namespace :settings do
+        resources :passkeys, only: %i[index create update destroy] do
+          collection { post :options }
+        end
+        resources :devices, only: %i[index create destroy]
+        resources :webhooks, only: %i[index create update destroy]
+        resources :members, only: %i[index destroy]
+        resources :invitations, only: %i[create destroy]
+      end
     end
   end
 

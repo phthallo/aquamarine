@@ -1,4 +1,4 @@
-import { For, Show, Switch, Match, type JSX } from "solid-js";
+import { For, Show, Switch, Match } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -8,6 +8,11 @@ import { fmtRelative } from "../format";
 import { openExternal } from "../platform";
 import { newWorkspace } from "./gate";
 import { confirm } from "./confirm";
+import { Row } from "./settings/row";
+import { Members } from "./settings/members";
+import { Devices } from "./settings/devices";
+import { Passkeys } from "./settings/passkeys";
+import { Webhooks } from "./settings/webhooks";
 import { PREFERENCE_GROUPS, timezoneOptions } from "../preference_fields.js";
 
 type Option = [string, string];
@@ -20,18 +25,6 @@ interface PreferenceField {
   min?: number;
   max?: number;
   unit?: string;
-}
-
-function Row(props: { label: string; hint?: string | null; block?: boolean; children: JSX.Element }) {
-  return (
-    <div class={props.block ? "row block" : "row"}>
-      <div>
-        <label>{props.label}</label>
-        <Show when={props.hint}><div class="hint">{props.hint}</div></Show>
-      </div>
-      {props.children}
-    </div>
-  );
 }
 
 function Control(props: { store: Store; field: PreferenceField }) {
@@ -163,9 +156,13 @@ export function Settings(props: { store: Store }) {
           </Show>
         </div>
       </Show>
+      <Members store={props.store} />
+      <Devices store={props.store} />
+      <Passkeys store={props.store} />
+      <Webhooks store={props.store} />
       <div class="group">
         <h2>Account</h2>
-        <Row label="Members, devices and integrations">
+        <Row label="Integrations and more">
           <Button size="sm" variant="outline" onClick={() => openExternal(`${store().server}/${store().accountId}/settings`)}>Open in browser</Button>
         </Row>
         <Row label={`Signed in as ${store().userName}`}>

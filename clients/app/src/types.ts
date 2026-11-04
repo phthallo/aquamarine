@@ -185,6 +185,66 @@ export interface Me {
   cursor: number;
 }
 
+// A session of the signed-in identity. `token` comes with a new device only.
+export interface Device {
+  id: string;
+  kind: "device" | "browser";
+  name: string | null;
+  user_agent: string | null;
+  ip_address: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  current: boolean;
+  token?: string;
+}
+
+// `secret` comes with a new webhook only.
+export interface Webhook {
+  id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  last_delivered_at: string | null;
+  last_status: number | null;
+  created_at: string;
+  secret?: string;
+}
+
+export interface Member {
+  id: string;
+  role: "member" | "admin" | "owner";
+  user_id: string;
+  name: string;
+  email_address: string;
+  you: boolean;
+  created_at: string;
+}
+
+export interface Invitation {
+  id: string;
+  email_address: string;
+  created_at: string;
+}
+
+export interface Members {
+  members: Member[];
+  invitations: Invitation[];
+}
+
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+// WebAuthn creation options as the server answers them, with the signed
+// challenge the attestation is sent back with.
+export interface PasskeyOptions {
+  challenge: string;
+  challenge_token: string;
+  [key: string]: unknown;
+}
+
 export interface Change {
   id: number;
   type: string;
