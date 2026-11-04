@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { useStore } from "../solid";
-import type { Store } from "../store";
+import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -191,6 +191,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (!(await confirm(`Delete “${existing!.title}”?`, { body: "Its subtasks are deleted too.", action: "Delete", danger: true }))) return;
     if (await attempt(() => props.store.deleteTask(id!))) props.onClose(true);
   }
+  // The sheet has no Nav; the shell follows the hash.
+  async function focus() {
+    if (!(await attempt(() => props.store.startFocus(id!)))) return;
+    props.onClose(null);
+    window.location.hash = "#/focus";
+  }
 
   return (
     <form
@@ -268,6 +274,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
         <Button type="submit">Save</Button>
         <Show when={existing}>
           <Button variant="outline" onClick={finish}>{done ? "Reopen" : "Done"}</Button>
+          <Show when={!done && !isLocal(id)}><Button variant="outline" onClick={focus}>Focus</Button></Show>
           <Button variant="ghost" onClick={remove}>Delete</Button>
         </Show>
         <Button variant="ghost" onClick={() => props.onClose(null)}>Cancel</Button>

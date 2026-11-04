@@ -12,7 +12,9 @@ export function fakeServer(options = {}) {
     pages: options.pages || [{ id: "p1", title: "Home", icon: null, updated_at: "2026-11-01T10:00:00Z" }],
     routines: options.routines || [],
     projects: options.projects || [],
-    requests: [],
+    focusSessions: options.focusSessions || [],
+    notifications: options.notifications || [],
+    requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false
   };
@@ -129,6 +131,43 @@ export function fakeServer(options = {}) {
         run.status = "abandoned";
       }
       return json(run);
+    }
+    if (path === "/focus_sessions" && method === "GET") return json(state.focusSessions);
+    if (path === "/focus_sessions" && method === "POST") {
+      const running = state.focusSessions.find((s) => !s.ended_at);
+      if (running) return json(running);
+      const task = state.tasks.find((t) => t.id === body.task_id);
+      const session = {
+        id: `f${state.focusSessions.length + 1}`, task_id: task?.id || null, task_title: task?.title || null,
+        started_at: new Date().toISOString(), ended_at: null, planned_minutes: body.planned_minutes || task?.duration_minutes || 25, outcome: null
+      };
+      state.focusSessions.push(session);
+      return json(session, 201);
+    }
+    const focusMatch = path.match(/^\/focus_sessions\/([^/]+)(?:\/(finish))?$/);
+    if (focusMatch) {
+      const session = state.focusSessions.find((s) => s.id === focusMatch[1]);
+      if (!session) return json({ error: "Not found" }, 404);
+      if (focusMatch[2] === "finish") {
+        if (!session.ended_at) Object.assign(session, { ended_at: new Date().toISOString(), outcome: body.outcome });
+        const task = state.tasks.find((t) => t.id === session.task_id);
+        if (task && body.then === "done") task.status = "done";
+      } else if (method === "PATCH") {
+        session.planned_minutes = Math.min(240, Math.max(1, session.planned_minutes + body.delta));
+      }
+      return json(session);
+    }
+    if (path === "/notifications" && method === "GET") return json(state.notifications);
+    if (path === "/notifications/read_all") {
+      const now = new Date().toISOString();
+      for (const n of state.notifications) n.read_at ||= now;
+      return json(state.notifications);
+    }
+    const notificationMatch = path.match(/^\/notifications\/([^/]+)$/);
+    if (notificationMatch) {
+      const notification = state.notifications.find((n) => n.id === notificationMatch[1]);
+      notification.read_at = body.read === false ? null : notification.read_at || new Date().toISOString();
+      return json(notification);
     }
     if (path === "/changes") {
       const since = Number(u.searchParams.get("since"));

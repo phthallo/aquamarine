@@ -12,6 +12,8 @@ import { routinesScreen, routineRunScreen } from "./routines";
 import { pagesScreen, pageScreen } from "./pages";
 import { projectsScreen } from "./projects";
 import { settingsScreen } from "./settings";
+import { focusScreen } from "./focus";
+import { notificationsScreen } from "./notifications";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -55,7 +57,9 @@ const NAV: [string, string, string][] = [
   ["calendar", "Calendar", "▣"],
   ["projects", "Projects", "◫"],
   ["routines", "Routines", "◷"],
-  ["pages", "Pages", "▭"]
+  ["pages", "Pages", "▭"],
+  ["focus", "Focus", "◎"],
+  ["notifications", "Notifications", "◔"]
 ];
 
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
@@ -104,6 +108,7 @@ export function Shell(props: { store: Store }) {
   function build(path: string, tab: any): Screen {
     const [head, id] = path.split("/");
     if (head === "routines" && id) return routineRunScreen(s, nav, id);
+    if (head === "focus") return focusScreen(s, nav, id || undefined);
     if (head === "tasks" && tab?.filter) {
       return viewsScreen(s, nav, id, {
         scope: "local",
@@ -120,7 +125,7 @@ export function Shell(props: { store: Store }) {
     }
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
-      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen
+      today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen, notifications: notificationsScreen
     };
     return (builders[head] || todayScreen)(s, nav);
   }
@@ -182,6 +187,7 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   const pages = () => store().pageList.slice(0, 40) as Page[];
+  const badge = (key: string) => (key === "inbox" ? store().inbox.length : key === "notifications" ? store().unreadCount : 0);
 
   return (
     <div class="app">
@@ -194,7 +200,7 @@ export function Shell(props: { store: Store }) {
           <For each={NAV}>{([key, label, glyph]) => (
             <a href={`#/${key}`} aria-current={head() === key ? "page" : undefined}>
               <span class="glyph">{glyph}</span>{label}
-              <Show when={key === "inbox" && store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
+              <Show when={badge(key)}><span class="count">{badge(key)}</span></Show>
             </a>
           )}</For>
           <button class="nav" onClick={() => captureDialog(s)}>

@@ -13,7 +13,7 @@ module Api::V1::Serializer
       record.slice(:id, :title, :icon, :body, :parent_id, :template, :favorite, :archived_at, :updated_at)
         .merge(tags: record.tags.map(&:name), links: record.wikilink_titles, category: props["category"].to_s.presence, date: props["date"].to_s.presence)
     when CalendarEvent then record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
-    when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome)
+    when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome).merge(task_title: record.task&.title)
     when Routine
       record.slice(:id, :name, :icon, :color, :finish_by, :days, :archived_at, :updated_at).merge(
         predicted_seconds: record.predicted_seconds,

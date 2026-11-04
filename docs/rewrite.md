@@ -41,8 +41,8 @@ Each needs API endpoints first, then the screen.
 
 - [x] Projects: create, update, archive, restore, reorder.
 - [x] Calendar (day and week) and calendar events.
-- [ ] Focus sessions.
-- [ ] Notifications.
+- [x] Focus sessions.
+- [x] Notifications.
 - [ ] Search, Report, Ask.
 - [ ] Routines: create, update, archive, restore. Pages: archive, restore,
       favorite, duplicate, daily. Tasks: pause, resume, unschedule,

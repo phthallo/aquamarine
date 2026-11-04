@@ -263,6 +263,59 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_nil CalendarEvent.find_by(id: id)
   end
 
+  test "focus sessions start from a task, stretch, and finish the task" do
+    task = as_account(@account) { @account.tasks.create!(title: "Write", duration_minutes: 30) }
+    post api_v1_focus_sessions_path, headers: @headers, params: { task_id: task.id }
+    assert_response :created
+    id = json["id"]
+    assert_equal 30, json["planned_minutes"]
+    assert_equal "Write", json["task_title"]
+    assert_nil json["ended_at"]
+
+    post api_v1_focus_sessions_path, headers: @headers, params: { planned_minutes: 10 }
+    assert_response :success
+    assert_equal id, json["id"], "a second start answers the running session"
+
+    patch api_v1_focus_session_path(id), headers: @headers, params: { delta: 5 }
+    assert_equal 35, json["planned_minutes"]
+    patch api_v1_focus_session_path(id), headers: @headers, params: { delta: -300 }
+    assert_equal 1, json["planned_minutes"]
+
+    post finish_api_v1_focus_session_path(id), headers: @headers, params: { outcome: "finished", then: "done" }
+    assert_equal "finished", json["outcome"]
+    assert json["ended_at"]
+    assert_equal "done", task.reload.status
+
+    post api_v1_focus_sessions_path, headers: @headers, params: { planned_minutes: 500 }
+    assert_response :created
+    assert_equal 240, json["planned_minutes"]
+    assert_nil json["task_id"]
+    second = json["id"]
+
+    get api_v1_focus_sessions_path, headers: @headers
+    assert_equal [ second, id ], json.map { _1["id"] }
+  end
+
+  test "notifications list unread first, mark read and read all" do
+    old, fresh = as_account(@account) do
+      [ @account.notifications.create!(kind: "task_due", title: "Old", created_at: 2.days.ago, read_at: 1.day.ago),
+        @account.notifications.create!(kind: "routine_due", title: "Fresh", path: "/#{@account.id}/routines/r1/runs/new") ]
+    end
+    get api_v1_notifications_path, headers: @headers
+    assert_equal [ "Fresh", "Old" ], json.map { _1["title"] }
+    assert_equal "/#{@account.id}/routines/r1/runs/new", json.first["path"]
+
+    patch api_v1_notification_path(fresh), headers: @headers
+    assert json["read_at"]
+    patch api_v1_notification_path(old), headers: @headers, params: { read: false }
+    assert_nil json["read_at"]
+
+    post read_all_api_v1_notifications_path, headers: @headers
+    assert_response :success
+    assert json.all? { _1["read_at"] }
+    assert_equal 0, @account.notifications.unread.count
+  end
+
   test "native clients sign in with an emailed code and get a device token" do
     assert_enqueued_emails 1 do
       post code_api_v1_session_path, params: { email_address: "phone@aquamarine.test" }

@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, Change, Me, Page, Parsed, Project, Routine, Task, Today } from "./types";
+import type { Calendar, CalendarEvent, Change, FocusSession, Me, Notification, Page, Parsed, Project, Routine, Task, Today } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -155,4 +155,21 @@ export class Api {
   advanceRun(routineId: string, runId: string, outcome: string) { return this.post(`/routines/${routineId}/runs/${runId}/advance`, { outcome }); }
   deferRun(routineId: string, runId: string) { return this.post(`/routines/${routineId}/runs/${runId}/defer`); }
   abandonRun(routineId: string, runId: string) { return this.post(`/routines/${routineId}/runs/${runId}/abandon`); }
+
+  // Focus sessions: the 50 most recent. Starting while one runs answers the
+  // running one; without `planned_minutes` the task's duration or the
+  // workspace's focus length applies.
+  focusSessions() { return this.get<FocusSession[]>("/focus_sessions"); }
+  focusSession(id: string) { return this.get<FocusSession>(`/focus_sessions/${id}`); }
+  startFocus(attrs: { task_id?: string | null; planned_minutes?: number }) { return this.post<FocusSession>("/focus_sessions", attrs); }
+  stretchFocus(id: string, deltaMinutes: number) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes }); }
+  // `then` is "done" or "pause" to also complete or pause the task.
+  finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause") {
+    return this.post<FocusSession>(`/focus_sessions/${id}/finish`, then ? { outcome, then } : { outcome });
+  }
+
+  // Notifications: unread first, then newest first.
+  notifications() { return this.get<Notification[]>("/notifications"); }
+  updateNotification(id: string, read: boolean) { return this.patch<Notification>(`/notifications/${id}`, { read }); }
+  readAllNotifications() { return this.post<Notification[]>("/notifications/read_all"); }
 }

@@ -113,6 +113,27 @@ export interface Routine {
   [key: string]: unknown;
 }
 
+export interface FocusSession {
+  id: string;
+  task_id: string | null;
+  task_title: string | null;
+  started_at: string;
+  ended_at: string | null;
+  planned_minutes: number;
+  outcome: "finished" | "stopped" | null;
+}
+
+export interface Notification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string | null;
+  // A path in the Rails app; the client maps the ones it has a screen for.
+  path: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
 export interface Account {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Change, Me, Page, Project, Routine, Task, Today } from "./types";
+import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, Task, Today } from "./types";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -30,7 +30,7 @@ type Entry =
   | { kind: "project.reorder"; ids: string[] }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
-const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
+export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const localId = () => `local-${crypto.randomUUID()}`;
 
 // One store for the whole app: connection, the signed-in user, the
@@ -55,6 +55,9 @@ export class Store extends EventTarget {
   projects = new Map<string, Project>();
   pages = new Map<string, Page>();
   routines = new Map<string, Routine>();
+  // The 50 most recent focus sessions, the running one among them.
+  focusSessions = new Map<string, FocusSession>();
+  notifications = new Map<string, Notification>();
   accounts: Account[] = [];
   error: string | null = null;
   syncing = false;
@@ -262,8 +265,8 @@ export class Store extends EventTarget {
       if (this.outbox.length) await this.flush();
       if (this.stale(generation)) return;
       const api = this.api;
-      const [me, today, tasks, projects, pages, routines] = await Promise.all([
-        api.me(), api.today(), api.tasks(), api.projects(), api.pages(), api.routines()
+      const [me, today, tasks, projects, pages, routines, focusSessions, notifications] = await Promise.all([
+        api.me(), api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
       ]);
       if (this.stale(generation)) return;
       this.me = me;
@@ -273,6 +276,8 @@ export class Store extends EventTarget {
       // Bodies come from the page endpoint; the list leaves them out.
       this.replaceRecords(this.pages, pages.map((p) => ({ ...this.pages.get(p.id), ...p })));
       this.replaceRecords(this.routines, routines);
+      this.replaceRecords(this.focusSessions, focusSessions);
+      this.replaceRecords(this.notifications, notifications);
       this.write("cursor", me.cursor);
       this.accounts = me.accounts;
       this.offline = false;
@@ -326,8 +331,11 @@ export class Store extends EventTarget {
 
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
-    const map = ({ Task: this.tasks, Project: this.projects, Page: this.pages, Routine: this.routines } as Record<string, Map<string, any>>)[type];
+    const map = ({
+      Task: this.tasks, Project: this.projects, Page: this.pages, Routine: this.routines, FocusSession: this.focusSessions, Notification: this.notifications
+    } as Record<string, Map<string, any>>)[type];
     if (!map) return type === "CalendarEvent" || type === "RoutineRun";
+    const touchesToday = type !== "FocusSession" && type !== "Notification";
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
     if (this.outbox.some((e) => "id" in e && e.id === id)) return false;
@@ -340,7 +348,7 @@ export class Store extends EventTarget {
     } else {
       map.set(id, type === "Page" ? { ...this.pages.get(id), ...record } : record);
     }
-    return true;
+    return touchesToday;
   }
 
   // Records a failed request. A 401 signs this device out; the Api calls
@@ -674,11 +682,68 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "prefs", prefs });
   }
 
+  // Focus sessions and notifications are written straight to the server:
+  // a timer or a read mark has no value queued for later.
+
+  async startFocus(taskId: string | null = null, plannedMinutes?: number) {
+    return this.takeFocus(this.api.startFocus({ task_id: taskId && this.serverId(taskId), ...(plannedMinutes ? { planned_minutes: plannedMinutes } : {}) }));
+  }
+
+  stretchFocus(id: string, deltaMinutes: number) {
+    return this.takeFocus(this.api.stretchFocus(id, deltaMinutes));
+  }
+
+  // Finishing with `then` also changes the task; the server's version of it
+  // arrives in the change feed.
+  async finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause") {
+    const session = await this.takeFocus(this.api.finishFocus(id, outcome, then));
+    if (then && session.task_id) {
+      const task = this.tasks.get(session.task_id);
+      if (task) this.tasks.set(task.id, then === "done" ? { ...task, status: "done", completed_at: session.ended_at } : { ...task, paused_at: session.ended_at });
+      this.changed();
+    }
+    return session;
+  }
+
+  // A session older than the recent list the refresh fetched.
+  loadFocusSession(id: string) {
+    return this.takeFocus(this.api.focusSession(id));
+  }
+
+  private async takeFocus(request: Promise<FocusSession>) {
+    const session = await request;
+    this.focusSessions.set(session.id, session);
+    this.snapshot();
+    this.changed();
+    return session;
+  }
+
+  async markNotification(id: string, read = true) {
+    const notification = await this.api.updateNotification(id, read);
+    this.notifications.set(notification.id, notification);
+    this.snapshot();
+    this.changed();
+    return notification;
+  }
+
+  async readAllNotifications() {
+    this.replaceRecords(this.notifications, await this.api.readAllNotifications());
+    this.snapshot();
+    this.changed();
+  }
+
   // Views ------------------------------------------------------------------
 
   get inbox() { return [...this.tasks.values()].filter((t) => t.status === "inbox").sort(byPosition); }
   get openTasks() { return [...this.tasks.values()].filter((t) => t.status !== "done").sort(byPosition); }
   get routineList() { return [...this.routines.values()].sort((a, b) => a.name.localeCompare(b.name)); }
+  get runningFocus() { return [...this.focusSessions.values()].find((s) => s.ended_at == null) || null; }
+  get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => b.started_at.localeCompare(a.started_at)); }
+  // Unread first, newest first within each.
+  get notificationList() {
+    return [...this.notifications.values()].sort((a, b) => Number(a.read_at != null) - Number(b.read_at != null) || b.created_at.localeCompare(a.created_at));
+  }
+  get unreadCount() { return [...this.notifications.values()].filter((n) => n.read_at == null).length; }
   get pageList() {
     return [...this.pages.values()].filter((p) => !p.archived_at).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
   }
@@ -700,6 +765,8 @@ export class Store extends EventTarget {
       projects: [...this.projects.values()],
       pages: [...this.pages.values()],
       routines: [...this.routines.values()],
+      focusSessions: [...this.focusSessions.values()],
+      notifications: [...this.notifications.values()],
       outbox: this.outbox,
       adopted: [...this.adopted]
     }));
@@ -716,6 +783,8 @@ export class Store extends EventTarget {
       this.replaceRecords(this.projects, data.projects || []);
       this.replaceRecords(this.pages, data.pages || []);
       this.replaceRecords(this.routines, data.routines || []);
+      this.replaceRecords(this.focusSessions, data.focusSessions || []);
+      this.replaceRecords(this.notifications, data.notifications || []);
       this.outbox = Array.isArray(data.outbox) ? data.outbox : [];
       this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
       this.accounts = this.me?.accounts || [];
@@ -728,7 +797,7 @@ export class Store extends EventTarget {
     this.today = null;
     this.outbox = [];
     this.adopted.clear();
-    for (const map of [this.tasks, this.projects, this.pages, this.routines] as Map<string, unknown>[]) map.clear();
+    for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
     this.write("snapshot", null);
   }
 
