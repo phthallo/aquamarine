@@ -115,6 +115,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
         projects={projects()}
         weekStart={store().pref("week_start")}
         timeFormat={store().timeFormat}
+        tagColors={store().tagColors}
         onOpen={(task) => props.nav.task(task.id)}
         onToggle={(task) => attempt(() => (task.status === "done" ? props.store.reopenTask(task.id) : props.store.completeTask(task.id)))}
         onMove={(task, patch) => attempt(() => move(task, patch))}

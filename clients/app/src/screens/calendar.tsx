@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
-import { Field } from "./shared_fields";
+import { Field, LocationField } from "./shared_fields";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, lanes, slotAt, visibleHours, weekStart, type Timed } from "../calendar";
 
@@ -77,22 +77,26 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     return fmtRange(a, b);
   };
 
+  const editEvent = (options: EventEditorOptions) => {
+    const locations = (data()?.days || []).flatMap((d) => d.events.map((e) => e.location || ""));
+    eventEditor(props.store, { ...options, locations }).then((changed) => { if (changed) reload(); });
+  };
   const open = (item: Item) => {
     if (item.kind === "task") props.nav.task(item.task.id);
-    else eventEditor(props.store, { event: item.event }).then((changed) => { if (changed) reload(); });
+    else editEvent({ event: item.event });
   };
   // A click on the column's empty space starts an hour-long event there.
   const onColumnClick = (e: MouseEvent, ymd: string) => {
     if ((e.target as HTMLElement).closest(".block")) return;
     const col = e.currentTarget as HTMLElement;
     const start = slotAt(ymd, e.clientY - col.getBoundingClientRect().top, firstHour());
-    eventEditor(props.store, { start, end: new Date(start.getTime() + 3600000) }).then((changed) => { if (changed) reload(); });
+    editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
     const start = localDate(mode() === "day" ? anchor() : today());
     start.setHours(hh || 9, mm || 0);
-    eventEditor(props.store, { start, end: new Date(start.getTime() + 3600000) }).then((changed) => { if (changed) reload(); });
+    editEvent({ start, end: new Date(start.getTime() + 3600000) });
   };
 
   const hourLabel = (h: number) => {
@@ -178,6 +182,8 @@ export interface EventEditorOptions {
   event?: CalendarEvent;
   start?: Date;
   end?: Date;
+  // Locations of the events on screen, offered as suggestions.
+  locations?: string[];
 }
 
 // Edits one event, or makes one at `start`..`end`. Resolves true once the
@@ -257,9 +263,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
         <Field id="event-ends_at" label="Ends">
           <input id="event-ends_at" type="datetime-local" value={ends()} onInput={(e) => setEnds(e.currentTarget.value)} />
         </Field>
-        <Field id="event-location" label="Location">
-          <input id="event-location" type="text" value={location()} autocomplete="off" onInput={(e) => setLocation(e.currentTarget.value)} />
-        </Field>
+        <LocationField store={props.store} prefix="event" value={location()} onInput={setLocation} seen={props.options.locations} />
         <Field id="event-meeting_url" label="Meeting link">
           <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="https://meet.google.com/abc-defg-hij" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
         </Field>
