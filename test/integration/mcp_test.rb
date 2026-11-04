@@ -54,6 +54,21 @@ class McpTest < ActionDispatch::IntegrationTest
 
     names = rpc(headers(nil), "tools/list")["result"]["tools"].map { _1["name"] }
     assert_equal McpWorkspace::TOOLS.keys.sort, names.sort
+
+    templates = rpc(headers(%w[read:tasks]), "resources/templates/list")["result"]["resourceTemplates"].map { _1["name"] }
+    assert_equal %w[tasks], templates
+  end
+
+  test "a token bound to one workspace cannot name another" do
+    other = Account.create!(name: "Second", timezone: "UTC", onboarded_at: Time.current)
+    other.add_member(@user, role: :owner)
+    bound = headers(%w[read:tasks])
+    Session.find_by!(token: bound["Authorization"].delete_prefix("Bearer ")).update!(account: @account)
+
+    rpc(bound.merge("X-Aquamarine-Account" => other.id), "tools/list")
+    assert_response :forbidden
+    rpc(bound.except("X-Aquamarine-Account"), "tools/call", { name: "tasks_get", arguments: { id: @task.id } })
+    assert_response :success
   end
 
   test "resources need the read scope of their family" do

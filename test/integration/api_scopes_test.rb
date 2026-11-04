@@ -68,6 +68,21 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
     assert_equal %w[write:settings read:tasks], json["scopes"]
   end
 
+  test "a scoped token works only in the workspace it was made in" do
+    other = Account.create!(name: "Second", timezone: "UTC", onboarded_at: Time.current)
+    other.add_member(@user, role: :owner)
+
+    post api_v1_settings_devices_path, headers: @full, params: { name: "Word count", kind: "extension", scopes: %w[read:tasks] }
+    scoped = { "Authorization" => "Bearer #{json['token']}", "Accept" => "application/json" }
+    get api_v1_tasks_path, headers: scoped
+    assert_response :success, "no header means the bound workspace"
+    get api_v1_tasks_path, headers: scoped.merge("X-Aquamarine-Account" => other.id)
+    assert_response :not_found
+
+    get api_v1_tasks_path, headers: @full.merge("X-Aquamarine-Account" => other.id)
+    assert_response :success, "a full token still reaches every workspace"
+  end
+
   test "a full token hands out full tokens, scoped ones and extension tokens" do
     post api_v1_settings_devices_path, headers: @full, params: { name: "Phone" }
     assert_response :created

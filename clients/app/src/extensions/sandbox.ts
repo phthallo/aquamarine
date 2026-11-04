@@ -1,10 +1,20 @@
 // Where extension code runs. In the app it is a Web Worker made from a
 // blob, with the globals that reach the network or storage removed before
-// the extension's code starts; the content security policy is the second
-// line. The worker has no DOM, no localStorage and no cookies, and it
-// talks to the app only through postMessage.
+// the extension's code starts. The worker is started by a hidden sandboxed
+// frame with an opaque origin and FRAME_POLICY, which the worker inherits:
+// it cannot open a connection even if a global survives the removal, and
+// it shares no cookies or storage with the app. It has no DOM and talks to
+// the app only through a MessageChannel.
+//
+// The frame's script is relay.js. The app's own policy must allow it by
+// hash: app_controller.rb computes it, tauri.conf.json lists it.
 import guestSource from "./guest.js?raw";
+import relaySource from "./relay.js?raw";
 import { createGuest, runExtension } from "./guest.js";
+
+export const RELAY = relaySource.trim();
+export const FRAME_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:";
+const START_TIMEOUT = 10_000;
 
 export interface Port {
   post(message: unknown): void;
@@ -32,32 +42,46 @@ export const DENIED_GLOBALS = [
 ];
 
 // The whole worker script: the guest runtime, the lockdown, then the
-// extension's code.
+// extension's code as a separate classic script. Loading it with a
+// captured importScripts instead of eval needs no 'unsafe-eval', and its
+// declarations cannot hoist above the lockdown.
 export function workerSource(code: string, init: SandboxInit) {
   return [
     guestSource.replace(/^export /gm, ""),
+    "(() => {",
+    "const load = self.importScripts.bind(self);",
+    `const url = URL.createObjectURL(new Blob([${JSON.stringify(code)}], { type: "text/javascript" }));`,
     "const port = { post: (m) => postMessage(m), onMessage: (fn) => { self.onmessage = (e) => fn(e.data); } };",
     `for (const name of ${JSON.stringify(DENIED_GLOBALS)}) {`,
     "  try { delete self[name]; } catch {}",
     "  try { Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false }); } catch {}",
     "}",
-    `const api = createGuest(port, ${JSON.stringify(init)});`,
-    `runExtension(api, ${JSON.stringify(code)}, port);`
+    `Object.defineProperty(self, "aquamarine", { value: createGuest(port, ${JSON.stringify(init)}), enumerable: true });`,
+    "try { load(url); port.post({ t: \"ready\" }); } catch (e) { port.post({ t: \"error\", message: String((e && e.message) || e) }); }",
+    "URL.revokeObjectURL(url);",
+    "})();"
   ].join("\n");
 }
 
 export function workerSandbox(code: string, init: SandboxInit): Sandbox {
-  if (typeof Worker !== "function") throw new Error("this browser cannot run extensions");
-  const url = URL.createObjectURL(new Blob([workerSource(code, init)], { type: "text/javascript" }));
-  const worker = new Worker(url);
-  URL.revokeObjectURL(url);
+  if (typeof Worker !== "function" || typeof MessageChannel !== "function") throw new Error("this browser cannot run extensions");
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.display = "none";
+  frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${FRAME_POLICY}"><script>${RELAY}</script>`;
+  const channel = new MessageChannel();
+  let toHost: ((m: unknown) => void) | null = null;
+  const starting = setTimeout(() => toHost?.({ t: "error", message: "the extension did not start" }), START_TIMEOUT);
+  channel.port1.onmessage = (e) => { clearTimeout(starting); toHost?.(e.data); };
+  frame.addEventListener("load", () => {
+    frame.contentWindow?.postMessage({ t: "boot", source: workerSource(code, init) }, "*", [channel.port2]);
+  }, { once: true });
+  document.body.append(frame);
   return {
-    post: (m) => worker.postMessage(m),
-    onMessage: (fn) => {
-      worker.onmessage = (e) => fn(e.data);
-      worker.onerror = (e) => fn({ t: "error", message: e.message || "the extension crashed" });
-    },
-    terminate: () => worker.terminate()
+    post: (m) => channel.port1.postMessage(m),
+    onMessage: (fn) => { toHost = fn; },
+    terminate: () => { clearTimeout(starting); channel.port1.close(); frame.remove(); }
   };
 }
 

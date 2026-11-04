@@ -18,6 +18,21 @@ class AppControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "sends a content security policy that allows only its own scripts and the extension frame" do
+    with_client_build do
+      get account_app_path(@account)
+      policy = response.headers["Content-Security-Policy"]
+      script_src = policy[/script-src ([^;]+)/, 1].split
+      nonce = script_src.find { _1.start_with?("'nonce-") }.delete_prefix("'nonce-").delete_suffix("'")
+      assert_includes response.body, %(nonce="#{nonce}"), "the bootstrap script carries the nonce"
+      relay = Rails.root.join("clients/app/src/extensions/relay.js").read.strip
+      assert_includes script_src, "'sha256-#{Digest::SHA256.base64digest(relay)}'"
+      assert_not_includes script_src, "'unsafe-inline'"
+      assert_not_includes script_src, "'unsafe-eval'"
+      assert_match "frame-ancestors 'none'", policy
+    end
+  end
+
   test "reuses the browser's device token" do
     with_client_build do
       get account_app_path(@account)

@@ -3,11 +3,12 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
+import { createHash } from "node:crypto";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
-import { inlineSandbox, workerSource, DENIED_GLOBALS } from "../src/extensions/sandbox";
+import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
 import spec from "../src/extensions/spec.json";
@@ -83,7 +84,7 @@ describe("install, enable, disable, uninstall", () => {
     await host.enable("word-count");
     const minted = server.state.requests.find((r: any) => r.path === "/settings/devices" && r.method === "POST")!;
     expect(minted.body).toMatchObject({ kind: "extension", extension_id: "word-count", scopes: ["read:notes"] });
-    expect(store.read("ext_token:word-count")).toBe("tok-d2");
+    expect(store.read("ext_token:a1:word-count")).toBe("tok-d2");
     await settle();
     await settle();
     expect(host.states()[0]).toMatchObject({ enabled: true, running: true, error: null });
@@ -97,7 +98,7 @@ describe("install, enable, disable, uninstall", () => {
 
     await host.disable("word-count");
     expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
-    expect(store.read("ext_token:word-count")).toBeNull();
+    expect(store.read("ext_token:a1:word-count")).toBeNull();
     expect(server.state.requests.some((r) => r.method === "DELETE" && r.path === "/settings/devices/d2")).toBe(true);
     expect(await host.render("word-count", "count", { route: "today", pageId: null })).toBe("");
 
@@ -136,7 +137,51 @@ describe("the aquamarine object", () => {
     await expect(call("tasks.list")).rejects.toMatchObject({ scope: "read:tasks", message: "Probe does not have the read:tasks scope" });
     await expect(call("notes.create", { title: "x" })).rejects.toMatchObject({ scope: "write:notes" });
     await expect(call("nothing.here")).rejects.toThrow(/unknown method/);
-    expect(await call("workspace.view")).toEqual({ route: "", pageId: null });
+    await expect(call("workspace.view")).rejects.toMatchObject({ scope: "read:workspace" });
+  });
+
+  it("tells only extensions with read:workspace which page is open", async () => {
+    const code = `
+      aquamarine.events.on("view", (v) => aquamarine.settings.set({ saw: v.route }));
+      aquamarine.widgets.register({ kind: "w", name: "W", render: ({ view }) => view.route || "nothing" });
+    `;
+    const blind = await running(code, ["read:notes"]);
+    blind.host.viewChanged({ route: "page/p1", pageId: "p1" });
+    await settle();
+    expect(await blind.call("settings.get")).toEqual({});
+    expect(await blind.host.render("probe", "w", { route: "page/p1", pageId: "p1" })).toBe("nothing");
+
+    const seeing = await running(code, ["read:workspace"]);
+    seeing.host.view = () => ({ route: "today", pageId: null });
+    expect(await seeing.call("workspace.view")).toEqual({ route: "today", pageId: null });
+    seeing.host.viewChanged({ route: "page/p1", pageId: "p1" });
+    await settle();
+    await settle();
+    expect(await seeing.call("settings.get")).toEqual({ saw: "page/p1" });
+    expect(await seeing.host.render("probe", "w", { route: "page/p1", pageId: "p1" })).toBe("page/p1");
+  });
+
+  it("keeps tokens per workspace and revokes all of them on sign-out", async () => {
+    const { host, store, server } = await running("", ["read:notes"]);
+    expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
+
+    store.switchWorkspace("a2");
+    await settle();
+    expect(host.states()[0]).toMatchObject({ enabled: false, running: false });
+    await host.enable("probe");
+    expect(store.read("ext_token:a2:probe")).not.toBeNull();
+
+    store.switchWorkspace("a1");
+    await settle();
+    expect(host.states()[0]).toMatchObject({ enabled: true, running: true });
+
+    const tokens = [store.read("ext_token:a1:probe"), store.read("ext_token:a2:probe")];
+    await store.signOut();
+    await settle();
+    const revoked = server.state.requests.filter((r: any) => r.method === "DELETE" && r.path === "/session").map((r: any) => r.headers.Authorization);
+    expect(revoked).toEqual(expect.arrayContaining(tokens.map((t) => `Bearer ${t}`)));
+    expect(store.read("ext_token:a1:probe")).toBeNull();
+    expect(store.read("ext_token:a2:probe")).toBeNull();
   });
 
   it("only takes record ids where the API path takes one", async () => {
@@ -169,16 +214,22 @@ describe("the aquamarine object", () => {
     expect(store.tasks.get(task.id)?.title).toBe("From probe");
   });
 
-  it("keeps per-extension settings and opens routes through the shell", async () => {
-    const { call, host } = await running("", []);
+  it("keeps per-extension settings and opens routes only from a command", async () => {
+    const code = `
+      aquamarine.commands.register({ id: "go", name: "Go", run: () => aquamarine.workspace.open("page/abc") });
+      aquamarine.commands.register({ id: "bad", name: "Bad", run: () => aquamarine.workspace.open("javascript:alert(1)") });
+    `;
+    const { call, host } = await running(code, []);
     const opened: string[] = [];
     host.open = (route) => opened.push(route);
     expect(await call("settings.get")).toEqual({});
     expect(await call("settings.set", { a: 1 })).toEqual({ a: 1 });
     expect(await call("settings.get")).toEqual({ a: 1 });
-    await call("workspace.open", "page/abc");
+    await expect(call("workspace.open", "page/abc")).rejects.toThrow(/while one of the extension's commands runs/);
+    await host.runCommand("probe", "go");
     expect(opened).toEqual(["page/abc"]);
-    await expect(call("workspace.open", "javascript:alert(1)")).rejects.toThrow(/route/);
+    await expect(host.runCommand("probe", "bad")).rejects.toThrow(/route/);
+    await expect(call("workspace.open", "page/abc")).rejects.toThrow(/commands runs/);
     await expect(call("workspace.info")).rejects.toBeInstanceOf(ScopeError);
   });
 
@@ -191,15 +242,10 @@ describe("the aquamarine object", () => {
         out.version = aquamarine.apiVersion;
         await aquamarine.settings.set(out);
       } });
-      aquamarine.events.on("view", (v) => aquamarine.settings.set({ saw: v.route }));
     `;
-    const { call, host, store } = await running(code, ["read:notes"]);
+    const { host, store } = await running(code, ["read:notes"]);
     await host.runCommand("probe", "try");
     expect(JSON.parse(store.read("ext_settings:probe")!)).toEqual({ denied: "read:tasks", notes: store.pageList.length, version: 1 });
-    host.viewChanged({ route: "today", pageId: null });
-    await settle();
-    await settle();
-    expect(await call("settings.get")).toEqual({ saw: "today" });
   });
 
   it("records an extension that throws on load without stopping the others", async () => {
@@ -210,16 +256,33 @@ describe("the aquamarine object", () => {
 
 describe("sandbox", () => {
   // The worker script runs in a fresh VM context whose global, like a
-  // worker's, starts with a working fetch.
+  // worker's, starts with a working fetch, and whose importScripts runs a
+  // blob's text as the next classic script.
   it("removes the globals that reach past the API before the extension runs", () => {
     const posted: any[] = [];
-    const global: Record<string, unknown> = { fetch: () => "net", XMLHttpRequest: class {}, WebSocket: class {}, importScripts: () => {}, postMessage: (m: unknown) => posted.push(m) };
+    const blobs = new Map<string, string>();
+    const global: Record<string, unknown> = {
+      fetch: () => "net", XMLHttpRequest: class {}, WebSocket: class {}, postMessage: (m: unknown) => posted.push(m),
+      Blob: class { text: string; constructor(parts: string[]) { this.text = parts.join(""); } },
+      URL: { createObjectURL: (b: { text: string }) => { const url = `blob:${blobs.size}`; blobs.set(url, b.text); return url; }, revokeObjectURL: () => {} },
+      importScripts: (url: string) => runInContext(blobs.get(url)!, context)
+    };
     global.self = global;
-    const source = workerSource("aquamarine.settings; fetch('https://evil')", { manifest: { id: "x", name: "X", version: "1.0.0" }, methods: ["settings.get"], appVersion: "0.1.0", apiVersion: 1 });
-    runInNewContext(source, global);
+    const context = createContext(global);
+    const source = workerSource("function Object() {}\naquamarine.settings; fetch('https://evil')", { manifest: { id: "x", name: "X", version: "1.0.0" }, methods: ["settings.get"], appVersion: "0.1.0", apiVersion: 1 });
+    runInContext(source, context);
     for (const name of DENIED_GLOBALS) expect(global[name]).toBeUndefined();
     expect(DENIED_GLOBALS).toEqual(expect.arrayContaining(["fetch", "XMLHttpRequest", "WebSocket", "importScripts", "indexedDB"]));
     expect(posted).toEqual([{ t: "error", message: expect.stringMatching(/fetch is not a function|fetch is not defined/) }]);
+  });
+
+  // The app's own policy has to allow the frame's script by hash, or no
+  // extension starts in the desktop app.
+  it("lists the frame script's hash in the desktop app's policy", () => {
+    const conf = JSON.parse(readFileSync(resolve(fileURLToPath(import.meta.url), "../../src-tauri/tauri.conf.json"), "utf8"));
+    const hash = createHash("sha256").update(RELAY).digest("base64");
+    expect(conf.app.security.csp).toMatch(new RegExp(`script-src [^;]*'sha256-${hash.replace(/[+/=]/g, "\\$&")}'`));
+    expect(conf.app.security.csp).not.toMatch(/'unsafe-eval'/);
   });
 
   it("strips anything that would load a remote resource or run script from widget HTML", () => {

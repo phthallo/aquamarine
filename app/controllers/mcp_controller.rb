@@ -34,8 +34,7 @@ class McpController < ActionController::API
 
   def set_account
     user = Current.user or return render(json: { error: "profile incomplete" }, status: :forbidden)
-    account_id = request.headers["X-Aquamarine-Account"].presence || params[:account_id].presence
-    Current.account = account_id ? user.accounts.find(account_id) : user.accounts.order(:created_at).first
+    Current.account = Current.session.workspace_for(user, request.headers["X-Aquamarine-Account"].presence || params[:account_id].presence)
     render(json: { error: "no workspace" }, status: :forbidden) unless Current.account
   rescue ActiveRecord::RecordNotFound
     render json: { error: "no workspace" }, status: :forbidden

@@ -82,7 +82,7 @@ class McpWorkspace
     server = MCP::Server.new(name: "aquamarine", title: @account.name, version: "1",
       instructions: "Notes, tasks and routines of the Aquamarine workspace \"#{@account.name}\". Dates are in #{@account.timezone}.",
       tools: TOOL_CLASSES.select { |name, _| allowed?(TOOLS[name][:scope]) }.values,
-      resource_templates: TEMPLATES, server_context: { workspace: self })
+      resource_templates: TEMPLATES.select { |t| allowed?(RESOURCES[t.name_value]) }, server_context: { workspace: self })
     server.resources_list_handler { |_params| list_resources }
     server.resources_read_handler { |params| read_resource(params[:uri].to_s) }
     server

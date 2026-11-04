@@ -5,8 +5,11 @@
 // with just its scopes, and the sandbox never sees the token.
 //
 // Storage: `ext_installed` (ids installed from an index), `ext:<id>` (that
-// extension's manifest and code), `ext_enabled`, `ext_token:<id>`,
-// `ext_device:<id>`, `ext_settings:<id>`, `ext_index_url`.
+// extension's manifest and code), `ext_settings:<id>`, `ext_index_url`.
+// The server binds an extension's token to one workspace, so enabling is per
+// workspace: `ext_enabled:<account>`, `ext_token:<account>:<id>`,
+// `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
+// person granted).
 import spec from "./spec.json";
 import { validateManifest, validateIndex, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -62,7 +65,13 @@ interface Running {
   commands: Map<string, CommandEntry>;
   seq: number;
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>;
+  // Commands the person started that have not finished; workspace.open
+  // only works while one runs.
+  commandsRunning: number;
 }
+
+const NO_VIEW: View = { route: "", pageId: null };
+const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes"];
 
 export interface HostOptions {
   fs?: LocalFs | null;
@@ -128,16 +137,17 @@ export class ExtensionHost extends EventTarget {
 
   private storeChanged() {
     if (!this.store.signedIn) {
-      if (this.running.size) this.revokeAll();
+      this.revokeAll();
       this.loaded = false;
       return;
     }
     if (!this.loaded && this.store.hasWorkspace) { this.load(); return; }
     if (this.loaded && this.store.accountId !== this.account) {
-      // Each extension's API client is bound to one workspace.
       this.account = this.store.accountId;
       for (const id of [...this.running.keys()]) this.stop(id);
+      for (const id of this.installed.keys()) this.errors.delete(id);
       this.startEnabled();
+      this.changed();
     }
     if (this.changeQueued) return;
     this.changeQueued = true;
@@ -172,9 +182,9 @@ export class ExtensionHost extends EventTarget {
   // revoked; one whose manifest now asks for more than it was granted waits
   // to be enabled again.
   private startEnabled() {
-    for (const id of this.list("ext_enabled")) {
+    for (const id of this.list(this.enabledKey)) {
       if (!this.installed.has(id)) { this.disable(id); continue; }
-      if (!this.store.read(`ext_token:${id}`)) { this.errors.set(id, "Enable it again to give it a token."); continue; }
+      if (!this.store.read(this.key("ext_token", id))) { this.errors.set(id, "Enable it again to give it a token."); continue; }
       this.start(id);
     }
   }
@@ -212,7 +222,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   states(): ExtensionState[] {
-    const enabled = this.list("ext_enabled");
+    const enabled = this.list(this.enabledKey);
     return [...this.installed.values()]
       .map(({ manifest, source }) => ({ id: manifest.id, manifest, source, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
@@ -284,15 +294,15 @@ export class ExtensionHost extends EventTarget {
   async enable(id: string) {
     const ext = this.installed.get(id);
     if (!ext) throw new Error("That extension is not installed");
-    if (!this.store.read(`ext_token:${id}`)) {
+    if (!this.store.read(this.key("ext_token", id))) {
       const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
         name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
       });
-      this.store.write(`ext_token:${id}`, device.token);
-      this.store.write(`ext_device:${id}`, device.id);
-      this.store.write(`ext_scopes:${id}`, JSON.stringify(ext.manifest.scopes));
+      this.store.write(this.key("ext_token", id), device.token);
+      this.store.write(this.key("ext_device", id), device.id);
+      this.store.write(this.key("ext_scopes", id), JSON.stringify(ext.manifest.scopes));
     }
-    this.setList("ext_enabled", [...new Set([...this.list("ext_enabled"), id])]);
+    this.setList(this.enabledKey, [...new Set([...this.list(this.enabledKey), id])]);
     this.errors.delete(id);
     this.start(id);
     this.changed();
@@ -301,35 +311,42 @@ export class ExtensionHost extends EventTarget {
   // Stops the extension and revokes its token on the server.
   async disable(id: string) {
     this.stop(id);
-    this.setList("ext_enabled", this.list("ext_enabled").filter((i) => i !== id));
-    const device = this.store.read(`ext_device:${id}`);
-    this.store.write(`ext_token:${id}`, null);
-    this.store.write(`ext_device:${id}`, null);
-    this.store.write(`ext_scopes:${id}`, null);
+    this.setList(this.enabledKey, this.list(this.enabledKey).filter((i) => i !== id));
+    const device = this.store.read(this.key("ext_device", id));
+    for (const name of TOKEN_KEYS) this.store.write(this.key(name, id), null);
     this.changed();
     if (device) {
       try { await this.store.api.deleteDevice(device); } catch { /* the token is dropped locally either way */ }
     }
   }
 
-  // Sign-out: every extension token goes with the user's, running or not.
+  // Sign-out: every extension token on this device goes with the user's,
+  // in every workspace, running or not.
   private revokeAll() {
-    for (const id of new Set([...this.list("ext_enabled"), ...this.running.keys()])) {
-      this.stop(id);
-      const token = this.store.read(`ext_token:${id}`);
-      if (token) new Api({ server: this.store.server!, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
-      this.store.write(`ext_token:${id}`, null);
-      this.store.write(`ext_device:${id}`, null);
-      this.store.write(`ext_scopes:${id}`, null);
+    for (const id of [...this.running.keys()]) this.stop(id);
+    const storage = this.store.storage as { length?: number; key?(i: number): string | null };
+    const keys: string[] = [];
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const key = storage.key?.(i);
+      if (key?.startsWith("ext_token:")) keys.push(key);
+    }
+    for (const key of keys) {
+      const token = this.store.read(key);
+      if (token && this.store.server) new Api({ server: this.store.server, token, fetch: this.store.fetchFn }).delete("/session").catch(() => {});
+      const rest = key.slice("ext_token:".length);
+      for (const name of TOKEN_KEYS) this.store.write(`${name}:${rest}`, null);
     }
   }
 
+  private key(name: string, id: string) { return `${name}:${this.store.accountId}:${id}`; }
+  private get enabledKey() { return `ext_enabled:${this.store.accountId}`; }
+
   private start(id: string) {
     const ext = this.installed.get(id);
-    const token = this.store.read(`ext_token:${id}`);
+    const token = this.store.read(this.key("ext_token", id));
     if (!ext || !token || this.running.has(id)) return;
     const { manifest } = ext;
-    const granted = this.list(`ext_scopes:${id}`);
+    const granted = this.list(this.key("ext_scopes", id));
     const added = manifest.scopes.filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
@@ -337,7 +354,7 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), seq: 0, pending: new Map() };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), seq: 0, pending: new Map(), commandsRunning: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
   }
@@ -418,8 +435,12 @@ export class ExtensionHost extends EventTarget {
     for (const ext of this.running.values()) ext.sandbox.post({ t: "event", name, data });
   }
 
+  // Which page is open is workspace state: only extensions with
+  // read:workspace hear about it.
   viewChanged(view: View) {
-    this.broadcast("view", view);
+    for (const ext of this.running.values()) {
+      if (ext.manifest.scopes.includes("read:workspace")) ext.sandbox.post({ t: "event", name: "view", data: view });
+    }
   }
 
   // Widgets and commands -----------------------------------------------------
@@ -443,16 +464,22 @@ export class ExtensionHost extends EventTarget {
   async runCommand(extensionId: string, command: string) {
     const ext = this.running.get(extensionId);
     if (!ext?.commands.has(command)) throw new Error("That command is gone");
-    await this.ask(ext, { t: "command", command }, COMMAND_TIMEOUT);
+    ext.commandsRunning++;
+    try {
+      await this.ask(ext, { t: "command", command }, COMMAND_TIMEOUT);
+    } finally {
+      ext.commandsRunning--;
+    }
   }
 
-  // The widget's HTML for what the active tab shows. `note` goes along
-  // only when the extension may read notes.
+  // The widget's HTML for what the active tab shows. `view` goes along only
+  // with read:workspace, `note` only with read:notes.
   async render(extensionId: string, kind: string, view: View): Promise<string> {
     const ext = this.running.get(extensionId);
     if (!ext?.widgets.has(kind)) return "";
     const note = view.pageId && ext.manifest.scopes.includes("read:notes") ? this.store.pages.get(view.pageId) || null : null;
-    const html = await this.ask(ext, { t: "render", kind, ctx: { view, note } });
+    const shown = ext.manifest.scopes.includes("read:workspace") ? view : NO_VIEW;
+    const html = await this.ask(ext, { t: "render", kind, ctx: { view: shown, note } });
     return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
   }
 
@@ -554,8 +581,9 @@ const HANDLERS: Record<string, Handler> = {
   },
   "workspace.info"() { return { name: this.store.workspaceName, user: this.store.userName, timezone: this.store.pref("timezone") }; },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
-  "workspace.view"() { return this.view?.() || { route: "", pageId: null }; },
-  "workspace.open"(_ext, [route]) {
+  "workspace.view"() { return this.view?.() || NO_VIEW; },
+  "workspace.open"(ext, [route]) {
+    if (!ext.commandsRunning) throw new Error("workspace.open only works while one of the extension's commands runs");
     const r = str(route, "route");
     if (!ROUTE.test(r)) throw new Error("route must look like today or page/<id>");
     this.open?.(r);

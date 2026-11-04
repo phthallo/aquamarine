@@ -127,7 +127,10 @@ Updated 2026-11-04.
   tags, projects, workspace, events, focus, search, settings). Existing
   device tokens have no list and keep full access. The devices endpoint
   mints tokens with a subset of the caller's scopes, with `kind:
-  "extension"` and an `extension_id` for extensions. Every API route checks
+  "extension"` and an `extension_id` for extensions. A scoped token is
+  bound to the workspace it was minted in (`sessions.account_id`) and gets
+  404 in any other; full tokens still reach every workspace of their
+  user. Every API route checks
   its scope before the action and answers 403 with the scopes it wanted;
   search and the change feed show only the families the token can read.
   A Rails test walks every route with a token missing the scope and one
@@ -137,25 +140,39 @@ Updated 2026-11-04.
   The app installs from `.aquamarine/extensions/` in the vault folder or
   from a community index (`community/index.json` in this repo, served at
   `/extensions/`, with a contributor guide). Extension code runs in a Web
-  Worker made from a blob with fetch, XMLHttpRequest, WebSocket,
-  importScripts, IndexedDB and the other network and storage globals
-  removed, and talks to the app only through messages. The host answers
+  Worker started from a hidden sandboxed iframe (opaque origin) whose own
+  policy is `default-src 'none'`, so the worker has no network even if a
+  global survives; the worker also removes fetch, XMLHttpRequest,
+  WebSocket, importScripts, IndexedDB and the other network and storage
+  globals before loading the extension's code as a script (no eval), and
+  talks to the app only through messages. The host answers
   each `aquamarine.<family>.<method>` call after checking the scope the
   manifest asked for, using a token minted for that extension that the
-  worker never sees; disabling or signing out revokes the token, and an
-  extension whose manifest later asks for a scope it was not granted stays
-  stopped until it is enabled again. Record ids must be UUIDs before they
-  reach a request path. Widgets return HTML that
+  worker never sees. Tokens and the enabled list are kept per workspace;
+  disabling revokes the token and signing out revokes every workspace's
+  tokens. An extension whose manifest later asks for a scope it was not
+  granted stays stopped until it is enabled again. `workspace.view` and the
+  open page in `view` events and widget renders need `read:workspace`;
+  `workspace.open` works only while one of the extension's commands runs.
+  Record ids must be UUIDs before they reach a request path. Widgets return HTML that
   DOMPurify strips to text markup and `data-command` buttons; commands
   appear in the palette; settings are per extension. Settings has an
   Extensions group to install, enable (showing the scopes), disable and
   uninstall. The sample `word-count` extension installs from the index,
-  docks as a widget and counts the open note. 14 vitest tests cover the
+  docks as a widget and counts the open note. 17 vitest tests cover the
   manifest, scope denial inside the client API, id validation, scope
-  changes after enable, install, enable, disable, uninstall and the worker
-  lockdown; screenshots of the Extensions group
-  and the widget in headless Firefox against the dev server, where the
-  worker ran in the real sandbox.
+  changes after enable, install, enable, disable, uninstall, per-workspace
+  tokens, sign-out revocation, the view and open rules, the worker
+  lockdown and the frame script's hash in the desktop policy. The widget
+  rendered in headless Firefox through the frame and worker with the web
+  app's policy applied.
+- Content security policy (2026-11-04): the web app (`/:account_id/app`)
+  sends `script-src 'self' blob:` plus the frame script's hash and a
+  per-request nonce for its bootstrap script, `frame-ancestors 'none'`, and
+  `connect-src 'self' https:` (https for a custom extension index). Styles
+  allow inline for the custom CSS preference. The desktop policy in
+  `tauri.conf.json` lists the same frame script hash; its `connect-src`
+  stays `http: https:` because the user picks the server.
 - MCP server (2026-11-04): `POST /mcp` is a streamable HTTP MCP endpoint
   (one JSON-RPC message per request, answered in full, no server stream)
   built on the `mcp` gem. It signs in with a bearer token only, never the
@@ -164,7 +181,8 @@ Updated 2026-11-04.
   search; resources `aquamarine://notes|tasks|routines/<id>` as JSON.
   Each tool names the scope it needs; a call without it is an HTTP 403
   with the same body as the REST API, and `tools/list` shows a token only
-  the tools it can call. Rails tests walk every tool and resource family
+  the tools it can call and `resources/templates/list` only the resource
+  families it can read. Rails tests walk every tool and resource family
   with and without the scope, refuse a browser session, and drive a real
   `MCP::Client::HTTP` session against the app through WebMock: connect,
   list tools, create a task, read a note, and get refused on a write
@@ -235,8 +253,9 @@ Out of scope (reason):
 - The Rust side of the desktop app has not compiled here: the machine lacks
   `webkit2gtk4.1-devel`, `libsoup3-devel` and `javascriptcoregtk4.1-devel`.
   The JavaScript builds and tests pass. Running the app against a server is
-  the owner's test. The Tauri CSP now allows blob workers for extensions;
-  that line is untested here for the same reason.
+  the owner's test. Extensions in the desktop app (a worker started from a
+  sandboxed iframe under the Tauri CSP in WebKitGTK) are untested here for
+  the same reason.
 - Android: not covered since the Flutter app was removed. Tauri 2 can
   target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app
