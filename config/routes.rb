@@ -1,6 +1,10 @@
 Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
+  # Before the ":account_id" scope, which would take "mcp" as a workspace.
+  post "mcp", to: "mcp#create"
+  match "mcp", to: "mcp#unsupported", via: %i[get delete]
+
   # Sign in and sign up share one screen.
   resource :session, only: %i[new create destroy] do
     scope module: :sessions do

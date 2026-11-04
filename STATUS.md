@@ -152,6 +152,19 @@ Updated 2026-11-04.
   uninstall and the worker lockdown; screenshots of the Extensions group
   and the widget in headless Firefox against the dev server, where the
   worker ran in the real sandbox.
+- MCP server (2026-11-04): `POST /mcp` is a streamable HTTP MCP endpoint
+  (one JSON-RPC message per request, answered in full, no server stream)
+  built on the `mcp` gem. It signs in with a bearer token only, never the
+  browser cookie. Tools: notes list/get/create/update, tasks
+  list/get/create/update/complete/reopen, routines list/get/start and
+  search; resources `aquamarine://notes|tasks|routines/<id>` as JSON.
+  Each tool names the scope it needs; a call without it is an HTTP 403
+  with the same body as the REST API, and `tools/list` shows a token only
+  the tools it can call. Rails tests walk every tool and resource family
+  with and without the scope, refuse a browser session, and drive a real
+  `MCP::Client::HTTP` session against the app through WebMock: connect,
+  list tools, create a task, read a note, and get refused on a write
+  without the scope.
 
 ## Feature inventory (2026-11-03)
 

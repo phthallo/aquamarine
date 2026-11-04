@@ -1,0 +1,201 @@
+# The MCP server for one workspace and one token. Every tool names the
+# ApiScope it needs; McpController refuses a call whose scope the token lacks
+# before the message reaches the server, and `tools/list` shows a token only
+# the tools it can call. Resources are read through `aquamarine://` URIs.
+class McpWorkspace
+  URI_PREFIX = "aquamarine://"
+
+  TEXT = { type: "string" }.freeze
+  ID = { type: "string", description: "The record's id" }.freeze
+  TAGS = { type: "array", items: { type: "string" }, description: "Tag names; replaces the record's tags" }.freeze
+
+  TASK_FIELDS = {
+    title: TEXT, notes: { type: "string", description: "Markdown" },
+    status: { type: "string", enum: Task::STATUSES }, priority: { type: "integer", minimum: 0, maximum: 3 },
+    due_on: { type: "string", description: "YYYY-MM-DD" }, scheduled_at: { type: "string", description: "ISO 8601 time" },
+    duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS
+  }.freeze
+
+  PAGE_FIELDS = { title: TEXT, body: { type: "string", description: "Markdown; Obsidian frontmatter is kept" }, parent_id: ID, tags: TAGS }.freeze
+
+  TOOLS = {
+    "notes_list" => { scope: "read:notes", description: "List active notes, newest first, without bodies. `query` searches titles and bodies.",
+                      properties: { query: TEXT, limit: { type: "integer", minimum: 1, maximum: 200 } } },
+    "notes_get" => { scope: "read:notes", description: "A note with its body, tags and links.", properties: { id: ID }, required: %w[id] },
+    "notes_create" => { scope: "write:notes", description: "Create a note.", properties: PAGE_FIELDS, required: %w[title] },
+    "notes_update" => { scope: "write:notes", description: "Change a note's title, body, parent or tags.", properties: { id: ID }.merge(PAGE_FIELDS), required: %w[id] },
+    "tasks_list" => { scope: "read:tasks", description: "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
+                      properties: { status: { type: "string", enum: Task::STATUSES }, date: { type: "string", description: "YYYY-MM-DD" } } },
+    "tasks_get" => { scope: "read:tasks", description: "A task with its subtasks.", properties: { id: ID }, required: %w[id] },
+    "tasks_create" => { scope: "write:tasks", description: "Create a task.", properties: TASK_FIELDS, required: %w[title] },
+    "tasks_update" => { scope: "write:tasks", description: "Change a task's fields.", properties: { id: ID }.merge(TASK_FIELDS), required: %w[id] },
+    "tasks_complete" => { scope: "write:tasks", description: "Mark a task done.", properties: { id: ID }, required: %w[id] },
+    "tasks_reopen" => { scope: "write:tasks", description: "Reopen a done task.", properties: { id: ID }, required: %w[id] },
+    "routines_list" => { scope: "read:routines", description: "List active routines with their steps.", properties: {} },
+    "routines_get" => { scope: "read:routines", description: "A routine with its steps and the id of its running run.", properties: { id: ID }, required: %w[id] },
+    "routines_start" => { scope: "write:routines", description: "Start a routine, or answer the run already going.",
+                          properties: { id: ID, finish_by: { type: "string", description: "ISO 8601 time to finish by" } }, required: %w[id] },
+    "search" => { scope: ApiScope::ANY_READ, description: "Search notes, tasks, projects and routines; only the families the token can read are searched.",
+                  properties: { query: TEXT }, required: %w[query] }
+  }.freeze
+
+  RESOURCES = { "notes" => "read:notes", "tasks" => "read:tasks", "routines" => "read:routines" }.freeze
+
+  TOOL_CLASSES = TOOLS.to_h do |name, tool|
+    klass = MCP::Tool.define(name: name, description: tool[:description],
+      input_schema: { properties: tool[:properties], required: tool[:required] || [] }) do |server_context:, **args|
+      server_context[:workspace].run(name, args)
+    end
+    [ name, klass ]
+  end.freeze
+
+  TEMPLATES = RESOURCES.keys.map do |family|
+    MCP::ResourceTemplate.define(uri_template: "#{URI_PREFIX}#{family}/{id}", name: family, mime_type: "application/json",
+      description: "One #{family.singularize} as JSON, the same shape the REST API answers.")
+  end.freeze
+
+  # The scopes a parsed JSON-RPC message needs from `session`, or nil when it
+  # has them. A message the server will refuse anyway (unknown tool, unknown
+  # URI) needs none.
+  def self.denial(message, session)
+    return if session.full?
+    params = message[:params].is_a?(Hash) ? message[:params] : {}
+    case message[:method]
+    when "tools/call"
+      scope = TOOLS.dig(params[:name].to_s, :scope) or return
+      if scope.equal?(ApiScope::ANY_READ)
+        { error: "a read scope is required", scopes: ApiScope::READ } unless session.allows_any?(ApiScope::READ)
+      elsif !session.allows?(scope)
+        { error: "scope #{scope} required", scopes: [ scope ] }
+      end
+    when "resources/read"
+      scope = RESOURCES[params[:uri].to_s.delete_prefix(URI_PREFIX).split("/").first] or return
+      { error: "scope #{scope} required", scopes: [ scope ] } unless session.allows?(scope)
+    end
+  end
+
+  def initialize(account, session)
+    @account = account
+    @session = session
+  end
+
+  def server
+    server = MCP::Server.new(name: "aquamarine", title: @account.name, version: "1",
+      instructions: "Notes, tasks and routines of the Aquamarine workspace \"#{@account.name}\". Dates are in #{@account.timezone}.",
+      tools: TOOL_CLASSES.select { |name, _| allowed?(TOOLS[name][:scope]) }.values,
+      resource_templates: TEMPLATES, server_context: { workspace: self })
+    server.resources_list_handler { |_params| list_resources }
+    server.resources_read_handler { |params| read_resource(params[:uri].to_s) }
+    server
+  end
+
+  def run(name, args)
+    result = case name
+    when "notes_list"
+      scope = @account.pages.active.includes(:tags)
+      scope = scope.search(args[:query]) if args[:query].present?
+      scope.recent.limit((args[:limit] || 50).to_i.clamp(1, 200)).map { serialize(_1).except(:body) }
+    when "notes_get" then serialize(@account.pages.find(args[:id]))
+    when "notes_create" then serialize(@account.pages.create!(page_attrs(args)))
+    when "notes_update"
+      page = @account.pages.find(args[:id])
+      page.update!(page_attrs(args))
+      serialize(page)
+    when "tasks_list"
+      scope = @account.tasks.roots.includes(:tags)
+      scope = scope.where(status: args[:status]) if args[:status].present?
+      scope = scope.scheduled_on(Date.parse(args[:date])) if args[:date].present?
+      scope.ordered.limit(500).map { serialize(_1) }
+    when "tasks_get"
+      task = @account.tasks.find(args[:id])
+      serialize(task).merge(subtasks: task.subtasks.map { serialize(_1) })
+    when "tasks_create" then serialize(@account.tasks.create!(task_attrs(args)))
+    when "tasks_update"
+      task = @account.tasks.find(args[:id])
+      task.update!(task_attrs(args))
+      serialize(task)
+    when "tasks_complete" then serialize(@account.tasks.find(args[:id]).tap(&:complete!))
+    when "tasks_reopen" then serialize(@account.tasks.find(args[:id]).tap(&:reopen!))
+    when "routines_list" then @account.routines.active.ordered.includes(:steps).map { serialize(_1) }
+    when "routines_get"
+      routine = @account.routines.find(args[:id])
+      serialize(routine).merge(running_run_id: routine.running_run&.id)
+    when "routines_start"
+      routine = @account.routines.find(args[:id])
+      finish_by = args[:finish_by].present? ? Time.zone.parse(args[:finish_by]) : nil
+      serialize(routine.running_run || routine.start!(finish_by: finish_by))
+    when "search" then search(args[:query].to_s)
+    end
+    answer(result)
+  rescue ActiveRecord::RecordNotFound
+    failure("not found")
+  rescue ActiveRecord::RecordInvalid => e
+    failure(e.record.errors.full_messages.to_sentence)
+  rescue ArgumentError, Date::Error => e
+    failure(e.message)
+  end
+
+  private
+
+  def allowed?(scope)
+    scope.equal?(ApiScope::ANY_READ) ? @session.allows_any?(ApiScope::READ) : @session.allows?(scope)
+  end
+
+  def list_resources
+    return [] unless allowed?("read:notes")
+    @account.pages.active.recent.limit(200).map do |page|
+      MCP::Resource.new(uri: "#{URI_PREFIX}notes/#{page.id}", name: page.title, mime_type: "application/json")
+    end
+  end
+
+  def read_resource(uri)
+    family, id = uri.delete_prefix(URI_PREFIX).split("/", 2)
+    record = case family
+    when "notes" then @account.pages.find(id)
+    when "tasks" then @account.tasks.find(id)
+    when "routines" then @account.routines.find(id)
+    else raise ActiveRecord::RecordNotFound
+    end
+    [ { uri: uri, mimeType: "application/json", text: JSON.pretty_generate(serialize(record).as_json) } ]
+  rescue ActiveRecord::RecordNotFound
+    raise MCP::Server::RequestHandlerError.new("no resource at #{uri}", { uri: uri }, error_type: :invalid_params)
+  end
+
+  def search(query)
+    {
+      pages: allowed?("read:notes") ? @account.pages.active.includes(:tags).search(query).recent.limit(20).map { serialize(_1).except(:body) } : [],
+      tasks: allowed?("read:tasks") ? @account.tasks.includes(:tags).search(query).order(status: :asc, updated_at: :desc).limit(20).map { serialize(_1) } : [],
+      projects: allowed?("read:projects") ? @account.projects.active.where("name ILIKE ?", "%#{Project.sanitize_sql_like(query)}%").map { serialize(_1) } : [],
+      routines: allowed?("read:routines") ? @account.routines.active.where("name ILIKE ?", "%#{Routine.sanitize_sql_like(query)}%").map { serialize(_1) } : []
+    }
+  end
+
+  def page_attrs(args)
+    attrs = args.slice(:title, :body)
+    attrs[:parent_id] = @account.pages.find(args[:parent_id]).id if args[:parent_id].present?
+    attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs
+  end
+
+  def task_attrs(args)
+    attrs = args.slice(:title, :notes, :status, :priority, :due_on, :scheduled_at, :duration_minutes)
+    attrs[:project_id] = @account.projects.find(args[:project_id]).id if args[:project_id].present?
+    attrs[:page_id] = @account.pages.find(args[:page_id]).id if args[:page_id].present?
+    attrs[:parent_id] = @account.tasks.find(args[:parent_id]).id if args[:parent_id].present?
+    attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs
+  end
+
+  def serialize(record)
+    Api::V1::Serializer.serialize(record)
+  end
+
+  def answer(result)
+    data = result.as_json
+    MCP::Tool::Response.new([ { type: "text", text: JSON.pretty_generate(data) } ], structured_content: data.is_a?(Hash) ? data : { items: data })
+  end
+
+  def failure(message)
+    MCP::Tool::Response.new([ { type: "text", text: message } ], error: true)
+  end
+end

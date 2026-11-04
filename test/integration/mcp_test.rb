@@ -1,0 +1,110 @@
+require "test_helper"
+require "mcp/client"
+require "mcp/client/http"
+
+class McpTest < ActionDispatch::IntegrationTest
+  setup do
+    @identity, @user, @account = create_workspace("mcp@example.com")
+    @page = @account.pages.create!(title: "Plans", body: "# Plans\n\nShip the extension system.")
+    @task = @account.tasks.create!(title: "Write the MCP test")
+    @routine = @account.routines.create!(name: "Morning", steps_attributes: [ { name: "Coffee", estimated_seconds: 300 } ])
+  end
+
+  def headers(scopes)
+    token = @identity.sessions.create!(kind: "device", name: "MCP client", scopes: scopes).token
+    { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => @account.id, "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream" }
+  end
+
+  def rpc(headers, method, params = {})
+    post "/mcp", params: { jsonrpc: "2.0", id: 1, method: method, params: params }.to_json, headers: headers
+    json
+  end
+
+  def arguments_for(tool)
+    case tool
+    when "notes_get", "notes_update" then { id: @page.id, title: "Plans" }
+    when "notes_create" then { title: "From MCP", tags: [ "mcp" ] }
+    when "tasks_get", "tasks_update", "tasks_complete", "tasks_reopen" then { id: @task.id }
+    when "tasks_create" then { title: "From MCP" }
+    when "routines_get", "routines_start" then { id: @routine.id }
+    when "search" then { query: "plans" }
+    else {}
+    end
+  end
+
+  test "every tool refuses a token without its scope and answers with it" do
+    McpWorkspace::TOOLS.each do |name, tool|
+      scope = tool[:scope]
+      without, with = scope.equal?(ApiScope::ANY_READ) ? [ ApiScope::ALL - ApiScope::READ, %w[read:tasks] ] : [ ApiScope::ALL - [ scope ], [ scope ] ]
+
+      body = rpc(headers(without), "tools/call", { name: name, arguments: arguments_for(name) })
+      assert_response :forbidden, name
+      assert_includes body["scopes"], with.first, name
+
+      body = rpc(headers(with), "tools/call", { name: name, arguments: arguments_for(name) })
+      assert_response :success, name
+      assert_nil body["error"], name
+      assert_equal false, body.dig("result", "isError"), "#{name}: #{body.dig('result', 'content')}"
+    end
+  end
+
+  test "tools/list shows a token only the tools it can call" do
+    names = rpc(headers(%w[read:tasks]), "tools/list")["result"]["tools"].map { _1["name"] }
+    assert_equal %w[search tasks_get tasks_list], names.sort
+
+    names = rpc(headers(nil), "tools/list")["result"]["tools"].map { _1["name"] }
+    assert_equal McpWorkspace::TOOLS.keys.sort, names.sort
+  end
+
+  test "resources need the read scope of their family" do
+    uris = { "notes" => @page.id, "tasks" => @task.id, "routines" => @routine.id }
+    uris.each do |family, id|
+      uri = "aquamarine://#{family}/#{id}"
+      rpc(headers(ApiScope::ALL - [ "read:#{family}" ]), "resources/read", { uri: uri })
+      assert_response :forbidden, family
+
+      body = rpc(headers([ "read:#{family}" ]), "resources/read", { uri: uri })
+      assert_response :success, family
+      assert_equal id, JSON.parse(body["result"]["contents"].first["text"])["id"], family
+    end
+
+    body = rpc(headers(%w[read:notes]), "resources/read", { uri: "aquamarine://notes/#{@task.id}" })
+    assert_response :success
+    assert body["error"], "unknown resource is a JSON-RPC error"
+
+    assert_equal [], rpc(headers(%w[read:tasks]), "resources/list")["result"]["resources"]
+    assert_equal [ "aquamarine://notes/#{@page.id}" ], rpc(headers(%w[read:notes]), "resources/list")["result"]["resources"].map { _1["uri"] }
+  end
+
+  test "a browser session does not sign in and GET is refused" do
+    sign_in_as(@identity)
+    post "/mcp", params: { jsonrpc: "2.0", id: 1, method: "ping" }.to_json, headers: { "Content-Type" => "application/json" }
+    assert_response :unauthorized
+
+    get "/mcp", headers: headers(nil)
+    assert_response :method_not_allowed
+  end
+
+  test "an MCP client works the workspace through a session" do
+    stub_request(:any, %r{\Ahttp://aquamarine\.test/}).to_rack(Rails.application)
+    token = @identity.sessions.create!(kind: "device", name: "Claude Code", scopes: %w[read:notes read:tasks write:tasks]).token
+    client = MCP::Client.new(transport: MCP::Client::HTTP.new(url: "http://aquamarine.test/mcp",
+      headers: { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => @account.id }))
+
+    client.connect
+    assert_equal "aquamarine", client.server_implementation["name"]
+    assert_equal %w[notes_get notes_list search tasks_complete tasks_create tasks_get tasks_list tasks_reopen tasks_update], client.tools.map(&:name).sort
+
+    result = client.call_tool(name: "tasks_create", arguments: { title: "Review the MCP slice", due_on: "2026-11-05", tags: [ "review" ] })
+    created = result.dig("result", "structuredContent")
+    assert_equal "Review the MCP slice", created["title"]
+    assert_equal [ "review" ], @account.tasks.find(created["id"]).tags.map(&:name)
+
+    contents = client.read_resource(uri: "aquamarine://notes/#{@page.id}")
+    assert_includes contents.first["text"], "Ship the extension system"
+
+    error = assert_raises(MCP::Client::RequestHandlerError) { client.call_tool(name: "notes_create", arguments: { title: "Not allowed" }) }
+    assert_match(/403|forbidden|write:notes/i, error.message)
+    assert_not @account.pages.exists?(title: "Not allowed")
+  end
+end

@@ -64,3 +64,5 @@ end
 # Notes: vault zips and the optional Ask page.
 gem "rubyzip", "~> 3.7"
 gem "anthropic", "~> 2.4"
+
+gem "mcp", "~> 1.9"
