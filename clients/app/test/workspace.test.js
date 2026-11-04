@@ -56,7 +56,7 @@ describe("workspace", () => {
     expect([...root.children].map((c) => c.className)).toEqual(["leaf", "divider v", "split", "divider v", "leaf"]);
     expect(root.children[2].dataset.dir).toBe("col");
     expect(root.children[2].style.gridTemplateRows).toBe(`minmax(0, 0.1667fr) auto minmax(0, 0.6667fr) auto minmax(0, 0.1667fr)`);
-    expect(ws.el.querySelector(".leaf .empty").textContent).toBe("No note open.");
+    expect(ws.el.querySelector(".leaf .empty").textContent).toBe("No note open");
     expect(ws.el.classList.contains("has-toc")).toBe(true);
     ws.setRoute("page/p1");
     await wait(20);

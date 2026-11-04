@@ -43,8 +43,8 @@ export function Today(props: { store: Store; nav: Nav }) {
           <>
             <Show when={d().next_task}>
               {(next) => (
-                <div class="next-up" onClick={() => props.nav.task(next().id)}>
-                  <div><div class="label">Next</div><div class="title">{next().title}</div></div>
+                <div class="next-up" title="Next task" onClick={() => props.nav.task(next().id)}>
+                  <div class="title">{next().title}</div>
                   <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
                 </div>
               )}

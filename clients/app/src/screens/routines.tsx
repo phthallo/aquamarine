@@ -310,7 +310,7 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
   const total = () => run()!.steps.reduce((sum, s) => sum + (s.elapsed_seconds || 0), 0);
 
   return (
-    <Show when={routine()} fallback={<div class="empty">This routine is gone.</div>}>
+    <Show when={routine()} fallback={<div class="empty">This routine was deleted.</div>}>
       {(r) => (
         <div class="focus">
           <Show when={run()} fallback={<><div class="step-icon">{r().icon || "◷"}</div><div class="step-name">{r().name}</div></>}>

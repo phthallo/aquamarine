@@ -22,7 +22,6 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
   const [answer, setAnswer] = createSignal<Answer | null>(null);
   const [asking, setAsking] = createSignal(false);
   const [notSetUp, setNotSetUp] = createSignal(false);
-  const [localOnly, setLocalOnly] = createSignal(false);
   const store = useStore(props.store);
 
   let generation = 0;
@@ -36,11 +35,11 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
     timer = setTimeout(async () => {
       try {
         const next = await props.store.api.search(q.trim());
-        if (mine === generation) { setResults(next); setError(""); setLocalOnly(false); }
+        if (mine === generation) { setResults(next); setError(""); }
       } catch (e) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
-        if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q)); setError(""); setLocalOnly(true); }
+        if (e instanceof ApiError && e.unreachable) { setResults(props.store.localSearch(q)); setError(""); }
         else setError((e as Error).message);
       } finally {
         if (mine === generation) setSearching(false);
@@ -90,7 +89,6 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
           <Button type="submit" variant="outline" disabled={asking() || !query().trim() || store().offline} title={store().offline ? "Asking needs the server" : undefined}>{asking() ? "Asking" : "Ask"}</Button>
         </Show>
       </form>
-      <Show when={localOnly() && results()}><p class="empty">Offline: matching what is on this device.</p></Show>
       <Show when={notSetUp()}>
         <p class="empty">Ask is not set up for this workspace. Add a model key under Settings, Ask.</p>
       </Show>
@@ -159,9 +157,6 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
           </>
         );
       }}</Show>
-      <Show when={!results() && !error() && !searching() && !notSetUp()}>
-        <div class="empty">Type to search the workspace. Press Enter to ask your notes.</div>
-      </Show>
     </>
   );
 }

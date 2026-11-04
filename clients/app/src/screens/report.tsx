@@ -45,7 +45,7 @@ export function ReportView(props: { store: Store }) {
         </div>
       </header>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>{(r) => (
-        <Show when={!r().empty} fallback={<p class="empty"><strong>Nothing recorded this week</strong><br />Focus sessions, finished tasks and routine runs show up here.</p>}>
+        <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>
           <div class="stats section">
             <div class="stat"><div class="v">{fmtMinutes(r().focus_minutes) || "0 min"}</div><div class="l">focused</div></div>
             <div class="stat"><div class="v">{r().flow_sessions}</div><div class="l">flow sessions (25 min+)</div></div>

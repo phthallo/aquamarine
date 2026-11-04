@@ -166,7 +166,7 @@ function ProjectEditor(props: { store: Store; project: Project; onClose: () => v
             <For each={PROJECT_COLORS}>{(c) => <option value={c}>{c[0].toUpperCase() + c.slice(1)}</option>}</For>
           </select>
         </Field>
-        <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword lands in this project.</span>}>
+        <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
           <input type="text" id="project-keyword" maxlength={40} value={keyword()} onInput={(e) => setKeyword(e.currentTarget.value)} />
         </Field>
         <div class="form-actions">

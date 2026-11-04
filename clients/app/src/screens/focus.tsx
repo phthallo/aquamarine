@@ -86,7 +86,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
               <Button variant="outline" onClick={() => act(() => props.store.stretchFocus(s().id, -5))} disabled={busy()}>-5</Button>
               <Show when={s().task_id}>
                 <Button size="lg" onClick={() => act(() => props.store.finishFocus(s().id, "finished", "done"))} disabled={busy()}>Done</Button>
-                <Button variant="outline" onClick={() => act(() => props.store.finishFocus(s().id, "stopped", "pause"))} disabled={busy()} title="Stop and pause the task">Pause task</Button>
+                <Button variant="outline" onClick={() => act(() => props.store.finishFocus(s().id, "stopped", "pause"))} disabled={busy()}>Pause task</Button>
               </Show>
               <Button variant="ghost" onClick={() => act(() => props.store.finishFocus(s().id, "stopped"))} disabled={busy()}>Stop</Button>
             </div>

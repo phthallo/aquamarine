@@ -66,7 +66,7 @@ export function PageView(props: { store: Store; nav: PageNav; id: string | null;
   // the snapshot before it can say the page is gone.
   const ready = () => !props.id || known() != null;
   return (
-    <Show when={ready()} fallback={<div class="empty">{store().syncedAt ? "This page is gone." : "Loading"}</div>}>
+    <Show when={ready()} fallback={<div class="empty">{store().syncedAt ? "This page was deleted." : "Loading"}</div>}>
       <PageEditor {...props} />
     </Show>
   );

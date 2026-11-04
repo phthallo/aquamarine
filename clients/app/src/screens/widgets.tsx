@@ -139,8 +139,8 @@ function TocWidget(props: WidgetProps) {
   }
   return (
     <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="No note open." />}>{(p) => (
-        <Show when={heads().length} fallback={<Empty text={p().body == null ? "Loading" : "No headings yet."} />}>
+      <Show when={page()} fallback={<Empty text="No note open" />}>{(p) => (
+        <Show when={heads().length} fallback={<Empty text={p().body == null ? "Loading" : "No headings yet"} />}>
           <nav class="toc">
             <For each={heads()}>{(h, i) => <a href="#" class={`l${h.level}`} onClick={(e) => jump(e, i())}>{h.text}</a>}</For>
           </nav>
@@ -165,7 +165,7 @@ function LinksWidget(props: WidgetProps) {
   );
   return (
     <div class="widget-body">
-      <Show when={page()} fallback={<Empty text="No note open." />}>
+      <Show when={page()} fallback={<Empty text="No note open" />}>
         <h3>Links out {out().length}</h3>
         <For each={out()} fallback={<Empty text="None" />}>{(t) => <Link label={t} target={store().pageByTitle(t) as Page | null} />}</For>
         <h3>Linked from {back().length}</h3>
@@ -185,7 +185,7 @@ function TagsWidget(props: WidgetProps) {
   });
   return (
     <div class="widget-body">
-      <Show when={counts().length} fallback={<Empty text="No tags yet." />}>
+      <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
             <button class="tag" onClick={() => props.tools.openTab("tasks/list", { filter: { tag: name } })}>#{name}<span class="count">{n}</span></button>
@@ -279,7 +279,7 @@ function NoteWidget(props: WidgetProps) {
       <Show when={page()} fallback={<Empty text="This note was deleted." />}>{(p) => (
         <>
           <Show when={p().body != null} fallback={<Empty text="Loading" />}>
-            <Show when={p().body!.trim()} fallback={<Empty text="Empty note." />}>
+            <Show when={p().body!.trim()} fallback={<Empty text="Empty note" />}>
               <div class="prose" innerHTML={render(p().body!, { exists: (t) => store().pageByTitle(t) != null })} onClick={click} />
             </Show>
           </Show>
@@ -350,7 +350,7 @@ function RecentWidget(props: WidgetProps) {
   const pages = () => (store().pageList as Page[]).slice(0, 8);
   return (
     <div class="widget-body">
-      <For each={pages()} fallback={<Empty text="No pages yet." />}>{(p) => (
+      <For each={pages()} fallback={<Empty text="No pages yet" />}>{(p) => (
         <a class="recent" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p.id); }}><span>{p.title}</span><span class="when">{fmtRelative(p.updated_at)}</span></a>
       )}</For>
     </div>

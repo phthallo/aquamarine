@@ -107,7 +107,7 @@ export function Settings(props: { store: Store }) {
           <Show
             when={vault().enabled}
             fallback={
-              <Row label="Folder" hint="Notes and tasks are kept as Markdown in the folder and open as an Obsidian vault. Notes edited there are sent to the server.">
+              <Row label="Folder" hint="Markdown files that open as an Obsidian vault. Edits there sync back.">
                 <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
               </Row>
             }

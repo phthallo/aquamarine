@@ -278,9 +278,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px 2px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--ink-3);
 }
 .side .tree-head .icon-btn { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
@@ -311,10 +310,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 
 .section { margin-top: 28px; }
 .section > h2 {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-3);
+  font-size: 13px;
+  color: var(--ink-2);
   margin: 0 0 6px;
   font-weight: 600;
   display: flex;
@@ -339,7 +336,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 
 /* Today */
 .next-up { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; background: var(--surface); display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.next-up .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); font-weight: 600; }
 .next-up .title { font-size: 16px; font-weight: 500; }
 .routine-pill { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -8px; border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% + 16px); text-align: left; color: var(--ink); font-size: 14px; }
 .routine-pill:hover { background: var(--surface-2); }
@@ -488,7 +484,7 @@ button.page-row:hover { background: var(--surface-2); }
 /* Settings */
 .page.settings { display: block; }
 .settings .group { margin-top: 24px; }
-.settings .group h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); margin: 0 0 8px; font-weight: 600; }
+.settings .group h2 { font-size: 13px; color: var(--ink-2); margin: 0 0 8px; font-weight: 600; }
 .settings .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
 .settings .row label { font-size: 14px; }
@@ -520,7 +516,7 @@ button.page-row:hover { background: var(--surface-2); }
 .palette li { padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; }
 .palette li[aria-selected="true"] { background: var(--surface-2); }
 .palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
-.palette li .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.palette li .kind { margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
 
 /* Search and notifications open over the app from the sidebar header. */
