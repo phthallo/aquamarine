@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, onCleanup, onMount, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, onMount, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -12,7 +12,7 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 
 // Pages in their folders and sections, with the archived ones below.
-export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily"> }) {
+export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
   const store = useStore(props.store);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   return (
@@ -105,6 +105,11 @@ function PageEditor(props: PageViewProps) {
     }
     if (props.initialTitle) changed();
   });
+
+  // A rename from the page tree shows here, so the next save keeps it.
+  createEffect(on(() => page()?.title, (next) => {
+    if (next != null && state() !== "Editing" && !saving) setTitle(next);
+  }, { defer: true }));
 
   // One request at a time: typing during a save marks the draft dirty and
   // the save runs again when the first one settles, so a new page is never

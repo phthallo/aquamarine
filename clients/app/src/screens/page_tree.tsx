@@ -1,18 +1,21 @@
 import { createSignal, onCleanup, For, Show } from "solid-js";
-import { ChevronRight, Ellipsis, FileText, Folder, FolderOpen } from "lucide-solid";
+import { ChevronRight, Copy, Ellipsis, FilePlus, FileText, Folder, FolderInput, FolderOpen, FolderPlus, PanelTop, Pencil, Smile, Star, Trash2 } from "lucide-solid";
 import { useStore } from "../solid";
 import { isNote, type Store } from "../store";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropTarget, type Payload } from "../dnd";
-import { attempt } from "../notify";
+import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { pickIcon } from "./icon_picker";
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
+} from "~/ui/context-menu";
 
 const OPEN_KEY = "aquamarine.page-tree.open";
 
-type TreeNav = Pick<Nav, "page" | "newPage">;
+type TreeNav = Pick<Nav, "page" | "newPage"> & Partial<Pick<Nav, "openTab">>;
 
 interface TreeProps {
   store: Store;
@@ -112,34 +115,118 @@ export function PageTree(props: TreeProps) {
     );
   }
 
-  function Menu(p: { page: Page }) {
+  async function changeIcon(p: Page) {
+    const icon = await pickIcon(p.title, p.icon);
+    if (icon != null && icon !== (p.icon || "")) attempt(() => props.store.updatePage(p.id, { icon: icon || null }));
+  }
+
+  function remove(p: Page) {
+    attempt(async () => {
+      await props.store.archivePage(p.id);
+      note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. What it held moved up a level.`);
+    });
+  }
+
+  // Folders and sections `p` can move into: not where it is now, and for a
+  // folder, never itself or anything inside it.
+  function destinations(p: Page) {
+    const out: { id: string | null; label: string }[] = [];
+    if (p.parent_id) out.push({ id: null, label: "Top level" });
+    const walk = (list: Page[], trail: string[]) => {
+      for (const node of list) {
+        if (isNote(node) || node.id === p.id) continue;
+        const path = [...trail, node.title || "Untitled"];
+        if (node.id !== p.parent_id) out.push({ id: node.id, label: path.join(" / ") });
+        walk(children(node.id), path);
+      }
+    };
+    walk(p.kind === "section" ? [] : top(), []);
+    return out;
+  }
+
+  // Opens the row's context menu under the ⋯ button.
+  function openMenu(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const button = e.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
+    button.closest("[data-menu-trigger]")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+  }
+
+  function MenuButton(p: { page: Page }) {
     return (
-      <DropdownMenu>
-        <DropdownMenuTrigger class="tree-menu" aria-label={`${p.page.title} actions`} onClick={(e: MouseEvent) => e.stopPropagation()}>
-          <Ellipsis size={14} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => newPage(p.page)}>New page</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => create("folder", p.page)}>New folder</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setRenaming(p.page.id)}>Rename</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => attempt(() => props.store.archivePage(p.page.id))}>Archive</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <button type="button" class="tree-menu" aria-label={`${p.page.title || "Untitled"} actions`} onClick={openMenu} onPointerDown={(e) => e.stopPropagation()}>
+        <Ellipsis size={14} />
+      </button>
+    );
+  }
+
+  // The server makes the copy at the top level; it goes beside the original.
+  function duplicate(p: Page) {
+    attempt(async () => {
+      const copy = await props.store.duplicatePage(p.id);
+      if (p.parent_id) props.store.movePage(copy.id, p.parent_id);
+      props.nav.page(copy.id);
+    });
+  }
+
+  function Menu(p: { page: Page }) {
+    const noteRow = () => isNote(p.page);
+    return (
+      <ContextMenuContent>
+        <Show when={noteRow()} fallback={
+          <>
+            <ContextMenuItem onSelect={() => newPage(p.page)}><FilePlus size={14} />New page</ContextMenuItem>
+            <ContextMenuItem onSelect={() => create("folder", p.page)}><FolderPlus size={14} />New folder</ContextMenuItem>
+          </>
+        }>
+          <ContextMenuItem onSelect={() => props.nav.page(p.page.id)}><FileText size={14} />Open</ContextMenuItem>
+          <Show when={props.nav.openTab}>
+            <ContextMenuItem onSelect={() => props.nav.openTab!(`page/${p.page.id}`)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
+          </Show>
+        </Show>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => setRenaming(p.page.id)}><Pencil size={14} />Rename</ContextMenuItem>
+        <Show when={p.page.kind !== "section"}>
+          <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
+        </Show>
+        <Show when={noteRow()}>
+          <ContextMenuItem onSelect={() => attempt(() => props.store.favoritePage(p.page.id))}>
+            <Star size={14} />{p.page.favorite ? "Remove from favorites" : "Add to favorites"}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => duplicate(p.page)}><Copy size={14} />Duplicate</ContextMenuItem>
+        </Show>
+        <Show when={destinations(p.page).length}>
+          <ContextMenuSub overlap gutter={4}>
+            <ContextMenuSubTrigger><FolderInput size={14} />Move to</ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              <For each={destinations(p.page)}>{(d) => (
+                <ContextMenuItem onSelect={() => { props.store.movePage(p.page.id, d.id); const into = d.id && props.store.pages.get(d.id); if (into) toggle(into, true); }}>{d.label}</ContextMenuItem>
+              )}</For>
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </Show>
+        <ContextMenuSeparator />
+        <ContextMenuItem class="danger" onSelect={() => remove(p.page)}><Trash2 size={14} />Delete</ContextMenuItem>
+      </ContextMenuContent>
     );
   }
 
   function NoteRow(p: { page: Page; depth: number }) {
     return (
-      <a
-        class="tree-row note"
-        style={{ "--depth": p.depth }}
-        href={`#/page/${p.page.id}`}
-        aria-current={props.active === p.page.id ? "page" : undefined}
-        {...draggable({ type: "page", page_id: p.page.id }, p.page.title)}
-      >
+      <ContextMenu>
+        <ContextMenuTrigger
+          as="a"
+          data-menu-trigger
+          class="tree-row note"
+          style={{ "--depth": p.depth }}
+          href={`#/page/${p.page.id}`}
+          aria-current={props.active === p.page.id ? "page" : undefined}
+          onDblClick={(e: MouseEvent) => { e.preventDefault(); setRenaming(p.page.id); }}
+          {...draggable({ type: "page", page_id: p.page.id }, p.page.title)}
+        >
         <span class="glyph">{p.page.icon || <FileText size={14} />}</span>
-        <span class="title">{p.page.title || "Untitled"}</span>
+        <Title page={p.page} />
         <Show when={props.detail}>
           <Show when={p.page.favorite}><span class="star" title="Favorite">★</span></Show>
           <Show when={p.page.tags?.length}>
@@ -149,14 +236,20 @@ export function PageTree(props: TreeProps) {
           </Show>
           <span class="when">{fmtRelative(p.page.updated_at)}</span>
         </Show>
-      </a>
+        <MenuButton page={p.page} />
+        </ContextMenuTrigger>
+        <Menu page={p.page} />
+      </ContextMenu>
     );
   }
 
   function FolderNode(p: { page: Page; depth: number }) {
     return (
       <div class="tree-folder">
-        <div
+        <ContextMenu>
+        <ContextMenuTrigger
+          as="div"
+          data-menu-trigger
           class="tree-row folder"
           style={{ "--depth": p.depth }}
           role="button"
@@ -174,8 +267,10 @@ export function PageTree(props: TreeProps) {
           <Show when={!isOpen(p.page) && children(p.page.id).length}>
             <span class="count">{children(p.page.id).length}</span>
           </Show>
-          <Menu page={p.page} />
-        </div>
+          <MenuButton page={p.page} />
+        </ContextMenuTrigger>
+        <Menu page={p.page} />
+        </ContextMenu>
         <Show when={isOpen(p.page)}>
           <Nodes list={children(p.page.id)} depth={p.depth + 1} />
         </Show>
@@ -199,7 +294,10 @@ export function PageTree(props: TreeProps) {
       <Nodes list={loose()} depth={0} />
       <For each={sections()}>{(section) => (
         <section class="tree-section">
-          <div
+          <ContextMenu>
+          <ContextMenuTrigger
+            as="div"
+            data-menu-trigger
             class="tree-section-head"
             role="button"
             tabIndex={0}
@@ -211,8 +309,10 @@ export function PageTree(props: TreeProps) {
           >
             <ChevronRight size={12} class="chevron" />
             <Title page={section} />
-            <Menu page={section} />
-          </div>
+            <MenuButton page={section} />
+          </ContextMenuTrigger>
+          <Menu page={section} />
+          </ContextMenu>
           <Show when={isOpen(section)}>
             <Nodes list={children(section.id)} depth={0} />
             <Show when={!children(section.id).length}><div class="empty">Drag pages or folders here</div></Show>

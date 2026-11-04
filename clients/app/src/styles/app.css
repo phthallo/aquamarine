@@ -339,6 +339,15 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 }
 .page-tree :is(.tree-row, .tree-section-head):is(:hover, :focus-within) .tree-menu, .page-tree .tree-menu[aria-expanded="true"] { opacity: 1; }
 .page-tree .tree-menu:hover { background: var(--surface-2); color: var(--ink); }
+.page-tree [data-menu-trigger][data-expanded] { background: var(--surface); color: var(--ink); }
+.page-tree [data-menu-trigger][data-expanded] .tree-menu { opacity: 1; }
+[role="menuitem"].danger { color: var(--danger); }
+.icon-picker { max-width: 420px; }
+.icon-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
+.icon-grid button { aspect-ratio: 1; border: 0; border-radius: 6px; background: none; font-size: 18px; cursor: pointer; }
+.icon-grid button:hover, .icon-grid button[aria-selected="true"] { background: var(--surface-2); }
+.icon-custom { display: flex; gap: 6px; align-items: center; }
+.icon-custom input { flex: 1; min-width: 0; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--ink); }
 .tree-section { margin-top: 10px; }
 .tree-section-head {
   display: flex;
