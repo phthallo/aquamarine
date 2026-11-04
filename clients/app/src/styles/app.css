@@ -62,10 +62,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   .doc .toolbar { flex-wrap: wrap; }
   .page { padding: 20px; }
 }
-.workspace .tabs { display: flex; align-items: center; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
+/* The main tab strip and every leaf header share one height. */
+.workspace { --bar: 36px; }
+.workspace .tabs { display: flex; align-items: flex-end; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
+.workspace .tabs > .icon-btn { align-self: center; }
 .workspace .tabs .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
+.tab, .wtab, .tray .chip-btn { touch-action: none; }
 .tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 6px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; margin-bottom: -1px; }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab .close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--ink-3); visibility: hidden; }
@@ -75,7 +79,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .tab[aria-selected="true"] { background: var(--bg); border-color: var(--line); color: var(--ink); }
 
 /* A widget leaf: its widgets as tabs in the header, the active one below. */
-.leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; min-height: 28px; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
 .leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
 .wtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 2px 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; border-bottom: 2px solid transparent; }
 .wtab .title { overflow: hidden; text-overflow: ellipsis; }
@@ -88,7 +92,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .wtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .leaf-head .icon-btn { min-width: 22px; min-height: 22px; padding: 0; font-size: 12px; visibility: hidden; }
 .leaf:hover > .leaf-head .icon-btn, .leaf:focus-within > .leaf-head .icon-btn { visibility: visible; }
-.leaf.dragging { opacity: 0.5; }
+.drag-source { opacity: 0.5; }
 .widget-body { padding: 8px 12px; font-size: 13px; overflow: auto; min-height: 0; flex: 1; }
 .widget-body .empty { color: var(--ink-3); padding: 4px 0; font-size: 13px; }
 .widget-body h3 { font-size: 11px; font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
@@ -131,21 +135,24 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .divider.h { height: 5px; margin: -2px 0; cursor: row-resize; }
 .divider:hover, .divider.dragging { background: var(--accent); opacity: 0.5; }
 
-/* Drag and drop of the layout. Each leaf gets drop zones only while a
-   widget, note, task, tab or tray chip is being dragged: the four edges
-   split the leaf, the middle adds a tab. */
-.zones { display: none; position: absolute; inset: 0; pointer-events: none; z-index: 3; }
-.layout-drag .zones { display: block; }
-.layout-drag .zone { pointer-events: auto; }
-.zone { position: absolute; background: var(--accent); opacity: 0; border: 1px dashed var(--accent); transition: opacity 80ms; }
-.zone.over { opacity: 0.3; }
-.zone.left { left: 0; top: 0; bottom: 0; width: 25%; }
-.zone.right { right: 0; top: 0; bottom: 0; width: 25%; }
-.zone.top { top: 0; left: 25%; right: 25%; height: 25%; }
-.zone.bottom { bottom: 0; left: 25%; right: 25%; height: 25%; }
-.zone.center { left: 25%; right: 25%; top: 25%; bottom: 25%; }
-.layout-drag .leaf { outline: 1px dashed var(--line-strong); outline-offset: -1px; }
-.layout-drag .leaf:has(> .leaf-body > .zones > .zone.over), .layout-drag .leaf:has(> .leaf-head .drop-before), .layout-drag .leaf:has(> .leaf-head .drop-after) { outline-color: var(--accent); }
+/* Drag and drop of the layout. While something is dragged, the pane under
+   the pointer previews the drop: half the pane for a split on that edge,
+   the whole pane for a new tab, a line on the edge of a pane too small to
+   aim at. */
+.layout-drag, .layout-drag * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.layout-drag iframe { pointer-events: none; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; padding: 4px 10px; border-radius: var(--radius); background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow, 0 4px 12px rgba(0, 0, 0, 0.25)); will-change: transform; }
+.drop-overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; background: var(--accent); opacity: 0.25; border: 1px solid var(--accent); box-sizing: border-box; transition: inset 80ms; }
+.drop-overlay[hidden] { display: none; }
+.drop-overlay.left { right: 50%; }
+.drop-overlay.right { left: 50%; }
+.drop-overlay.top { bottom: 50%; }
+.drop-overlay.bottom { top: 50%; }
+.drop-overlay.line { opacity: 0.9; }
+.drop-overlay.line.left { right: auto; width: 4px; }
+.drop-overlay.line.right { left: auto; width: 4px; }
+.drop-overlay.line.top { bottom: auto; height: 4px; }
+.drop-overlay.line.bottom { top: auto; height: 4px; }
 .tab.drop-before, .wtab.drop-before { box-shadow: -2px 0 0 var(--accent); }
 .tab.drop-after, .wtab.drop-after { box-shadow: 2px 0 0 var(--accent); }
 

@@ -10,7 +10,7 @@ import { taskEditor } from "./task_editor.js";
 import { viewsScreen } from "./views.js";
 import { newWorkspace } from "./gate.js";
 import { workspace } from "./workspace.js";
-import { startDrag, endDrag } from "../dnd.js";
+import { draggable } from "../dnd.js";
 
 const NAV = [
   ["today", "Today", "◐"],
@@ -130,9 +130,7 @@ export function shell(store) {
           href: `#/page/${p.id}`,
           "aria-current": activePage === p.id ? "page" : null,
           class: p.parent_id ? "depth-1" : "",
-          draggable: true,
-          ondragstart: (e) => startDrag(e, { type: "page", page_id: p.id }, p.title),
-          ondragend: endDrag
+          ...draggable({ type: "page", page_id: p.id }, p.title)
         }, [h("span.glyph", p.icon || "▭"), p.title]))
         : h("div.empty", "No pages yet"))),
       h("div.foot", [

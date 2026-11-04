@@ -9,6 +9,9 @@
 //      | { type: "leaf", widgets: [widget], active: 0, hidden?: true }
 
 const MIN_SHARE = 0.08;
+// A leaf docked beside an existing row of panes takes this much of it at
+// most, so the main view is not halved by every dock.
+const DOCK_SHARE = 0.3;
 
 export function emptyLayout() {
   return { tabs: [{ route: "today" }], active: 0, root: { type: "main" } };
@@ -123,17 +126,17 @@ export function dockWidget(layout, widget, node, side) {
   const before = side === "left" || side === "top";
   const parent = parentOf(layout, node);
   if (node.type === "split" && node.dir === dir) {
-    const scale = node.sizes.length / (node.sizes.length + 1);
-    node.sizes = node.sizes.map((s) => s * scale);
-    if (before) { node.children.unshift(leaf); node.sizes.unshift(1 - scale); } else { node.children.push(leaf); node.sizes.push(1 - scale); }
+    const take = Math.min(DOCK_SHARE, 1 / (node.sizes.length + 1));
+    node.sizes = node.sizes.map((s) => s * (1 - take));
+    if (before) { node.children.unshift(leaf); node.sizes.unshift(take); } else { node.children.push(leaf); node.sizes.push(take); }
     return leaf;
   }
   if (parent && parent.dir === dir) {
     const i = parent.children.indexOf(node);
-    const half = parent.sizes[i] / 2;
-    parent.sizes[i] = half;
+    const take = node.type === "main" ? Math.min(DOCK_SHARE, parent.sizes[i] / 2) : parent.sizes[i] / 2;
+    parent.sizes[i] -= take;
     parent.children.splice(before ? i : i + 1, 0, leaf);
-    parent.sizes.splice(before ? i : i + 1, 0, half);
+    parent.sizes.splice(before ? i : i + 1, 0, take);
     return leaf;
   }
   const split = { type: "split", dir, children: before ? [leaf, node] : [node, leaf], sizes: [0.5, 0.5] };

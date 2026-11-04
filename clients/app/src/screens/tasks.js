@@ -1,7 +1,7 @@
 import { h, attempt, dialog } from "../dom.js";
 import { fmtTime, fmtMinutes, fmtDay } from "../format.js";
 import { taskEditor } from "./task_editor.js";
-import { startDrag, endDrag } from "../dnd.js";
+import { draggable } from "../dnd.js";
 
 // One task row with a check button. Clicking the row opens the task sheet.
 export function taskRow(store, task, { showTime = false, showDue = false } = {}) {
@@ -25,10 +25,8 @@ export function taskRow(store, task, { showTime = false, showDue = false } = {})
 
   return h("div.task", {
     class: done ? "done" : "",
-    draggable: true,
     onclick: () => taskSheet(store, live.id),
-    ondragstart: (e) => startDrag(e, { type: "task", task_id: live.id }, live.title),
-    ondragend: endDrag
+    ...draggable({ type: "task", task_id: live.id }, live.title)
   }, [
     showTime ? h("span.time", fmtTime(live.scheduled_at, store.timeFormat)) : null,
     check,

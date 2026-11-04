@@ -1,37 +1,156 @@
-// Drag and drop between the workspace's parts. The payload stays in this
-// module because dataTransfer data is unreadable until the drop; the
-// MIME type alone says what kind of thing is in flight.
+// Drag and drop between the workspace's parts, on pointer events. HTML5
+// drag events do not reach the page reliably in WebKitGTK (Tauri on Linux),
+// so a drag is pointerdown, a move past a small threshold, and pointerup,
+// with the element under the pointer found by hit test. Shared task views
+// still use HTML5 drag for their cards; the workspace bridges those here.
 //
-// Payloads: { type: "widget", side, index }, { type: "kind", kind },
+// Payloads: { type: "widget", leaf, index }, { type: "kind", kind },
 // { type: "page", page_id }, { type: "task", task_id }, { type: "tab", index }.
-// Task cards from the shared task views carry only the task MIME type.
 
-export const TYPE = "application/x-aquamarine";
 export const TASK_TYPE = "application/x-aquamarine-task";
+const THRESHOLD = 5;
 
-let payload = null;
+const targets = new WeakMap();
+let drag = null;
+// The element a drag just started from: the click the browser fires on it
+// after pointerup must not open or activate it.
+let swallow = null;
 
-export function startDrag(e, data, label = "") {
-  payload = data;
-  e.dataTransfer.effectAllowed = "copyMove";
-  e.dataTransfer.setData(TYPE, data.type);
-  if (data.type === "task") e.dataTransfer.setData(TASK_TYPE, data.task_id);
-  e.dataTransfer.setData("text/plain", label);
-  document.documentElement.classList.add("layout-drag", `drag-${data.type}`);
+export function dragPayload() {
+  return drag?.payload || null;
 }
 
-export function endDrag() {
-  payload = null;
-  document.documentElement.className = document.documentElement.className.replace(/\blayout-drag\b|\bdrag-\w+/g, "").trim();
+// Attributes for an element that starts a drag of `payload` (a record or
+// a function returning one) when the pointer moves while pressed on it.
+export function draggable(payload, label) {
+  return {
+    draggable: false,
+    onpointerdown: (e) => {
+      if (e.button !== 0 || e.target.closest(".close, input, textarea")) return;
+      const el = e.currentTarget;
+      const data = typeof payload === "function" ? payload() : payload;
+      const text = typeof label === "function" ? label() : label;
+      const start = { x: e.clientX, y: e.clientY };
+      const win = el.ownerDocument.defaultView;
+      const arm = (ev) => {
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < THRESHOLD) return;
+        cancel();
+        begin(data, text, el);
+        track(ev);
+      };
+      const cancel = () => {
+        win.removeEventListener("pointermove", arm);
+        win.removeEventListener("pointerup", cancel);
+        win.removeEventListener("pointercancel", cancel);
+      };
+      win.addEventListener("pointermove", arm);
+      win.addEventListener("pointerup", cancel);
+      win.addEventListener("pointercancel", cancel);
+    }
+  };
 }
 
-// What a dragover or drop event carries, or null for a foreign drag.
-export function dragPayload(e) {
-  const types = [...(e.dataTransfer?.types || [])];
-  if (payload && types.includes(TYPE)) return payload;
-  if (types.includes(TASK_TYPE)) {
-    const id = e.type === "drop" ? e.dataTransfer.getData(TASK_TYPE) : null;
-    return { type: "task", task_id: id };
+// Registers a drop target: `accepts(payload, e)` says whether the drag may
+// land here, `over(payload, e)` draws the preview while it hovers, `leave()`
+// clears it and `drop(payload, e)` takes the drag. Returns the unregister.
+export function dropTarget(el, handlers) {
+  targets.set(el, handlers);
+  return () => targets.delete(el);
+}
+
+export function begin(payload, label = "", source = null) {
+  if (drag) end();
+  const doc = source?.ownerDocument || document;
+  const ghost = doc.createElement("div");
+  ghost.className = "drag-ghost";
+  ghost.textContent = label;
+  doc.body.append(ghost);
+  drag = { payload, source, ghost, target: null, doc };
+  doc.documentElement.classList.add("layout-drag", `drag-${payload.type}`);
+  source?.classList.add("drag-source");
+  const win = doc.defaultView;
+  win.addEventListener("pointermove", track);
+  win.addEventListener("pointerup", finish);
+  win.addEventListener("pointercancel", end);
+  win.addEventListener("keydown", escape);
+}
+
+function escape(e) {
+  if (e.key === "Escape") end();
+}
+
+// The registered target under the pointer, the innermost first.
+function targetAt(e) {
+  const doc = drag.doc;
+  const stack = [...(doc.elementsFromPoint?.(e.clientX, e.clientY) || [])];
+  // Without layout (tests) the event's own target stands in for the hit test.
+  if (e.target instanceof Element && !stack.includes(e.target)) stack.push(e.target);
+  for (const el of stack) {
+    for (let node = el; node; node = node.parentElement) {
+      const handlers = targets.get(node);
+      if (handlers && handlers.accepts(drag.payload, e)) return { el: node, handlers };
+    }
   }
   return null;
+}
+
+export function track(e) {
+  if (!drag) return;
+  drag.ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 12}px)`;
+  const next = targetAt(e);
+  if (drag.target && drag.target.el !== next?.el) drag.target.handlers.leave();
+  drag.target = next;
+  next?.handlers.over(drag.payload, e);
+}
+
+function finish(e) {
+  if (!drag) return;
+  const { target, payload, source } = drag;
+  if (source) {
+    swallow = source;
+    setTimeout(() => { if (swallow === source) swallow = null; }, 0);
+  }
+  if (target) target.handlers.drop(payload, e);
+  end();
+}
+
+export function end() {
+  if (!drag) return;
+  const { doc, ghost, source, target } = drag;
+  const win = doc.defaultView;
+  win.removeEventListener("pointermove", track);
+  win.removeEventListener("pointerup", finish);
+  win.removeEventListener("pointercancel", end);
+  win.removeEventListener("keydown", escape);
+  target?.handlers.leave();
+  ghost.remove();
+  source?.classList.remove("drag-source");
+  doc.documentElement.className = doc.documentElement.className.replace(/\blayout-drag\b|\bdrag-\w+/g, "").trim();
+  drag = null;
+}
+
+document.addEventListener("click", (e) => {
+  if (swallow && swallow.contains(e.target)) { e.stopPropagation(); e.preventDefault(); }
+  swallow = null;
+}, true);
+
+// A task card from the shared task views arrives as an HTML5 drag; `root`
+// turns it into a drag of a task payload over the same targets.
+export function bridgeTaskDrag(root) {
+  root.addEventListener("dragover", (e) => {
+    if (![...(e.dataTransfer?.types || [])].includes(TASK_TYPE)) return;
+    if (!drag) begin({ type: "task", task_id: null });
+    e.preventDefault();
+    track(e);
+  });
+  root.addEventListener("dragleave", (e) => {
+    if (drag && !root.contains(e.relatedTarget)) end();
+  });
+  root.addEventListener("drop", (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    drag.payload.task_id = e.dataTransfer.getData(TASK_TYPE);
+    finish(e);
+  });
+  document.addEventListener("dragend", () => { if (drag?.payload.type === "task" && drag.payload.task_id === null) end(); });
 }

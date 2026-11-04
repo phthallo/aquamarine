@@ -4,17 +4,26 @@ import { Store } from "../src/store.js";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace.js";
 import { leaves } from "../src/layout.js";
-import { startDrag, endDrag, TYPE } from "../src/dnd.js";
+import { begin } from "../src/dnd.js";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-// jsdom has no DataTransfer; a plain event with a stand-in is enough.
-function dragEvent(type) {
-  const e = new Event(type, { bubbles: true, cancelable: true });
-  const data = {};
-  e.dataTransfer = { types: [TYPE], setData: (k, v) => { data[k] = v; }, getData: (k) => data[k] || "", effectAllowed: "" };
-  e.clientX = 0;
-  e.clientY = 0;
-  return e;
+// jsdom has no layout, so the pointer is "over" whatever element the move
+// is dispatched on, at the given place in a 100 by 100 box.
+const pointer = (type, x, y) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+function box(el) {
+  el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100 });
+  return el;
+}
+// Drags `from` (an element, or a payload started by hand) and drops it on `to`.
+function drag(from, to, x = 50, y = 50) {
+  if (from instanceof Element) {
+    from.dispatchEvent(pointer("pointerdown", 0, 0));
+    window.dispatchEvent(pointer("pointermove", 20, 20));
+  } else {
+    begin(from);
+  }
+  box(to).dispatchEvent(pointer("pointermove", x, y));
+  window.dispatchEvent(pointer("pointerup", x, y));
 }
 const nav = { page() {}, newPage() {}, task() {}, routine() {} };
 const pages = [
@@ -31,6 +40,8 @@ async function setup(layout) {
   await store.refresh();
   let changes = 0;
   const ws = workspace(store, nav, { onTabChange: () => { changes++; } });
+  // Pointer events reach the window only from an attached tree.
+  document.body.replaceChildren(ws.el);
   return { store, ws, tabChanges: () => changes };
 }
 
@@ -115,52 +126,75 @@ describe("workspace", () => {
   it("splits on an edge drop and stacks as a tab on a middle drop", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
     ws.setRoute("today");
-    // The tags widget tab, dropped on the main view's right edge.
+    // The tags widget tab, dragged to the main view's right edge: the
+    // preview covers the right half, the drop docks it there.
     const tab = ws.el.querySelector(".leaf .wtab");
-    tab.dispatchEvent(dragEvent("dragstart"));
-    const right = ws.el.querySelector(".main-leaf .zone.right");
-    right.dispatchEvent(dragEvent("dragover"));
-    expect(right.classList.contains("over")).toBe(true);
-    right.dispatchEvent(dragEvent("drop"));
-    tab.dispatchEvent(dragEvent("dragend"));
+    const body = box(ws.el.querySelector(".main-leaf .leaf-body"));
+    tab.dispatchEvent(pointer("pointerdown", 0, 0));
+    window.dispatchEvent(pointer("pointermove", 20, 20));
+    expect(document.documentElement.classList.contains("layout-drag")).toBe(true);
+    expect(tab.classList.contains("drag-source")).toBe(true);
+    body.dispatchEvent(pointer("pointermove", 95, 50));
+    expect(body.querySelector(".drop-overlay").className).toBe("drop-overlay right");
+    window.dispatchEvent(pointer("pointerup", 95, 50));
+    expect(document.documentElement.classList.contains("layout-drag")).toBe(false);
+    expect(document.querySelector(".drag-ghost")).toBeNull();
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
-    expect(ws.layout.root.sizes).toEqual([0.3, 0.35, 0.35]);
+    expect(ws.layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([30, 40, 30]);
 
     // A page from the sidebar, dropped in the middle of the counts leaf.
-    startDrag(dragEvent("dragstart"), { type: "page", page_id: "p1" });
-    ws.el.querySelector('[data-kind="counts"] .zone.center').dispatchEvent(dragEvent("drop"));
-    endDrag();
+    drag({ type: "page", page_id: "p1" }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));
     expect(kinds(ws)).toEqual(["counts+note", "main", "tags"]);
     expect(ws.el.querySelector('[data-kind="note"] .wtab[aria-selected="true"] .title').textContent).toBe("Trip");
 
     // The Packing tab, dropped below the main view.
-    ws.el.querySelectorAll(".tab")[1].dispatchEvent(dragEvent("dragstart"));
-    ws.el.querySelector(".main-leaf .zone.bottom").dispatchEvent(dragEvent("drop"));
-    endDrag();
+    drag(ws.el.querySelectorAll(".tab")[1], ws.el.querySelector(".main-leaf .leaf-body"), 50, 95);
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today"]);
     expect(kinds(ws)).toEqual(["counts+note", "main", "note", "tags"]);
     expect(ws.layout.root.children[1].dir).toBe("col");
 
     // A note widget dropped in the middle of the main view opens as a tab.
     const note = [...ws.el.querySelectorAll(".wtab")].find((t) => t.textContent.startsWith("Trip"));
-    note.dispatchEvent(dragEvent("dragstart"));
-    ws.el.querySelector(".main-leaf .zone.center").dispatchEvent(dragEvent("drop"));
-    endDrag();
+    drag(note, ws.el.querySelector(".main-leaf .leaf-body"));
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "page/p1"]);
     expect(kinds(ws)).toEqual(["counts", "main", "note", "tags"]);
     await wait(450);
     expect(store.preferences.layout.root.children[1].children[1]).toEqual({ type: "leaf", widgets: [{ kind: "note", page_id: "p2" }], active: 0 });
   });
 
+  it("refuses drops that change nothing and reorders within a leaf's tab row", async () => {
+    const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
+    ws.setRoute("today");
+    const [tags, counts] = ws.el.querySelectorAll(".wtab");
+    const body = ws.el.querySelector('[data-kind="tags"] .leaf-body');
+    // The tags widget over the middle of its own leaf shows no preview.
+    tags.dispatchEvent(pointer("pointerdown", 0, 0));
+    window.dispatchEvent(pointer("pointermove", 20, 20));
+    box(body).dispatchEvent(pointer("pointermove", 50, 50));
+    expect(body.querySelector(".drop-overlay").hidden).toBe(true);
+    window.dispatchEvent(pointer("pointerup", 50, 50));
+    expect(kinds(ws)).toEqual(["tags+counts", "main"]);
+    // Dropped on its own left edge it becomes a leaf of its own.
+    drag(ws.el.querySelector(".wtab"), body, 5, 50);
+    expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
+    // Escape cancels a drag.
+    const first = ws.el.querySelector(".wtab");
+    first.dispatchEvent(pointer("pointerdown", 0, 0));
+    window.dispatchEvent(pointer("pointermove", 20, 20));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.documentElement.classList.contains("layout-drag")).toBe(false);
+    window.dispatchEvent(pointer("pointerup", 20, 20));
+    expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
+    void counts;
+  });
+
   it("docks a widget to a screen edge with Shift+arrows", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
-    document.body.append(ws.el);
     ws.el.querySelector(".wtab").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
     expect(ws.layout.root.dir).toBe("col");
     expect(document.activeElement.textContent).toBe("Tags×");
-    ws.el.remove();
   });
 
   it("adds a widget from the tray with a click", async () => {

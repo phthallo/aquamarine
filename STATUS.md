@@ -77,9 +77,12 @@ Updated 2026-11-03.
   note), tags, calendar (a dot per day with open tasks, click to filter),
   task list (a task view with its own local filter), a single note, a
   single task, a routine, counts and recent pages. Layout is by drag and
-  drop, as in Obsidian: while anything is dragged, every pane and the
-  main view show five drop zones; an edge splits that pane, the middle
-  adds a tab to it, and the tab row of a pane takes a drop at a position.
+  drop on pointer events (HTML5 drag is unreliable in WebKitGTK, and the
+  Tauri window has its own drag and drop turned off): the pane under the
+  pointer previews the drop as in VS Code, half the pane for a split on
+  that edge, the whole pane for a new tab, a line on a pane too small to
+  aim at; the tab row of a pane takes a drop at a position. A new pane
+  beside the main view takes at most 30% of the row.
   A widget tab, a page in the sidebar, a task row, a main-view tab or a
   chip from the widget tray all drop the same way; a note or task-list
   widget dropped on the main view's tab strip or middle becomes a tab;
