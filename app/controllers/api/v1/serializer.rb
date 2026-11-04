@@ -8,7 +8,7 @@ module Api::V1::Serializer
         :project_id, :parent_id, :page_id, :completed_at, :paused_at, :position, :created_at, :updated_at)
         .merge(tags: record.tags.map(&:name), scheduled_end: record.scheduled_end)
     when Project then record.slice(:id, :name, :color, :keyword, :position, :archived_at, :updated_at)
-    when Page then record.slice(:id, :title, :icon, :body, :parent_id, :template, :favorite, :archived_at, :updated_at).merge(tags: record.tags.map(&:name))
+    when Page then record.slice(:id, :title, :icon, :body, :parent_id, :template, :favorite, :archived_at, :updated_at).merge(tags: record.tags.map(&:name), links: record.wikilink_titles)
     when CalendarEvent then record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
     when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome)
     when Routine

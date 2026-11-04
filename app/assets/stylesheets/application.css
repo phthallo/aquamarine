@@ -131,6 +131,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::placeholder { color: var(--ink-3); }
 small, .muted { color: var(--ink-2); }
 .hint { color: var(--ink-3); font-size: 13px; }
+.page-stats { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 24px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 kbd {
   font-family: var(--font-mono);

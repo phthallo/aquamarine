@@ -78,6 +78,16 @@ Done:
 - Every preference is editable on web, desktop and the extension; the
   controls come from one list in app/javascript/views/preference_fields.js
   (copied into the extension, a test keeps the copies equal).
+- The desktop client's build is the web app too: `/:account/app` serves
+  `clients/app/dist` signed in with a device token for the browser session
+  (assets through the `public/client` symlink). New client features reach
+  web and desktop from one codebase; the Rails views stay for the screens
+  the client lacks (calendar, projects, report, search, notifications) and
+  for browser-only settings.
+- Task board views fill the viewport width with equal columns on web and
+  desktop, and scroll sideways only below 170px per column.
+- Notes show words, characters and backlinks on both clients, with a
+  "Linked from" list; the API lists each page's link targets.
 
 Planned for this goal:
 - Collections (a saved filter with a default view) in the sidebar, like

@@ -80,6 +80,20 @@ export function render(source, { exists = () => true } = {}) {
 }
 
 // The headings of a body, for the outline.
+// Titles this page links to, without headings and aliases.
+export function linkTargets(source) {
+  const out = new Set();
+  for (const m of withoutFrontmatter(source).matchAll(WIKILINK)) out.add(m[2].trim().toLowerCase());
+  return out;
+}
+
+// Words as a reader sees them: a link counts by its label.
+export function wordCount(source) {
+  return withoutFrontmatter(source)
+    .replace(WIKILINK, (_, embed, title, label) => (label ?? title).trim())
+    .split(/\s+/).filter(Boolean).length;
+}
+
 export function outline(source) {
   const out = [];
   let inFence = false;

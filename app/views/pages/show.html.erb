@@ -60,4 +60,9 @@
     <div class="page-tree"><% @backlinks.each { |p| %><%= link_to p.display_title, account_page_path(account, p) %><% } %></div>
   </section>
 <% end %>
-<p class="hint">Edited <%= fmt_date(@page.updated_at.to_date) %> <%= fmt_time(@page.updated_at) %></p>
+<p class="hint page-stats">
+  <span><%= pluralize(@page.body_without_frontmatter.split.size, "word") %></span>
+  <span><%= pluralize(@page.body.to_s.length, "character") %></span>
+  <span><%= pluralize(@backlinks.size, "backlink") %></span>
+  <span>Edited <%= fmt_date(@page.updated_at.to_date) %> <%= fmt_time(@page.updated_at) %></span>
+</p>

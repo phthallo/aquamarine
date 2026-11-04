@@ -92,10 +92,11 @@ class ApiTest < ActionDispatch::IntegrationTest
   end
 
   test "pages list, show and update" do
-    page = as_account(@account) { @account.pages.create!(title: "Notes", body: "hello") }
+    page = as_account(@account) { @account.pages.create!(title: "Notes", body: "hello [[Trip#Day 1|the trip]]") }
     get api_v1_pages_path, headers: @headers
     assert_equal [ "Notes" ], json.map { _1["title"] }
     assert_nil json.first["body"]
+    assert_equal [ "Trip" ], json.first["links"]
     patch api_v1_page_path(page), headers: @headers, params: { body: "changed" }
     assert_equal "changed", json["body"]
     get api_v1_pages_path, headers: @headers, params: { q: "nothing" }

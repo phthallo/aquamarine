@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
-import { render, properties, outline, withoutFrontmatter } from "../src/markdown.js";
+import { render, properties, outline, withoutFrontmatter, linkTargets, wordCount } from "../src/markdown.js";
 
 describe("markdown", () => {
   it("renders wikilinks with their target title, marking missing pages", () => {
@@ -27,6 +27,12 @@ describe("markdown", () => {
 
   it("removes script content", () => {
     expect(render("<script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>")).not.toMatch(/script|javascript:/);
+  });
+
+  it("counts words and link targets without the frontmatter", () => {
+    const source = "---\ntags: [a, b]\n---\nSee [[Trip to Lisbon#Day 1|the trip]] and ![[Packing list]].";
+    expect(wordCount(source)).toBe(6);
+    expect([...linkTargets(source)]).toEqual(["trip to lisbon", "packing list"]);
   });
 
   it("lists headings outside code fences", () => {

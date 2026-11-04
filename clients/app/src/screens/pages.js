@@ -1,6 +1,6 @@
 import { h, replace, attempt, debounce, note } from "../dom.js";
 import { fmtRelative } from "../format.js";
-import { render, properties, outline } from "../markdown.js";
+import { render, properties, outline, linkTargets, wordCount } from "../markdown.js";
 import { openExternal } from "../platform.js";
 
 export function pagesScreen(store, nav) {
@@ -35,9 +35,23 @@ export function pageScreen(store, nav, id) {
   let dirty = false;
   let disposed = false;
 
+  // Before the first sync the page list is empty, so a deep link waits
+  // for the snapshot before it can say the page is gone.
   if (id && !page) {
-    replace(el, h("div.empty", "This page is gone."));
-    return { el };
+    if (store.syncedAt) {
+      replace(el, h("div.empty", "This page is gone."));
+      return { el };
+    }
+    replace(el, h("div.empty", "Loading"));
+    return {
+      el,
+      update() {
+        if (!store.pages.has(id) && !store.syncedAt) return;
+        const next = pageScreen(store, nav, id);
+        el.replaceWith(next.el);
+        Object.assign(this, next, { el: next.el });
+      }
+    };
   }
 
   if (loading) {
@@ -114,9 +128,13 @@ export function pageScreen(store, nav, id) {
         el.querySelector("textarea.body")?.focus();
       }
     });
+    const linked = backlinks();
     const toolbar = h("div.toolbar", [
       h("span.save-state", state),
       h("span.spacer"),
+      h("span", `${wordCount(draft.body)} words`),
+      h("span", `${draft.body.length} characters`),
+      h("span", `${linked.length} backlinks`),
       page?.updated_at ? h("span", `Edited ${fmtRelative(page.updated_at)}`) : null,
       h("span.mode", [
         h("button", { "aria-pressed": mode === "read", onclick: () => setMode("read") }, "Read"),
@@ -155,10 +173,24 @@ export function pageScreen(store, nav, id) {
       const toc = heads.length > 1
         ? h("nav.outline", heads.map((hd, i) => h("a", { href: "#", class: `l${hd.level}`, onclick: (e) => { e.preventDefault(); prose.querySelectorAll("h1,h2,h3")[i]?.scrollIntoView({ block: "start", behavior: "smooth" }); } }, hd.text)))
         : null;
-      body = [propList, draft.body.trim() ? prose : h("div.empty-body", { onclick: () => setMode("edit") }, "Empty page. Click to write."), toc];
+      const from = linked.length
+        ? h("section.backlinks", [h("h2", "Linked from"), linked.map((p) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); nav.page(p.id); } }, p.title))])
+        : null;
+      body = [propList, draft.body.trim() ? prose : h("div.empty-body", { onclick: () => setMode("edit") }, "Empty page. Click to write."), toc, from];
     }
     replace(el, titleInput, toolbar, body);
     if (!id) titleInput.focus();
+  }
+
+  // Pages that link to this one by title. The server lists each page's
+  // link targets so bodies need not be loaded; a loaded body wins.
+  function backlinks() {
+    const title = draft.title.trim().toLowerCase();
+    if (!title) return [];
+    const targets = (p) => (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase())));
+    return [...store.pages.values()]
+      .filter((p) => p.id !== id && targets(p).has(title))
+      .sort((a, b) => a.title.localeCompare(b.title));
   }
 
   function setMode(next) {
