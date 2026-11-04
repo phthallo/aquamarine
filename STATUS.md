@@ -5,7 +5,7 @@ Updated 2026-11-03.
 ## Done and verified
 
 - Backend: Rails 8.1, Postgres, multi-tenant by URL (`/:account_id/...`),
-  UUID keys, every record scoped to a workspace. 146 tests, 765 assertions,
+  UUID keys, every record scoped to a workspace. 149 tests, 791 assertions,
   green. RuboCop and Brakeman clean.
 - Auth: magic link codes and passkeys, browser sessions and device tokens.
 - Onboarding: profile, workday, look, first projects, optional starter content.
@@ -21,8 +21,10 @@ Updated 2026-11-03.
   properties, wikilinks (aliases, headings, embeds), nested tags,
   highlights, callouts of every type, tables, task lists, footnotes; raw
   HTML dropped. Vault import (zip or .md files, folders as parent pages,
-  frontmatter tags and aliases) and vault export zip. Verified with
-  headless screenshots at 1280 and 375.
+  frontmatter tags and aliases) and vault export zip. Daily note from a
+  "Daily note" template under a "Daily notes" folder, tag chips that list
+  the pages with that tag, heading outline and a `.md` download on each
+  page. Verified with headless screenshots at 1280 and 375.
 - Ask (optional, off by default): per-workspace encrypted Anthropic key,
   full-text search picks the pages, one call per question through the
   official gem; tests run against a stubbed API.
@@ -40,18 +42,19 @@ Updated 2026-11-03.
   appearance settings saved to the workspace, share-to-capture on Android,
   snapshot on disk and change-feed sync, Markdown pages rendered with
   flutter_markdown_plus (wikilinks open pages, frontmatter shown as
-  properties), .md files opened from other apps on Android become pages.
-  15 Dart tests against an in-memory server; analyzer clean.
+  properties), pages created and edited in the app, .md files opened from
+  other apps on Android become pages. 17 Dart tests against an in-memory
+  server; analyzer clean. `flutter build linux --debug` and
+  `flutter build apk --debug` both compile on this machine (SDK needs the
+  NDK and cmake 3.22.1); the builds were not launched, per the owner.
 - Sync between clients: a task captured in the extension appeared on the
   desktop app's Today, and one captured on the desktop appeared in the
   extension popup, through the shared backend.
 
 ## Not done
 
-- Android APK built and run on the emulator with screenshots (in progress;
-  the Gradle build needs the NDK installed in the SDK).
-- Linux desktop build of the Flutter app: needs clang and GTK 3 headers on
-  this machine (`sudo dnf install -y clang cmake ninja-build gtk3-devel`).
+- Running the Linux and Android builds against a server (the owner tests
+  these).
 - Live round trips with Slack, Google and Todoist need provider app
   credentials, which this environment does not have.
 - Final design review of each screen against the design skills and the
