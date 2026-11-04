@@ -15,10 +15,15 @@ bin/rails server
 ```
 
 `bin/setup` creates the database and seeds a demo workspace for
-`sam@aquamarine.test` in development. Sign in by requesting a code for that
-address; in development the email is printed in the server log.
+`sam@aquamarine.test` in development.
 
-Magic links and passkeys are the only sign-in methods. Passkeys need the site
+Sign in with GitHub once `AQUAMARINE_GITHUB_CLIENT_ID` and
+`AQUAMARINE_GITHUB_CLIENT_SECRET` are set (an OAuth app with callback URL
+`<origin>/session/github` and device flow enabled; see `.env.example`). The
+GitHub account's primary verified email becomes the identity, so an existing
+email identity is picked up. Without GitHub credentials the sign-in page
+falls back to emailed codes; in development that email is printed in the
+server log. Passkeys work either way, after a first sign-in. Passkeys need the site
 to be served from the host named in `AQUAMARINE_HOST` (browsers refuse them on a
 mismatched origin).
 
@@ -55,7 +60,9 @@ recorded responses in `test/fixtures/files/providers`.
 | Firefox and Chrome extension | `clients/extension` | load the directory unpacked (`about:debugging` in Firefox, `chrome://extensions` in Chrome) |
 
 The desktop and Android apps are one Flutter codebase compiled natively for
-each platform. They sign in with an emailed code (`POST /api/v1/session`),
+each platform. They sign in with GitHub's device flow (the app shows a code to
+enter at github.com/login/device and polls `POST /api/v1/session/github/token`)
+or with an emailed code (`POST /api/v1/session`),
 keep a local copy of tasks, projects, pages and routines, and show Today,
 Inbox, Routines with the step timer, Pages (read, create and edit the
 Markdown source) and the appearance settings.

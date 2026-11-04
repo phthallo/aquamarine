@@ -6,6 +6,7 @@ class Identity < ApplicationRecord
 
   validates :email_address, presence: true, uniqueness: { case_sensitive: false },
     format: { with: URI::MailTo::EMAIL_REGEXP }
+  validates :github_id, uniqueness: true, allow_nil: true
 
   normalizes :email_address, with: -> { _1.strip.downcase }
 

@@ -73,6 +73,12 @@ class Api {
   Future<Map<String, dynamic>> redeemCode(String code, String deviceName) async =>
       (await post('/session', {'code': code, 'device_name': deviceName}))
           as Map<String, dynamic>;
+  Future<Map<String, dynamic>> githubDeviceCode() async =>
+      (await post('/session/github/device')) as Map<String, dynamic>;
+  /// Null while GitHub has not been approved yet (the server answers 202).
+  Future<Map<String, dynamic>?> githubToken(String deviceCode, String deviceName) async =>
+      (await post('/session/github/token', {'device_code': deviceCode, 'device_name': deviceName}))
+          as Map<String, dynamic>?;
   Future<void> signOut() => delete('/session');
 
   // Workspace

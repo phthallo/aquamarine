@@ -11,6 +11,10 @@
     {
       "fingerprint": "361658f3a3f7a35c4e9ae0efc474aafe01b3e650c7ed3787d889c304d3f30b2a",
       "note": "The WebAuthn credential is a nested JSON document passed to the webauthn gem for verification, not assigned to a model."
+    },
+    {
+      "fingerprint": "5342ecb41a4af60da1123eebbe50e995b29a588be1d42335e5f08909ade5ef46",
+      "note": "The redirect goes to github.com's fixed authorize URL built from the server's client id; no request input reaches it."
     }
   ]
 }

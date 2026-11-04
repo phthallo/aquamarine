@@ -6,6 +6,7 @@ Rails.application.routes.draw do
     scope module: :sessions do
       resource :magic_link, only: %i[new create]
       get "magic_link/:code", to: "magic_links#show", as: :magic_link_code
+      resource :github, only: %i[create show]
       post "passkey/options", to: "passkeys#options", as: :passkey_options
       resource :passkey, only: :create
     end
@@ -100,6 +101,8 @@ Rails.application.routes.draw do
     namespace :v1 do
       resource :session, only: %i[create destroy] do
         post :code
+        post "github/device", action: :github_device, as: :github_device
+        post "github/token", action: :github_token, as: :github_token
       end
       get "me", to: "me#show"
       patch "me", to: "me#update"

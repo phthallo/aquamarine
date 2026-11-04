@@ -20,6 +20,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Sign in'), findsOneWidget);
+    await tester.tap(find.text('Email me a code instead'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'sam@aquamarine.test');
     await tester.tap(find.text('Email me a code'));
     await tester.pumpAndSettle();
@@ -32,6 +34,28 @@ void main() {
     expect(find.text('Today'), findsWidgets);
     expect(find.text('Write the notes'), findsWidgets);
     expect(find.textContaining('45 min'), findsWidgets);
+    store.dispose();
+  });
+
+  testWidgets('GitHub sign-in shows the device code and signs in once approved', (tester) async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test'});
+    final server = FakeServer();
+    final store = Store(await SharedPreferences.getInstance(), client: server.client);
+    await tester.pumpWidget(AquamarineApp(store: store));
+
+    await tester.tap(find.text('Sign in with GitHub'));
+    // The progress ring never settles, so step frames by hand.
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('ABCD-1234'), findsOneWidget);
+    expect(find.textContaining('github.com/login/device'), findsOneWidget);
+    expect(store.signedIn, isFalse);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(store.signedIn, isTrue);
+    expect(find.text('Today'), findsWidgets);
     store.dispose();
   });
 

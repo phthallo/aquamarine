@@ -13,6 +13,8 @@ class FakeServer {
   String? token;
   String? lastCode;
   String? lastEmail;
+  /// How many device-flow polls answer "pending" before the token is issued.
+  int githubPendingPolls = 1;
   Map<String, dynamic> preferences = {'theme': 'system', 'accent': 'blue', 'font': 'sans', 'density': 'comfortable', 'time_format': '24h', 'start_page': 'today', 'sync_interval_minutes': 15};
   int _ids = 0;
 
@@ -85,12 +87,15 @@ class FakeServer {
     if (request.method == 'POST' && path == '/session') {
       if (body['code'] != lastCode) return _json({'error': 'That code has expired. Request a new one.'}, 401);
       lastCode = null;
-      token = 'tok-${++_ids}';
-      return _json({
-        'token': token,
-        'user': {'id': 'user-1', 'name': 'Sam'},
-        'accounts': [{'id': 'acct-1', 'name': "Sam's workspace"}],
-      }, 201);
+      return _signedIn();
+    }
+    if (request.method == 'POST' && path == '/session/github/device') {
+      return _json({'device_code': 'dev-1', 'user_code': 'ABCD-1234', 'verification_uri': 'https://github.com/login/device', 'expires_in': 900, 'interval': 1});
+    }
+    if (request.method == 'POST' && path == '/session/github/token') {
+      if (body['device_code'] != 'dev-1') return _json({'error': 'GitHub sign-in failed: bad code.'}, 401);
+      if (githubPendingPolls-- > 0) return http.Response('', 202);
+      return _signedIn();
     }
     if (!authed) return _json({'error': 'unauthenticated'}, 401);
     if (request.method == 'DELETE' && path == '/session') {
@@ -144,6 +149,15 @@ class FakeServer {
       return _json(task);
     }
     return _json({'error': 'not found'}, 404);
+  }
+
+  http.Response _signedIn() {
+    token = 'tok-${++_ids}';
+    return _json({
+      'token': token,
+      'user': {'id': 'user-1', 'name': 'Sam'},
+      'accounts': [{'id': 'acct-1', 'name': "Sam's workspace"}],
+    }, 201);
   }
 
   Map<String, dynamic> _me() => {

@@ -68,6 +68,9 @@ end
 group :development do
   # Use console on exceptions pages [https://github.com/rails/web-console]
   gem "web-console"
+
+  # Loads .env (copied from .env.example). Development only, so real provider keys never reach the test suite.
+  gem "dotenv-rails"
 end
 
 # Notes: Markdown rendering, vault zips, and the optional Ask page.

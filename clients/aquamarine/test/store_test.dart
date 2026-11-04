@@ -28,6 +28,21 @@ void main() {
     store.dispose();
   });
 
+  test('GitHub device flow polls until approved, then signs in', () async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test'});
+    final server = FakeServer();
+    final store = Store(await SharedPreferences.getInstance(), client: server.client);
+
+    final device = await store.githubDeviceCode();
+    expect(device['user_code'], 'ABCD-1234');
+    expect(await store.githubPoll('dev-1'), isFalse);
+    expect(store.signedIn, isFalse);
+    expect(await store.githubPoll('dev-1'), isTrue);
+    expect(store.signedIn, isTrue);
+    expect(store.accountId, 'acct-1');
+    store.dispose();
+  });
+
   test('refresh loads the workspace and sync applies the change feed', () async {
     final server = FakeServer();
     final kept = server.addTask('Keep');

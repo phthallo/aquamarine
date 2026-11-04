@@ -82,7 +82,20 @@ class Store extends ChangeNotifier {
   Future<void> requestCode(String email) => api.requestCode(email);
 
   Future<void> redeemCode(String code) async {
-    final result = await api.redeemCode(code, _deviceName());
+    await _finishSignIn(await api.redeemCode(code, _deviceName()));
+  }
+
+  Future<Json> githubDeviceCode() => api.githubDeviceCode();
+
+  /// One poll of the GitHub device flow. True once signed in.
+  Future<bool> githubPoll(String deviceCode) async {
+    final result = await api.githubToken(deviceCode, _deviceName());
+    if (result == null) return false;
+    await _finishSignIn(result);
+    return true;
+  }
+
+  Future<void> _finishSignIn(Json result) async {
     await _prefs.setString('token', result['token'] as String);
     accounts = (result['accounts'] as List).cast<Json>();
     _api = null;
