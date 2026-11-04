@@ -1,4 +1,6 @@
-import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, type LucideProps } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Routine, Task } from "../types";
@@ -17,7 +19,6 @@ import { focusScreen } from "./focus";
 import { notificationsScreen } from "./notifications";
 import { searchScreen } from "./search";
 import { reportScreen } from "./report";
-import { askScreen } from "./ask";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -48,30 +49,43 @@ export interface Nav {
   openTab(path: string, extra?: Record<string, unknown>): void;
 }
 
+type Icon = Component<LucideProps>;
+
 interface PaletteItem {
   label: string;
   kind: string;
-  glyph: string;
+  // A page's own emoji, or an icon component.
+  glyph: string | Icon;
   run: () => void;
+}
+
+function Glyph(props: { of: string | Icon }) {
+  return (
+    <span class="glyph">
+      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={15} />}>{props.of as string}</Show>
+    </span>
+  );
 }
 
 // Below this many local matches the palette also asks the server.
 const PALETTE_LOCAL_ENOUGH = 4;
 const PALETTE_DEBOUNCE = 250;
 
-const NAV: [string, string, string][] = [
-  ["today", "Today", "◐"],
-  ["inbox", "Inbox", "▤"],
-  ["tasks", "Tasks", "▦"],
-  ["calendar", "Calendar", "▣"],
-  ["projects", "Projects", "◫"],
-  ["routines", "Routines", "◷"],
-  ["pages", "Pages", "▭"],
-  ["focus", "Focus", "◎"],
-  ["search", "Search", "⌕"],
-  ["report", "Report", "▥"],
-  ["ask", "Ask", "?"],
-  ["notifications", "Notifications", "◔"]
+const NAV: [string, string, Icon][] = [
+  ["today", "Today", Sun],
+  ["inbox", "Inbox", Inbox],
+  ["tasks", "Tasks", ListChecks],
+  ["calendar", "Calendar", CalendarDays],
+  ["projects", "Projects", FolderKanban],
+  ["routines", "Routines", Repeat],
+  ["pages", "Pages", FileText]
+];
+// Reached from the sidebar header, a task, the Today header or the palette.
+const MORE: [string, string, Icon][] = [
+  ["search", "Search", Search],
+  ["notifications", "Notifications", Bell],
+  ["focus", "Focus", Timer],
+  ["report", "Report", ChartColumn]
 ];
 
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
@@ -139,7 +153,7 @@ export function Shell(props: { store: Store }) {
     if (head === "page" && id) return pageScreen(s, nav, id);
     const builders: Record<string, (store: Store, nav: Nav) => Screen> = {
       today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: settingsScreen,
-      notifications: notificationsScreen, search: searchScreen, report: reportScreen, ask: askScreen
+      notifications: notificationsScreen, search: searchScreen, report: reportScreen
     };
     return (builders[head] || todayScreen)(s, nav);
   }
@@ -201,25 +215,31 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   const pages = () => store().pageList.slice(0, 40) as Page[];
-  const badge = (key: string) => (key === "inbox" ? store().inbox.length : key === "notifications" ? store().unreadCount : 0);
+  const badge = (key: string) => (key === "inbox" ? store().inbox.length : 0);
+  const current = (key: string) => (head() === key ? "page" : undefined);
 
   return (
     <div class="app">
       <aside class="side">
-        <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
-          <span class="name">{store().workspaceName || "Workspace"}</span>
-          <span class="caret">▾</span>
-        </button>
+        <div class="head">
+          <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
+            <span class="name">{store().workspaceName || "Workspace"}</span>
+            <span class="caret">▾</span>
+          </button>
+          <a class="tool" href="#/search" aria-current={current("search")} title="Search" aria-label="Search"><Search size={16} /></a>
+          <a class="tool" href="#/notifications" aria-current={current("notifications")} title="Notifications" aria-label="Notifications">
+            <Bell size={16} />
+            <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
+          </a>
+          <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>
+        </div>
         <nav>
-          <For each={NAV}>{([key, label, glyph]) => (
-            <a href={`#/${key}`} aria-current={head() === key ? "page" : undefined}>
-              <span class="glyph">{glyph}</span>{label}
+          <For each={NAV}>{([key, label, icon]) => (
+            <a href={`#/${key}`} aria-current={current(key)}>
+              <Glyph of={icon} />{label}
               <Show when={badge(key)}><span class="count">{badge(key)}</span></Show>
             </a>
           )}</For>
-          <button class="nav" onClick={() => captureDialog(s)}>
-            <span class="glyph">+</span>Capture<span class="count"><span class="kbd">Ctrl N</span></span>
-          </button>
         </nav>
         <div class="tree-head">
           Pages
@@ -235,14 +255,19 @@ export function Shell(props: { store: Store }) {
                 class={p.parent_id ? "depth-1" : ""}
                 {...draggable({ type: "page", page_id: p.id }, p.title)}
               >
-                <span class="glyph">{p.icon || "▭"}</span>{p.title}
+                <Glyph of={p.icon || FileText} />{p.title}
               </a>
             )}</For>
           </nav>
         </div>
         <div class="foot">
           <nav>
-            <a href="#/settings" aria-current={head() === "settings" ? "page" : undefined}><span class="glyph">⚙</span>Settings</a>
+            <Show when={store().runningFocus}>{(f) => (
+              <a href="#/focus" aria-current={current("focus")} class="running">
+                <Glyph of={Timer} />{f().task_title || "Focus"}
+              </a>
+            )}</Show>
+            <a href="#/settings" aria-current={current("settings")}><Glyph of={Settings} />Settings</a>
           </nav>
           <Show
             when={store().error}
@@ -283,14 +308,14 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
   const [query, setQuery] = createSignal("");
   const [selected, setSelected] = createSignal(0);
   const all = (): PaletteItem[] => [
-    ...NAV.map(([key, label, glyph]) => ({ label, kind: "Go", glyph, run: () => props.nav.go(key) })),
-    { label: "Settings", kind: "Go", glyph: "⚙", run: () => props.nav.go("settings") },
-    { label: "Capture", kind: "Do", glyph: "+", run: () => captureDialog(s) },
-    { label: "New page", kind: "Do", glyph: "+", run: () => props.nav.newPage() },
-    { label: "Daily note", kind: "Do", glyph: "◐", run: () => props.nav.daily() },
-    { label: "Sync now", kind: "Do", glyph: "↻", run: () => s.refresh() },
-    ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || "▭", run: () => props.nav.page(p.id) })),
-    ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || "◷", run: () => props.nav.routine(r.id) })),
+    ...[...NAV, ...MORE].map(([key, label, glyph]) => ({ label, kind: "Go", glyph, run: () => props.nav.go(key) })),
+    { label: "Settings", kind: "Go", glyph: Settings, run: () => props.nav.go("settings") },
+    { label: "Capture", kind: "Do", glyph: Plus, run: () => captureDialog(s) },
+    { label: "New page", kind: "Do", glyph: Plus, run: () => props.nav.newPage() },
+    { label: "Daily note", kind: "Do", glyph: Sun, run: () => props.nav.daily() },
+    { label: "Sync now", kind: "Do", glyph: RefreshCw, run: () => s.refresh() },
+    ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
+    ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => props.nav.routine(r.id) })),
     ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
   ];
   const local = () => {
@@ -313,9 +338,9 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
         const r = await s.api.search(q);
         if (mine !== generation) return;
         setRemote([
-          ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || "▭", run: () => props.nav.page(p.id) })),
+          ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
           ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? "●" : "○", run: () => taskSheet(s, t.id) })),
-          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || "◷", run: () => props.nav.routine(routine.id) })),
+          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
           ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: "◆", run: () => props.nav.openTab("tasks/list", { filter: { project_id: p.id } }) }))
         ]);
       } catch {
@@ -354,7 +379,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void }) {
         <ul>
           <For each={items()} fallback={<li class="none">Nothing matches</li>}>{(item, idx) => (
             <li aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
-              <span class="glyph">{item.glyph}</span>{item.label}<span class="kind">{item.kind}</span>
+              <Glyph of={item.glyph} />{item.label}<span class="kind">{item.kind}</span>
             </li>
           )}</For>
         </ul>

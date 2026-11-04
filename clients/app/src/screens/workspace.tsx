@@ -17,7 +17,7 @@ function stable(value: unknown): string {
 }
 const TAB_NAMES: Record<string, string> = {
   today: "Today", inbox: "Inbox", tasks: "Tasks", calendar: "Calendar", projects: "Projects", routines: "Routines", pages: "Pages", settings: "Settings",
-  focus: "Focus", notifications: "Notifications", search: "Search", report: "Report", ask: "Ask"
+  focus: "Focus", notifications: "Notifications", search: "Search", report: "Report"
 };
 // The band along each edge of a pane that splits it on a drop, as a share
 // of the pane; the rest of the pane adds a tab. Below `SMALL` the band is

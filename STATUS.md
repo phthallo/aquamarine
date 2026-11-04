@@ -52,8 +52,10 @@ Updated 2026-11-04.
   parsed (duration and project), popup follows the workspace theme.
 - Desktop: a Tauri 2 shell around the client in `clients/app` (replaces
   the Flutter app, which replaced the Electron and Hotwire Native shells).
-  Fixed sidebar with workspace switcher, page tree and sync state; command
-  palette (Ctrl+K); capture (Ctrl+N). Sign-in with GitHub's device flow,
+  Fixed sidebar with workspace switcher, search, notifications and capture
+  icons in its header, page tree and sync state; command
+  palette (Ctrl+K); capture (Ctrl+N). Asking the notes is the Search
+  screen's submit; the week report opens from Today. Sign-in with GitHub's device flow,
   GitHub in the system browser, or an emailed code; first-run profile and
   workspace creation. Snapshot in local storage. Local vault (Settings, "Local
   vault"): a folder the app keeps level with the workspace after every

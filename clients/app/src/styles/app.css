@@ -189,6 +189,39 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   width: 100%;
 }
 .side .workspace:hover { background: var(--surface); }
+.side .head { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; }
+.side .head .workspace { flex: 1; min-width: 0; padding: 6px 8px; }
+.side .tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.side .tool:hover { background: var(--surface); color: var(--ink); }
+.side .tool[aria-current="page"] { color: var(--accent); }
+.side .tool .dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side .workspace .caret { color: var(--ink-3); font-size: 11px; }
 
@@ -211,8 +244,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side nav a:hover, .side nav button.nav:hover { background: var(--surface); color: var(--ink); }
 .side nav a[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 500; }
 .side nav .count { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.side nav .glyph { width: 16px; text-align: center; color: var(--ink-3); font-size: 13px; }
+.side nav .glyph { width: 16px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .side nav a[aria-current="page"] .glyph { color: var(--accent); }
+.side .foot .running { color: var(--accent); }
+.side .foot .running .glyph { color: var(--accent); }
 
 .side .tree-head {
   display: flex;
@@ -459,7 +494,7 @@ button.page-row:hover { background: var(--surface-2); }
 .palette ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
 .palette li { padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; }
 .palette li[aria-selected="true"] { background: var(--surface-2); }
-.palette li .glyph { width: 18px; text-align: center; color: var(--ink-3); font-size: 13px; }
+.palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .palette li .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
 
