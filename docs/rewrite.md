@@ -15,11 +15,15 @@ Tick a step when it is merged.
       Solid testing. Old `.js` files keep working beside `.tsx` until
       each is ported; `src/solid.tsx` mounts a component under the old
       screen contract. Inbox is the first `.tsx` screen.
-- [ ] Store in TypeScript with an outbox: every write applies to the
+- [x] Store in TypeScript with an outbox: every write applies to the
       local snapshot at once and queues; the queue flushes in order when
       the server answers, and a flush failure keeps the entry. Conflict
       rule: the server's newer record wins; a note that lost is kept as a
       "Conflict copy" page.
+- [ ] Solid UI (Kobalte + Tailwind 4, components copied into
+      `src/ui`): its theme variables map onto the existing `--accent`,
+      `--radius`, font and density variables so theme, accent, font,
+      density and custom CSS keep working. Only the components in use.
 - [ ] Shell and sign-in screens (setup, sign in, profile, workspaces).
 - [ ] Today, Inbox, Tasks with the task views and filters moved from
       `app/javascript/views` into the client as TypeScript.

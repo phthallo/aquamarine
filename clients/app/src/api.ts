@@ -1,0 +1,145 @@
+import type { Change, Me, Page, Project, Routine, Task, Today } from "./types";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+
+  get unauthenticated(): boolean {
+    return this.status === 401;
+  }
+
+  // The server did not answer: no network, or it is down.
+  get unreachable(): boolean {
+    return this.status === 0 || this.status >= 500;
+  }
+}
+
+type Query = Record<string, string>;
+type Fetch = typeof globalThis.fetch;
+
+export interface ApiOptions {
+  server: string;
+  token?: string | null;
+  account?: string | null;
+  fetch?: Fetch;
+  onUnauthenticated?: ((e: ApiError) => void) | null;
+}
+
+export interface SignInResult {
+  token?: string;
+  status?: string;
+  user?: Me["user"] | null;
+  accounts?: Me["accounts"];
+}
+
+// JSON client for /api/v1. Device tokens come from the sign-in flow; the
+// workspace goes in a header so one token serves every workspace.
+export class Api {
+  server: string;
+  token: string | null;
+  account: string | null;
+  fetch: Fetch;
+  onUnauthenticated: ((e: ApiError) => void) | null;
+
+  constructor({ server, token = null, account = null, fetch: fetchFn = globalThis.fetch.bind(globalThis), onUnauthenticated = null }: ApiOptions) {
+    this.server = server;
+    this.token = token;
+    this.account = account;
+    this.fetch = fetchFn;
+    this.onUnauthenticated = onUnauthenticated;
+  }
+
+  async send<T = any>(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<T> {
+    const url = new URL(`${this.server}/api/v1${path}`);
+    for (const [key, value] of Object.entries(query || {})) url.searchParams.set(key, value);
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (this.account) headers["X-Aquamarine-Account"] = this.account;
+
+    let response: Response;
+    try {
+      response = await this.fetch(url.toString(), {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20000)
+      });
+    } catch {
+      throw new ApiError(0, `Could not reach ${this.server}`);
+    }
+    if (response.status === 204) return null as T;
+    const text = await response.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      // A proxy or error page answered instead of the API.
+      throw new ApiError(response.status, `Unexpected reply from ${this.server} (${response.status})`);
+    }
+    if (response.status >= 400) {
+      const message = data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`;
+      const error = new ApiError(response.status, message);
+      if (error.unauthenticated) this.onUnauthenticated?.(error);
+      throw error;
+    }
+    return data as T;
+  }
+
+  get<T = any>(path: string, query?: Query) { return this.send<T>("GET", path, { query }); }
+  post<T = any>(path: string, body: unknown = {}) { return this.send<T>("POST", path, { body }); }
+  patch<T = any>(path: string, body: unknown) { return this.send<T>("PATCH", path, { body }); }
+  delete<T = any>(path: string) { return this.send<T>("DELETE", path); }
+
+  // Sign-in
+  serverInfo() { return this.get("/server"); }
+  requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
+  redeemCode(code: string, deviceName: string) { return this.post<SignInResult>("/session", { code, device_name: deviceName }); }
+  githubDeviceCode() { return this.post("/session/github/device"); }
+  // `{status: pending | slow_down}` until approved, then the session.
+  async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
+    return (await this.post<SignInResult | null>("/session/github/token", { device_code: deviceCode, device_name: deviceName })) || { status: "pending" };
+  }
+  signOut() { return this.delete("/session"); }
+  createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
+  createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
+
+  // Workspace
+  me() { return this.get<Me>("/me"); }
+  updatePreferences(preferences: Record<string, unknown>) { return this.patch<Me>("/me", { preferences }); }
+  today(date?: string) { return this.get<Today>("/today", date ? { date } : undefined); }
+  changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
+
+  // Records
+  tasks() { return this.get<Task[]>("/tasks"); }
+  projects() { return this.get<Project[]>("/projects"); }
+  pages() { return this.get<Page[]>("/pages"); }
+  page(id: string) { return this.get<Page>(`/pages/${id}`); }
+  createPage(title: string, body: string) { return this.post<Page>("/pages", { title, body }); }
+  updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
+  routines() { return this.get<Routine[]>("/routines"); }
+  // The routine with `running_run_id` when a run is in progress.
+  routine(id: string) { return this.get(`/routines/${id}`); }
+  run(routineId: string, runId: string) { return this.get(`/routines/${routineId}/runs/${runId}`); }
+
+  capture(text: string) { return this.post<{ tasks: Task[] }>("/captures", { text, source: "api" }); }
+  // Reads dates, times, repeats, places, durations, priorities, tags and
+  // project keywords out of one line with the server's capture rules.
+  parse(text: string) { return this.post("/parse", { text }); }
+  // The task with its subtasks.
+  task(id: string) { return this.get<Task & { subtasks: Task[] }>(`/tasks/${id}`); }
+  createTask(attrs: Partial<Task>) { return this.post<Task>("/tasks", attrs); }
+  completeTask(id: string) { return this.post<Task>(`/tasks/${id}/complete`); }
+  reopenTask(id: string) { return this.post<Task>(`/tasks/${id}/reopen`); }
+  updateTask(id: string, attrs: Partial<Task>) { return this.patch<Task>(`/tasks/${id}`, attrs); }
+  deleteTask(id: string) { return this.delete(`/tasks/${id}`); }
+
+  startRun(routineId: string, finishBy?: string | null) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }
+  advanceRun(routineId: string, runId: string, outcome: string) { return this.post(`/routines/${routineId}/runs/${runId}/advance`, { outcome }); }
+  deferRun(routineId: string, runId: string) { return this.post(`/routines/${routineId}/runs/${runId}/defer`); }
+  abandonRun(routineId: string, runId: string) { return this.post(`/routines/${routineId}/runs/${runId}/abandon`); }
+}

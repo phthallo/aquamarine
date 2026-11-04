@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { Store } from "../src/store.js";
+import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { Vault, pagePath, pageMarkdown, taskLine } from "../src/vault.js";
 
@@ -92,23 +92,27 @@ describe("vault", () => {
     expect(server.state.requests.length - writes).toBe(0);
   });
 
-  it("removes the file of a page that is gone and retries an edit the server refused", async () => {
+  it("removes the file of a page that is gone", async () => {
     const { store, fs, vault } = await setup();
     await vault.run();
     store.pages.delete("p3");
     await vault.run();
     expect(fs.files.has("/v/A-B test-.md")).toBe(false);
+  });
 
-    const api = store.api;
-    const update = api.updatePage;
-    api.updatePage = async () => { throw new Error("offline"); };
-    fs.files.set("/v/Trip.md", "# Plan\n\nMore.\n");
+  it("keeps a note made in the folder while offline under the id the server gives it", async () => {
+    const { store, fs, vault, server } = await setup();
     await vault.run();
-    expect(vault.error).toBe("offline");
-    expect(fs.files.get("/v/Trip.md")).toBe("# Plan\n\nMore.\n");
-    api.updatePage = update;
+    server.state.down = true;
+    fs.files.set("/v/Lists.md", "Socks\n");
     await vault.run();
-    expect(vault.error).toBeNull();
-    expect(store.pages.get("p1").body).toBe("# Plan\n\nMore.\n");
+    expect(store.pending).toBe(1);
+    expect(fs.files.get("/v/Lists.md")).toContain("Socks\n");
+    server.state.down = false;
+    await store.flush();
+    await vault.run();
+    const id = server.state.pages.find((p) => p.title === "Lists").id;
+    expect(JSON.parse(fs.files.get("/v/.aquamarine/index.json")).pages[id].path).toBe("Lists.md");
+    expect(fs.files.get("/v/Lists.md")).toContain("Socks\n");
   });
 });

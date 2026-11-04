@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { Store } from "../src/store.js";
+import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -81,7 +81,8 @@ describe("sign-in", () => {
     await store.refresh();
     expect(store.tasks.size).toBe(1);
     server.state.unauthorized = true;
-    await expect(store.capture("x")).rejects.toThrow("Sign in again");
+    await store.capture("x");
+    await store.flush();
     expect(store.signedIn).toBe(false);
     expect(store.tasks.size).toBe(0);
     expect(store.read("snapshot")).toBeNull();
@@ -169,13 +170,75 @@ describe("sync", () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
     const made = await store.createTask({ title: "Pack", due_on: "2026-11-04" });
-    const sub = await store.createTask({ title: "Socks", parent_id: made.id });
+    await store.createTask({ title: "Socks", parent_id: made.id });
     expect(store.openTasks.map((t) => t.title)).toEqual(["Buy milk", "Pack"]);
-    expect(sub.parent_id).toBe(made.id);
+    await store.flush();
+    const pack = store.openTasks.find((t) => t.title === "Pack");
+    expect(pack.id).not.toBe(made.id);
+    expect(store.serverId(made.id)).toBe(pack.id);
+    expect(server.state.requests.find((r) => r.body.title === "Socks").body.parent_id).toBe(pack.id);
+    await store.updateTask(pack.id, { title: "Pack bags" });
+    expect(store.tasks.get(pack.id).title).toBe("Pack bags");
+    await store.deleteTask(pack.id);
+    expect(store.tasks.has(pack.id)).toBe(false);
+    await store.flush();
+    expect(server.state.requests.at(-1)).toMatchObject({ method: "DELETE", path: `/tasks/${pack.id}` });
+  });
+});
+
+describe("outbox", () => {
+  it("keeps writes made while the server is down and sends them in order when it is back", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    const made = await store.createTask({ title: "Pack" });
     await store.updateTask(made.id, { title: "Pack bags" });
+    await store.completeTask("t1");
+    await store.flush();
+    expect(store.offline).toBe(true);
+    expect(store.pending).toBe(3);
     expect(store.tasks.get(made.id).title).toBe("Pack bags");
-    await store.deleteTask(made.id);
-    expect(store.tasks.has(made.id)).toBe(false);
-    expect(server.state.requests.at(-1)).toMatchObject({ method: "DELETE", path: `/tasks/${made.id}` });
+    expect(store.tasks.get("t1").status).toBe("done");
+    expect(server.state.requests.filter((r) => r.method !== "GET").map((r) => r.path)).toEqual(["/tasks"]);
+
+    // The outbox survives a restart.
+    const again = new Store(store.storage, { fetch: server.fetch });
+    again.restore();
+    expect(again.pending).toBe(3);
+    expect(again.tasks.get(made.id).title).toBe("Pack bags");
+
+    server.state.down = false;
+    await again.sync();
+    expect(again.pending).toBe(0);
+    expect(again.offline).toBe(false);
+    const sent = server.state.requests.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path}`);
+    expect(sent.slice(1)).toEqual(["POST /tasks", "PATCH /tasks/t2", "POST /tasks/t1/complete"]);
+    expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
+  });
+
+  it("puts a record back to the server's version when the write is refused", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.refuse = true;
+    await store.updateTask("t1", { title: "Nope" });
+    await store.flush();
+    expect(store.pending).toBe(0);
+    expect(store.tasks.get("t1").title).toBe("Buy milk");
+    expect(store.error).toBe("Title is too long");
+  });
+
+  it("keeps a note edited elsewhere as a conflict copy when this device's edit flushes", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    const page = server.state.pages.find((p) => p.id === "p1");
+    Object.assign(page, { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
+    expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
   });
 });

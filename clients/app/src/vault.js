@@ -121,6 +121,7 @@ export class Vault extends EventTarget {
     this.busy = true;
     this.error = null;
     try {
+      await this.adoptIds();
       await this.pull();
       await this.mirror();
       this.mirroredAt = new Date();
@@ -153,6 +154,18 @@ export class Vault extends EventTarget {
     }
     this._index.pages ||= {};
     return this._index;
+  }
+
+  // A note made from the folder has a local id until the store sends it;
+  // the index follows the id the server gave it.
+  async adoptIds() {
+    const index = await this.index();
+    for (const [id, entry] of Object.entries(index.pages)) {
+      const real = this.store.serverId(id);
+      if (real === id) continue;
+      delete index.pages[id];
+      index.pages[real] = entry;
+    }
   }
 
   async writeIndex() {

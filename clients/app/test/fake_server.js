@@ -13,7 +13,8 @@ export function fakeServer(options = {}) {
     routines: options.routines || [],
     projects: [],
     requests: [],
-    unauthorized: false
+    unauthorized: false,
+    down: false
   };
   const me = {
     user: { id: "u1", name: "Ada" },
@@ -31,6 +32,8 @@ export function fakeServer(options = {}) {
     const body = init.body ? JSON.parse(init.body) : {};
     state.requests.push({ method, path, body, headers: init.headers });
     if (state.hold) await state.hold;
+    if (state.down) throw new TypeError("fetch failed");
+    if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, 422);
     if (state.unauthorized) return json({ error: "Sign in again" }, 401);
 
     if (path === "/server") return json({ name: "Aquamarine", sign_in: state.signIn });

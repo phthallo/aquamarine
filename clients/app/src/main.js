@@ -1,6 +1,6 @@
 import "../../../app/assets/stylesheets/application.css";
 import "./styles/app.css";
-import { Store } from "./store.js";
+import { Store } from "./store";
 import { replace } from "./dom.js";
 import { setupScreen, signInScreen, profileScreen, workspacesScreen } from "./screens/gate.js";
 import { shell } from "./screens/shell.js";

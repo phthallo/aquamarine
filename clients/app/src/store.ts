@@ -1,0 +1,659 @@
+import { Api, ApiError, type SignInResult } from "./api";
+import type { Account, Change, Me, Page, Project, Routine, Task, Today } from "./types";
+
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const SYNC_EVERY = 30000;
+
+interface Storage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface StoreOptions {
+  fetch?: typeof globalThis.fetch;
+  deviceName?: string;
+}
+
+// A write waiting for the server. Entries flush in order; an id that
+// starts with `local-` is a record made on this device and is replaced by
+// the server's id once its create flushes.
+type Entry =
+  | { kind: "task.create"; id: string; attrs: Partial<Task> }
+  | { kind: "task.update"; id: string; attrs: Partial<Task> }
+  | { kind: "task.complete" | "task.reopen" | "task.delete"; id: string }
+  | { kind: "capture"; id: string; text: string }
+  | { kind: "page.create"; id: string; title: string; body: string }
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
+  | { kind: "prefs"; prefs: Record<string, unknown> };
+
+const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
+const localId = () => `local-${crypto.randomUUID()}`;
+
+// One store for the whole app: connection, the signed-in user, the
+// workspace's records, and the change-feed sync that keeps them current.
+//
+// Records are fetched whole on sign-in and then patched from
+// GET /changes?since=cursor. The last snapshot is kept in storage so the app
+// opens with data before the first sync, and offline.
+//
+// Writes apply to the local records at once and queue in an outbox that
+// flushes in order; a write the server could not be reached for waits for
+// the next sync. The server's record wins once it answers.
+export class Store extends EventTarget {
+  storage: Storage;
+  fetchFn: typeof globalThis.fetch | undefined;
+  deviceName: string;
+  vault: any = null;
+
+  me: Me | null = null;
+  today: Today | null = null;
+  tasks = new Map<string, Task>();
+  projects = new Map<string, Project>();
+  pages = new Map<string, Page>();
+  routines = new Map<string, Routine>();
+  accounts: Account[] = [];
+  error: string | null = null;
+  syncing = false;
+  syncedAt: Date | null = null;
+  // The last request failed to reach the server.
+  offline = false;
+  outbox: Entry[] = [];
+  // Local id to the server id it became once its create flushed.
+  adopted = new Map<string, string>();
+
+  private _api: Api | null = null;
+  private _timer: ReturnType<typeof setInterval> | null = null;
+  private _flushing: Promise<void> | null = null;
+  // Bumped on workspace switch and sign-out so a fetch started before
+  // the change throws its results away instead of writing them into the
+  // new workspace.
+  private _generation = 0;
+
+  constructor(storage: Storage, { fetch: fetchFn, deviceName = "Desktop app" }: StoreOptions = {}) {
+    super();
+    this.storage = storage;
+    this.fetchFn = fetchFn;
+    this.deviceName = deviceName;
+  }
+
+  // Storage ----------------------------------------------------------------
+
+  read(key: string) { return this.storage.getItem(key); }
+  write(key: string, value: unknown) { value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value)); }
+
+  get server() { return this.read("server"); }
+  get token() { return this.read("token"); }
+  get accountId() { return this.read("account"); }
+  get cursor() { return Number(this.read("cursor") || 0); }
+
+  get connected() { return this.server != null; }
+  get signedIn() { return this.token != null; }
+  get hasWorkspace() { return this.accountId != null; }
+
+  // Signed in, but the identity has no name or workspace yet.
+  get needsProfile() { return this.read("needs_profile") === "true"; }
+
+  // Sign-in methods the server offers, learned when the server was set.
+  get signInKnown() { return this.read("signin_github") != null; }
+  get githubSignIn() { return this.read("signin_github") === "true"; }
+  get emailSignIn() { return this.read("signin_email") === "true"; }
+
+  get preferences(): Record<string, unknown> { return { ...PREFS, ...(this.me?.account?.preferences || {}) }; }
+  pref(key: string) { return String(this.preferences[key] ?? PREFS[key] ?? ""); }
+  get timeFormat() { return this.pref("time_format"); }
+  get workspaceName() { return this.me?.account?.name || ""; }
+  get userName() { return this.me?.user?.name || ""; }
+  // Writes not yet taken by the server.
+  get pending() { return this.outbox.length; }
+
+  get api(): Api {
+    this._api ??= new Api({
+      server: this.server!, token: this.token, account: this.accountId, fetch: this.fetchFn,
+      onUnauthenticated: (e) => this.fail(e)
+    });
+    return this._api;
+  }
+
+  changed() { this.dispatchEvent(new Event("change")); }
+  subscribe(fn: () => void) {
+    this.addEventListener("change", fn);
+    return () => this.removeEventListener("change", fn);
+  }
+
+  static load(storage: Storage, options?: StoreOptions) {
+    const store = new Store(storage, options);
+    store.restore();
+    if (store.signedIn && store.hasWorkspace) store.start();
+    return store;
+  }
+
+  // Connection and sign-in -------------------------------------------------
+
+  // Checks the address is an Aquamarine server and records which sign-in
+  // methods it offers. Throws ApiError when it is not reachable.
+  async setServer(url: string) {
+    const clean = url.trim().replace(/\/+$/, "");
+    const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
+    if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
+    const methods = info.sign_in || {};
+    this.write("signin_github", methods.github === true);
+    this.write("signin_email", methods.email === true);
+    this.write("server", clean);
+    this._api = null;
+    this.changed();
+  }
+
+  clearServer() {
+    for (const key of ["server", "signin_github", "signin_email"]) this.write(key, null);
+    this._api = null;
+    this.changed();
+  }
+
+  requestCode(email: string) { return this.api.requestCode(email); }
+
+  async redeemCode(code: string) {
+    await this.finishSignIn(await this.api.redeemCode(code, this.deviceName));
+  }
+
+  githubDeviceCode() { return this.api.githubDeviceCode(); }
+
+  // One poll of GitHub's device flow. Signed in when the result is `done`;
+  // `slow_down` means wait 5 more seconds before the next poll.
+  async githubPoll(deviceCode: string) {
+    const result = await this.api.githubToken(deviceCode, this.deviceName);
+    if (!result.token) return result.status || "pending";
+    await this.finishSignIn(result);
+    return "done";
+  }
+
+  async finishSignIn(result: SignInResult) {
+    this.write("token", result.token);
+    this.write("needs_profile", result.user == null);
+    this._api = null;
+    this.takeAccounts(result);
+  }
+
+  // First sign-in: name and timezone make the user and a personal workspace.
+  async createProfile(name: string) {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const result = await this.api.createProfile(name, timezone);
+    this.write("needs_profile", false);
+    this.takeAccounts(result);
+  }
+
+  async createWorkspace(name: string) {
+    const account = await this.api.createWorkspace(name);
+    this.accounts = [...this.accounts, account];
+    this.chooseWorkspace(account.id);
+  }
+
+  takeAccounts(result: SignInResult) {
+    this.accounts = result.accounts || [];
+    if (this.accounts.length === 1) this.chooseWorkspace(this.accounts[0].id);
+    else this.changed();
+  }
+
+  chooseWorkspace(id: string) {
+    this.write("account", id);
+    this.write("cursor", 0);
+    this._api = null;
+    this._generation++;
+    this.syncing = false;
+    this.clearRecords();
+    this.start();
+  }
+
+  async signOut() {
+    this.stop();
+    const api = this.api;
+    this.dropSession();
+    this.changed();
+    try {
+      await api.signOut();
+    } catch {
+      // The token is dropped locally either way.
+    }
+  }
+
+  // Forgets the token and the workspace data on this device.
+  dropSession() {
+    for (const key of ["token", "account", "cursor", "needs_profile"]) this.write(key, null);
+    this._api = null;
+    this._generation++;
+    this.syncing = false;
+    this.me = null;
+    this.accounts = [];
+    this.clearRecords();
+  }
+
+  switchWorkspace(id: string) {
+    this.stop();
+    this.chooseWorkspace(id);
+  }
+
+  // Sync -------------------------------------------------------------------
+
+  start() {
+    this.refresh();
+    this.stop();
+    this._timer = setInterval(() => this.sync(), SYNC_EVERY);
+  }
+
+  // True when the workspace or session changed since `generation` was read.
+  stale(generation: number) { return generation !== this._generation; }
+
+  stop() {
+    if (this._timer) clearInterval(this._timer);
+    this._timer = null;
+  }
+
+  // Full fetch. Used on sign-in, workspace switch, and sync now.
+  async refresh() {
+    if (this.syncing) return;
+    const generation = this._generation;
+    this.syncing = true;
+    this.error = null;
+    this.changed();
+    try {
+      if (this.outbox.length) await this.flush();
+      if (this.stale(generation)) return;
+      const api = this.api;
+      const [me, today, tasks, projects, pages, routines] = await Promise.all([
+        api.me(), api.today(), api.tasks(), api.projects(), api.pages(), api.routines()
+      ]);
+      if (this.stale(generation)) return;
+      this.me = me;
+      this.today = today;
+      this.replaceRecords(this.tasks, tasks);
+      this.replaceRecords(this.projects, projects);
+      // Bodies come from the page endpoint; the list leaves them out.
+      this.replaceRecords(this.pages, pages.map((p) => ({ ...this.pages.get(p.id), ...p })));
+      this.replaceRecords(this.routines, routines);
+      this.write("cursor", me.cursor);
+      this.accounts = me.accounts;
+      this.offline = false;
+      this.syncedAt = new Date();
+      this.snapshot();
+    } catch (e) {
+      if (!this.stale(generation)) this.fail(e);
+    } finally {
+      if (!this.stale(generation)) {
+        this.syncing = false;
+        this.changed();
+      }
+    }
+  }
+
+  // Incremental fetch from the change feed, after the outbox flushes.
+  async sync() {
+    if (this.syncing || !this.hasWorkspace) return;
+    const generation = this._generation;
+    this.syncing = true;
+    try {
+      if (this.outbox.length) await this.flush();
+      if (this.stale(generation)) return;
+      let touched = false;
+      let more = true;
+      while (more) {
+        const feed = await this.api.changes(this.cursor);
+        if (this.stale(generation)) return;
+        for (const change of feed.changes) touched = this.apply(change) || touched;
+        this.write("cursor", feed.cursor);
+        more = feed.more === true;
+      }
+      if (touched || this.today == null) {
+        const today = await this.api.today();
+        if (this.stale(generation)) return;
+        this.today = today;
+      }
+      this.error = null;
+      this.offline = false;
+      this.syncedAt = new Date();
+      this.snapshot();
+    } catch (e) {
+      if (!this.stale(generation)) this.fail(e);
+    } finally {
+      if (!this.stale(generation)) {
+        this.syncing = false;
+        this.changed();
+      }
+    }
+  }
+
+  apply(change: Change): boolean {
+    const { type, record_id: id, record } = change;
+    const map = ({ Task: this.tasks, Project: this.projects, Page: this.pages, Routine: this.routines } as Record<string, Map<string, any>>)[type];
+    if (!map) return type === "CalendarEvent" || type === "RoutineRun";
+    // A record with a write still waiting keeps the local version; the
+    // flush brings the server's answer.
+    if (this.outbox.some((e) => "id" in e && e.id === id)) return false;
+    if (record == null || change.action === "destroy") {
+      map.delete(id);
+    } else if (type === "Task" && record.parent_id != null) {
+      // Subtasks are not listed on their own; Today is refetched instead.
+      map.delete(id);
+      return true;
+    } else {
+      map.set(id, type === "Page" ? { ...this.pages.get(id), ...record } : record);
+    }
+    return true;
+  }
+
+  // Records a failed request. A 401 signs this device out; the Api calls
+  // this for every request, so writes do it too.
+  fail(e: unknown) {
+    if (!(e instanceof ApiError)) throw e;
+    this.error = e.message;
+    if (e.unreachable) this.offline = true;
+    if (e.unauthenticated && this.signedIn) {
+      this.stop();
+      this.dropSession();
+      this.changed();
+    }
+  }
+
+  // Writes -----------------------------------------------------------------
+
+  // Queues an entry and starts a flush. The local change is already made.
+  private enqueue(entry: Entry) {
+    this.outbox.push(entry);
+    this.snapshot();
+    this.changed();
+    this.flush();
+  }
+
+  // Sends queued writes in order. Stops at the first the server cannot be
+  // reached for and leaves it queued; drops one the server refused.
+  flush(): Promise<void> {
+    this._flushing ??= this.runFlush().finally(() => { this._flushing = null; });
+    return this._flushing;
+  }
+
+  private async runFlush() {
+    const generation = this._generation;
+    while (this.outbox.length && !this.stale(generation)) {
+      const entry = this.outbox[0];
+      try {
+        await this.send(entry);
+        if (this.stale(generation)) return;
+        this.offline = false;
+      } catch (e) {
+        if (this.stale(generation)) return;
+        if (!(e instanceof ApiError)) throw e;
+        this.fail(e);
+        if (e.unreachable || e.unauthenticated) {
+          this.changed();
+          return;
+        }
+        this.outbox.shift();
+        await this.revert(entry);
+        continue;
+      }
+      this.outbox.shift();
+      this.snapshot();
+      this.changed();
+    }
+  }
+
+  // The server refused the write: the local record goes back to the
+  // server's version, and a record it never had is dropped.
+  private async revert(entry: Entry) {
+    try {
+      if ("id" in entry && isLocal(entry.id)) {
+        this.tasks.delete(entry.id);
+        this.pages.delete(entry.id);
+      } else if (entry.kind.startsWith("task.") && "id" in entry) {
+        const task = await this.api.task(entry.id);
+        if (task.parent_id == null) this.tasks.set(task.id, task);
+      } else if (entry.kind === "page.update") {
+        this.pages.set(entry.id, await this.api.page(entry.id));
+      } else if (entry.kind === "prefs") {
+        this.me = await this.api.me();
+      }
+    } catch (e) {
+      // A deleted record answers 404; the next refresh settles it.
+      if (!(e instanceof ApiError)) throw e;
+      if (e.status === 404 && "id" in entry) this.tasks.delete(entry.id);
+    } finally {
+      this.snapshot();
+      this.changed();
+    }
+  }
+
+  // The id a record has on the server, for one made on this device.
+  serverId(id: string) {
+    let current = id;
+    while (this.adopted.has(current)) current = this.adopted.get(current)!;
+    return current;
+  }
+
+  private async send(entry: Entry) {
+    const api = this.api;
+    switch (entry.kind) {
+      case "task.create": {
+        const task = await api.createTask(entry.attrs);
+        this.adopt(entry.id, task.id);
+        if (task.parent_id == null) this.tasks.set(task.id, task);
+        break;
+      }
+      case "task.update": {
+        const task = await api.updateTask(entry.id, entry.attrs);
+        if (task.parent_id == null) this.tasks.set(task.id, task);
+        break;
+      }
+      case "task.complete":
+      case "task.reopen": {
+        const task = await (entry.kind === "task.complete" ? api.completeTask(entry.id) : api.reopenTask(entry.id));
+        if (task.parent_id == null) this.tasks.set(task.id, task);
+        break;
+      }
+      case "task.delete":
+        await api.deleteTask(entry.id);
+        break;
+      case "capture": {
+        const result = await api.capture(entry.text);
+        // One line may become several tasks; the local one stands in for the first.
+        const first = result.tasks[0];
+        if (first) this.adopt(entry.id, first.id);
+        else this.tasks.delete(entry.id);
+        for (const task of result.tasks) this.tasks.set(task.id, task);
+        break;
+      }
+      case "page.create": {
+        const page = await api.createPage(entry.title, entry.body);
+        this.adopt(entry.id, page.id);
+        this.pages.set(page.id, page);
+        break;
+      }
+      case "page.update": {
+        // A body edited on another device since this one was read is
+        // kept as a copy; this device's version goes on the page.
+        if (entry.attrs.body != null && entry.base != null) {
+          const current = await api.page(entry.id);
+          if (current.updated_at !== entry.base && current.body !== entry.attrs.body) {
+            const copy = await api.createPage(`${current.title} (conflict copy)`, current.body || "");
+            this.pages.set(copy.id, copy);
+          }
+        }
+        const page = await api.updatePage(entry.id, entry.attrs);
+        this.pages.set(page.id, page);
+        break;
+      }
+      case "prefs":
+        this.me = await api.updatePreferences(entry.prefs);
+        break;
+    }
+  }
+
+  // A local record got its server id: the maps and the waiting entries
+  // move over to it.
+  private adopt(local: string, id: string) {
+    this.adopted.set(local, id);
+    for (const map of [this.tasks, this.pages] as Map<string, any>[]) {
+      const record = map.get(local);
+      if (record) {
+        map.delete(local);
+        map.set(id, { ...record, id });
+      }
+    }
+    for (const entry of this.outbox) {
+      if ("id" in entry && entry.id === local) entry.id = id;
+      if ("attrs" in entry) {
+        if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
+        if (entry.attrs.project_id === local) entry.attrs.project_id = id;
+      }
+    }
+  }
+
+  async capture(text: string) {
+    const task: Task = { id: localId(), title: text, status: "inbox", position: 1e9, tags: [], created_at: new Date().toISOString() };
+    this.tasks.set(task.id, task);
+    this.enqueue({ kind: "capture", id: task.id, text });
+    return [task];
+  }
+
+  async createTask(attrs: Partial<Task>) {
+    const task: Task = { status: "inbox", position: 1e9, tags: [], ...attrs, id: localId(), created_at: new Date().toISOString() } as Task;
+    // Subtasks stay out of the map, as in the change feed; their parent's
+    // editor loads them from the server.
+    if (task.parent_id == null) this.tasks.set(task.id, task);
+    this.enqueue({ kind: "task.create", id: task.id, attrs });
+    return task;
+  }
+
+  async updateTask(id: string, attrs: Partial<Task>) {
+    const task = this.patchTask(id, attrs);
+    this.enqueue({ kind: "task.update", id, attrs });
+    return task;
+  }
+
+  async completeTask(id: string) {
+    const task = this.patchTask(id, { status: "done", completed_at: new Date().toISOString() });
+    this.enqueue({ kind: "task.complete", id });
+    return task;
+  }
+
+  async reopenTask(id: string) {
+    const task = this.patchTask(id, { status: "inbox", completed_at: null });
+    this.enqueue({ kind: "task.reopen", id });
+    return task;
+  }
+
+  async deleteTask(id: string) {
+    this.tasks.delete(id);
+    // A record the server never saw is just forgotten.
+    if (isLocal(id)) {
+      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "task.delete", id });
+  }
+
+  private patchTask(id: string, attrs: Partial<Task>): Task {
+    const known = this.tasks.get(id);
+    const task = { ...(known || { id, title: "", status: "inbox", tags: [] }), ...attrs, id } as Task;
+    if (known) this.tasks.set(id, task);
+    return task;
+  }
+
+  // Fetches a page with its body; the list endpoint leaves bodies out.
+  async loadPage(id: string) {
+    const page = await this.api.page(id);
+    this.pages.set(page.id, page);
+    this.changed();
+    return page;
+  }
+
+  async createPage(title: string, body: string) {
+    const page: Page = { id: localId(), title, body, tags: [], links: [], updated_at: new Date().toISOString() };
+    this.pages.set(page.id, page);
+    this.enqueue({ kind: "page.create", id: page.id, title, body });
+    return page;
+  }
+
+  async updatePage(id: string, attrs: Partial<Page>) {
+    const known = this.pages.get(id);
+    const page = { ...(known || { id, title: "", tags: [], links: [] }), ...attrs, id, updated_at: new Date().toISOString() } as Page;
+    this.pages.set(id, page);
+    this.enqueue({ kind: "page.update", id, attrs, base: known?.updated_at });
+    return page;
+  }
+
+  async updatePreferences(prefs: Record<string, unknown>) {
+    if (this.me) this.me = { ...this.me, account: { ...this.me.account, preferences: { ...this.me.account.preferences, ...prefs } } };
+    this.enqueue({ kind: "prefs", prefs });
+  }
+
+  // Views ------------------------------------------------------------------
+
+  get inbox() { return [...this.tasks.values()].filter((t) => t.status === "inbox").sort(byPosition); }
+  get openTasks() { return [...this.tasks.values()].filter((t) => t.status !== "done").sort(byPosition); }
+  get routineList() { return [...this.routines.values()].sort((a, b) => a.name.localeCompare(b.name)); }
+  get pageList() {
+    return [...this.pages.values()].filter((p) => !p.archived_at).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+  }
+  project(id: string | null | undefined) { return id == null ? null : this.projects.get(id) || null; }
+  pageByTitle(title: string) {
+    const wanted = title.trim().toLowerCase();
+    return this.pageList.find((p) => p.title.toLowerCase() === wanted) || null;
+  }
+
+  // Persistence ------------------------------------------------------------
+
+  snapshot() {
+    this.write("snapshot", JSON.stringify({
+      me: this.me,
+      today: this.today,
+      tasks: [...this.tasks.values()],
+      projects: [...this.projects.values()],
+      pages: [...this.pages.values()],
+      routines: [...this.routines.values()],
+      outbox: this.outbox,
+      adopted: [...this.adopted]
+    }));
+  }
+
+  restore() {
+    const raw = this.read("snapshot");
+    if (!raw) return;
+    try {
+      const data = JSON.parse(raw);
+      this.me = data.me;
+      this.today = data.today;
+      this.replaceRecords(this.tasks, data.tasks || []);
+      this.replaceRecords(this.projects, data.projects || []);
+      this.replaceRecords(this.pages, data.pages || []);
+      this.replaceRecords(this.routines, data.routines || []);
+      this.outbox = Array.isArray(data.outbox) ? data.outbox : [];
+      this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
+      this.accounts = this.me?.accounts || [];
+    } catch {
+      this.write("snapshot", null);
+    }
+  }
+
+  clearRecords() {
+    this.today = null;
+    this.outbox = [];
+    this.adopted.clear();
+    for (const map of [this.tasks, this.projects, this.pages, this.routines] as Map<string, unknown>[]) map.clear();
+    this.write("snapshot", null);
+  }
+
+  // Replaces a map with the server's list, keeping records that are still
+  // waiting to be sent.
+  private replaceRecords<T extends { id: string }>(map: Map<string, T>, records: T[]) {
+    const waiting = new Map([...map].filter(([id]) => this.outbox.some((e) => "id" in e && e.id === id)));
+    map.clear();
+    for (const record of records) map.set(record.id, record);
+    for (const [id, record] of waiting) map.set(id, record);
+  }
+}
+
+function byPosition(a: { position?: number; created_at?: string }, b: { position?: number; created_at?: string }) {
+  const p = (a.position || 0) - (b.position || 0);
+  return p !== 0 ? p : (a.created_at || "").localeCompare(b.created_at || "");
+}
