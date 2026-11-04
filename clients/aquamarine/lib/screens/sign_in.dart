@@ -8,7 +8,7 @@ import '../main.dart';
 import '../store.dart';
 import 'shared.dart';
 
-enum _Step { start, github, email, code }
+enum _Step { probe, start, github, email, code }
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -24,6 +24,31 @@ class _SignInScreenState extends State<SignInScreen> {
   bool _busy = false;
   Json? _device;
   Timer? _poll;
+  Duration _interval = const Duration(seconds: 6);
+
+  @override
+  void initState() {
+    super.initState();
+    final store = context.getInheritedWidgetOfExactType<StoreScope>()!.notifier!;
+    if (store.signInKnown) {
+      _step = _firstStep(store);
+    } else {
+      _step = _Step.probe;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _probe());
+    }
+  }
+
+  /// With only emailed codes on offer there is nothing to choose.
+  _Step _firstStep(Store store) => !store.githubSignIn && store.emailSignIn ? _Step.email : _Step.start;
+
+  /// Asks the server which sign-in methods it offers.
+  Future<void> _probe() async {
+    final store = StoreScope.of(context);
+    setState(() => _step = _Step.probe);
+    final ok = await attempt(context, () => store.setServer(store.server!));
+    if (!mounted) return;
+    setState(() => _step = ok ? _firstStep(store) : _Step.start);
+  }
 
   @override
   void dispose() {
@@ -43,8 +68,10 @@ class _SignInScreenState extends State<SignInScreen> {
         _device = device;
         _step = _Step.github;
       });
-      final interval = Duration(seconds: (device['interval'] as num?)?.toInt() ?? 5);
-      _poll = Timer.periodic(interval, (_) => _pollGithub());
+      // One second over GitHub's minimum; a poll that lands early gets a
+      // slow_down, after which the token is withheld until the gap grows.
+      _interval = Duration(seconds: ((device['interval'] as num?)?.toInt() ?? 5) + 1);
+      _poll = Timer(_interval, _pollGithub);
     });
     if (mounted) setState(() => _busy = false);
   }
@@ -64,7 +91,10 @@ class _SignInScreenState extends State<SignInScreen> {
     final code = _device?['device_code'] as String?;
     if (code == null) return;
     try {
-      if (await store.githubPoll(code)) _poll?.cancel();
+      final status = await store.githubPoll(code);
+      if (status == 'done' || !mounted || _device == null) return;
+      if (status == 'slow_down') _interval += const Duration(seconds: 5);
+      _poll = Timer(_interval, _pollGithub);
     } catch (e) {
       _poll?.cancel();
       if (!mounted) return;
@@ -72,6 +102,9 @@ class _SignInScreenState extends State<SignInScreen> {
       setState(() => _step = _Step.start);
     }
   }
+
+  bool get _canGoBack => _step != _Step.start && _step != _Step.probe && !(_step == _Step.email && !_github);
+  bool get _github => StoreScope.of(context).githubSignIn;
 
   void _back() {
     _poll?.cancel();
@@ -108,20 +141,42 @@ class _SignInScreenState extends State<SignInScreen> {
     final heading = Theme.of(context).textTheme.headlineSmall;
     return Scaffold(
       appBar: AppBar(
-        leading: BackButton(onPressed: () => _step == _Step.start ? store.clearServer() : _back()),
+        leading: BackButton(onPressed: () => _canGoBack ? _back() : store.clearServer()),
       ),
       body: Narrow(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.center,
           children: switch (_step) {
+            _Step.probe => [
+                Text('Sign in', style: heading),
+                const SizedBox(height: 8),
+                Muted(store.server ?? ''),
+                const SizedBox(height: 24),
+                const Row(
+                  children: [
+                    SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    SizedBox(width: 8),
+                    Muted('Connecting'),
+                  ],
+                ),
+              ],
             _Step.start => [
                 Text('Sign in', style: heading),
                 const SizedBox(height: 8),
                 Muted(store.server ?? ''),
                 const SizedBox(height: 24),
-                FilledButton(onPressed: _busy ? null : _startGithub, child: const Text('Sign in with GitHub')),
-                TextButton(onPressed: _busy ? null : () => setState(() => _step = _Step.email), child: const Text('Email me a code instead')),
+                if (store.githubSignIn)
+                  FilledButton(onPressed: _busy ? null : _startGithub, child: const Text('Sign in with GitHub')),
+                if (store.githubSignIn && store.emailSignIn)
+                  TextButton(onPressed: _busy ? null : () => setState(() => _step = _Step.email), child: const Text('Email me a code instead')),
+                if (!store.githubSignIn && !store.emailSignIn) ...[
+                  Muted(store.signInKnown
+                      ? 'This server has no sign-in method set up. Ask whoever runs it to add GitHub or outgoing email.'
+                      : 'Could not reach the server.', size: 15),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: _probe, child: const Text('Try again')),
+                ],
               ],
             _Step.github => [
                 Text('Approve on GitHub', style: heading),

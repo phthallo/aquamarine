@@ -5,9 +5,13 @@ Updated 2026-11-03.
 ## Done and verified
 
 - Backend: Rails 8.1, Postgres, multi-tenant by URL (`/:account_id/...`),
-  UUID keys, every record scoped to a workspace. 149 tests, 791 assertions,
+  UUID keys, every record scoped to a workspace. 157 tests, 861 assertions,
   green. RuboCop and Brakeman clean.
-- Auth: magic link codes and passkeys, browser sessions and device tokens.
+- Auth: sign in with GitHub (web OAuth and device flow for the apps and the
+  extension, connect and disconnect in Settings > Profile), emailed codes
+  when SMTP is set, passkeys, browser sessions and device tokens.
+  `GET /api/v1/server` lists the methods a server offers; a first sign-in
+  from an app makes the profile and personal workspace over the API.
 - Onboarding: profile, workday, look, first projects, optional starter content.
 - Web app: today, inbox, calendar (day and week, overlapping blocks laid out
   in lanes), tasks, projects, pages with templates, routines with
@@ -34,16 +38,17 @@ Updated 2026-11-03.
 - JSON API under `/api/v1` with a change feed for client sync, CORS for the
   extension origin.
 - Browser extension (Firefox and Chrome, MV3): loaded unpacked in headless
-  Chromium, connected with a device token, captured a task that the server
+  Chromium, signs in with GitHub or a device token, captured a task that the server
   parsed (duration and project), popup follows the workspace theme.
 - Linux desktop and Android: one Flutter app in `clients/aquamarine` (replaces the
-  earlier Electron and Hotwire Native shells). Sign-in with an emailed code,
-  workspace choice, Today, Inbox, Routines with the step timer, Pages,
+  earlier Electron and Hotwire Native shells). Sign-in with GitHub or an
+  emailed code (whichever the server offers), first-run profile and
+  workspace creation, workspace choice, Today, Inbox, Routines with the step timer, Pages,
   appearance settings saved to the workspace, share-to-capture on Android,
   snapshot on disk and change-feed sync, Markdown pages rendered with
   flutter_markdown_plus (wikilinks open pages, frontmatter shown as
   properties), pages created and edited in the app, .md files opened from
-  other apps on Android become pages. 17 Dart tests against an in-memory
+  other apps on Android become pages. 22 Dart tests against an in-memory
   server; analyzer clean. `flutter build linux --debug` and
   `flutter build apk --debug` both compile on this machine (SDK needs the
   NDK and cmake 3.22.1); the builds were not launched, per the owner.

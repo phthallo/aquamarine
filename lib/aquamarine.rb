@@ -26,6 +26,24 @@ module Aquamarine
     ENV.fetch("AQUAMARINE_MAIL_FROM") { "Aquamarine <no-reply@#{host}>" }
   end
 
+  # Outgoing mail. Development and test write email to the log, so emailed
+  # sign-in codes work there without SMTP; production needs a server.
+  def self.smtp
+    address = ENV["AQUAMARINE_SMTP_ADDRESS"].presence or return nil
+    {
+      address: address,
+      port: ENV.fetch("AQUAMARINE_SMTP_PORT") { 587 }.to_i,
+      user_name: ENV["AQUAMARINE_SMTP_USER"].presence,
+      password: ENV["AQUAMARINE_SMTP_PASSWORD"].presence,
+      authentication: ENV["AQUAMARINE_SMTP_USER"].present? ? :plain : nil,
+      enable_starttls_auto: true
+    }.compact
+  end
+
+  def self.mail_configured?
+    Rails.env.production? ? smtp.present? : true
+  end
+
   # Provider app credentials. A provider with no credentials shows as "not
   # configured on this server" in settings instead of a broken connect button.
   def self.provider(name)

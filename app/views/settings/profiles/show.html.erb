@@ -15,6 +15,19 @@
   <% end %>
   <div class="form-actions"><%= f.button "Save", class: "btn-primary" %></div>
 <% end %>
+<% if GithubSignIn.configured? || Current.identity.github_id %>
+  <section class="section" style="margin-top:24px">
+    <h2>GitHub</h2>
+    <% if Current.identity.github_id %>
+      <div class="row between">
+        <p><%= Current.identity.github_login %></p>
+        <%= button_to "Disconnect", session_github_path(return_to: account_settings_profile_path(@account)), method: :delete, class: "btn small", form: { data: { turbo_confirm: "Disconnect GitHub? Sign in with a passkey or an emailed code after." } } %>
+      </div>
+    <% else %>
+      <%= button_to "Connect GitHub", session_github_path(return_to: account_settings_profile_path(@account)), class: "btn small", form: { data: { turbo: false } } %>
+    <% end %>
+  </section>
+<% end %>
 <% if Current.membership.owner? %>
   <hr>
   <details>

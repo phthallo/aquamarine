@@ -8,6 +8,22 @@ class User < ApplicationRecord
 
   delegate :email_address, to: :identity
 
+  # First sign-in: the user, their personal workspace, and any invitations
+  # waiting for the email address. A timezone the server does not know
+  # (native clients send an abbreviation) falls back to UTC.
+  def self.set_up!(identity, name:, timezone:)
+    timezone = "UTC" unless ActiveSupport::TimeZone[timezone.to_s]
+    user = new(identity: identity, name: name, timezone: timezone)
+    account = Account.new(name: "#{name}'s workspace", timezone: timezone)
+    transaction do
+      user.save!
+      account.save!
+      account.add_member(user, role: :owner)
+      Invitation.pending.where(email_address: identity.email_address).find_each { _1.accept!(user) }
+    end
+    user
+  end
+
   def member_of?(account)
     accounts.exists?(account.id)
   end

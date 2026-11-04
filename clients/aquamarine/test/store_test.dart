@@ -35,11 +35,47 @@ void main() {
 
     final device = await store.githubDeviceCode();
     expect(device['user_code'], 'ABCD-1234');
-    expect(await store.githubPoll('dev-1'), isFalse);
+    expect(await store.githubPoll('dev-1'), 'pending');
     expect(store.signedIn, isFalse);
-    expect(await store.githubPoll('dev-1'), isTrue);
+    expect(await store.githubPoll('dev-1'), 'done');
     expect(store.signedIn, isTrue);
     expect(store.accountId, 'acct-1');
+    store.dispose();
+  });
+
+  test('setting the server records its sign-in methods and rejects other hosts', () async {
+    SharedPreferences.setMockInitialValues({});
+    final server = FakeServer()..signIn = {'github': true, 'email': false};
+    final store = Store(await SharedPreferences.getInstance(), client: server.client);
+
+    await store.setServer('http://test/');
+    expect(store.server, 'http://test');
+    expect(store.githubSignIn, isTrue);
+    expect(store.emailSignIn, isFalse);
+    store.dispose();
+  });
+
+  test('a brand-new identity makes its profile and lands in its workspace', () async {
+    SharedPreferences.setMockInitialValues({'server': 'http://test'});
+    final server = FakeServer()..newUser = true;
+    final store = Store(await SharedPreferences.getInstance(), client: server.client);
+
+    await store.githubPoll('dev-1');
+    await store.githubPoll('dev-1');
+    expect(store.signedIn, isTrue);
+    expect(store.needsProfile, isTrue);
+    expect(store.hasWorkspace, isFalse);
+
+    await store.createProfile('Sam');
+    expect(store.needsProfile, isFalse);
+    expect(store.accountId, 'acct-1');
+
+    await store.createWorkspace('Side project');
+    while (store.syncing) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(store.accounts.map((a) => a['name']), ["Sam's workspace", 'Side project']);
+    expect(store.accountId, isNot('acct-1'));
     store.dispose();
   });
 

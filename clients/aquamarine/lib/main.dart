@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'screens/home.dart';
+import 'screens/profile.dart';
 import 'screens/setup.dart';
 import 'screens/sign_in.dart';
 import 'screens/workspaces.dart';
@@ -75,6 +76,7 @@ class _Root extends StatelessWidget {
     final store = StoreScope.of(context);
     if (!store.connected) return const SetupScreen();
     if (!store.signedIn) return const SignInScreen();
+    if (store.needsProfile) return const ProfileScreen();
     if (!store.hasWorkspace) return const WorkspacesScreen();
     return const HomeScreen();
   }

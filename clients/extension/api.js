@@ -31,6 +31,31 @@ const AquamarineApi = {
     return data;
   },
 
+  // Before sign-in: which methods the server offers, and GitHub's device flow.
+  async unauthenticated(server, method, path, body) {
+    let response;
+    try {
+      response = await fetch(`${server}/api/v1${path}`, {
+        method,
+        headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+      });
+    } catch {
+      throw new Error("unreachable");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 202) return { status: data.status || "pending" };
+    if (!response.ok) throw new Error(data.error || `http_${response.status}`);
+    return data;
+  },
+  async server(server) {
+    const info = await this.unauthenticated(server, "GET", "/server");
+    if (info?.name !== "Aquamarine") throw new Error("That address is not an Aquamarine server.");
+    return info;
+  },
+  githubDevice(server) { return this.unauthenticated(server, "POST", "/session/github/device", { device_name: "Browser extension" }); },
+  githubToken(server, deviceCode) { return this.unauthenticated(server, "POST", "/session/github/token", { device_code: deviceCode, device_name: "Browser extension" }); },
+
   me() { return this.request("GET", "/me"); },
   today() { return this.request("GET", "/today"); },
   capture(text, source = "extension") { return this.request("POST", "/captures", { text, source }); },

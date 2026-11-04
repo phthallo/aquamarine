@@ -3,9 +3,13 @@
 class Api::V1::SessionsController < Api::V1::BaseController
   allow_unauthenticated_access only: %i[code create github_device github_token]
   skip_before_action :set_account
-  rate_limit to: 10, within: 3.minutes, only: %i[code create github_device]
+  # Each limit needs its own name or they share one counter.
+  rate_limit to: 10, within: 3.minutes, only: %i[code create github_device], name: "sign_in"
+  rate_limit to: 30, within: 1.minute, only: :github_token, name: "github_poll"
 
   def code
+    return render json: { error: "Emailed codes are not set up on this server." }, status: :unprocessable_entity unless Aquamarine.mail_configured?
+
     identity = Identity.find_or_create_by!(email_address: params.require(:email_address).to_s)
     identity.send_magic_link
     head :accepted
@@ -29,7 +33,7 @@ class Api::V1::SessionsController < Api::V1::BaseController
   # 202 while the person has not approved on GitHub yet; the client polls.
   def github_token
     token = GithubSignIn.device_token(params.require(:device_code))
-    return head :accepted unless token
+    return render json: { status: token }, status: :accepted if token.is_a?(Symbol)
 
     issue_device_token(GithubSignIn.identity_for(token))
   rescue GithubSignIn::Error => e

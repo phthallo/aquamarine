@@ -21,9 +21,12 @@ Sign in with GitHub once `AQUAMARINE_GITHUB_CLIENT_ID` and
 `AQUAMARINE_GITHUB_CLIENT_SECRET` are set (an OAuth app with callback URL
 `<origin>/session/github` and device flow enabled; see `.env.example`). The
 GitHub account's primary verified email becomes the identity, so an existing
-email identity is picked up. Without GitHub credentials the sign-in page
-falls back to emailed codes; in development that email is printed in the
-server log. Passkeys work either way, after a first sign-in. Passkeys need the site
+email identity is picked up, and GitHub can be connected or disconnected later
+under Settings > Profile. Without GitHub credentials the sign-in page falls
+back to emailed codes: in development that email is printed in the server
+log, and production needs `AQUAMARINE_SMTP_*` set or the page offers no way to
+make an account. `GET /api/v1/server` tells clients which methods are on.
+Passkeys work either way, after a first sign-in. Passkeys need the site
 to be served from the host named in `AQUAMARINE_HOST` (browsers refuse them on a
 mismatched origin).
 
@@ -62,7 +65,9 @@ recorded responses in `test/fixtures/files/providers`.
 The desktop and Android apps are one Flutter codebase compiled natively for
 each platform. They sign in with GitHub's device flow (the app shows a code to
 enter at github.com/login/device and polls `POST /api/v1/session/github/token`)
-or with an emailed code (`POST /api/v1/session`),
+or with an emailed code (`POST /api/v1/session`). A first sign-in asks for a
+name and makes a personal workspace (`POST /api/v1/profile`); more workspaces
+come from `POST /api/v1/accounts`. The apps
 keep a local copy of tasks, projects, pages and routines, and show Today,
 Inbox, Routines with the step timer, Pages (read, create and edit the
 Markdown source) and the appearance settings.
@@ -70,8 +75,8 @@ Appearance changes save to the workspace, so the web app follows. The Android
 app registers as a share target so text from any app goes to Capture, and
 opens `.md` files as new pages.
 
-The extension signs in with a device token from Settings > Devices and talks
-to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
+The extension signs in with GitHub's device flow, or with a device token from
+Settings > Devices, and talks to `/api/v1` from its own origin. Its popup shows today's tasks and adds to
 the inbox; the context menu and Alt+Shift+A save the current page.
 
 Clients that keep a local copy fetch `GET /api/v1/changes?since=<cursor>` so

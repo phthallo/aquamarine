@@ -8,8 +8,11 @@ module Authentication
   end
 
   class_methods do
+    # Signed-in people are still recognised, so these actions can tell a visitor
+    # from someone already signed in.
     def allow_unauthenticated_access(**options)
       skip_before_action :require_authentication, **options
+      before_action :resume_session, **options
     end
   end
 

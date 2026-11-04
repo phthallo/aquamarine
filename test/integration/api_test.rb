@@ -138,6 +138,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     get api_v1_me_path, headers: { "Authorization" => "Bearer #{token}" }
     assert_response :forbidden, "no profile yet"
 
+    post api_v1_profile_path, headers: { "Authorization" => "Bearer #{token}" }, params: { name: "Phone Person", timezone: "AEDT" }
+    assert_response :created
+    assert_equal "Phone Person", json.dig("user", "name")
+    assert_equal "Phone Person's workspace", json["accounts"].sole["name"]
+    assert_equal "UTC", User.find(json.dig("user", "id")).timezone, "an unknown timezone falls back"
+    post api_v1_profile_path, headers: { "Authorization" => "Bearer #{token}" }, params: { name: "Again" }
+    assert_response :conflict
+
+    post api_v1_accounts_path, headers: { "Authorization" => "Bearer #{token}" }, params: { name: "Side project" }
+    assert_response :created
+    get api_v1_me_path, headers: { "Authorization" => "Bearer #{token}" }
+    assert_equal [ "Phone Person's workspace", "Side project" ], json["accounts"].map { _1["name"] }
+
     post api_v1_session_path, params: { code: code }
     assert_response :unauthorized, "a code works once"
 
@@ -152,6 +165,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_equal @user.id, json.dig("user", "id")
     assert_equal [ @account.id ], json["accounts"].map { _1["id"] }
+  end
+
+  test "the server tells clients which sign-in methods it offers" do
+    get api_v1_server_path
+    assert_response :success
+    assert_equal({ "github" => false, "email" => true }, json["sign_in"])
+
+    with_provider("github") do
+      get api_v1_server_path
+      assert_equal({ "github" => true, "email" => false }, json["sign_in"])
+      post code_api_v1_session_path, params: { email_address: "phone@aquamarine.test" }
+      assert_response :accepted, "emailed codes still work where mail is configured"
+    end
   end
 
   test "a browser session works for the api too" do

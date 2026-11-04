@@ -68,6 +68,8 @@ class Api {
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
   // Sign-in
+  Future<Map<String, dynamic>> serverInfo() async =>
+      (await get('/server')) as Map<String, dynamic>;
   Future<void> requestCode(String email) =>
       post('/session/code', {'email_address': email});
   Future<Map<String, dynamic>> redeemCode(String code, String deviceName) async =>
@@ -75,11 +77,15 @@ class Api {
           as Map<String, dynamic>;
   Future<Map<String, dynamic>> githubDeviceCode() async =>
       (await post('/session/github/device')) as Map<String, dynamic>;
-  /// Null while GitHub has not been approved yet (the server answers 202).
-  Future<Map<String, dynamic>?> githubToken(String deviceCode, String deviceName) async =>
-      (await post('/session/github/token', {'device_code': deviceCode, 'device_name': deviceName}))
-          as Map<String, dynamic>?;
+  /// `{status: pending | slow_down}` until approved, then the session.
+  Future<Map<String, dynamic>> githubToken(String deviceCode, String deviceName) async =>
+      ((await post('/session/github/token', {'device_code': deviceCode, 'device_name': deviceName}))
+          as Map<String, dynamic>?) ?? const {'status': 'pending'};
   Future<void> signOut() => delete('/session');
+  Future<Map<String, dynamic>> createProfile(String name, String timezone) async =>
+      (await post('/profile', {'name': name, 'timezone': timezone})) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> createWorkspace(String name) async =>
+      (await post('/accounts', {'name': name})) as Map<String, dynamic>;
 
   // Workspace
   Future<Map<String, dynamic>> me() async =>

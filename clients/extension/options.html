@@ -11,7 +11,9 @@
     input { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
     input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
     select { font: inherit; color: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
-    .actions { display: flex; align-items: center; gap: 10px; }
+    .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .code { font-family: ui-monospace, monospace; font-size: 28px; letter-spacing: 2px; user-select: all; }
+    details summary { cursor: pointer; font-weight: 500; }
   </style>
 </head>
 <body>
@@ -20,16 +22,38 @@
       <label>Server
         <input id="server" type="url" placeholder="https://aquamarine.example.com" required>
       </label>
-      <label>Device token
-        <input id="token" type="password" autocomplete="off" required>
-      </label>
-      <p>Make a token in Aquamarine under Settings &gt; Devices.</p>
-      <label id="account-label" hidden>Workspace
-        <select id="account"></select>
-      </label>
-      <div class="actions">
-        <button type="submit" class="btn btn-primary">Connect</button>
-        <span id="status"></span>
+      <div id="connected" hidden>
+        <p id="who"></p>
+        <label id="account-label" hidden>Workspace
+          <select id="account"></select>
+        </label>
+        <div class="actions">
+          <button type="button" id="disconnect" class="btn">Sign out</button>
+        </div>
+      </div>
+      <div id="signin" hidden>
+        <div class="actions">
+          <button type="button" id="github" class="btn btn-primary" hidden>Sign in with GitHub</button>
+          <span id="status"></span>
+        </div>
+        <div id="device" hidden>
+          <p>Enter this code on GitHub to approve the extension.</p>
+          <p class="code" id="user-code"></p>
+          <div class="actions">
+            <button type="button" id="open-github" class="btn btn-primary">Copy code and open GitHub</button>
+            <span>Waiting for GitHub</span>
+          </div>
+        </div>
+        <details id="token-details">
+          <summary>Use a device token instead</summary>
+          <label>Device token
+            <input id="token" type="password" autocomplete="off">
+          </label>
+          <p>Make one in Aquamarine under Settings &gt; Devices.</p>
+          <div class="actions">
+            <button type="submit" class="btn">Connect</button>
+          </div>
+        </details>
       </div>
     </form>
   </main>

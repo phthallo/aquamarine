@@ -15,6 +15,13 @@ class FakeServer {
   String? lastEmail;
   /// How many device-flow polls answer "pending" before the token is issued.
   int githubPendingPolls = 1;
+  /// Pending polls answer slow_down instead, as GitHub does to a fast client.
+  bool githubSlowDown = false;
+  /// Which sign-in methods GET /server advertises.
+  Map<String, bool> signIn = {'github': true, 'email': true};
+  /// When true, signing in yields an identity with no user or workspace yet.
+  bool newUser = false;
+  final accounts = <Map<String, dynamic>>[{'id': 'acct-1', 'name': "Sam's workspace"}];
   Map<String, dynamic> preferences = {'theme': 'system', 'accent': 'blue', 'font': 'sans', 'density': 'comfortable', 'time_format': '24h', 'start_page': 'today', 'sync_interval_minutes': 15};
   int _ids = 0;
 
@@ -79,6 +86,9 @@ class FakeServer {
     final body = request.body.isEmpty ? <String, dynamic>{} : jsonDecode(request.body) as Map<String, dynamic>;
     final authed = token != null && request.headers['Authorization'] == 'Bearer $token';
 
+    if (request.method == 'GET' && path == '/server') {
+      return _json({'name': 'Aquamarine', 'origin': 'http://test', 'sign_in': signIn});
+    }
     if (request.method == 'POST' && path == '/session/code') {
       lastEmail = body['email_address'] as String;
       lastCode = 'ABCD1234';
@@ -94,13 +104,23 @@ class FakeServer {
     }
     if (request.method == 'POST' && path == '/session/github/token') {
       if (body['device_code'] != 'dev-1') return _json({'error': 'GitHub sign-in failed: bad code.'}, 401);
-      if (githubPendingPolls-- > 0) return http.Response('', 202);
+      if (githubPendingPolls-- > 0) return _json({'status': githubSlowDown ? 'slow_down' : 'pending'}, 202);
       return _signedIn();
     }
     if (!authed) return _json({'error': 'unauthenticated'}, 401);
     if (request.method == 'DELETE' && path == '/session') {
       token = null;
       return http.Response('', 204);
+    }
+    if (request.method == 'POST' && path == '/profile') {
+      if (!newUser) return _json({'error': 'profile already set up'}, 409);
+      newUser = false;
+      return _json({'user': {'id': 'user-1', 'name': body['name']}, 'accounts': [{'id': 'acct-1', 'name': "${body['name']}'s workspace"}]}, 201);
+    }
+    if (request.method == 'POST' && path == '/accounts') {
+      final account = {'id': 'acct-${++_ids}', 'name': body['name']};
+      accounts.add(account);
+      return _json(account, 201);
     }
 
     switch ((request.method, path)) {
@@ -155,15 +175,15 @@ class FakeServer {
     token = 'tok-${++_ids}';
     return _json({
       'token': token,
-      'user': {'id': 'user-1', 'name': 'Sam'},
-      'accounts': [{'id': 'acct-1', 'name': "Sam's workspace"}],
+      'user': newUser ? null : {'id': 'user-1', 'name': 'Sam'},
+      'accounts': newUser ? [] : [{'id': 'acct-1', 'name': "Sam's workspace"}],
     }, 201);
   }
 
   Map<String, dynamic> _me() => {
         'user': {'id': 'user-1', 'name': 'Sam', 'email_address': 'sam@aquamarine.test'},
         'account': {'id': 'acct-1', 'name': "Sam's workspace", 'preferences': preferences},
-        'accounts': [{'id': 'acct-1', 'name': "Sam's workspace"}],
+        'accounts': accounts,
         'cursor': cursor,
       };
 

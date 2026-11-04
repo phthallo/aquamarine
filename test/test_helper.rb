@@ -66,7 +66,7 @@ class ActionDispatch::IntegrationTest
   end
 
   def sign_out
-    cookies.delete(:session_token)
+    delete session_path
   end
 
   def device_headers(identity, account = nil)

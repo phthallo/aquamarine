@@ -13,6 +13,7 @@ class SetupScreen extends StatefulWidget {
 class _SetupScreenState extends State<SetupScreen> {
   final _controller = TextEditingController(text: 'https://');
   String? _error;
+  bool _busy = false;
 
   Future<void> _save() async {
     final url = _controller.text.trim();
@@ -21,7 +22,18 @@ class _SetupScreenState extends State<SetupScreen> {
       setState(() => _error = 'Enter the address of your Aquamarine server, starting with https://');
       return;
     }
-    await StoreScope.of(context).setServer(url);
+    final store = StoreScope.of(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await store.setServer(url);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -43,7 +55,7 @@ class _SetupScreenState extends State<SetupScreen> {
               onSubmitted: (_) => _save(),
             ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _save, child: const Text('Continue')),
+            FilledButton(onPressed: _busy ? null : _save, child: const Text('Continue')),
           ],
         ),
       ),
