@@ -63,20 +63,68 @@ describe("app", () => {
     store.stop();
   });
 
-  it("signs a new user in through GitHub and asks for a name", async () => {
+  it("signs a new user in through GitHub in the browser and asks for a name", async () => {
     const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });
     const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await wait();
-    expect(container.querySelector(".code")?.textContent).toBe("ABCD-1234");
-    // The device code's one second interval plus the second the client adds.
-    await wait(2100);
+    expect(container.textContent).toContain("Finish signing in with GitHub in your browser");
+    expect(server.state.requests.find((r) => r.path === "/session/github/web")?.body).toEqual({ device_name: "Desktop app" });
+    // The first poll comes after the poll interval.
+    await wait(3100);
+    expect(server.state.requests.filter((r) => r.path === "/session/github/web/token").map((r) => r.body)).toEqual([{ code: "web-code" }]);
     expect(container.textContent).toContain("What should we call you?");
 
     type(container, "Name", "Sam");
     fireEvent.click(button(container, "Continue"));
     await wait(50);
     expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
+    store.stop();
+  }, 10000);
+
+  it("falls back to GitHub's device code on request", async () => {
+    const server = fakeServer({ newUser: true, signIn: { email: false }, githubReady: 0 });
+    const store = new Store(memoryStorage({ server: "https://s" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await wait();
+    fireEvent.click(button(container, "Use a code instead"));
+    await wait();
+    expect(container.querySelector(".code")?.textContent).toBe("ABCD-1234");
+    // The device code's one second interval plus the second the client adds.
+    await wait(2100);
+    expect(container.textContent).toContain("What should we call you?");
+    // The abandoned browser sign-in is never polled.
+    expect(server.state.requests.some((r) => r.path === "/session/github/web/token")).toBe(false);
+    store.stop();
+  });
+
+  it("walks a new workspace through onboarding before the shell", async () => {
+    const server = fakeServer({ onboarded: false });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    expect(container.textContent).toContain("Your workday");
+
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.method === "PATCH")?.body.step).toBe("workday");
+    expect(container.textContent).toContain("Changes apply as you pick them");
+
+    fireEvent.click(button(container, "Dark"));
+    await wait();
+    expect(store.pref("theme")).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    fireEvent.click(button(container, "Next"));
+    const first = container.querySelector<HTMLInputElement>("input[aria-label='Project 1']")!;
+    fireEvent.input(first, { target: { value: "Work" } });
+    fireEvent.click(button(container, "Open workspace"));
+    await wait(50);
+    const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
+    expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true });
+    expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
+    expect(store.projects.get("pr1")?.name).toBe("Work");
     store.stop();
   });
 

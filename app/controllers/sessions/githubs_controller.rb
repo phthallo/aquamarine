@@ -1,7 +1,8 @@
-# Sign in with GitHub, or connect GitHub to the signed-in identity when the
-# round trip starts from Settings > Profile.
+# Sign in with GitHub, connect GitHub to the signed-in identity when the
+# round trip starts from Settings > Profile, or sign a native client in when
+# it opened the round trip in the system browser.
 class Sessions::GithubsController < ApplicationController
-  allow_unauthenticated_access only: %i[create show]
+  allow_unauthenticated_access only: %i[create start show]
   skip_before_action :require_profile, :set_current_account
   rate_limit to: 10, within: 3.minutes
 
@@ -10,19 +11,33 @@ class Sessions::GithubsController < ApplicationController
     return redirect_to new_session_path, alert: "GitHub sign-in is not set up on this server." unless GithubSignIn.configured?
 
     session[:return_to] = params[:return_to] if local_path?(params[:return_to])
-    session[:github_state] = SecureRandom.hex(16)
-    redirect_to GithubSignIn.authorize_url(state: session[:github_state], redirect_uri: session_github_url), allow_other_host: true
+    send_to_github
+  end
+
+  # GET /session/github/start?code= is what a native client opens in the
+  # browser. The callback then hands a device token to that client's pending
+  # sign-in instead of starting a browser session.
+  def start
+    return redirect_to new_session_path, alert: "That sign-in has expired. Start again from the app." unless PendingSignIn.find_active(params[:code])
+    return redirect_to new_session_path, alert: "GitHub sign-in is not set up on this server." unless GithubSignIn.configured?
+
+    session[:github_pending] = params[:code]
+    send_to_github
   end
 
   # GET /session/github is the callback GitHub redirects back to.
   def show
     state = session.delete(:github_state).to_s
+    @pending = PendingSignIn.find_active(session.delete(:github_pending))
     unless params[:code].present? && state.present? && ActiveSupport::SecurityUtils.secure_compare(state, params[:state].to_s)
-      return redirect_to new_session_path, alert: "GitHub sign-in did not complete. Try again."
+      raise GithubSignIn::Error, "GitHub sign-in did not complete. Try again."
     end
 
     token = GithubSignIn.exchange(params[:code], redirect_uri: session_github_url)
-    if authenticated?
+    if @pending
+      @pending.complete!(GithubSignIn.identity_for(token))
+      render :handoff, layout: "public"
+    elsif authenticated?
       GithubSignIn.link!(Current.identity, token)
       redirect_to after_sign_in_path, notice: "GitHub connected."
     else
@@ -30,7 +45,12 @@ class Sessions::GithubsController < ApplicationController
       redirect_to after_sign_in_path
     end
   rescue GithubSignIn::Error => e
-    redirect_to authenticated? ? after_sign_in_path : new_session_path, alert: e.message
+    if @pending
+      @pending.fail!(e.message)
+      render :handoff, layout: "public", status: :unprocessable_entity
+    else
+      redirect_to authenticated? ? after_sign_in_path : new_session_path, alert: e.message
+    end
   end
 
   # DELETE /session/github disconnects GitHub, as long as another way in remains.
@@ -45,6 +65,11 @@ class Sessions::GithubsController < ApplicationController
   end
 
   private
+
+  def send_to_github
+    session[:github_state] = SecureRandom.hex(16)
+    redirect_to GithubSignIn.authorize_url(state: session[:github_state], redirect_uri: session_github_url), allow_other_host: true
+  end
 
   def local_path?(path)
     path.present? && path.start_with?("/") && !path.start_with?("//")

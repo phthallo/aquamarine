@@ -50,7 +50,7 @@ Each needs API endpoints first, then the screen.
 - [x] Settings: workday, notifications, passkeys, devices, webhooks,
       members and invitations, export, import, Ask key, tags,
       connections (OAuth starts in the browser and returns to the app).
-- [ ] Onboarding and GitHub web sign-in handing a device token to the
+- [x] Onboarding and GitHub web sign-in handing a device token to the
       client.
 
 ## Phase 3: delete what the client replaced

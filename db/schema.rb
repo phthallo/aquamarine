@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_03_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_04_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -199,6 +199,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_03_200000) do
     t.index ["identity_id"], name: "index_passkeys_on_identity_id"
   end
 
+  create_table "pending_sign_ins", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "code", null: false
+    t.string "device_name"
+    t.uuid "session_id"
+    t.string "error"
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["code"], name: "index_pending_sign_ins_on_code", unique: true
+    t.index ["session_id"], name: "index_pending_sign_ins_on_session_id"
+  end
+
   create_table "projects", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.string "name", null: false
@@ -379,6 +391,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_03_200000) do
   add_foreign_key "memberships", "accounts"
   add_foreign_key "memberships", "users"
   add_foreign_key "passkeys", "identities"
+  add_foreign_key "pending_sign_ins", "sessions", on_delete: :nullify
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"
 end

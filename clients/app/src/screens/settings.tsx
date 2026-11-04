@@ -1,4 +1,4 @@
-import { For, Show, Switch, Match } from "solid-js";
+import { For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -13,82 +13,22 @@ import { Members } from "./settings/members";
 import { Devices } from "./settings/devices";
 import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
-import { PREFERENCE_GROUPS, timezoneOptions } from "../preference_fields.js";
 import { Export } from "./settings/export";
 import { Import } from "./settings/import";
 import { AskKey } from "./settings/ask_key";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
-
-type Option = [string, string];
-interface PreferenceField {
-  key: string;
-  label: string;
-  type: string;
-  hint?: string;
-  options?: Option[];
-  min?: number;
-  max?: number;
-  unit?: string;
-}
+import { PREFERENCE_GROUPS } from "../preference_fields.js";
+import { PreferenceControl, type PreferenceField } from "./preference_control";
 
 function Control(props: { store: Store; field: PreferenceField }) {
   const store = useStore(props.store);
-  const current = () => store().preferences[props.field.key];
-  const set = (value: unknown) => attempt(() => props.store.updatePreferences({ [props.field.key]: value }));
-  const chosen = () => (Array.isArray(current()) ? (current() as string[]) : []);
-  const options = () => (props.field.type === "timezone" ? (timezoneOptions(current() as string) as Option[]) : props.field.options || []);
   return (
-    <Switch fallback={<input type="text" value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />}>
-      <Match when={props.field.type === "segment"}>
-        <span class="segment">
-          <For each={props.field.options}>{([value, label]) => (
-            <button type="button" aria-pressed={current() === value} onClick={() => set(value)}>{label}</button>
-          )}</For>
-        </span>
-      </Match>
-      <Match when={props.field.type === "select" || props.field.type === "timezone"}>
-        <select onChange={(e) => set(e.currentTarget.value)}>
-          <For each={options()}>{([value, label]) => <option value={value} selected={value === current()}>{label}</option>}</For>
-        </select>
-      </Match>
-      <Match when={props.field.type === "accent"}>
-        <div class="swatches">
-          <For each={props.field.options}>{([name, color]) => (
-            <button type="button" class="swatch" style={{ background: color }} aria-pressed={current() === name} aria-label={name} title={name} onClick={() => set(name)} />
-          )}</For>
-        </div>
-      </Match>
-      <Match when={props.field.type === "checks"}>
-        <div class="checks">
-          <For each={props.field.options}>{([value, label]) => (
-            <label>
-              <input
-                type="checkbox"
-                checked={chosen().includes(value)}
-                onChange={(e) => set(e.currentTarget.checked ? [...chosen(), value] : chosen().filter((v) => v !== value))}
-              />
-              {label}
-            </label>
-          )}</For>
-        </div>
-      </Match>
-      <Match when={props.field.type === "time"}>
-        <input type="time" value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />
-      </Match>
-      <Match when={props.field.type === "number"}>
-        <span class="unit">
-          <input type="number" min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => set(Number(e.currentTarget.value))} />
-          {props.field.unit}
-        </span>
-      </Match>
-      <Match when={props.field.type === "check"}>
-        <input type="checkbox" checked={current() === true} onChange={(e) => set(e.currentTarget.checked)} />
-      </Match>
-      <Match when={props.field.type === "css"}>
-        <textarea rows={4} spellcheck={false} value={(current() as string) || ""} onChange={(e) => set(e.currentTarget.value)} />
-      </Match>
-    </Switch>
+    <PreferenceControl
+      field={props.field}
+      value={store().preferences[props.field.key]}
+      onChange={(value) => attempt(() => props.store.updatePreferences({ [props.field.key]: value }))}
+    />
   );
 }
 

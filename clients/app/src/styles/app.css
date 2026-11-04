@@ -25,6 +25,17 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .gate .error { color: var(--danger); font-size: 13px; }
 .gate .list button { width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 6px; cursor: pointer; }
 .gate .list button:hover { background: var(--surface-2); }
+.gate .card.wide { width: min(100%, 520px); }
+
+/* Onboarding */
+.onboarding .progress { display: flex; gap: 6px; margin-bottom: 24px; }
+.onboarding .progress i { height: 3px; flex: 1; background: var(--line); border-radius: 2px; }
+.onboarding .progress i.on { background: var(--accent); }
+.onboarding .field { margin-bottom: 0; }
+.onboarding .field .label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.onboarding .field > select { width: auto; max-width: 100%; align-self: flex-start; }
+.onboarding .field > input[type="time"] { width: auto; align-self: flex-start; }
+.onboarding .segment { align-self: flex-start; }
 
 /* Shell */
 .app {
@@ -426,15 +437,16 @@ button.page-row:hover { background: var(--surface-2); }
 .segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .segment button { border: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
 .segment button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); }
-.settings .swatches { display: flex; gap: 6px; }
-.settings .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
-.settings .swatch[aria-pressed="true"] { border-color: var(--ink); }
+.settings .swatches, .onboarding .swatches { display: flex; gap: 6px; }
+.settings .swatch, .onboarding .swatch { width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.settings .swatch[aria-pressed="true"], .onboarding .swatch[aria-pressed="true"] { border-color: var(--ink); }
 .settings .row > select, .settings .row > input { width: auto; }
 .settings .row > select { max-width: 260px; }
 .settings .row.block { flex-direction: column; align-items: stretch; }
 .settings .row.block textarea { width: 100%; font-family: var(--font-mono); font-size: 12px; }
-.settings .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: flex-end; }
-.settings .checks label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.settings .checks, .onboarding .checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.settings .checks { justify-content: flex-end; }
+.settings .checks label, .onboarding .checks label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
 .settings input[type="number"] { width: 72px; }
 .settings .unit { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; }
 .settings .unit input { color: var(--ink); }

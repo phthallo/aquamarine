@@ -1,0 +1,9 @@
+<% page_title "Sign in" %>
+<% if @pending.error.present? %>
+  <h1>Sign-in failed</h1>
+  <p class="flash alert"><%= @pending.error %></p>
+  <p class="muted">Go back to Aquamarine and try again. You can close this tab.</p>
+<% else %>
+  <h1>You're signed in</h1>
+  <p class="muted">Go back to Aquamarine; it picks the sign-in up on its own. You can close this tab.</p>
+<% end %>

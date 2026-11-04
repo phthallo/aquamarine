@@ -25,7 +25,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada" },
-    account: { id: "a1", name: "Personal", preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     cursor: state.cursor
   };
@@ -53,6 +53,23 @@ export function fakeServer(options = {}) {
       if (state.githubSlowDown && state.githubPolls === 1) return json({ status: "slow_down" }, 202);
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
+    }
+    if (path === "/session/github/web") return json({ code: "web-code", url: "https://s/session/github/start?code=web-code" }, 201);
+    if (path === "/session/github/web/token") {
+      state.githubPolls += 1;
+      if (body.code !== "web-code") return json({ error: "That sign-in has expired. Try again." }, 401);
+      if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
+      return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
+    }
+    if (path === "/onboarding" && method === "GET") return json({ done: me.account.onboarded !== false, preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+    if (path === "/onboarding" && method === "PATCH") {
+      Object.assign(me.account.preferences, body.preferences || {});
+      if (body.step === "first") {
+        for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
+        if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });
+        me.account.onboarded = true;
+      }
+      return json({ done: me.account.onboarded !== false, preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
     }
     if (path === "/profile") return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
     if (path === "/accounts") {

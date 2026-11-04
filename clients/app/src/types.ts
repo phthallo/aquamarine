@@ -216,6 +216,8 @@ export interface Answer {
 export interface Account {
   id: string;
   name: string;
+  // Only on the workspace `me` describes; false until onboarding finished.
+  onboarded?: boolean;
   preferences?: Record<string, unknown>;
 }
 
@@ -224,6 +226,22 @@ export interface Me {
   account: Account;
   accounts: Account[];
   cursor: number;
+}
+
+// Onboarding state: the preferences its steps edit and the projects made so far.
+export interface Onboarding {
+  done: boolean;
+  preferences: Record<string, unknown>;
+  projects: string[];
+}
+
+export type OnboardingStep = "workday" | "look" | "first";
+
+// Where a GitHub sign-in through the system browser starts: the page to open
+// and the code the client polls with.
+export interface GithubWebStart {
+  code: string;
+  url: string;
 }
 
 // A session of the signed-in identity. `token` comes with a new device only.

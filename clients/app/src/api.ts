@@ -2,6 +2,7 @@ import type {
   Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -114,9 +115,21 @@ export class Api {
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
     return (await this.post<SignInResult | null>("/session/github/token", { device_code: deviceCode, device_name: deviceName })) || { status: "pending" };
   }
+  // GitHub in the system browser: the server page to open and the code to poll with.
+  githubWebStart(deviceName: string) { return this.post<GithubWebStart>("/session/github/web", { device_name: deviceName }); }
+  // `{status: pending}` until the browser finished, then the session.
+  async githubWebToken(code: string): Promise<SignInResult> {
+    return (await this.post<SignInResult | null>("/session/github/web/token", { code })) || { status: "pending" };
+  }
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
+
+  // Onboarding
+  onboarding() { return this.get<Onboarding>("/onboarding"); }
+  updateOnboarding(step: OnboardingStep, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean }) {
+    return this.patch<Onboarding>("/onboarding", { step, ...body });
+  }
 
   // Workspace
   me() { return this.get<Me>("/me"); }

@@ -1,5 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Change, FocusSession, Me, Notification, Page, Project, Routine, RoutineAttrs, RoutineStep, Task, Today } from "./types";
+import type { OnboardingStep } from "./types";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -104,6 +105,9 @@ export class Store extends EventTarget {
   // Signed in, but the identity has no name or workspace yet.
   get needsProfile() { return this.read("needs_profile") === "true"; }
 
+  // The workspace has not been through onboarding. Unknown until `me` loaded.
+  get needsOnboarding() { return this.me?.account?.onboarded === false; }
+
   // Sign-in methods the server offers, learned when the server was set.
   get signInKnown() { return this.read("signin_github") != null; }
   get githubSignIn() { return this.read("signin_github") === "true"; }
@@ -171,7 +175,18 @@ export class Store extends EventTarget {
   // One poll of GitHub's device flow. Signed in when the result is `done`;
   // `slow_down` means wait 5 more seconds before the next poll.
   async githubPoll(deviceCode: string) {
-    const result = await this.api.githubToken(deviceCode, this.deviceName);
+    return this.takeSignIn(await this.api.githubToken(deviceCode, this.deviceName));
+  }
+
+  // GitHub in the system browser. Returns the page to open and the code to poll with.
+  githubWebStart() { return this.api.githubWebStart(this.deviceName); }
+
+  // One poll of the browser sign-in. Signed in when the result is `done`.
+  async githubWebPoll(code: string) {
+    return this.takeSignIn(await this.api.githubWebToken(code));
+  }
+
+  private async takeSignIn(result: SignInResult) {
     if (!result.token) return result.status || "pending";
     await this.finishSignIn(result);
     return "done";
@@ -852,6 +867,19 @@ export class Store extends EventTarget {
   async updatePreferences(prefs: Record<string, unknown>) {
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, preferences: { ...this.me.account.preferences, ...prefs } } };
     this.enqueue({ kind: "prefs", prefs });
+  }
+
+  // Onboarding writes go straight to the server: each step is validated
+  // there, and finishing adds projects and starter content the client then
+  // fetches with a refresh.
+  onboarding() { return this.api.onboarding(); }
+
+  async onboardingStep(step: OnboardingStep, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean }) {
+    const state = await this.api.updateOnboarding(step, body);
+    if (this.me) this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, preferences: { ...this.me.account.preferences, ...state.preferences } } };
+    this.changed();
+    if (state.done) await this.refresh();
+    return state;
   }
 
   // Focus sessions and notifications are written straight to the server:
