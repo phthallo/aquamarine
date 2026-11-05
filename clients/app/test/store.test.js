@@ -125,13 +125,43 @@ describe("sync", () => {
     const todayCalls = () => server.state.requests.filter((r) => r.path === "/today").length;
     expect(todayCalls()).toBe(1);
     server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
-    server.change("Task", { id: "t1" }, "destroy");
+    server.change("Task", { id: "t1" }, "deleted");
     await store.sync();
     expect(store.inbox.map((t) => t.id)).toEqual(["t9"]);
     expect(store.cursor).toBe(server.state.cursor);
     expect(todayCalls()).toBe(2);
     await store.sync();
     expect(todayCalls()).toBe(2);
+  });
+
+  it("picks up a theme and onboarding finished on another device", async () => {
+    const { store, server } = make({ onboarded: false }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    expect(store.needsOnboarding).toBe(true);
+    server.me.account.preferences.theme = "dark";
+    server.me.account.onboarded = true;
+    server.change("Account", { id: "a1" });
+    await store.sync();
+    expect(store.pref("theme")).toBe("dark");
+    expect(store.needsOnboarding).toBe(false);
+  });
+
+  it("folds a burst of preference changes into one write without flickering back", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    const writes = () => server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH");
+    store.updatePreferences({ accent: "teal" });
+    store.updatePreferences({ accent: "rose" });
+    store.updatePreferences({ accent: "green", font: "serif" });
+    // The first is on the wire; the other two wait as one entry.
+    expect(store.pending).toBe(2);
+    const seen = [];
+    const off = store.subscribe(() => seen.push(store.pref("accent")));
+    await store.flush();
+    off();
+    expect(writes().map((r) => r.body.preferences)).toEqual([{ accent: "teal" }, { accent: "green", font: "serif" }]);
+    expect(new Set(seen)).toEqual(new Set(["green"]));
+    expect(server.me.account.preferences.font).toBe("serif");
   });
 
   it("keeps a page body across list refreshes and feed updates", async () => {

@@ -15,6 +15,11 @@
 //   <vault>/.aquamarine/sections.json sidebar sections and the paths in each
 //   <vault>/.aquamarine/index.json    which file holds which page, and the
 //                                     hash of what was written to it
+//   <vault>/.aquamarine/adopted/      task lists that were in the folder
+//                                     before it joined the workspace
+//
+// Each workspace has its own folder. A folder that already has notes keeps
+// them: they become pages and stay at their paths.
 
 import { isNote, type Store } from "./store";
 import type { LocalFs } from "./platform";
@@ -22,18 +27,25 @@ import type { Page, Task } from "./types";
 
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
+const TASK_PATHS = new Set(Object.values(TASK_FILES));
 const APPEARANCE = ["theme", "accent", "font", "density", "theme_tokens", "themes", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
-
-interface IndexEntry { path: string; hash: string; updated_at?: string }
-// `account` is the workspace the folder belongs to; `sections` is the hash
-// of the sections.json last written.
-interface Index { pages: Record<string, IndexEntry>; account?: string; sections?: string }
-
 const LEGACY_PATH_KEY = "vault_path";
-const pathKey = (account: string) => `vault_path:${account}`;
+
+// `title` and `parent` are what the page had when its file was written; a
+// file stays at its path until one of them changes.
+interface IndexEntry { path: string; hash: string; updated_at?: string; title?: string; parent?: string | null }
+// A task list as last written: its hash, which task each line is, and the
+// lines that aren't tasks (headings, notes), kept at the top.
+interface TaskFile { hash: string; lines: { id: string; text: string }[]; head: string[] }
+// `account` is the workspace the folder belongs to. `tasks` is set once the
+// task lists in the folder are the ones this app wrote. `sections` is the
+// hash of the sections.json last written.
+interface Index { pages: Record<string, IndexEntry>; account?: string; tasks?: boolean; taskFiles?: Record<string, TaskFile>; sections?: string }
 interface SectionEntry { id?: string; name?: string; items?: string[] }
+
+const pathKey = (account: string) => `vault_path:${account}`;
 
 export function fileName(title: string | null | undefined) {
   return (title || "").replace(/[\\/:*?"<>|]/g, "-").trim() || "Untitled";
@@ -97,6 +109,31 @@ export function taskLine(task: Task) {
   return bits.join(" ");
 }
 
+export interface TaskLine { title: string; done: boolean; tags: string[]; priority: number; due_on: string | null; scheduled_on: string | null }
+
+// The reverse of taskLine, for a checkbox line in a task list; null for any
+// other line.
+export function parseTaskLine(line: string): TaskLine | null {
+  const m = /^\s*[-*] \[([ xX])\] (.*)$/.exec(line);
+  if (!m) return null;
+  let rest = m[2];
+  const take = (re: RegExp) => {
+    const found = re.exec(rest);
+    if (found) rest = rest.replace(re, " ");
+    return found?.[1];
+  };
+  take(/✅ (\d{4}-\d{2}-\d{2})/);
+  const due = take(/📅 (\d{4}-\d{2}-\d{2})/);
+  const scheduled = take(/⏳ (\d{4}-\d{2}-\d{2})/);
+  let priority = 0;
+  for (let i = PRIORITY.length - 1; i > 0; i--) if (take(new RegExp(`(${PRIORITY[i]})`))) { priority = i; break; }
+  const tags: string[] = [];
+  rest = rest.replace(/(^|\s)#([^\s#]+)/g, (_, space, tag) => { tags.push(tag); return space; });
+  const title = rest.replace(/\s+/g, " ").trim();
+  if (!title) return null;
+  return { title, done: m[1] !== " ", tags, priority, due_on: due || null, scheduled_on: scheduled || null };
+}
+
 export function hash(text: string) {
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
@@ -114,69 +151,99 @@ export class Vault extends EventTarget {
   private queued = false;
   private unwatch: (() => void) | null = null;
   private cached: Index | null = null;
+  // The folder changed since its notes were last read.
+  private dirty = true;
+  // Hashes of the files outside the index last written, and the index as
+  // last written. An unchanged file is not written again: every write wakes
+  // the watcher, which would start another run.
+  private written = new Map<string, string>();
+  private writtenIndex: string | null = null;
+  // Task lists read back from the folder this run; the mirror rewrites them.
+  private editedTasks = new Set<string>();
+  // Set while this vault's own change event is out, so the store change it
+  // causes does not schedule another run.
+  private notifying = false;
+  // The workspace and folder the current run works on.
+  private account: string | null;
+  private root: string | null = null;
+  private legacyRoot: string | null = null;
+  private home: string | null = null;
 
   constructor(store: Store, fs: LocalFs | null) {
     super();
     this.store = store;
     this.fs = fs;
+    this.account = store.accountId;
+    fs?.homeDir?.().then((home) => { this.home = home; this.changed(); }, () => {});
+    // One folder used to serve every workspace; it stays with the one open.
+    const legacy = store.read(LEGACY_PATH_KEY);
+    if (legacy != null && this.account) {
+      if (store.read(pathKey(this.account)) == null) {
+        store.write(pathKey(this.account), legacy);
+        this.legacyRoot = legacy;
+      }
+      store.write(LEGACY_PATH_KEY, null);
+    }
   }
 
   get available() { return this.fs != null; }
-  get enabled() { return this.available && this.path != null; }
+  get path() { return this.account ? this.store.read(pathKey(this.account)) : null; }
+  pathFor(account: string) { return this.store.read(pathKey(account)); }
 
-  // Each workspace has its own folder. A path saved before that, under the
-  // one shared key, goes to the workspace open when it is first read.
-  get path() {
-    const account = this.store.accountId;
-    if (!account) return null;
-    const legacy = this.store.read(LEGACY_PATH_KEY);
-    if (legacy != null) {
-      if (this.store.read(pathKey(account)) == null) this.store.write(pathKey(account), legacy);
-      this.store.write(LEGACY_PATH_KEY, null);
-    }
-    return this.store.read(pathKey(account));
+  // The path with the home directory shortened to ~.
+  displayPath(path: string | null) {
+    if (!path || !this.home) return path;
+    const home = this.home.replace(/[\\/]+$/, "");
+    return path === home ? "~" : path.startsWith(home + "/") || path.startsWith(home + "\\") ? "~" + path.slice(home.length) : path;
+  }
+  get enabled() { return this.available && this.path != null; }
+  // Desktop workspaces can't be used until they have a folder.
+  get needsFolder() { return this.available && this.store.hasWorkspace && this.store.read(pathKey(this.store.accountId!)) == null; }
+
+  // The workspace whose folder `path` already is, other than this one.
+  ownerOf(path: string) {
+    const clean = path.replace(/\/+$/, "");
+    return this.store.accounts.find((a) => a.id !== this.store.accountId && this.store.read(pathKey(a.id))?.replace(/\/+$/, "") === clean) || null;
   }
 
-  // Uses `path` as this workspace's folder, making it when it is missing.
-  // A folder another workspace mirrors into is refused, since mirroring
-  // this one there would remove that workspace's notes.
+  // Makes `path` the current workspace's folder. Notes already in it are
+  // kept and become pages.
   async open(path: string) {
-    const account = this.store.accountId;
-    if (!account) throw new Error("Open a workspace first");
-    const owner = await this.ownerOf(path);
-    if (owner && owner !== account) throw new Error("That folder belongs to another workspace. Choose a different one.");
-    await this.fs!.mkdir(path);
-    this.store.write(pathKey(account), path);
+    const owner = this.ownerOf(path);
+    if (owner) throw new Error(`That folder belongs to ${owner.name}. Each workspace needs its own folder.`);
     this.follow();
+    await this.fs!.mkdir(path);
+    this.store.write(pathKey(this.account!), path);
+    this.reset();
     this.changed();
     await this.run();
+    this.watch();
   }
 
-  // The workspace id a folder's index names, if it has one.
-  private async ownerOf(path: string) {
-    try {
-      return (JSON.parse(await this.fs!.readText(`${path}/${META}/index.json`)) as Index).account ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  // Points the index cache and the watcher at the open workspace's folder,
-  // at launch, after a workspace switch or for a new folder.
-  follow() {
-    const path = this.path;
-    if (path === this.root) return;
-    this.root = path;
+  private reset() {
     this.cached = null;
     this.error = null;
     this.mirroredAt = null;
-    this.watch();
+    this.dirty = true;
+    this.written.clear();
+    this.writtenIndex = null;
+  }
+
+  // Picks up a workspace switch: the folder, index and watcher change with it.
+  follow() {
+    const id = this.store.accountId;
+    if (id === this.account) return;
+    this.account = id;
+    this.reset();
+    if (this.enabled) this.watch();
+    else { this.unwatch?.(); this.unwatch = null; }
   }
 
   // Called on every store change; coalesces into one run after the current.
   schedule() {
-    if (!this.enabled) { this.follow(); return; }
-    if (this.store.syncing) return;
+    if (this.notifying) return;
+    this.follow();
+    if (!this.enabled || this.store.syncing) return;
     if (this.busy) { this.queued = true; return; }
     this.run();
   }
@@ -185,16 +252,19 @@ export class Vault extends EventTarget {
   // A workspace switch during the run stops it before it writes anything
   // more, so one workspace's records never land in another's folder.
   async run() {
-    if (!this.enabled || this.busy) return;
-    this.follow();
+    if (!this.enabled) return;
+    if (this.busy) { this.queued = true; return; }
     this.busy = true;
     this.error = null;
+    this.root = this.path;
     const generation = this.store.generation;
     try {
-      const index = await this.index();
-      if (index.account !== this.store.accountId) throw new Error("This folder belongs to another workspace. Choose a different one in Settings.");
       await this.adoptIds();
-      await this.pull();
+      // Without a watcher there is no telling when the folder changed.
+      if (this.dirty || !this.unwatch) {
+        this.dirty = false;
+        await this.pull();
+      }
       if (this.store.stale(generation)) return;
       await this.mirror(generation);
       this.mirroredAt = new Date();
@@ -209,28 +279,45 @@ export class Vault extends EventTarget {
 
   watch() {
     this.unwatch?.();
-    this.unwatch = this.root ? this.fs?.watch?.(this.root, () => this.schedule()) || null : null;
+    this.unwatch = this.fs?.watch?.(this.path!, () => { this.dirty = true; this.schedule(); }) || null;
   }
 
-  changed() { this.dispatchEvent(new Event("change")); }
+  changed() {
+    this.notifying = true;
+    try {
+      this.dispatchEvent(new Event("change"));
+    } finally {
+      this.notifying = false;
+    }
+  }
 
   // Files -------------------------------------------------------------------
 
-  // The folder this run works in, fixed when it starts.
-  private root: string | null = null;
-
   file(rel: string) { return rel ? `${this.root}/${rel}` : this.root!; }
 
+  // An index written for another workspace, or none, means the folder's
+  // notes are not this workspace's yet: they are all adopted as new.
   async index(): Promise<Index> {
     if (this.cached) return this.cached;
+    const account = this.account!;
+    let index: Index | null = null;
     try {
-      this.cached = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
+      index = JSON.parse(await this.fs!.readText(this.file(`${META}/index.json`)));
     } catch {
-      this.cached = { pages: {} };
+      index = null;
     }
-    this.cached!.pages ||= {};
-    this.cached!.account ??= this.store.accountId ?? undefined;
-    return this.cached!;
+    // An index from before folders were per workspace is this workspace's
+    // only when the folder was the one in use then.
+    if (index && index.account == null && this.root === this.legacyRoot) {
+      index.account = account;
+      index.tasks = true;
+      index.pages ||= {};
+      await this.writeIndex(index);
+    }
+    if (!index || index.account !== account) index = { pages: {}, account };
+    index.pages ||= {};
+    this.cached = index;
+    return index;
   }
 
   // A note made from the folder has a local id until the store sends it;
@@ -245,17 +332,23 @@ export class Vault extends EventTarget {
     }
   }
 
-  async writeIndex() {
+  async writeIndex(index: Index) {
+    const text = JSON.stringify(index, null, 2);
+    if (text === this.writtenIndex) return;
     await this.fs!.mkdir(this.file(META));
-    await this.fs!.writeText(this.file(`${META}/index.json`), JSON.stringify(this.cached, null, 2));
+    await this.fs!.writeText(this.file(`${META}/index.json`), text);
+    this.writtenIndex = text;
   }
 
-  // Writes a file when its content differs from the last write.
+  // Writes a file when its content differs from the last write: the page's
+  // index entry for a note, this session's last write for any other file.
   async put(rel: string, text: string, entry?: IndexEntry | null) {
-    if (entry && entry.hash === hash(text)) return false;
+    const h = hash(text);
+    if (entry ? entry.hash === h : entry === undefined && this.written.get(rel) === h) return false;
     const dir = rel.includes("/") ? this.file(rel.slice(0, rel.lastIndexOf("/"))) : null;
     if (dir) await this.fs!.mkdir(dir);
     await this.fs!.writeText(this.file(rel), text);
+    if (entry === undefined) this.written.set(rel, h);
     return true;
   }
 
@@ -263,29 +356,64 @@ export class Vault extends EventTarget {
 
   async mirror(generation = this.store.generation) {
     const store = this.store;
+    // A create may have flushed since the run started.
+    await this.adoptIds();
     const index = await this.index();
     const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
-    // The page list leaves bodies out; fetch the ones not seen yet.
+    // The page list leaves bodies out; fetch the ones not seen yet. One that
+    // can't be fetched (offline) keeps its file until a later run.
     for (const page of pages.values()) {
       if (page.body != null || !isNote(page)) continue;
-      const full = await store.api.page(page.id);
+      let full;
+      try {
+        full = await store.api.page(page.id);
+      } catch {
+        continue;
+      }
       if (store.stale(generation)) return;
       store.pages.set(page.id, { ...page, ...full });
       pages.set(page.id, store.pages.get(page.id)!);
     }
+    // A page keeps its file while its title and parent are what they were
+    // when the file was written, so adopted notes stay where they are and
+    // no new page takes their path.
+    const parentOf = (id: string | null | undefined) => (id ? store.serverId(id) : null);
+    const kept = new Map<string, string>();
+    for (const page of pages.values()) {
+      const old = index.pages[page.id];
+      if (old && old.title === page.title && parentOf(old.parent) === parentOf(page.parent_id)) kept.set(page.id, old.path);
+    }
+    const taken = new Set([...kept.values()].map((p) => p.toLowerCase()));
     const used = new Map<string, number>();
     const next: Record<string, IndexEntry> = {};
     for (const page of [...pages.values()].filter(isNote).sort((a, b) => a.title.localeCompare(b.title))) {
-      const path = pagePath(page, pages, used);
+      if (page.body == null) {
+        if (index.pages[page.id]) next[page.id] = index.pages[page.id];
+        continue;
+      }
+      let path = kept.get(page.id);
+      if (!path) {
+        path = pagePath(page, pages, used);
+        while (taken.has(path.toLowerCase())) path = pagePath(page, pages, used);
+        taken.add(path.toLowerCase());
+      }
       const text = pageMarkdown(page);
       const old = index.pages[page.id];
       if (old && old.path !== path) await this.fs!.remove(this.file(old.path));
-      await this.put(path, text, old?.path === path ? old : null);
-      next[page.id] = { path, hash: hash(text), updated_at: page.updated_at };
+      // A file that already holds the page's body, as an adopted note does,
+      // is left without the frontmatter pageMarkdown would add.
+      const asIs = old?.path === path && page.body != null && old.hash === hash(page.body);
+      if (!asIs) await this.put(path, text, old?.path === path ? old : null);
+      next[page.id] = { path, hash: asIs ? old!.hash : hash(text), updated_at: page.updated_at, title: page.title, parent: page.parent_id ?? null };
     }
     if (store.stale(generation)) return;
+    // Until the workspace has synced, a page missing from the store may
+    // only not be loaded yet; its file stays.
+    const keptPaths = new Set(Object.values(next).map((e) => e.path));
     for (const [id, old] of Object.entries(index.pages)) {
-      if (!next[id]) await this.fs!.remove(this.file(old.path));
+      if (next[id] || keptPaths.has(old.path)) continue;
+      if (store.syncedAt) await this.fs!.remove(this.file(old.path));
+      else next[id] = old;
     }
     index.pages = next;
     const sections = JSON.stringify(sectionsFile(pages, next), null, 2);
@@ -293,26 +421,152 @@ export class Vault extends EventTarget {
     index.sections = hash(sections);
 
     const tasks = [...store.tasks.values()].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const taskFiles: Record<string, TaskFile> = {};
     for (const [status, rel] of Object.entries(TASK_FILES)) {
-      const lines = tasks.filter((t) => t.status === status).map(taskLine);
-      await this.put(rel, lines.length ? lines.join("\n") + "\n" : "");
+      const head = index.taskFiles?.[rel]?.head || [];
+      const lines = tasks.filter((t) => t.status === status).map((t) => ({ id: t.id, text: taskLine(t) }));
+      const all = [...head, ...lines.map((l) => l.text)];
+      const text = all.length ? all.join("\n") + "\n" : "";
+      // A list edited in the folder is rewritten even when the result is
+      // what was last written, so the file and the index agree again.
+      const edited = this.editedTasks.has(rel);
+      if (edited || index.taskFiles?.[rel]?.hash !== hash(text)) await this.put(rel, text, edited ? null : undefined);
+      taskFiles[rel] = { hash: hash(text), lines, head };
     }
+    this.editedTasks.clear();
+    index.taskFiles = taskFiles;
+    index.tasks = true;
     await this.fs!.mkdir(this.file(META));
     await this.put(`${META}/tasks.json`, JSON.stringify(tasks, null, 2));
     const prefs = store.preferences;
     await this.put(`${META}/layout.json`, JSON.stringify(prefs.layout || {}, null, 2));
     await this.put(`${META}/theme.css`, String(prefs.custom_css || ""));
     await this.put(`${META}/settings.json`, JSON.stringify(Object.fromEntries(APPEARANCE.map((k) => [k, prefs[k]])), null, 2));
-    await this.writeIndex();
+    await this.writeIndex(index);
   }
 
   // Folder → store ----------------------------------------------------------
+
+  async readTaskFile(rel: string) {
+    try {
+      return await this.fs!.readText(this.file(rel));
+    } catch {
+      return null;
+    }
+  }
+
+  // The lines of a task list that aren't tasks, without trailing blanks.
+  static head(text: string) {
+    const head = text.split("\n").filter((line) => !parseTaskLine(line));
+    while (head.length && !head[head.length - 1].trim()) head.pop();
+    return head;
+  }
+
+  async addTask(line: TaskLine) {
+    const task = await this.store.createTask({
+      title: line.title, tags: line.tags, priority: line.priority, due_on: line.due_on,
+      ...(line.scheduled_on ? { scheduled_at: line.scheduled_on, status: "planned" } : {})
+    });
+    if (line.done) await this.store.completeTask(task.id);
+  }
+
+  // Task lists that were in the folder before it joined the workspace: their
+  // tasks are added, and the files are copied under .aquamarine/adopted
+  // before the mirror rewrites them.
+  async adoptTasks(index: Index) {
+    if (index.tasks) return;
+    index.taskFiles = {};
+    for (const rel of Object.values(TASK_FILES)) {
+      const text = await this.readTaskFile(rel);
+      if (text == null) continue;
+      await this.put(`${META}/adopted/${rel}`, text);
+      for (const line of text.split("\n")) {
+        const task = parseTaskLine(line);
+        if (task) await this.addTask(task);
+      }
+      index.taskFiles[rel] = { hash: hash(text), lines: [], head: Vault.head(text) };
+      this.editedTasks.add(rel);
+    }
+    index.tasks = true;
+    await this.writeIndex(index);
+  }
+
+  // Task lists edited in the folder. A line still as written is left alone;
+  // one whose title matches a task that was in the lists updates that task,
+  // even when it moved to another list; any other line is a new task, and a
+  // task whose line is gone is deleted. A list file that is missing is left
+  // for the mirror to write again.
+  async pullTasks(index: Index) {
+    const files = index.taskFiles;
+    if (!files) return;
+    type Old = { id: string; text: string; rel: string; at: number; used?: boolean };
+    const before: Old[] = [];
+    const now: { line: TaskLine; text: string; rel: string; at: number }[] = [];
+    for (const rel of Object.values(TASK_FILES)) {
+      const record = files[rel];
+      const text = await this.readTaskFile(rel);
+      if (!record || text == null || hash(text) === record.hash) continue;
+      this.editedTasks.add(rel);
+      before.push(...record.lines.map((l, at) => ({ ...l, rel, at })));
+      record.head = Vault.head(text);
+      for (const raw of text.split("\n")) {
+        const line = parseTaskLine(raw);
+        if (line) now.push({ line, text: raw.trim(), rel, at: now.filter((n) => n.rel === rel).length });
+      }
+    }
+    if (!this.editedTasks.size) return;
+    const take = (match: (b: Old) => boolean) => {
+      const found = before.find((b) => !b.used && match(b));
+      if (found) found.used = true;
+      return found;
+    };
+    // Lines left as written, then lines whose title is unchanged, then a
+    // line edited in place: same list, same position.
+    let rest = now.filter((n) => !take((b) => b.text === n.text));
+    const changed: { line: TaskLine; id: string }[] = [];
+    for (const match of [
+      (n: typeof now[0]) => (b: Old) => parseTaskLine(b.text)?.title === n.line.title,
+      (n: typeof now[0]) => (b: Old) => b.rel === n.rel && b.at === n.at
+    ]) {
+      rest = rest.filter((n) => {
+        const found = take(match(n));
+        if (found) changed.push({ line: n.line, id: found.id });
+        return !found;
+      });
+    }
+    const added = rest.map((n) => n.line);
+    for (const { line, id } of changed) await this.updateTask(this.store.serverId(id), line);
+    for (const line of added) await this.addTask(line);
+    for (const gone of before.filter((b) => !b.used)) {
+      const id = this.store.serverId(gone.id);
+      if (this.store.tasks.has(id)) await this.store.deleteTask(id);
+    }
+  }
+
+  async updateTask(id: string, line: TaskLine) {
+    const store = this.store;
+    const task = store.tasks.get(id);
+    if (!task) return;
+    const attrs: Partial<Task> = {};
+    if (line.title !== task.title) attrs.title = line.title;
+    if ([...line.tags].sort().join(" ") !== [...(task.tags || [])].sort().join(" ")) attrs.tags = line.tags;
+    if (line.priority !== (task.priority || 0)) attrs.priority = line.priority;
+    if (line.due_on !== (task.due_on || null)) attrs.due_on = line.due_on;
+    const scheduled = task.scheduled_at ? task.scheduled_at.slice(0, 10) : null;
+    if (line.scheduled_on && line.scheduled_on !== scheduled) attrs.scheduled_at = line.scheduled_on;
+    if (Object.keys(attrs).length) await store.updateTask(id, attrs);
+    if (!line.scheduled_on && scheduled) await store.unscheduleTask(id);
+    if (line.done && task.status !== "done") await store.completeTask(id);
+    else if (!line.done && task.status === "done") await store.reopenTask(id);
+  }
 
   // Reads every note back: a changed one updates its page, an unknown one
   // becomes a page under the page its folder is named after.
   async pull() {
     const store = this.store;
     const index = await this.index();
+    await this.adoptTasks(index);
+    await this.pullTasks(index);
     let touched = false;
     for (const rel of await this.notes("")) {
       const text = await this.fs!.readText(this.file(rel));
@@ -327,12 +581,12 @@ export class Vault extends EventTarget {
         const title = parts.pop()!.replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
         const parent = parts.length ? this.parentFor(parts.join("/"), index) : null;
         const page = store.createPage(title, text, parent);
-        index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at };
+        index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent };
       }
       touched = true;
     }
     if (await this.pullSections(index)) touched = true;
-    if (touched) await this.writeIndex();
+    if (touched) await this.writeIndex(index);
   }
 
   // Applies an edited sections.json: renames sections, makes the ones with
@@ -400,7 +654,7 @@ export class Vault extends EventTarget {
       if (entry.name.startsWith(".")) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if (entry.isDirectory) out.push(...await this.notes(rel));
-      else if (entry.name.endsWith(".md") && !rel.startsWith("Tasks/")) out.push(rel);
+      else if (entry.name.endsWith(".md") && !TASK_PATHS.has(rel)) out.push(rel);
     }
     return out;
   }

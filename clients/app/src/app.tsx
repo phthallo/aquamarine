@@ -1,20 +1,20 @@
-import { createEffect, on, Switch, Match } from "solid-js";
+import { createEffect, createMemo, on, Switch, Match } from "solid-js";
 import { useStore } from "./solid";
 import type { Store } from "./store";
-import { Setup, SignIn, Profile, Workspaces, WorkspaceFolder } from "./screens/gate";
-import { Onboarding } from "./screens/onboarding";
+import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
+import { Onboarding, WorkspaceFolder } from "./screens/onboarding";
 import { Shell } from "./screens/shell";
-import { applyTheme } from "./theme";
+import { applyTheme, LOOK_KEYS } from "./theme";
 
 // Which screen the app is on follows the store's state, in the order a new
-// install walks through it: server, sign-in, profile, workspace, the
-// workspace's folder on desktop, onboarding for a new workspace, then the app.
+// install walks through it: server, sign-in, profile, workspace, its folder
+// on desktop, onboarding for a new workspace, then the app.
 export function screenFor(store: Store) {
   if (!store.connected) return "setup";
   if (!store.signedIn) return "signin";
   if (store.needsProfile) return "profile";
   if (!store.hasWorkspace) return "workspaces";
-  if (store.vault?.available && !store.vault.path) return "folder";
+  if (store.vault?.needsFolder) return "folder";
   if (store.needsOnboarding) return "onboarding";
   return "shell";
 }
@@ -23,7 +23,13 @@ export function App(props: { store: Store }) {
   const store = useStore(props.store);
   const screen = () => screenFor(store());
 
-  createEffect(() => applyTheme(document, store().preferences));
+  // Rewriting the theme sheets restyles the whole page, so it only happens
+  // when the look changes, not on every store change.
+  const look = createMemo(() => {
+    const prefs = store().preferences;
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.custom_css]);
+  });
+  createEffect(on(look, () => applyTheme(document, props.store.preferences)));
 
   // Dialogs the old screens open on the body outlive their screen.
   createEffect(on(screen, () => {

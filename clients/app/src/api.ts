@@ -129,8 +129,10 @@ export class Api {
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }
-  updateOnboarding(step: OnboardingStep, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean }) {
-    return this.patch<Onboarding>("/onboarding", { step, ...body });
+  // `step` saves that step's answers; `at` records the step now shown. A
+  // call with only `at` saves nothing else.
+  updateOnboarding(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
+    return this.patch<Onboarding>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
 
   // Workspace

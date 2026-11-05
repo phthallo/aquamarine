@@ -70,7 +70,7 @@ describe("page", () => {
       { id: "p2", title: "Packing", body: "Back to [[Trip]]", links: ["Trip"], updated_at: "2026-11-01T00:00:00Z" }
     ];
     const { el } = await open(pages, "p1");
-    expect([...el.querySelectorAll(".outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
+    expect([...el.querySelectorAll(".page-outline a")].map((a) => a.textContent)).toEqual(["Plan", "Days"]);
     expect([...el.querySelectorAll(".backlinks a")].map((a) => a.textContent)).toEqual(["Packing"]);
     q<HTMLAnchorElement>(el, 'a.wikilink[data-wiki="Packing"]').click();
     expect(nav.page).toHaveBeenCalledWith("p2");

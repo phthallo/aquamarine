@@ -53,7 +53,10 @@ export interface LocalFs {
   remove(path: string): Promise<void>;
   // Calls `fn` after the folder changes settle. Returns the unwatch.
   watch?(path: string, fn: () => void): () => void;
-  pickFolder?(title: string): Promise<string | null>;
+  pickFolder?(title?: string): Promise<string | null>;
+  // Shows the folder in the system file manager.
+  openFolder?(path: string): Promise<void>;
+  homeDir?(): Promise<string>;
 }
 
 // The folder access, or null in a browser.
@@ -72,9 +75,14 @@ export function localFs(): LocalFs | null {
       fs().then((m) => m.watch(path, fn, { recursive: true, delayMs: 1500 })).then((un) => { if (gone) un(); else stop = un; }).catch(() => {});
       return () => { gone = true; stop?.(); };
     },
-    pickFolder: async (title) => {
+    pickFolder: async (title = "Choose the workspace folder") => {
       const { open } = await import("@tauri-apps/plugin-dialog");
       return open({ directory: true, multiple: false, title });
-    }
+    },
+    openFolder: async (path) => {
+      const { openPath } = await import("@tauri-apps/plugin-opener");
+      await openPath(path);
+    },
+    homeDir: async () => (await import("@tauri-apps/api/path")).homeDir()
   };
 }

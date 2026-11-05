@@ -19,14 +19,17 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .gate .card { width: min(100%, 380px); }
 .gate h1 { font-size: 20px; margin: 0 0 4px; }
 .gate .brand { font-size: 13px; color: var(--ink-3); margin-bottom: 20px; }
-.gate .folder-path { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
 .gate .code { font-family: var(--font-mono); font-size: 28px; letter-spacing: 0.12em; text-align: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .gate .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--ink-2); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .gate .error { color: var(--danger); font-size: 13px; }
 .gate .list button, .workspace-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; margin-bottom: 6px; cursor: pointer; }
 .gate .list button:hover, .workspace-list button:hover { background: var(--surface-2); }
-.workspace-list button svg { color: var(--accent); }
+.workspace-list button svg { color: var(--accent); flex: none; }
+.workspace-list .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.workspace-list .hint { font-size: 12px; color: var(--ink-3); }
+.folder-path { font-family: var(--font-mono); font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.settings .row .row:has(> .folder-path) { min-width: 0; }
 .gate .card.wide { width: min(100%, 520px); }
 
 /* Onboarding */
@@ -102,12 +105,14 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* The main tab strip and every leaf header share one height. */
 .workspace { --bar: 36px; }
 .workspace .tabs { display: flex; align-items: flex-end; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
-.workspace .tabs > .icon-btn { align-self: center; }
-.workspace .tabs .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* Centred on the tab row, not the bar: the tabs sit on the bottom edge. */
+.workspace .tabs > .icon-btn { align-self: flex-end; margin-bottom: 2px; }
+/* The overlap sits on the list, since its overflow-x would clip a tab's negative margin. */
+.workspace .tabs .tab-list { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-bottom: -1px; }
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
 .tab, .wtab, .widget-tile, .side nav a { touch-action: none; }
-.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 6px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; margin-bottom: -1px; transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out); }
+.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 6px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
 .tab .close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--ink-3); visibility: hidden; }
 .tab:hover .close, .tab[aria-selected="true"] .close { visibility: visible; }
@@ -215,7 +220,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-tile .label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-tile:hover { color: var(--ink); background: var(--surface); border-color: var(--line); }
 .widget-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.workspace.has-toc .doc .outline { display: none; }
+.workspace.has-toc .doc .page-outline { display: none; }
 
 .side .workspace {
   display: flex;
@@ -623,16 +628,18 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .props-editor { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 0 0 12px; }
 .doc .props-editor .field label { font-size: 12px; color: var(--ink-3); }
 @container (max-width: 640px) { .doc .props-editor { grid-template-columns: 1fr; } }
-.doc .outline { position: fixed; right: 20px; top: 140px; width: 160px; font-size: 12px; color: var(--ink-3); border-left: 1px solid var(--line); padding-left: 10px; }
-.doc .outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc .outline a:hover { color: var(--ink); }
+/* The pane's size containment makes it the containing block for this fixed box. */
+.doc .page-outline { position: fixed; right: 20px; top: 140px; width: 160px; font-size: 12px; color: var(--ink-3); border-left: 1px solid var(--line); padding-left: 10px; }
+.doc .page-outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc .page-outline a:hover { color: var(--ink); }
 .doc .backlinks { margin-top: 32px; padding-top: 12px; border-top: 1px solid var(--line); }
 .doc .backlinks h2 { font-size: 13px; font-weight: 500; color: var(--ink-3); margin: 0 0 6px; }
 .doc .backlinks a { display: block; padding: 3px 0; color: var(--ink-2); text-decoration: none; font-size: 14px; }
 .doc .backlinks a:hover { color: var(--ink); }
-.doc .outline .l2 { padding-left: 10px; }
-.doc .outline .l3 { padding-left: 20px; }
-@media (max-width: 1240px) { .doc .outline { display: none; } }
+.doc .page-outline .l2 { padding-left: 10px; }
+.doc .page-outline .l3 { padding-left: 20px; }
+/* 720px of page plus room for the outline either side, measured on the pane. */
+@container (max-width: 1100px) { .doc .page-outline { display: none; } }
 .doc .empty-body { color: var(--ink-3); font-size: 15px; cursor: text; }
 
 .page-row { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: var(--radius); text-decoration: none; color: var(--ink); }

@@ -8,7 +8,6 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { attempt } from "../notify";
 import { openExternal } from "../platform";
-import { fileName } from "../vault";
 
 // Screens before the workspace: server address, sign-in, first-run profile
 // and workspace choice.
@@ -131,7 +130,7 @@ export function SignIn(props: { store: Store }) {
     try {
       const start = await props.store.githubWebStart();
       setPending({ kind: "web", start });
-      openExternal(start.url);
+      attempt(() => openExternal(start.url));
       schedulePoll(WEB_POLL);
     } catch (e) {
       setError((e as Error).message);
@@ -143,7 +142,7 @@ export function SignIn(props: { store: Store }) {
       const device = (await props.store.githubDeviceCode()) as DeviceCode;
       setPending({ kind: "device", device });
       interval = (Number(device.interval) || 5) * 1000 + 1000;
-      openExternal(device.verification_uri);
+      attempt(() => openExternal(device.verification_uri));
       schedulePoll(interval);
     } catch (e) {
       setError((e as Error).message);
@@ -248,7 +247,7 @@ export function SignIn(props: { store: Store }) {
                     <p>Finish signing in with GitHub in your browser.</p>
                     {spinner("Waiting for the browser")}
                     <div class="row">
-                      <Button variant="outline" onClick={() => openExternal(start().url)}>Open the browser again</Button>
+                      <Button variant="outline" onClick={() => attempt(() => openExternal(start().url))}>Open the browser again</Button>
                       <Button variant="ghost" size="sm" onClick={() => startGithub("device")}>Use a code instead</Button>
                       {store().emailSignIn ? backButton() : changeServer()}
                     </div>
@@ -262,7 +261,7 @@ export function SignIn(props: { store: Store }) {
                     <div class="code">{device().user_code}</div>
                     {spinner("Waiting for GitHub")}
                     <div class="row">
-                      <Button variant="outline" onClick={() => openExternal(device().verification_uri)}>Open GitHub</Button>
+                      <Button variant="outline" onClick={() => attempt(() => openExternal(device().verification_uri))}>Open GitHub</Button>
                       {store().emailSignIn ? backButton() : changeServer()}
                     </div>
                   </>
@@ -311,7 +310,6 @@ export function Profile(props: { store: Store }) {
   return (
     <Gate>
       <h1>What should we call you?</h1>
-      <div class="brand">This makes your account and first workspace</div>
       <TextField class="field" value={name()} onChange={setName}>
         <TextFieldLabel>Name</TextFieldLabel>
         <TextFieldInput type="text" autocomplete="name" ref={focusOnMount} onKeyDown={onEnter(save)} />
@@ -375,53 +373,6 @@ export function NewWorkspaceDialog(props: { store: Store; open: boolean; onOpenC
   );
 }
 
-// On desktop every workspace mirrors into a folder of its own, chosen before
-// the app opens: a new folder named after the workspace inside a chosen
-// location, or an existing folder used as it is.
-export function WorkspaceFolder(props: { store: Store }) {
-  const store = useStore(props.store);
-  const [mode, setMode] = createSignal<"new" | "existing">("new");
-  const [picked, setPicked] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal(false);
-  const name = () => store().accounts.find((a) => a.id === store().accountId)?.name || store().workspaceName || "Workspace";
-  const path = () => {
-    const base = picked();
-    if (!base) return null;
-    return mode() === "new" ? `${base.replace(/[\\/]+$/, "")}/${fileName(name())}` : base;
-  };
-  async function pick() {
-    const title = mode() === "new" ? "Choose where to make the workspace folder" : "Choose the workspace folder";
-    const chosen = await props.store.vault.fs.pickFolder(title);
-    if (chosen) setPicked(chosen);
-  }
-  function switchMode(next: "new" | "existing") {
-    setMode(next);
-    setPicked(null);
-  }
-  async function save() {
-    const target = path();
-    if (!target) return;
-    setBusy(true);
-    await attempt(() => props.store.vault.open(target));
-    setBusy(false);
-  }
-  return (
-    <Gate>
-      <h1>Choose a folder for {name()}</h1>
-      <div class="brand">Notes are kept here as Markdown files. Edits made in the folder sync back.</div>
-      <div class="stack tight">
-        <div class="row" role="radiogroup" aria-label="Folder">
-          <Button size="sm" variant={mode() === "new" ? "default" : "outline"} role="radio" aria-checked={mode() === "new"} onClick={() => switchMode("new")}>New folder</Button>
-          <Button size="sm" variant={mode() === "existing" ? "default" : "outline"} role="radio" aria-checked={mode() === "existing"} onClick={() => switchMode("existing")}>Existing folder</Button>
-        </div>
-        <Button variant="outline" onClick={pick}>{mode() === "new" ? "Choose location" : "Choose folder"}</Button>
-        <Show when={path()}>{(p) => <div class="muted folder-path">{p()}</div>}</Show>
-        <Button onClick={save} disabled={busy() || !path()}>Continue</Button>
-      </div>
-      <div class="row"><Button variant="ghost" size="sm" onClick={() => props.store.signOut()}>Sign out</Button></div>
-    </Gate>
-  );
-}
 
 // For screens not yet in Solid: opens the dialog on its own and unmounts it
 // once closed.

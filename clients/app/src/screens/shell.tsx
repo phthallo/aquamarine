@@ -311,7 +311,14 @@ export function Shell(props: { store: Store }) {
           <div class="workspace-list">
             <For each={store().accounts}>{(a) => (
               <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
-                {a.name}
+                <span class="name">
+                  {a.name}
+                  <Show when={store().vault?.available}>
+                    <Show when={store().vault.pathFor(a.id)} fallback={<span class="hint">No folder yet</span>}>
+                      {(path) => <span class="folder-path" title={path()}>{store().vault.displayPath(path())}</span>}
+                    </Show>
+                  </Show>
+                </span>
                 <Show when={a.id === s.accountId}><Check size={14} /></Show>
               </button>
             )}</For>

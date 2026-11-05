@@ -13,7 +13,7 @@ const store = Store.load(window.localStorage);
 // it through the store.
 store.vault = new Vault(store, localFs());
 store.vault.addEventListener("change", () => store.changed());
-if (store.vault.enabled) store.vault.follow();
+if (store.vault.enabled) store.vault.watch();
 store.subscribe(() => store.vault.schedule());
 // Extensions start once the store is signed in to a workspace.
 const extensions = new ExtensionHost(store, { fs: localFs() });

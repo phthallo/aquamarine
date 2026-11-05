@@ -104,6 +104,7 @@ export class Store extends EventTarget {
   private _api: Api | null = null;
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _flushing: Promise<void> | null = null;
+  private _refreshAgain = false;
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
@@ -272,6 +273,7 @@ export class Store extends EventTarget {
     this._api = null;
     this._generation++;
     this.syncing = false;
+    this.syncedAt = null;
     this.clearRecords();
     this.start();
   }
@@ -332,9 +334,13 @@ export class Store extends EventTarget {
   private _onOnline = () => { this.sync(); };
   private _onOffline = () => { this.offline = true; this.changed(); };
 
-  // Full fetch. Used on sign-in, workspace switch, and sync now.
+  // Full fetch. Used on sign-in, workspace switch, and sync now. Asked for
+  // during a sync, it runs once that sync ends.
   async refresh() {
-    if (this.syncing) return;
+    if (this.syncing) {
+      this._refreshAgain = true;
+      return;
+    }
     const generation = this._generation;
     this.syncing = true;
     this.error = null;
@@ -347,7 +353,7 @@ export class Store extends EventTarget {
         api.me(), api.today(), api.tasks(), api.projects(), api.pages(), api.routines(), api.focusSessions(), api.notifications()
       ]);
       if (this.stale(generation)) return;
-      this.me = me;
+      this.takeMe(me);
       this.today = today;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
@@ -364,10 +370,16 @@ export class Store extends EventTarget {
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
-      if (!this.stale(generation)) {
-        this.syncing = false;
-        this.changed();
-      }
+      if (!this.stale(generation)) this.endSync();
+    }
+  }
+
+  private endSync() {
+    this.syncing = false;
+    this.changed();
+    if (this._refreshAgain) {
+      this._refreshAgain = false;
+      this.refresh();
     }
   }
 
@@ -380,19 +392,29 @@ export class Store extends EventTarget {
       if (this.outbox.length) await this.flush();
       if (this.stale(generation)) return;
       let touched = false;
+      // Preferences, onboarding and tag colours come from /me, not the feed.
+      let meChanged = false;
       let more = true;
       while (more) {
         const feed = await this.api.changes(this.cursor);
         if (this.stale(generation)) return;
-        for (const change of feed.changes) touched = this.apply(change) || touched;
+        for (const change of feed.changes) {
+          if (change.type === "Account" || change.type === "Tag") meChanged = true;
+          else touched = this.apply(change) || touched;
+        }
         this.write("cursor", feed.cursor);
         more = feed.more === true;
       }
-      if (touched || this.today == null) {
-        const today = await this.api.today();
-        if (this.stale(generation)) return;
-        this.today = today;
+      const [me, today] = await Promise.all([
+        meChanged ? this.api.me() : null,
+        touched || this.today == null ? this.api.today() : null
+      ]);
+      if (this.stale(generation)) return;
+      if (me) {
+        this.takeMe(me);
+        this.accounts = me.accounts;
       }
+      if (today) this.today = today;
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
@@ -400,11 +422,15 @@ export class Store extends EventTarget {
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
-      if (!this.stale(generation)) {
-        this.syncing = false;
-        this.changed();
-      }
+      if (!this.stale(generation)) this.endSync();
     }
+  }
+
+  // The server's `me` with the preference writes still queued laid over
+  // it, so a change not yet sent does not flicker back to the old value.
+  private takeMe(me: Me) {
+    const pending = this.outbox.flatMap((e) => (e.kind === "prefs" ? [e.prefs] : []));
+    this.me = pending.length ? { ...me, account: { ...me.account, preferences: Object.assign({}, me.account.preferences, ...pending) } } : me;
   }
 
   apply(change: Change): boolean {
@@ -417,7 +443,7 @@ export class Store extends EventTarget {
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
     if (this.outbox.some((e) => "id" in e && e.id === id)) return false;
-    if (record == null || change.action === "destroy") {
+    if (record == null || change.action === "deleted") {
       map.delete(id);
     } else if (type === "Task" && record.parent_id != null) {
       // Subtasks are not listed on their own; Today is refetched instead.
@@ -513,7 +539,7 @@ export class Store extends EventTarget {
       } else if (entry.kind.startsWith("notification.")) {
         this.replaceRecords(this.notifications, await this.api.notifications());
       } else if (entry.kind === "prefs") {
-        this.me = await this.api.me();
+        this.takeMe(await this.api.me());
       }
     } catch (e) {
       // A deleted record answers 404; the next refresh settles it.
@@ -681,7 +707,7 @@ export class Store extends EventTarget {
         this.replaceRecords(this.notifications, await api.readAllNotifications());
         break;
       case "prefs":
-        this.me = await api.updatePreferences(entry.prefs);
+        this.takeMe(await api.updatePreferences(entry.prefs));
         break;
     }
   }
@@ -1014,7 +1040,18 @@ export class Store extends EventTarget {
 
   async updatePreferences(prefs: Record<string, unknown>) {
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, preferences: { ...this.me.account.preferences, ...prefs } } };
-    this.enqueue({ kind: "prefs", prefs });
+    // Preferences are independent of the other writes, so a burst (a colour
+    // picker drag, a pane resize) folds into the queued entry that has not
+    // been sent yet instead of sending one request each.
+    const sending = this._flushing ? this.outbox[0] : null;
+    const waiting = this.outbox.find((e): e is Extract<Entry, { kind: "prefs" }> => e.kind === "prefs" && e !== sending);
+    if (waiting) {
+      Object.assign(waiting.prefs, prefs);
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "prefs", prefs: { ...prefs } });
   }
 
   // Onboarding writes go straight to the server: each step is validated
@@ -1022,7 +1059,7 @@ export class Store extends EventTarget {
   // fetches with a refresh.
   onboarding() { return this.api.onboarding(); }
 
-  async onboardingStep(step: OnboardingStep, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean }) {
+  async onboardingStep(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
     const state = await this.api.updateOnboarding(step, body);
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, preferences: { ...this.me.account.preferences, ...state.preferences } } };
     this.changed();

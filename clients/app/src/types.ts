@@ -234,9 +234,11 @@ export interface Me {
   tag_colors?: Record<string, string>;
 }
 
-// Onboarding state: the preferences its steps edit and the projects made so far.
+// Onboarding state: the step last reached on any device, the preferences its
+// steps edit and the projects made so far.
 export interface Onboarding {
   done: boolean;
+  step: OnboardingStep;
   preferences: Record<string, unknown>;
   projects: string[];
 }
@@ -315,7 +317,7 @@ export interface Change {
   type: string;
   record_id: string;
   record: Record<string, unknown> | null;
-  action: "create" | "update" | "destroy";
+  action: "created" | "updated" | "deleted";
 }
 
 export interface ImportResult {

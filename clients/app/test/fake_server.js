@@ -21,7 +21,8 @@ export function fakeServer(options = {}) {
     passkeys: options.passkeys || [],
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
-    down: false
+    down: false,
+    onboardingStep: /** @type {string | null} */ (null)
   };
   const me = {
     user: { id: "u1", name: "Ada" },
@@ -61,15 +62,17 @@ export function fakeServer(options = {}) {
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
     }
-    if (path === "/onboarding" && method === "GET") return json({ done: me.account.onboarded !== false, preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+    if (path === "/onboarding" && method === "GET") return json(onboarding());
     if (path === "/onboarding" && method === "PATCH") {
       Object.assign(me.account.preferences, body.preferences || {});
+      if (body.at) state.onboardingStep = body.at;
       if (body.step === "first") {
         for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
         if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });
         me.account.onboarded = true;
       }
-      return json({ done: me.account.onboarded !== false, preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+      return json(onboarding());
     }
     if (path === "/profile") return json({ user: { id: "u1", name: body.name }, accounts: me.accounts }, 201);
     if (path === "/accounts") {
@@ -349,10 +352,10 @@ export function fakeServer(options = {}) {
     return { ...current, ...rest, id, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0), updated_at: "2026-11-03T12:00:00Z" };
   }
 
-  // Appends a change-feed entry.
-  function change(type, record, action = "update") {
+  // Appends a change-feed entry, with the action names the server uses.
+  function change(type, record, action = "updated") {
     state.cursor += 1;
-    state.changes.push({ id: state.cursor, type, record_id: record.id, record: action === "destroy" ? null : record, action });
+    state.changes.push({ id: state.cursor, type, record_id: record.id, record: action === "deleted" || type === "Account" ? null : record, action });
   }
 
   return { fetch, state, change, me };
