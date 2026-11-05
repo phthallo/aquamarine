@@ -35,6 +35,19 @@ class TaskTest < ActiveSupport::TestCase
     assert_equal [ "home" ], nxt.tags.pluck(:name)
   end
 
+  test "the next occurrence keeps the length from before focus resized the block" do
+    task = Task.create!(title: "Standup", recurrence: "daily", scheduled_at: Time.zone.parse("2026-11-03 09:00"), duration_minutes: 15)
+    task.resize_for_focus!(45)
+    task.complete!
+    assert_equal 15, @account.tasks.open.find_by(title: "Standup").duration_minutes
+
+    edited = Task.create!(title: "Review", recurrence: "daily", scheduled_at: Time.zone.parse("2026-11-03 10:00"), duration_minutes: 15)
+    edited.resize_for_focus!(45)
+    edited.update!(duration_minutes: 30)
+    edited.complete!
+    assert_equal 30, @account.tasks.open.find_by(title: "Review").duration_minutes, "an edit outside focus carries forward"
+  end
+
   test "weekdays recurrence skips the weekend" do
     task = Task.new(recurrence: "weekdays")
     assert_equal Date.new(2026, 11, 9), task.next_occurrence_date(Date.new(2026, 11, 6))

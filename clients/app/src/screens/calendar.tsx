@@ -6,7 +6,10 @@ import type { Nav, Screen } from "./shell";
 import type { Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { draggable } from "../dnd";
+import { draggable, dropTarget, type Payload } from "../dnd";
+import { blockMinutes } from "../store";
+import { attempt } from "../notify";
+import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
@@ -135,6 +138,39 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     window.addEventListener("pointercancel", finish);
     window.addEventListener("keydown", escape);
   };
+  // A task dropped on a column is scheduled at the quarter hour under the
+  // pointer, keeping its length. Blocks dragged within the calendar move the
+  // same way.
+  const [dropAt, setDropAt] = createSignal<{ date: string; start: Date; minutes: number } | null>(null);
+  const dropMinutes = (p: Payload) => {
+    const task = p.type === "task" && p.task_id ? props.store.tasks.get(p.task_id) : null;
+    return task ? blockMinutes(task) : 30;
+  };
+  const columnTarget = (col: HTMLElement, ymd: string) => {
+    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour());
+    onCleanup(dropTarget(col, {
+      accepts: (p) => p.type === "task",
+      over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
+      leave: () => setDropAt(null),
+      drop: (p, e) => {
+        if (p.type !== "task" || !p.task_id) return;
+        const at = startAt(e);
+        attempt(async () => { await moveTask(props.store, p.task_id!, { kind: "slot", at }); reload(); });
+      }
+    }));
+  };
+  const dropStyle = (d: { start: Date; minutes: number }) =>
+    blockStyle({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 }, firstHour());
+  const dropLabel = (d: { start: Date; minutes: number }) =>
+    `${fmtTime(d.start.toISOString(), store().timeFormat)} – ${fmtTime(new Date(d.start.getTime() + d.minutes * 60000).toISOString(), store().timeFormat)}`;
+
+  // Starts on the block under way, else opens Focus to pick a task.
+  const focusNow = () => attempt(async () => {
+    const task = props.store.currentBlockTask;
+    if (task && !props.store.runningFocus) await props.store.startFocus(task.id);
+    props.nav.go("focus");
+  });
+
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
     const start = localDate(mode() === "day" ? anchor() : today());
@@ -160,6 +196,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
           <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
           <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
           <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
+          <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
           <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
         </div>
       </header>
@@ -192,8 +229,14 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 data-date={day.date}
                 style={{ height: `${hours().length * HOUR_HEIGHT}px` }}
                 onPointerDown={(e) => onColumnDown(e, day.date)}
+                ref={(el) => columnTarget(el, day.date)}
               >
                 <For each={hours()}>{() => <div class="hour" />}</For>
+                <Show when={dropAt()?.date === day.date && dropAt()}>{(d) => (
+                  <div class="block selecting" style={dropStyle(d())} aria-hidden="true">
+                    <span class="t">{dropLabel(d())}</span>
+                  </div>
+                )}</Show>
                 <Show when={selection()?.date === day.date && selection()}>{(sel) => (
                   <div class="block event selecting" style={selectionStyle(sel())} aria-hidden="true">
                     <span class="t">{selectionLabel(sel())}</span>

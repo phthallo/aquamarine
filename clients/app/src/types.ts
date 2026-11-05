@@ -214,6 +214,8 @@ export interface RoutineAttrs {
   [key: string]: unknown;
 }
 
+export type FocusThen = "done" | "done_now" | "pause";
+
 export interface FocusSession {
   id: string;
   task_id: string | null;
@@ -222,6 +224,9 @@ export interface FocusSession {
   ended_at: string | null;
   planned_minutes: number;
   outcome: "finished" | "stopped" | null;
+  // Adds 15 minutes each time the planned time runs out.
+  auto_extend?: boolean;
+  task_scheduled_at?: string | null;
 }
 
 export interface Notification {

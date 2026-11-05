@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
@@ -251,8 +251,10 @@ export class Api {
   // the server; the server never takes a time in the future.
   startFocus(attrs: { task_id?: string | null; planned_minutes?: number; started_at?: string }) { return this.post<FocusSession>("/focus_sessions", attrs); }
   stretchFocus(id: string, deltaMinutes: number) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { delta: deltaMinutes }); }
-  // `then` is "done" or "pause" to also complete or pause the task.
-  finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause", endedAt?: string) {
+  autoExtendFocus(id: string, on: boolean) { return this.patch<FocusSession>(`/focus_sessions/${id}`, { auto_extend: on }); }
+  // `then` is "done" or "pause" to also complete or pause the task;
+  // "done_now" completes it and ends its calendar block at `endedAt`.
+  finishFocus(id: string, outcome: "finished" | "stopped", then?: FocusThen, endedAt?: string) {
     return this.post<FocusSession>(`/focus_sessions/${id}/finish`, { outcome, ...(then ? { then } : {}), ...(endedAt ? { ended_at: endedAt } : {}) });
   }
 

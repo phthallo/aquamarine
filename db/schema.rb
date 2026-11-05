@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_05_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_05_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -164,6 +164,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_160000) do
     t.string "outcome"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "auto_extend", default: false, null: false
     t.index ["account_id", "started_at"], name: "index_focus_sessions_on_account_id_and_started_at"
     t.index ["task_id"], name: "index_focus_sessions_on_task_id"
   end
@@ -518,6 +519,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_160000) do
     t.datetime "updated_at", null: false
     t.string "location"
     t.string "category"
+    t.integer "duration_before_focus"
     t.index ["account_id", "due_on"], name: "index_tasks_on_account_id_and_due_on"
     t.index ["account_id", "scheduled_at"], name: "index_tasks_on_account_id_and_scheduled_at"
     t.index ["account_id", "status", "position"], name: "index_tasks_on_account_id_and_status_and_position"

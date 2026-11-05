@@ -17,19 +17,19 @@ describe("focus screen", () => {
     const screen = focusScreen(store, nav);
     document.body.append(screen.el);
 
-    button(screen.el, "Pick a task").click();
+    button(screen.el, "Pick another task").click();
     await wait(10);
     (document.querySelector(".palette li") as HTMLElement).click();
     await wait(10);
-    expect(screen.el.querySelector(".step-name")!.textContent).toBe("Write");
-    expect(screen.el.querySelector(".clock")!.textContent).toBe("30:00");
+    expect(screen.el.querySelector(".focus-card h2")!.textContent).toBe("Write");
+    expect(screen.el.querySelector(".meta .left")!.textContent).toBe("30 min remaining");
     expect(store.runningFocus?.id).toBe("f1");
 
-    button(screen.el, "+5").click();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
     await wait(10);
-    expect(screen.el.querySelector(".clock")!.textContent).toBe("35:00");
+    expect(screen.el.querySelector(".meta .left")!.textContent).toBe("45 min remaining");
 
-    button(screen.el, "Done").click();
+    (screen.el.querySelector(".footer .primary") as HTMLButtonElement).click();
     await wait(10);
     const finish = server.state.requests.find((r) => r.path === "/focus_sessions/f1/finish")!;
     expect(finish.body).toMatchObject({ outcome: "finished", then: "done" });

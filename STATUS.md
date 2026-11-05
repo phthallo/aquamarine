@@ -233,6 +233,17 @@ Done:
   planner, skyline, stream, workload, matrix, calendar. Drag between
   columns, days and matrix cells; the chosen view is the `task_view`
   preference.
+- Tasks drag across views: onto Inbox or Today in the sidebar, onto a
+  project row, or onto a calendar column to schedule them at that quarter
+  hour.
+- Focus follows the calendar block, as in aftertone.io: a session on a
+  block under way ends with the block, and extending or shortening it
+  moves the block's end (the next occurrence of a recurring task keeps
+  the length from before). Complete (E), Complete now (Mod+E, which ends
+  the block at that moment), Extend (+5 min to +2 h, or + and - for 15
+  min), Auto-extend (A, 15 min each time it runs out), an actions menu
+  (/ or right-click), subtasks (Mod+S to add; checking the last one
+  completes the task), Pause (Space) and Move to inbox.
 - The API accepts every preference, not only appearance.
 - Every preference is editable on web, desktop and the extension; the
   controls come from one list in clients/app/src/preference_fields.js

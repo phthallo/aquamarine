@@ -5,6 +5,8 @@ import type { Component } from "solid-js";
 import type { Store } from "../store";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { extensionSettingsRoute } from "../extensions/menu";
+import { attempt } from "../notify";
+import { moveTask, routeDestination } from "../task_drop";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
@@ -104,15 +106,22 @@ export function SidebarNav(props: {
       const rect = el.getBoundingClientRect();
       return e.clientY > rect.top + rect.height / 2;
     };
-    const clear = () => el.classList.remove("drop-before", "drop-after");
+    const clear = () => el.classList.remove("drop-before", "drop-after", "drop-into");
+    // A task dropped on Inbox or Today moves there.
+    const takesTask = (payload: Payload) => payload.type === "task" && routeDestination(item.route, props.store) !== null;
     const off = dropTarget(el, {
-      accepts: (payload) => isItem(payload) && payload.route !== item.route,
-      over: (_payload, e) => {
+      accepts: (payload) => takesTask(payload) || (isItem(payload) && payload.route !== item.route),
+      over: (payload, e) => {
         clear();
-        el.classList.add(below(e) ? "drop-after" : "drop-before");
+        el.classList.add(takesTask(payload) ? "drop-into" : below(e) ? "drop-after" : "drop-before");
       },
       leave: clear,
       drop: (payload, e) => {
+        if (payload.type === "task") {
+          const to = routeDestination(item.route, props.store);
+          if (payload.task_id && to) attempt(() => moveTask(props.store, payload.task_id!, to));
+          return;
+        }
         if (!isItem(payload)) return;
         const list = visible().map((i) => i.route);
         const at = list.indexOf(item.route);

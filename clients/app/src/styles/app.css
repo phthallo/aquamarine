@@ -285,6 +285,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side nav { flex: none; padding: 4px 8px; }
 .side nav a.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .side nav a.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.side nav a.drop-into { box-shadow: inset 0 0 0 2px var(--accent); background: var(--surface-2); }
 .side nav a, .side nav button.nav {
   display: flex;
   align-items: center;
@@ -534,6 +535,48 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .focus.run .steps { width: 100%; min-height: 0; overflow-y: auto; }
 .widget-body.screen .focus.run { max-height: calc(100cqh - 64px); }
 
+/* Focus session card */
+.focus .focus-card { text-align: left; max-width: 600px; margin: 0 auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 12px 32px rgb(0 0 0 / 0.12); overflow: hidden; }
+.focus-card .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 16px 20px 0; }
+.focus-card .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); font-size: 13px; color: var(--ink-2); }
+.focus-card .chip .dot { width: 7px; height: 7px; border-radius: 50%; }
+.focus-card .chip.overdue { background: color-mix(in oklab, var(--danger) 18%, transparent); color: var(--danger); }
+.focus-card .title-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 20px 0; }
+.focus-card h2 { flex: 1; min-width: 0; margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.focus-card .complete { width: 20px; height: 20px; margin-top: 4px; flex: none; cursor: pointer; }
+.focus-card .bar-track { max-width: none; margin: 16px 20px 10px; height: 4px; }
+.focus-card .meta { display: flex; justify-content: space-between; gap: 12px; padding: 0 20px 14px; font-size: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.focus-card .meta b { color: var(--ink); font-weight: 600; }
+.focus-card .meta .left.over b { color: var(--danger); }
+.focus-card .subtasks { list-style: none; margin: 0; padding: 10px 20px 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.focus-card .subtasks label { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+.focus-card .subtasks .done label { color: var(--ink-3); text-decoration: line-through; }
+.focus-card .subtasks input[type=text] { width: 100%; border: 0; background: none; padding: 2px 0 2px 26px; font: inherit; font-size: 14px; color: var(--ink); outline: none; }
+.focus-card .footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.focus-card .footer button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; }
+.focus-card .footer button:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+.focus-card .footer button.primary { background: var(--ink); color: var(--surface); font-weight: 500; }
+.focus-card .footer button.primary:hover:not(:disabled) { background: var(--ink); color: var(--surface); opacity: 0.9; }
+.focus-card .footer button:disabled { opacity: 0.5; cursor: default; }
+.focus-card .footer kbd { font: 11px var(--font-mono); padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); }
+.focus-card .footer .primary kbd { background: color-mix(in oklab, var(--surface) 25%, transparent); color: inherit; }
+.focus-card .footer [role=switch] .toggle { position: relative; width: 30px; height: 18px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); transition: background 150ms ease-out; }
+.focus-card .footer [role=switch] .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink-3); transition: transform 150ms ease-out, background 150ms ease-out; }
+.focus-card .footer [role=switch][aria-checked=true] .toggle { background: var(--accent); border-color: var(--accent); }
+.focus-card .footer [role=switch][aria-checked=true] .toggle::after { transform: translateX(12px); background: white; }
+.focus-card .footer > :last-child { margin-left: auto; }
+.focus-actions { min-width: 220px; }
+
+/* Focus with nothing running */
+.focus .focus-pick h2 { font-size: 24px; font-weight: 600; margin: 4px 0 16px; }
+.focus .focus-pick .suggestions { max-width: 420px; margin: 0 auto 8px; text-align: left; }
+.focus .focus-pick .suggestions .row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; background: none; border-radius: var(--radius); font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; }
+.focus .focus-pick .suggestions .row:hover { background: var(--surface-2); }
+.focus .focus-pick .suggestions kbd { font: 11px var(--font-mono); padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink-3); }
+.focus .focus-pick .suggestions .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus .focus-pick .suggestions .dur { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .focus-card .footer [role=switch] .toggle, .focus-card .footer [role=switch] .toggle::after { transition: none; } }
+
 /* Focus session history */
 .focus .history { text-align: left; max-width: 420px; margin: 24px auto 0; }
 .focus .history .row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; font-size: 14px; color: var(--ink-2); border: 0; background: none; border-radius: var(--radius); cursor: pointer; }
@@ -577,6 +620,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .projects .project-row.drag-source { opacity: 0.4; }
 .projects .project-row.drop-before { box-shadow: 0 -2px 0 var(--accent); }
 .projects .project-row.drop-after { box-shadow: 0 2px 0 var(--accent); }
+.projects .project-row.drop-into { box-shadow: inset 0 0 0 2px var(--accent); }
 .projects .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .projects .project-row.archived .name { color: var(--ink-3); }
 .projects .new-project { display: flex; gap: 8px; align-items: center; margin-top: 12px; }

@@ -43,6 +43,18 @@ class Task < ApplicationRecord
 
   before_validation :set_defaults
   before_save :sync_status_with_schedule
+  before_save :keep_focus_resize, if: :duration_minutes_changed?
+
+  # Changes the block's length from a focus session. The length it had
+  # before is kept for the next occurrence of a recurring task, so only an
+  # edit outside focus carries forward. 0 stands for "no length of its own".
+  def resize_for_focus!(minutes)
+    self.duration_before_focus ||= duration_minutes || 0
+    @resizing_for_focus = true
+    update!(duration_minutes: minutes)
+  ensure
+    @resizing_for_focus = false
+  end
 
   def done?
     status == "done"
@@ -116,11 +128,19 @@ class Task < ApplicationRecord
     self.status = scheduled_at.present? ? "planned" : "inbox"
   end
 
+  def keep_focus_resize
+    self.duration_before_focus = nil unless @resizing_for_focus
+  end
+
+  def planned_duration
+    duration_before_focus ? duration_before_focus.nonzero? : duration_minutes
+  end
+
   def spawn_next_occurrence
     base = (due_on || scheduled_at&.to_date || Time.zone.today)
     next_date = next_occurrence_date(base)
     account.tasks.create!(
-      title: title, notes: notes, project: project, priority: priority, duration_minutes: duration_minutes,
+      title: title, notes: notes, project: project, priority: priority, duration_minutes: planned_duration,
       recurrence: recurrence, due_on: next_date, tag_names: tag_names,
       scheduled_at: scheduled_at && scheduled_at.change(year: next_date.year, month: next_date.month, day: next_date.day)
     )

@@ -25,7 +25,7 @@ import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace";
-import { draggable } from "../dnd";
+import { bridgeTaskDrag, draggable } from "../dnd";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
 // What the shell builds into the active tab. Screens still ported from the
@@ -277,7 +277,7 @@ export function Shell(props: { store: Store }) {
       ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: () => setAiContext(collectContext(route(), false)) }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
-        : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(null); nav.go("focus"); }) },
+        : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(s.currentBlockTask?.id || null); nav.go("focus"); }) },
       ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
         label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
       })),
@@ -308,7 +308,7 @@ export function Shell(props: { store: Store }) {
 
   return (
     <div class="app" style={{ "--sidebar": `${sidebar.width()}px` }}>
-      <aside class="side">
+      <aside class="side" ref={bridgeTaskDrag}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
           <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">

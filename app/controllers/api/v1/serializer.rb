@@ -23,7 +23,8 @@ module Api::V1::Serializer
     when CalendarEvent
       record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
         .merge(tags: record.tags.map(&:name))
-    when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome).merge(task_title: record.task&.title)
+    when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome, :auto_extend)
+      .merge(task_title: record.task&.title, task_scheduled_at: record.task&.scheduled_at)
     when Routine
       record.slice(:id, :name, :icon, :color, :days, :halfway_cue, :sound, :position, :archived_at, :updated_at).merge(
         finish_by: record.finish_by&.strftime("%H:%M"),
