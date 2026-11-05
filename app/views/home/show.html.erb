@@ -1,0 +1,64 @@
+<% content_for :description, "Markdown notes, tasks, a calendar and routines in one self-hosted workspace." %>
+<main class="site-main home">
+  <section class="home-hero">
+    <h1>Notes, tasks and your day in one workspace.</h1>
+    <p class="home-lede">Markdown pages with wikilinks, a task inbox you plan onto a calendar, and routines. Your notes stay plain files you can open in Obsidian, and the whole thing runs on your own server.</p>
+    <div class="home-cta">
+      <% if Current.identity %>
+        <%= link_to "Open app", accounts_path, class: "btn-primary" %>
+      <% else %>
+        <%= link_to "Sign in", new_session_path, class: "btn-primary" %>
+      <% end %>
+    </div>
+  </section>
+
+  <% shot_alt = "The Aquamarine web app with a page open: headings, a checklist, a table and its backlinks" %>
+  <figure class="home-shot">
+    <%= image_tag "home/app-light.png", alt: shot_alt, class: "home-shot-light", width: 1440, height: 820 %>
+    <%= image_tag "home/app-dark.png", alt: shot_alt, class: "home-shot-dark", width: 1440, height: 820 %>
+  </figure>
+
+  <section class="home-feature">
+    <h2>Notes and wikilinks</h2>
+    <div>
+      <p>Pages are Markdown. Link them with <code>[[double brackets]]</code>, tag them with <code>#tags</code>, and see which pages link back. Folders and sections keep the tree in order, templates fill in <code>{{date}}</code> when copied, and every day gets its own daily note.</p>
+    </div>
+  </section>
+
+  <section class="home-feature">
+    <h2>Tasks and calendar</h2>
+    <div>
+      <p>Type <code>Write the report 45m !! #work tomorrow</code> and the duration, priority, tag and date are read from the text. Plan tasks onto the week calendar yourself, or let Autoplan fill the free time in your work hours.</p>
+      <p>Routines walk you through a morning or evening list and learn how long each step takes. Focus sessions time the task in front of you. Slack, Google Calendar and Todoist connect from Settings.</p>
+    </div>
+  </section>
+
+  <section class="home-feature">
+    <h2>Local Markdown folder</h2>
+    <div>
+      <p>The desktop app keeps each workspace in a folder of Markdown files: pages at their paths, tasks in Obsidian Tasks format. Edit a file in another editor and the change syncs back. The app keeps working offline and catches up when the server is reachable again.</p>
+    </div>
+  </section>
+
+  <section class="home-feature">
+    <h2>Publishing</h2>
+    <div>
+      <p>Publish a page as a read-only copy at a public link. Choose what it shows, add a password or an expiry, and serve it from your own domain. Links to pages you have not published show as plain text, so nothing private leaks through.</p>
+    </div>
+  </section>
+
+  <section class="home-feature">
+    <h2>API and MCP</h2>
+    <div>
+      <p>Everything the app does goes through a JSON API. Tokens can be limited to scopes such as <code>read:notes</code>. An MCP endpoint lets assistants read and write notes and tasks under the same scopes.</p>
+    </div>
+  </section>
+
+  <section class="home-feature">
+    <h2>Self-hosting</h2>
+    <div>
+      <p>One Rails app and Postgres, shipped as a Docker image. Sign in with GitHub, an emailed code or a passkey. Clients for the web, Linux, macOS and Windows, plus a browser extension for Firefox and Chrome.</p>
+      <p>No feature depends on a language model. Ask, which answers questions from your pages, stays off until a workspace adds its own API key.</p>
+    </div>
+  </section>
+</main>

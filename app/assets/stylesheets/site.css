@@ -1,0 +1,48 @@
+/* The public home and docs pages (layouts/site.html.erb). */
+
+.site { overflow-x: clip; }
+.site code { background: var(--surface); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; overflow-wrap: anywhere; }
+.site pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+
+.site-header { border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 10; }
+.site-bar { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 20px; }
+.site-wordmark { font-weight: 600; font-size: 16px; color: var(--ink); }
+.site-wordmark:hover { text-decoration: none; }
+.site-nav { display: flex; gap: 16px; }
+.site-nav a { color: var(--ink-2); }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--ink); text-decoration: none; }
+.site-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.site select.site-theme { width: 9.5rem; min-height: 28px; padding: 0 6px; font-size: 13px; }
+
+.site-main { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
+
+/* Home */
+.home-hero { max-width: 680px; padding: 88px 0 48px; }
+.home-hero h1 { font-size: 40px; line-height: 1.12; letter-spacing: -0.02em; }
+.home-lede { margin-top: 20px; font-size: 18px; color: var(--ink-2); max-width: 60ch; }
+.home-cta { margin-top: 28px; display: flex; gap: 10px; flex-wrap: wrap; }
+
+.home-shot { margin: 0 0 72px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
+.home-shot img { display: block; width: 100%; height: auto; }
+.home-shot-dark { display: none !important; }
+[data-theme="dark"] .home-shot-light { display: none !important; }
+[data-theme="dark"] .home-shot-dark { display: block !important; }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] .home-shot-light { display: none !important; }
+  [data-theme="system"] .home-shot-dark { display: block !important; }
+}
+
+.home-feature { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; padding: 36px 0; border-top: 1px solid var(--line); }
+.home-feature h2 { font-size: 18px; }
+.home-feature div { max-width: 62ch; display: flex; flex-direction: column; gap: 12px; font-size: 16px; color: var(--ink-2); }
+
+@media (max-width: 720px) {
+  .site-bar { padding: 10px 16px; gap: 12px; }
+  .site select.site-theme { width: 7.5rem; }
+  .site-main { padding: 0 16px 64px; }
+  .home-hero { padding: 48px 0 32px; }
+  .home-hero h1 { font-size: 30px; }
+  .home-lede { font-size: 16px; }
+  .home-shot { margin-bottom: 40px; }
+  .home-feature { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 28px 0; }
+}

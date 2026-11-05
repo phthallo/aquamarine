@@ -110,5 +110,5 @@ Rails.application.routes.draw do
     end
   end
 
-  root "sessions#new"
+  root "home#show"
 end

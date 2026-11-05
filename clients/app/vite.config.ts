@@ -20,11 +20,18 @@ export default defineConfig({
   base: "./",
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
   server: { port: 1420, strictPort: true, fs: { allow: [repo] } },
-  // published.html is the public page Rails serves at /p/:slug.
+  // published.html is the public page Rails serves at /p/:slug; site.html
+  // carries the script tags of the home and docs pages.
   build: {
     target: ["es2022", "safari16"],
     minify: false,
-    rollupOptions: { input: { index: fileURLToPath(new URL("./index.html", import.meta.url)), published: fileURLToPath(new URL("./published.html", import.meta.url)) } }
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL("./index.html", import.meta.url)),
+        published: fileURLToPath(new URL("./published.html", import.meta.url)),
+        site: fileURLToPath(new URL("./site.html", import.meta.url))
+      }
+    }
   },
   test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom" }
 });
