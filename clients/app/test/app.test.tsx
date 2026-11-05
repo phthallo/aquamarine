@@ -161,7 +161,7 @@ describe("app", () => {
     fireEvent.click(container.querySelector(".side .workspace")!);
     await wait();
     const menu = document.querySelector("[role=dialog]");
-    expect(menu?.querySelector("button[aria-current=true]")?.textContent).toContain("Personal");
+    expect(menu?.querySelector("[aria-current=true]")?.textContent).toContain("Personal");
     fireEvent.click(button(menu as HTMLElement, "Close"));
     // Kobalte unmounts the dialog after its exit animation, which jsdom never runs.
     const end = new Event("animationend");
@@ -175,7 +175,8 @@ describe("app", () => {
     const palette = document.querySelector(".palette");
     expect(palette).not.toBeNull();
     fireEvent.input(palette!.querySelector("input")!, { target: { value: "hom" } });
-    const rows = () => [...palette!.querySelectorAll("li")].map((li) => li.textContent);
+    // The last row hands the query to the full search.
+    const rows = () => [...palette!.querySelectorAll("li")].map((li) => li.textContent).slice(0, -1);
     expect(rows()).toEqual(["HomePage"]);
     // Few local matches: the server's search adds what the store does not hold, without repeating the page.
     await wait(300);

@@ -1,6 +1,5 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, For, Show, type Component } from "solid-js";
-import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, type LucideProps } from "lucide-solid";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -15,8 +14,10 @@ import { attempt, note } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
-import { Search as SearchScreen } from "./search";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
+import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
+import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { tagRoute } from "./tag";
 import { captureDialog, taskSheet } from "./tasks";
@@ -34,6 +35,8 @@ export interface Screen {
   update?: () => void;
   dispose?: () => void;
   shortcut?: (e: KeyboardEvent) => boolean;
+  // The screen's own actions, listed first in the palette.
+  commands?: () => Command[];
 }
 
 export interface Nav {
@@ -51,28 +54,6 @@ export interface Nav {
   openTab(path: string, extra?: Record<string, unknown>): void;
 }
 
-type Icon = Component<LucideProps>;
-
-interface PaletteItem {
-  label: string;
-  kind: string;
-  // A page's own emoji, or an icon component.
-  glyph: string | Icon;
-  run: () => void;
-}
-
-function Glyph(props: { of: string | Icon }) {
-  return (
-    <span class="glyph">
-      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={15} />}>{props.of as string}</Show>
-    </span>
-  );
-}
-
-// Below this many local matches the palette also asks the server.
-const PALETTE_LOCAL_ENOUGH = 4;
-const PALETTE_DEBOUNCE = 250;
-
 const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
   ["inbox", "Inbox", Inbox],
@@ -82,7 +63,7 @@ const NAV: [string, string, Icon][] = [
   ["routines", "Routines", Repeat],
   ["pages", "Pages", FileText]
 ];
-// Reached from a task, the Today header or the palette. Search and
+// Reached from a task, the Today header or the palette. The palette and
 // notifications open over the app from the sidebar header instead.
 const MORE: [string, string, Icon][] = [
   ["focus", "Focus", Timer],
@@ -104,7 +85,6 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
-  const [searchOpen, setSearchOpen] = createSignal(false);
   const [aiContext, setAiContext] = createSignal<AiContext | null>(null);
   const [notifOpen, setNotifOpen] = createSignal(false);
   let screen: Screen | null = null;
@@ -191,16 +171,17 @@ export function Shell(props: { store: Store }) {
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
+    if (isPaletteKey(e)) {
+      e.preventDefault();
+      setPaletteOpen(true);
+    } else if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
       // Read before the dialog takes focus and clears the selection.
       e.preventDefault();
       setAiContext(collectContext(route(), e.shiftKey));
-    } else if (mod && (e.key === "k" || e.key === "p")) {
+    } else if (mod && !e.altKey && (e.key === "k" || e.key === "p" || (e.shiftKey && e.key.toLowerCase() === "f"))) {
+      // The palette's earlier shortcuts, kept.
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
-      e.preventDefault();
-      setSearchOpen(true);
     } else if (mod && e.key === "n") {
       e.preventDefault();
       captureDialog(s);
@@ -256,16 +237,65 @@ export function Shell(props: { store: Store }) {
     const next = [...builtinItems, ...reuse];
     return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
   }, []);
-  // Following a notification or a search result closes the popup it came from.
+  // Following a notification closes the popup it came from.
   const popNav: Nav = {
     ...nav,
     go: (p) => { closePopups(); nav.go(p); },
     task: (id) => { closePopups(); nav.task(id); },
     openTab: (p, extra) => { closePopups(); nav.openTab(p, extra); }
   };
-  function closePopups() { setSearchOpen(false); setNotifOpen(false); }
+  function closePopups() { setNotifOpen(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
+
+  const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
+  const THEMES: [string, string, Icon, string[]][] = [
+    ["light", "Light theme", Sun, ["light mode"]],
+    ["dark", "Dark theme", Moon, ["dark mode", "night"]],
+    ["system", "Match system theme", SunMoon, ["auto theme"]]
+  ];
+  // Everything the palette lists: the current screen's actions first, then
+  // the app's, then records to open.
+  function commands(): PaletteItem[] {
+    const st = store();
+    const focus = st.runningFocus;
+    const vault = st.vault;
+    return [
+      ...(screen?.commands?.() || []).map((c) => ({ ...c, kind: "This page" })),
+      ...[...NAV, ...MORE].map(([key, label, glyph], i) => go(label, glyph, key, i < NAV.length ? `Mod+${i + 1}` : undefined)),
+      go("Settings", Settings, "settings"),
+      ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
+      go("Search", Search, "search"),
+      { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
+      { label: "Capture", kind: "Do", glyph: Plus, keys: "Mod+N", aliases: ["quick add"], run: () => captureDialog(s) },
+      { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
+      { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
+      { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
+      { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
+      { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
+      { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
+      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: () => setAiContext(collectContext(route(), false)) }] : []),
+      focus
+        ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
+        : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(null); nav.go("focus"); }) },
+      ...THEMES.filter(([value]) => value !== (s.pref("theme") || "system")).map(([theme, label, glyph, aliases]) => ({
+        label, kind: "Do", glyph, aliases, run: () => attempt(() => s.updatePreferences({ theme }))
+      })),
+      { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
+      { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
+      ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
+      ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
+        label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: () => s.switchWorkspace(a.id)
+      })),
+      { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
+      { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
+      ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
+      ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
+      ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
+      ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
+    ];
+  }
   const current = (key: string) => (head() === key ? "page" : undefined);
   const syncLabel = () => {
     const st = store();
@@ -286,7 +316,7 @@ export function Shell(props: { store: Store }) {
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <span class="caret">▾</span>
           </button>
-          <button class="tool" onClick={() => setSearchOpen(true)} title="Search (Ctrl Shift F)" aria-label="Search" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
+          <button class="tool" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} aria-label="Search and commands" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
           <Popover open={notifOpen()} onOpenChange={setNotifOpen} placement="bottom-start">
             <PopoverTrigger as="button" class="tool" title="Notifications" aria-label="Notifications">
               <Bell size={16} />
@@ -348,117 +378,11 @@ export function Shell(props: { store: Store }) {
       </Dialog>
       <NewWorkspaceDialog store={s} open={newWorkspaceOpen()} onOpenChange={setNewWorkspaceOpen} />
       <Show when={paletteOpen()}>
-        <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} openSearch={() => setSearchOpen(true)} openNotifications={() => setNotifOpen(true)} />
+        <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
       </Show>
       <Show when={aiContext()}>{(context) => (
         <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
       )}</Show>
-      <Dialog open={searchOpen()} onOpenChange={setSearchOpen}>
-        <DialogContent variant="launcher" class="search-pop">
-          <DialogTitle class="sr-only">Search</DialogTitle>
-          {/* A task row opens its sheet itself; the search closes under it. */}
-          <div onClick={(e) => { if ((e.target as HTMLElement).closest(".task:not(.check-btn)") && !(e.target as HTMLElement).closest(".check-btn")) setSearchOpen(false); }}>
-            <SearchScreen store={s} nav={popNav} compact />
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
-  );
-}
-
-// Keyboard-first search over the places and records the app can open.
-function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearch: () => void; openNotifications: () => void }) {
-  const s = props.store;
-  const [query, setQuery] = createSignal("");
-  const [selected, setSelected] = createSignal(0);
-  const all = (): PaletteItem[] => [
-    ...[...NAV, ...MORE].map(([key, label, glyph]) => ({ label, kind: "Go", glyph, run: () => props.nav.go(key) })),
-    { label: "Settings", kind: "Go", glyph: Settings, run: () => props.nav.go("settings") },
-    { label: "Search", kind: "Go", glyph: Search, run: props.openSearch },
-    { label: "Notifications", kind: "Go", glyph: Bell, run: props.openNotifications },
-    { label: "Capture", kind: "Do", glyph: Plus, run: () => captureDialog(s) },
-    { label: "New page", kind: "Do", glyph: Plus, run: () => props.nav.newPage() },
-    { label: "Daily note", kind: "Do", glyph: Sun, run: () => props.nav.daily() },
-    { label: "Sync now", kind: "Do", glyph: RefreshCw, run: () => s.refresh() },
-    ...(hostFor(s)?.views() || []).map((v) => ({ label: v.name, kind: "Go", glyph: VIEW_ICONS[v.icon] || Puzzle, run: () => props.nav.go(viewRoute(v.extensionId, v.id)) })),
-    ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
-    ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-    ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => props.nav.routine(r.id) })),
-    ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
-  ];
-  const local = () => {
-    const q = query().trim().toLowerCase();
-    return all().filter((i) => !q || i.label.toLowerCase().includes(q));
-  };
-  // The store only holds synced, open records; when few of them match, the
-  // server's search fills the rest of the list (done tasks, page bodies).
-  const [remote, setRemote] = createSignal<PaletteItem[]>([]);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let generation = 0;
-  createEffect(on(query, (raw) => {
-    clearTimeout(timer);
-    const mine = ++generation;
-    setRemote([]);
-    const q = raw.trim();
-    if (q.length < 2 || local().length >= PALETTE_LOCAL_ENOUGH) return;
-    timer = setTimeout(async () => {
-      try {
-        const r = await s.api.search(q);
-        if (mine !== generation) return;
-        setRemote([
-          ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
-          ...r.tasks.map((t) => ({ label: t.title, kind: t.status === "done" ? "Done" : "Task", glyph: t.status === "done" ? "●" : "○", run: () => taskSheet(s, t.id) })),
-          ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id) })),
-          ...r.projects.map((p) => ({ label: p.name, kind: "Project", glyph: "◆", run: () => props.nav.openTab("tasks/list", { filter: { project_id: p.id } }) }))
-        ]);
-      } catch {
-        // Local matches stand on their own when the server is unreachable.
-      }
-    }, PALETTE_DEBOUNCE);
-  }, { defer: true }));
-  onCleanup(() => { clearTimeout(timer); generation++; });
-  const items = () => {
-    const mine = local();
-    const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));
-    return [...mine, ...remote().filter((i) => !seen.has(`${i.kind}:${i.label}`))].slice(0, 12);
-  };
-  function pick(idx: number) {
-    const item = items()[idx];
-    if (!item) return;
-    props.onClose();
-    item.run();
-  }
-  function keydown(e: KeyboardEvent) {
-    if (e.key === "ArrowDown") { setSelected(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { setSelected(Math.max(0, selected() - 1)); e.preventDefault(); }
-    else if (e.key === "Enter") pick(selected());
-  }
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent variant="launcher" class="palette">
-        <DialogTitle class="sr-only">Go to</DialogTitle>
-        <input
-          type="search"
-          placeholder="Go to a page, task or routine"
-          aria-label="Go to a page, task or routine"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-list"
-          aria-autocomplete="list"
-          aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
-          value={query()}
-          onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
-          onKeyDown={keydown}
-          ref={(el) => queueMicrotask(() => el.focus())}
-        />
-        <ul id="palette-list" role="listbox" aria-label="Results">
-          <For each={items()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(item, idx) => (
-            <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
-              <Glyph of={item.glyph} />{item.label}<span class="kind">{item.kind}</span>
-            </li>
-          )}</For>
-        </ul>
-      </DialogContent>
-    </Dialog>
   );
 }

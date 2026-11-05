@@ -15,8 +15,8 @@ const DEBOUNCE = 250;
 // The server's search over pages, tasks, projects and routines; local
 // records only cover what the store has synced. Submitting the box asks
 // the notes instead, when the workspace has a model key.
-export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
-  const [query, setQuery] = createSignal("");
+export function Search(props: { store: Store; nav: Nav; initial?: string }) {
+  const [query, setQuery] = createSignal(props.initial || "");
   const [results, setResults] = createSignal<SearchResults | null>(null);
   const [error, setError] = createSignal("");
   const [searching, setSearching] = createSignal(false);
@@ -46,7 +46,7 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
         if (mine === generation) setSearching(false);
       }
     }, DEBOUNCE);
-  }, { defer: true }));
+  }));
   onCleanup(() => { clearTimeout(timer); generation++; });
 
   async function ask() {
@@ -69,11 +69,9 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
 
   return (
     <>
-      <Show when={!props.compact}>
-        <header>
-          <h1>Search</h1>
-        </header>
-      </Show>
+      <header>
+        <h1>Search</h1>
+      </header>
       <form class="ask-form" onSubmit={(e) => { e.preventDefault(); ask(); }}>
         <input
           type="search"
@@ -162,6 +160,6 @@ export function Search(props: { store: Store; nav: Nav; compact?: boolean }) {
   );
 }
 
-export function searchScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Search store={store} nav={nav} />);
+export function searchScreen(store: Store, nav: Nav, initial?: string): Screen {
+  return mountScreen(() => <Search store={store} nav={nav} initial={initial} />);
 }

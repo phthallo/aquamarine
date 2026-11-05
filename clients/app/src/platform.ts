@@ -18,6 +18,11 @@ export async function openExternal(url: string) {
   }
 }
 
+// Reloads the app's webview. Open pages save on the way out (pagehide).
+export function reloadApp() {
+  location.reload();
+}
+
 // Hands the person a file to keep: a save dialog in Tauri, a download in a
 // browser. Resolves false when the dialog was dismissed.
 export async function saveFile(filename: string, bytes: Uint8Array, type: string): Promise<boolean> {

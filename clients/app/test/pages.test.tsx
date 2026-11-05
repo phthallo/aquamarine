@@ -98,6 +98,16 @@ describe("page", () => {
     expect([...store.pages.keys()]).toEqual([id]);
     expect(store.pages.get(id)?.body).toBe("first and second");
   });
+
+  it("keeps an edit still on its timer when the window unloads", async () => {
+    const { store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    cycleMode(screen);
+    type(q(el, ".title-input"), "Home base");
+    window.dispatchEvent(new Event("pagehide"));
+    // A reload never lets the request finish; the outbox is what survives it.
+    expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base", body: "Hi" }]);
+    screen.dispose!();
+  });
 });
 
 describe("pages tree", () => {

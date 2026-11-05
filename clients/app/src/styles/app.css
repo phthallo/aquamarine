@@ -747,12 +747,14 @@ button.page-row:hover { background: var(--surface-2); }
 .launcher { width: 100%; margin: 0; }
 .launcher > input, .launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: 16px; line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
 .launcher > input, .launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
-.launcher > :is(ul, .ai-result), .search-pop > div { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.launcher > :is(ul, .ai-result) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .palette ul { list-style: none; margin: 0; padding: 6px; }
 .palette li { padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; }
 .palette li[aria-selected="true"] { background: var(--surface-2); }
 .palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .palette li .kind { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+.palette li kbd { margin-left: auto; font: 12px var(--font-mono, ui-monospace, monospace); color: var(--ink-3); }
+.palette li kbd + .kind { margin-left: 12px; }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
 .ai-bar .ai-context { display: flex; gap: 12px; padding: 6px 16px; font-size: 12px; }
 .ai-bar .ai-busy { margin-left: auto; }
@@ -781,12 +783,6 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-form select, .ai-form input { max-width: 100%; }
 .ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: 13px; }
 
-/* Search and notifications open over the app from the sidebar header. */
-.search-pop .ask-form .search-box { flex: 1; }
-.search-pop .ask-form { gap: 0; padding-right: 10px; position: sticky; top: 0; z-index: 1; background: var(--bg); }
-.search-pop > div { padding-bottom: 8px; }
-.search-pop > div > :not(.ask-form) { margin-left: 16px; margin-right: 16px; }
-.search-pop .section { margin-top: 12px; margin-bottom: 0; }
 /* Publish panel */
 .doc .toolbar .page-actions .publish-trigger { position: relative; }
 .doc .toolbar .page-actions .publish-trigger[aria-pressed="true"] { color: var(--accent); }

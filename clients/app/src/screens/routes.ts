@@ -53,6 +53,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
+  if (head === "search" && id) return searchScreen(store, nav, decodeURIComponent(id));
   if (head === "ext") return extensionViewScreen(store, nav, path);
   return (SCREENS[head] || todayScreen)(store, nav);
 }
