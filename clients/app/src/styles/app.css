@@ -101,7 +101,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 @container (max-width: 640px) {
   .doc { padding: 32px 20px 0; }
   .doc .toolbar { flex-wrap: wrap; }
-  .page { padding: 20px; }
 }
 /* The main tab strip and every leaf header share one height. */
 .workspace { --bar: 36px; }
@@ -185,6 +184,44 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .vfilter-toggle .chev { transition: transform 120ms var(--ease-out); }
 .vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
 .compact-views .vfilter input[type="date"] { display: none; }
+
+/* Narrow screens: no sidebar column and no tiling. The sidebar slides in as
+   a drawer and the panes are shown one at a time, picked in the top bar. */
+.mobile-bar, .drawer-scrim { display: none; }
+@media (max-width: 767.98px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .app > .mobile-bar { grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; height: 48px; padding: 0 4px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .app > .content { grid-row: 2; }
+  .app > .status { grid-row: 3; }
+  .mobile-bar .tool { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink-2); cursor: pointer; }
+  .mobile-bar .tool:hover { background: var(--surface); color: var(--ink); }
+  .mobile-bar .pane-switch-slot { flex: 1; min-width: 0; align-self: stretch; display: flex; }
+  .app > .side { position: fixed; inset: 0 auto 0 0; z-index: 40; width: min(300px, 85vw); transform: translateX(-100%); visibility: hidden; transition: transform 200ms var(--ease-out), visibility 0s linear 200ms; }
+  .app.drawer-open > .side { transform: none; visibility: visible; box-shadow: 0 0 24px rgb(0 0 0 / 0.3); transition: transform 200ms var(--ease-out); }
+  .app > .side .side-resizer { display: none; }
+  .app.drawer-open > .drawer-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgb(0 0 0 / 0.4); }
+}
+@media (max-width: 767.98px) and (prefers-reduced-motion: reduce) {
+  .app > .side, .app.drawer-open > .side { transition: none; }
+}
+.pane-switch { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
+.pane-switch button { flex: none; max-width: 160px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink-3); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.pane-switch button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.workspace.narrow .split { display: contents; }
+.workspace.narrow .divider, .workspace.narrow .leaf-head { display: none; }
+.workspace.narrow .leaf { flex: 1; }
+.workspace.narrow .leaf:not(.pane-on) { display: none; }
+
+/* Touch screens: controls at least 44px across. */
+@media (pointer: coarse) {
+  .workspace { --bar: 44px; }
+  .workspace .tabs .icon-btn, .tab-item .close, .wtab-item .close { min-width: 44px; min-height: 44px; }
+  .tab { min-height: 43px; padding-right: 48px; }
+  .wtab { padding-right: 46px; }
+  .side .tool { min-width: 44px; min-height: 44px; }
+  .side nav a, .side nav button.nav { min-height: 44px; }
+  .side .tree-head .icon-btn { width: 44px; height: 44px; }
+}
 
 .divider { background: transparent; position: relative; z-index: 1; transition: background-color 120ms var(--ease-out); }
 .divider.v { width: 5px; margin: 0 -2px; cursor: col-resize; }
@@ -466,7 +503,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .card > header h2 { font-size: 13px; color: var(--ink-2); font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-tools { display: flex; gap: 2px; }
 .card .handle { cursor: grab; margin-left: -8px; }
-.card-body { max-height: 420px; overflow: auto; }
+/* Padded by the rows' negative margin, so their hover background stays inside the scroller. */
+.card-body { max-height: 420px; overflow: auto; padding-inline: 8px; margin-inline: -8px; }
 .card .widget-body { padding: 0; overflow: visible; }
 .card .next-up { border: 0; padding: 0; margin: 0; background: none; cursor: pointer; }
 .dashboard.editing .card { border-style: dashed; }
@@ -488,7 +526,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .summary .count:not(:disabled):hover { border-color: var(--accent); }
 .summary .count b { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .summary .count.warn b { color: var(--warn); }
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .dashboard { grid-template-columns: minmax(0, 1fr); }
   .summary .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -730,7 +768,7 @@ button.page-row:hover { background: var(--surface-2); }
 .settings-tabs button:hover { background: var(--surface); color: var(--ink); }
 .settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
 .settings-panel > .group:first-child { margin-top: 0; }
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .settings-body { grid-template-columns: 1fr; gap: 16px; }
   .settings-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
 }
@@ -913,7 +951,7 @@ button.page-row:hover { background: var(--surface-2); }
 [data-tag] { cursor: pointer; }
 .chip[data-tag]:hover { filter: brightness(0.94); }
 .tag-link:hover { color: var(--ink); text-decoration: underline; }
-@media (max-width: 560px) { .page-row .tags { display: none; } }
+@container (max-width: 560px) { .page-row .tags { display: none; } }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
@@ -1200,7 +1238,7 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
 .recipe-body > section > h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .recipe-ingredients { position: sticky; top: 16px; }
-@media (max-width: 720px) { .recipe-body { grid-template-columns: 1fr; gap: 20px; } .recipe-ingredients { position: static; } }
+@container (max-width: 720px) { .recipe-body { grid-template-columns: 1fr; gap: 20px; } .recipe-ingredients { position: static; } }
 .recipe-checks { list-style: none; margin: 0; padding: 0; font-size: 14px; }
 .recipe-checks label, .recipe-step-text { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
 .recipe-checks li { padding: 5px 0; border-bottom: 1px solid var(--line); }
@@ -1255,8 +1293,44 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-table .recipe-step { background: var(--surface); font-weight: 500; text-align: center; min-width: 7em; }
 .recipe-table .recipe-step .muted { display: block; font-weight: 400; font-size: 12px; }
 .recipe-table .recipe-note td { background: var(--surface-2); font-weight: 500; }
-@media (max-width: 640px) {
+@container (max-width: 640px) {
   .recipe-table { font-size: 12px; }
   .recipe-table td { padding: 4px 6px; }
   .recipe-table .recipe-step, .recipe-table .recipe-ingredient { min-width: 0; }
+}
+
+/* Pane-sized layout. Every screen sits in a size container (the main view
+   or a screen widget), so these follow the pane, not the window. They come
+   last so they win over the rules above at equal specificity. */
+.page > header { flex-wrap: wrap; row-gap: 10px; }
+.page > header .actions { flex-wrap: wrap; }
+.segment button { white-space: nowrap; }
+.week .block .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The calendar fills its pane: the header stays and the hours scroll under
+   the sticky day names. */
+.calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
+.widget-body.screen > .calendar-page { padding-bottom: 12px; }
+.calendar-page > header { flex: none; }
+.calendar-page > .empty { flex: none; }
+.calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
+.calendar-page .week > .head { position: sticky; top: 0; z-index: 3; }
+/* The focus screen centres in its pane rather than in the window. */
+.page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
+.page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
+@container (max-height: 420px) {
+  .page:has(> .focus) { padding-top: 12px; padding-bottom: 12px; }
+  .page > .focus { gap: 10px; padding: 0; }
+}
+.page:has(> .focus.run) { height: 100%; }
+.focus.run { max-height: none; }
+@container (max-width: 640px) {
+  .settings .row { flex-wrap: wrap; row-gap: 6px; }
+  .page, .page.wide { padding: 20px 16px 48px; }
+  .page > header h1 { font-size: 22px; }
+}
+@container (max-width: 420px) {
+  .page, .page.wide { padding: 16px 12px 40px; }
+  .page > header { margin-bottom: 14px; }
+  .page > header h1 { font-size: 20px; }
 }

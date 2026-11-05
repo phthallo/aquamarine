@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { attempt } from "../notify";
+import { X } from "lucide-solid";
 import { normalizeLayout, leaves, dockWidget, addWidget, removeWidget, moveWidget, resizeSplit, moveTab, openTab as openTabIn, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, type View, type WidgetDef } from "./widgets";
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
@@ -39,9 +40,14 @@ export function zoneAt(rect: DOMRect, x: number, y: number): Side {
   return edges.reduce((a, b) => (b[1] < a[1] ? b : a))[0];
 }
 
+// Below this width the panes are shown one at a time instead of tiled.
+export const NARROW = "(max-width: 767.98px)";
+
 export interface Workspace {
   el: HTMLElement;
   main: HTMLElement;
+  // The pane switcher the shell puts in its top bar on narrow screens.
+  switcher: HTMLElement;
   readonly layout: Layout;
   readonly activeTab: Tab;
   view(): View;
@@ -82,6 +88,18 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const [trayOpen, setTrayOpen] = createSignal(false);
   // The tab button of each widget, to refocus after a keyboard move.
   const tabEls = new WeakMap<Widget, HTMLElement>();
+  // On a narrow screen one pane is shown: this index into `leaves(layout)`.
+  // It is not saved, so the tiled layout comes back unchanged when the
+  // window widens.
+  const narrowQuery = window.matchMedia?.(NARROW);
+  const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
+  const onNarrow = () => setNarrow(!!narrowQuery?.matches);
+  narrowQuery?.addEventListener("change", onNarrow);
+  const [pane, setPane] = createSignal(0);
+  const panes = () => (structure(), leaves(layout));
+  const shownPane = () => Math.min(pane(), panes().length - 1);
+  const showMain = () => setPane(Math.max(0, leaves(layout).findIndex((n) => n.type === "main")));
+  const shown = (node: LayoutNode) => narrow() && panes()[shownPane()] === node;
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function save() {
@@ -336,6 +354,49 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // Every pane's widgets as one row of tabs, for narrow screens where the
+  // leaves are shown one at a time and their own headers are hidden. The
+  // main view is one entry, named after its active tab.
+  function Switcher() {
+    const s = useStore(store);
+    const pick = (i: number, leaf: LeafNode | null, w: number) => {
+      setPane(i);
+      if (leaf && leaf.active !== w) { leaf.active = w; changed({ structure: true }); }
+    };
+    const shownLeaf = () => {
+      const node = panes()[shownPane()];
+      return node?.type === "leaf" ? node : null;
+    };
+    const remove = (leaf: LeafNode) => {
+      const last = leaf.widgets.length === 1;
+      removeWidget(layout, leaf, leaf.active);
+      if (last) showMain();
+      changed({ structure: true });
+    };
+    return (
+      <Show when={narrow() && panes().length > 1}>
+        <div class="pane-switch" role="tablist" aria-label="Panes">
+          <For each={panes()}>{(node, i) => (
+            <Show when={node.type === "leaf" && node} fallback={
+              <button type="button" role="tab" aria-selected={i() === shownPane() ? "true" : "false"} onClick={() => pick(i(), null, 0)}>
+                {(tick(), s(), tabName(layout.tabs[layout.active]))}
+              </button>
+            }>{(leaf) => (
+              <For each={(structure(), [...leaf().widgets])}>{(w, wi) => (
+                <button type="button" role="tab" aria-selected={(tick(), i() === shownPane() && leaf().active === wi()) ? "true" : "false"} onClick={() => pick(i(), leaf(), wi())}>
+                  {(tick(), s(), widgetTitle(store, w))}
+                </button>
+              )}</For>
+            )}</Show>
+          )}</For>
+        </div>
+        <Show when={shownLeaf()}>{(leaf) => (
+          <button type="button" class="tool" aria-label={`Remove ${(tick(), s(), widgetTitle(store, leaf().widgets[leaf().active]))}`} title="Remove" onClick={() => remove(leaf())}><X size={18} /></button>
+        )}</Show>
+      </Show>
+    );
+  }
+
   // A node's body as a drop target: a drop splits it on the edge nearest
   // the pointer, and an overlay previews the half the new leaf would take.
   // Adding a tab is the header's job.
@@ -372,7 +433,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const node = props.node;
     if (node.type === "main") {
       return (
-        <div class="leaf main-leaf">
+        <div class="leaf main-leaf" classList={{ "pane-on": shown(node) }}>
           <Tabs />
           <div class="leaf-body" ref={(body) => dropBody(node, body)}>{main}</div>
         </div>
@@ -410,7 +471,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const widget = leaf.widgets[leaf.active];
     const def = widgetByKind(widget.kind);
     return (
-      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} data-kind={widget.kind}>
+      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget.kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
             <For each={leaf.widgets}>{(w, index) => {
@@ -514,19 +575,26 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     // layout is plain data without signals of its own.
     const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
+    createEffect(() => el.classList.toggle("narrow", narrow()));
     return <>{tree()}</>;
   }, el);
+  const switcher = document.createElement("div");
+  switcher.className = "pane-switch-slot";
+  const disposeSwitcher = mount(() => <Switcher />, switcher);
   bridgeTaskDrag(el);
 
   return {
     el,
     main,
+    switcher,
     get layout() { return layout; },
     get activeTab() { return layout.tabs[layout.active]; },
     view,
     // The shell reports where the active tab went.
     setRoute(path) {
       setRouteSignal(path);
+      // Going somewhere shows it, even when another pane was on screen.
+      showMain();
       const tab = layout.tabs[layout.active];
       if (restore && synced) {
         restore = false;
@@ -592,7 +660,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     dispose() {
       clearTimeout(saveTimer);
       document.removeEventListener("click", onDocumentClick);
+      narrowQuery?.removeEventListener("change", onNarrow);
       dispose();
+      disposeSwitcher();
     }
   };
 }
