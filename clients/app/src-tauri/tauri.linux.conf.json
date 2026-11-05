@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Aquamarine Desktop",
+  "mainBinaryName": "aquamarine",
+  "bundle": {
+    "linux": {
+      "rpm": { "desktopTemplate": "linux/aquamarine.desktop" },
+      "deb": { "desktopTemplate": "linux/aquamarine.desktop" }
+    }
+  }
+}
