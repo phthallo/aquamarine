@@ -82,6 +82,8 @@ export interface IndexEntry {
   author: string;
   // The folder holding manifest.json and the entry file, relative to the index.
   url: string;
+  // The manifest's version, so installed copies can be checked without fetching each manifest.
+  version: string | null;
 }
 
 // The community index: a JSON list of entries.
@@ -92,6 +94,7 @@ export function validateIndex(raw: unknown): IndexEntry[] {
     const e = entry as Record<string, unknown>;
     for (const key of ["id", "name", "url"]) if (typeof e[key] !== "string" || !e[key]) throw new Error(`index entry ${i} needs "${key}"`);
     if (!ID.test(e.id as string)) throw new Error(`index entry ${i} has a bad id`);
-    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "" };
+    if (e.version !== undefined && (typeof e.version !== "string" || !SEMVER.test(e.version))) throw new Error(`index entry ${i} has a bad version`);
+    return { id: e.id as string, name: e.name as string, url: e.url as string, description: typeof e.description === "string" ? e.description : "", author: typeof e.author === "string" ? e.author : "", version: (e.version as string | undefined) ?? null };
   });
 }

@@ -73,8 +73,10 @@ full example.
 ## Adding it to the index
 
 1. Put the folder next to this file, named after its `id`.
-2. Add an entry to `index.json` with `id`, `name`, `description`, `author`
-   and `url` (the folder, relative to the index, with a trailing slash).
+2. Add an entry to `index.json` with `id`, `name`, `description`, `author`,
+   `version` (the manifest's) and `url` (the folder, relative to the index,
+   with a trailing slash). When you release a change, raise `version` in
+   both files; installed copies show Update when the index's is newer.
 3. Run the client tests from `clients/app` with `pnpm test`; they install
    every entry of the index and check its manifest.
 4. Open a pull request. Say what the extension does and why it needs each

@@ -38,6 +38,7 @@ export function Extensions(props: { store: Store }) {
     try { return await h.index(); } catch (e) { note((e as Error).message, "error"); return [] as IndexEntry[]; }
   });
   const available = () => (index() || []).filter((entry) => !states().some((s) => s.id === entry.id));
+  const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
 
   async function enable(state: ExtensionState) {
@@ -64,6 +65,7 @@ export function Extensions(props: { store: Store }) {
           hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
         >
           <div class="row">
+            <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => attempt(() => host()!.install(entry()))}>Update to {entry().version}</Button>}</Show>
             <Show when={state.enabled} fallback={<Button size="sm" onClick={() => enable(state)}>Enable</Button>}>
               <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.disable(state.id))}>Disable</Button>
             </Show>

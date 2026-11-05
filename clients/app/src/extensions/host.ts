@@ -12,7 +12,7 @@
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took).
 import spec from "./spec.json";
-import { validateManifest, validateIndex, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
+import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { Api } from "../api";
 import type { Store } from "../store";
@@ -275,6 +275,14 @@ export class ExtensionHost extends EventTarget {
 
   async index(): Promise<IndexEntry[]> {
     return validateIndex(await (await this.fetchOk(this.indexUrl)).json());
+  }
+
+  // Index entries that are newer than the copy installed from an index.
+  updates(entries: IndexEntry[]): IndexEntry[] {
+    return entries.filter((entry) => {
+      const ext = this.installed.get(entry.id);
+      return ext?.source === "index" && entry.version != null && compareVersions(entry.version, ext.manifest.version) > 0;
+    });
   }
 
   async install(entry: IndexEntry) {
