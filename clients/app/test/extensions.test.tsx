@@ -447,10 +447,21 @@ describe("extension tabs", () => {
     expect(settled).toContain("You owe them 12.50");
     expect(settled).not.toContain("Mark given");
 
+    const list = () => host.renderView("people", "people", "");
+    const order = (html: string) => [ada, grace].sort((a, b) => html.lastIndexOf(`data-go="${a}"`) - html.lastIndexOf(`data-go="${b}"`));
+    expect(order(await list())).toEqual([ada, grace]);
+    await act("list:people:sort", { value: "talked" }, "");
+    expect(order(await list())).toEqual([grace, ada]);
+    await act("list:people:search", { query: "gra" }, "");
+    expect(await list()).not.toContain(`data-go="${ada}"`);
+    await act("list:people:clear", {}, "");
+
     await act("archive", {}, grace);
-    const list = await host.renderView("people", "people", "");
-    expect(list).not.toContain(`data-go="${grace}"`);
-    expect(await host.renderView("people", "people", "archived")).toContain(`data-go="${grace}"`);
+    expect(await list()).not.toContain(`data-go="${grace}"`);
+    await act("list:people:filter-show", { value: "archived" }, "");
+    const archived = await list();
+    expect(archived).toContain(`data-go="${grace}"`);
+    expect(archived).not.toContain(`data-go="${ada}"`);
 
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);

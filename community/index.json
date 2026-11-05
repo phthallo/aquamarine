@@ -12,7 +12,7 @@
     "name": "Recipes",
     "description": "A Recipes tab with steps, scaling by servings and a table view. MCP clients can import recipes from the web.",
     "author": "Aquamarine",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "url": "recipes/"
   },
   {

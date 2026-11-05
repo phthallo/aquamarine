@@ -929,6 +929,9 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-lede { color: var(--ink-2); margin: 0 0 12px; max-width: 65ch; }
 .ext-search { display: flex; gap: 6px; margin-bottom: 8px; }
 .ext-search input { flex: 1; }
+.ext-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.ext-toolbar .ext-search { flex: 1 1 220px; margin: 0; }
+.ext-toolbar select { flex: 0 0 auto; width: auto; }
 
 .ext-rows { list-style: none; margin: 0; padding: 0; }
 .ext-rows > li { border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }

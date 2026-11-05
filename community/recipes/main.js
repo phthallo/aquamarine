@@ -6,13 +6,29 @@ const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "t
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
 const GLYPHS = { "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4 };
 
-// Per-recipe servings the person picked, the list search, and the edit form
-// while steps are added, moved or removed. None is worth saving: they reset
-// when the app restarts.
+// Per-recipe servings the person picked and the edit form while steps are
+// added, moved or removed. Neither is worth saving: they reset when the app
+// restarts.
 const servingsFor = new Map();
 const drafts = new Map();
-let search = "";
 let problem = "";
+
+const totalMinutes = (r) => (r.data.prep_minutes || 0) + (r.data.cook_minutes || 0) || null;
+const list = aquamarine.ui.list({
+  id: "recipes",
+  placeholder: "Search recipes",
+  sorts: [
+    { id: "name", label: "Name", key: (r) => r.data.name },
+    { id: "recent", label: "Recently added", key: (r) => r.created_at, desc: true },
+    { id: "quickest", label: "Quickest", key: totalMinutes }
+  ],
+  filters: [{
+    id: "keyword",
+    label: "Keyword",
+    options: (all) => [...new Set(all.flatMap((r) => r.data.keywords || []))].sort((a, b) => a.localeCompare(b)),
+    match: (r, value) => (r.data.keywords || []).includes(value)
+  }]
+});
 
 function escape(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -120,7 +136,8 @@ function stepsView(recipe, scale) {
   return `<div class="recipe-body">${list}${method}</div>`;
 }
 
-function listPage(recipes) {
+function listPage(all) {
+  const { items: recipes, active, toolbar } = list.apply(all);
   const items = recipes.map((r) => {
     const d = r.data;
     const time = minutesText((d.prep_minutes || 0) + (d.cook_minutes || 0));
@@ -130,14 +147,11 @@ function listPage(recipes) {
       `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button></li>`;
   }).join("");
-  const empty = search
-    ? `<div class="ext-empty"><p>No recipe matches “${escape(search)}”.</p><button type="button" class="btn" data-action="search" data-value="">Show all recipes</button></div>`
+  const empty = active
+    ? `<div class="ext-empty"><p>No recipe matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show all recipes</button></div>`
     : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn-primary" data-go="new">Write a recipe</button></div>`;
-  const searchForm = recipes.length || search
-    ? `<form class="ext-search" data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search recipes" aria-label="Search recipes">${search ? `<button type="button" class="btn" data-action="search" data-value="">Clear</button>` : ""}</form>`
-    : "";
   return `<header><h1>Recipes</h1><div class="actions"><button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
-    searchForm + (items ? `<ul class="ext-rows">${items}</ul>` : empty);
+    (all.length ? toolbar : "") + (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
 
 function recipePage(record) {
@@ -354,7 +368,7 @@ aquamarine.views.register({
     const [id, sub] = path.split("/");
     if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
-      if (!id) return listPage(await aquamarine.records.list(COLLECTION, search ? { query: search } : {}));
+      if (!id) return listPage(await aquamarine.records.list(COLLECTION));
       if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id);
       if (sub === "edit") return editPage(record, drafts.get(path));
@@ -366,7 +380,6 @@ aquamarine.views.register({
   },
   async action(name, data, { path }) {
     const [id] = path.split("/");
-    if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") { await aquamarine.records.delete(COLLECTION, id); return { go: "" }; }

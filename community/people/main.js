@@ -1,6 +1,6 @@
 // People: a tab for the people you know, the dates to remember about them,
-// and when you last talked. Paths: "" (list), "archived", "<id>",
-// "<id>/edit", "<id>/delete", "new".
+// and when you last talked. Paths: "" (list), "<id>", "<id>/edit",
+// "<id>/delete", "new".
 const PEOPLE = "people";
 const INTERACTIONS = "interactions";
 const GIFTS = "gifts";
@@ -14,7 +14,6 @@ const DATE = /^(?:(\d{4})-|--)(\d{2})-(\d{2})$/;
 const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: "long" }));
 
-let search = "";
 // Shown once, on the next render after "Remind me" or a failed save.
 let notice = "";
 let problem = "";
@@ -135,20 +134,57 @@ function tagsOf(p) {
   return (p.data.tags || []).length ? `<span class="ext-tags">${p.data.tags.slice(0, 3).map((t) => `<span>${escape(t)}</span>`).join("")}</span>` : "";
 }
 
-function listPage(people, everyone, interactions, ideas) {
-  const active = everyone.filter((p) => !p.data.archived);
-  const archivedCount = everyone.length - active.length;
-  const last = lastContact(interactions);
+// When each person was last logged, kept from the latest list render for the
+// list's sort and filter.
+let lastSeen = new Map();
+
+function isDue(p) {
+  if (!p.data.stay_in_touch_days) return false;
+  const seen = lastSeen.get(p.id);
+  return !seen || (today() - new Date(`${seen}T00:00:00`)) / DAY >= p.data.stay_in_touch_days;
+}
+
+const SHOW = { favorites: (p) => p.data.favorite, due: isDue, archived: (p) => p.data.archived };
+const list = aquamarine.ui.list({
+  id: "people",
+  placeholder: "Search people",
+  text: (p) => {
+    const d = p.data;
+    return [d.name, d.nickname, d.company, d.job, d.email, d.phone, d.how_met, d.notes, d.food, ...(d.tags || []),
+      ...(d.pets || []).map((x) => x.name), ...(d.links || []).map((x) => x.value)];
+  },
+  sorts: [
+    { id: "name", label: "Name", key: (p) => p.data.name },
+    { id: "birthday", label: "Next birthday", key: (p) => nextOccurrence(p.data.birthday)?.days },
+    { id: "talked", label: "Last talked", key: (p) => lastSeen.get(p.id), desc: true },
+    { id: "added", label: "Recently added", key: (p) => p.created_at, desc: true }
+  ],
+  filters: [
+    {
+      id: "show",
+      label: "Show",
+      all: "Everyone",
+      options: [{ value: "favorites", label: "Favorites" }, { value: "due", label: "Due a catch-up" }, { value: "archived", label: "Archived" }],
+      match: (p, value) => !!SHOW[value]?.(p)
+    },
+    {
+      id: "tag",
+      label: "Tag",
+      options: (all) => [...new Set(all.flatMap((p) => p.data.tags || []))].sort((a, b) => a.localeCompare(b)),
+      match: (p, value) => (p.data.tags || []).includes(value)
+    }
+  ]
+});
+
+function listPage(everyone, interactions, ideas) {
+  const last = lastSeen = lastContact(interactions);
+  const unarchived = everyone.filter((p) => !p.data.archived);
+  const { items: shown, active: filtering, toolbar } = list.apply(list.filter("show") === "archived" ? everyone : unarchived);
   const ideaCount = new Map();
   for (const g of ideas) ideaCount.set(g.data.person_id, (ideaCount.get(g.data.person_id) || 0) + 1);
-  const soon = search ? [] : upcoming(active);
-  const due = search ? [] : active.filter((p) => {
-    if (!p.data.stay_in_touch_days) return false;
-    const seen = last.get(p.id);
-    return !seen || (today() - new Date(`${seen}T00:00:00`)) / DAY >= p.data.stay_in_touch_days;
-  });
-  const favorites = search ? [] : active.filter((p) => p.data.favorite);
-  const shown = search ? people : people.filter((p) => !p.data.archived);
+  const soon = filtering ? [] : upcoming(unarchived);
+  const due = filtering ? [] : unarchived.filter(isDue);
+  const favorites = filtering ? [] : unarchived.filter((p) => p.data.favorite);
   const soonHtml = soon.length
     ? `<section class="section"><h2>Coming up</h2><ul class="ext-rows">${soon.map((s) => {
       const n = ideaCount.get(s.person.id);
@@ -163,29 +199,14 @@ function listPage(people, everyone, interactions, ideas) {
     ? `<section class="section"><h2>Favorites</h2><ul class="ext-rows">${favorites.map((p) => row(p, escape(work(p.data)), tagsOf(p))).join("")}</ul></section>`
     : "";
   const all = shown.length
-    ? `<section class="section"><h2>${search ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, escape(work(p.data)), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
-    : search
-      ? `<div class="ext-empty"><p>No one matches “${escape(search)}”.</p><button type="button" class="btn" data-action="search" data-value="">Show everyone</button></div>`
-      : archivedCount
+    ? `<section class="section"><h2>${filtering ? "Matches" : "Everyone"} <span class="count">${shown.length}</span></h2><ul class="ext-rows">${shown.map((p) => row(p, escape(work(p.data)), p.data.archived ? "Archived" : tagsOf(p))).join("")}</ul></section>`
+    : filtering
+      ? `<div class="ext-empty"><p>No one matches.</p><button type="button" class="btn" data-action="${list.clearAction}">Show everyone</button></div>`
+      : everyone.length
         ? `<div class="ext-empty"><p>Everyone is archived.</p><button type="button" class="btn-primary" data-go="new">Add person</button></div>`
         : `<div class="ext-empty"><p>Keep birthdays, how you met and when you last talked, for everyone you know.</p><button type="button" class="btn-primary" data-go="new">Add your first person</button></div>`;
-  const searchForm = everyone.length
-    ? `<form class="ext-search" data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search people" aria-label="Search people">${search ? `<button type="button" class="btn" data-action="search" data-value="">Clear</button>` : ""}</form>`
-    : "";
-  const archivedLink = !search && archivedCount
-    ? `<p class="ext-foot"><button type="button" class="ext-link" data-go="archived">Archived (${archivedCount})</button></p>`
-    : "";
   return `<header><h1>People</h1><div class="actions"><button class="btn-primary small" data-go="new">Add person</button></div></header>` +
-    searchForm + soonHtml + dueHtml + favoritesHtml + all + archivedLink;
-}
-
-function archivedPage(everyone) {
-  const archived = everyone.filter((p) => p.data.archived);
-  return `<button type="button" class="ext-back" data-go="">People</button>` +
-    `<header><h1>Archived</h1></header>` +
-    (archived.length
-      ? `<ul class="ext-rows">${archived.map((p) => row(p, escape(work(p.data)))).join("")}</ul>`
-      : `<div class="ext-empty"><p>No one is archived.</p></div>`);
+    (everyone.length ? toolbar : "") + soonHtml + dueHtml + favoritesHtml + all;
 }
 
 function deleteLink(action, id, what) {
@@ -319,7 +340,7 @@ function personPage(record, everyone, interactions, gifts, debts) {
     }).join("")}</ul></section>`
     : "";
   const subtitle = [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
-  return `<button type="button" class="ext-back" data-go="${p.archived ? "archived" : ""}">${p.archived ? "Archived" : "People"}</button>` +
+  return `<button type="button" class="ext-back" data-go="">People</button>` +
     (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list and reminders.</p>` : "") +
     `<header class="ext-profile">${avatar(p, "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
       `<div class="actions"><button type="button" class="btn small" data-action="favorite" aria-pressed="${p.favorite ? "true" : "false"}">${p.favorite ? "★ Favorite" : "☆ Favorite"}</button>` +
@@ -493,11 +514,9 @@ aquamarine.views.register({
         const [everyone, interactions, ideas] = await Promise.all([
           aquamarine.records.list(PEOPLE), aquamarine.records.list(INTERACTIONS), aquamarine.records.list(GIFTS, { filter: { status: "idea" } })
         ]);
-        const people = search ? await aquamarine.records.list(PEOPLE, { query: search }) : everyone;
-        return listPage(people.slice().sort(byName), everyone.slice().sort(byName), interactions, ideas);
+        return listPage(everyone.slice().sort(byName), interactions, ideas);
       }
       const everyone = await aquamarine.records.list(PEOPLE);
-      if (id === "archived") return archivedPage(everyone.slice().sort(byName));
       if (id === "new") return editPage(null, everyone, drafts.get(path));
       const record = await aquamarine.records.get(PEOPLE, id);
       if (sub === "edit") return editPage(record, everyone, drafts.get(path));
@@ -514,7 +533,6 @@ aquamarine.views.register({
   },
   async action(name, data, { path }) {
     const [id] = path.split("/");
-    if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "save") {
       const draft = formToDraft(data);
       const [op, index] = String(data.op || "save").split(":");
