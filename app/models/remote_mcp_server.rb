@@ -20,8 +20,11 @@ class RemoteMcpServer < ApplicationRecord
   validates :header_value, presence: true, length: { maximum: 4_000 }, if: -> { auth_kind == "header" }
   validates :oauth_client_id, length: { maximum: 300 }
   validate :url_is_reachable_from_here
+  validate :allowed_tools_are_listed
 
   before_validation { self.url = url.to_s.strip }
+  # Another URL can be another server with tools of the same names.
+  before_save { self.allowed_tools = [] if will_save_change_to_url? && persisted? }
   before_save :reset_oauth, if: -> { %i[url auth_kind oauth_client_id oauth_client_secret].any? { will_save_change_to_attribute?(_1) } }
 
   scope :ordered, -> { order(:created_at) }
@@ -51,14 +54,16 @@ class RemoteMcpServer < ApplicationRecord
     Array(tools).map { _1.slice("name", "description", "input_schema", "read_only") }
   end
 
-  def read_only_tool?(name)
-    tool_list.any? { |t| t["name"] == name && t["read_only"] }
+  # Tools the user chose to run without asking. Every other tool is proposed
+  # first, whatever the server claims about it.
+  def allowed_tool?(name)
+    Array(allowed_tools).include?(name)
   end
 
   def as_json(*)
     { id: id, name: name, url: url, enabled: enabled, auth_kind: auth_kind, header_name: header_name,
       header_set: header_value.present?, oauth_client_id: oauth_client_id, oauth_client_secret_set: oauth_client_secret.present?,
-      status: status, last_error: last_error, tools: tool_list.map { _1.slice("name", "description", "read_only") },
+      status: status, last_error: last_error, tools: tool_list.map { _1.slice("name", "description", "read_only").merge("allowed" => allowed_tool?(_1["name"])) },
       tools_refreshed_at: tools_refreshed_at, created_at: created_at }
   end
 
@@ -88,6 +93,11 @@ class RemoteMcpServer < ApplicationRecord
 
   def url_is_reachable_from_here
     problem = OutboundUrl.problem(url) and errors.add(:url, problem)
+  end
+
+  def allowed_tools_are_listed
+    return if allowed_tools.is_a?(Array) && (allowed_tools - tool_list.map { _1["name"] }).empty?
+    errors.add(:allowed_tools, "can only name tools this server lists")
   end
 
   def reset_oauth

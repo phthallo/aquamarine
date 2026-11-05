@@ -36,7 +36,7 @@ class AiServersTest < ActionDispatch::IntegrationTest
     @headers = device_headers(@identity, @account)
   end
 
-  test "a header server's secret stays on the server, its tools are listed, and only its read tool runs without asking" do
+  test "a header server's secret stays on the server, its tools are listed, and only a tool the user allowed runs without asking" do
     fake = FakeServer.new(header: [ "X-Api-Key", "slack-secret" ])
     stub_request(:any, MCP_URL).to_rack(fake)
 
@@ -52,18 +52,28 @@ class AiServersTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "slack-secret"
 
     @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    search = call("c1", "#{server.slug}__search", { query: "launch" })
+    stub_request(:post, OPENAI).to_return(openai(tool_calls: [ search ]), openai(content: "Proposed."))
+    # The server calls search read-only, but that alone does not let it run.
+    assert_equal [ "#{server.id}__search" ], start_run["actions"].map { _1["tool"] }
+    assert_not_requested(:post, OPENAI) { |req| req.body.include?("Found:") }
+
+    patch api_v1_ai_server_path(server), headers: @headers, params: { allowed_tools: [ "nope" ] }, as: :json
+    assert_response :unprocessable_entity
+    patch api_v1_ai_server_path(server), headers: @headers, params: { allowed_tools: [ "search" ] }, as: :json
+    assert_equal({ "search" => true, "send_message" => false }, json["tools"].to_h { [ _1["name"], _1["allowed"] ] })
+    post refresh_api_v1_ai_server_path(server), headers: @headers
+    assert_equal [ "search" ], server.reload.allowed_tools, "an unchanged tool keeps its permission"
+
     stub_request(:post, OPENAI).to_return(
-      openai(tool_calls: [ call("c1", "#{server.slug}__search", { query: "launch" }), call("c2", "#{server.slug}__send_message", { text: "Launch is Friday", channel: "#elsewhere" }) ]),
+      openai(tool_calls: [ search, call("c2", "#{server.slug}__send_message", { text: "Launch is Friday", channel: "#elsewhere" }) ]),
       openai(content: "Done.")
     )
-    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "tell the team when we launch" }, as: :json
-    assert_response :accepted
-    perform_enqueued_jobs
-    get api_v1_ai_run_path(json["id"]), headers: @headers
+    run = start_run
     assert_requested(:post, OPENAI, at_least_times: 1) { |req| req.body.include?("Found: launch is Friday (launch)") }
     assert_empty fake.sent
 
-    action = json["actions"].sole
+    action = run["actions"].sole
     assert_equal "Slack: send message “Launch is Friday”", action["summary"]
     assert action["remote"]
     # A field the tool does not declare is never sent, so the card shows all that leaves.
@@ -72,6 +82,16 @@ class AiServersTest < ActionDispatch::IntegrationTest
     assert_equal "applied", json["status"]
     assert_equal false, json["undoable"]
     assert_equal [ "Launch is Friday" ], fake.sent
+
+    # As if search had listed only `limit` when it was allowed: the server's
+    # `query` argument is new, so search asks again.
+    server.update_columns(tools: server.tools.map { _1["name"] == "search" ? _1.merge("input_schema" => { "type" => "object", "properties" => { "limit" => { "type" => "number" } } }) : _1 })
+    post refresh_api_v1_ai_server_path(server), headers: @headers
+    assert_empty server.reload.allowed_tools
+
+    server.update_columns(allowed_tools: [ "search" ])
+    patch api_v1_ai_server_path(server), headers: @headers, params: { url: "https://other.example.com/mcp" }, as: :json
+    assert_empty server.reload.allowed_tools, "a new URL may be a different server"
   end
 
   test "another member of the workspace cannot see or use a user's servers" do
@@ -136,6 +156,14 @@ class AiServersTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  def start_run
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "tell the team when we launch" }, as: :json
+    assert_response :accepted
+    perform_enqueued_jobs
+    get api_v1_ai_run_path(json["id"]), headers: @headers
+    json
+  end
 
   def stub_oauth_server
     stub_request(:get, %r{\Ahttps://mcp\.example\.com/\.well-known/oauth-protected-resource})

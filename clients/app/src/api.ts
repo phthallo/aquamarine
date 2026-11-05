@@ -300,7 +300,7 @@ export class Api {
   deleteAiProvider(id: string) { return this.delete(`/ai/providers/${id}`); }
   testAiProvider(id: string) { return this.post<{ ok: boolean; reply: string }>(`/ai/providers/${id}/test`); }
   createAiServer(attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
-  updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
+  updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }
   // Connects and lists the server's tools again.
   refreshAiServer(id: string) { return this.post<AiServer>(`/ai/servers/${id}/refresh`); }

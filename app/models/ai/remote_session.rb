@@ -21,7 +21,11 @@ class Ai::RemoteSession
       { "name" => tool.name, "description" => tool.description.to_s.first(1_000), "input_schema" => tool.input_schema.presence || { "type" => "object" },
         "read_only" => (annotations["readOnlyHint"] || annotations[:readOnlyHint]) == true }
     end
-    @server.update!(tools: tools, tools_refreshed_at: Time.current, last_error: nil)
+    # A tool keeps its permission only while it is listed with the same
+    # arguments, so new fields cannot start sending data without asking.
+    before = @server.tool_list.to_h { [ _1["name"], _1["input_schema"] ] }
+    allowed = @server.allowed_tools.select { |name| tools.any? { _1["name"] == name && _1["input_schema"].as_json == before[name] } }
+    @server.update!(tools: tools, allowed_tools: allowed, tools_refreshed_at: Time.current, last_error: nil)
     tools
   rescue Error => e
     @server.update_columns(last_error: e.message.first(250), updated_at: Time.current)

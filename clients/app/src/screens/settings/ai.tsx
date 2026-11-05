@@ -142,6 +142,10 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       window.addEventListener("focus", props.reload, { once: true });
     });
   }
+  async function allow(s: AiServer, tool: string, on: boolean) {
+    const allowed = s.tools.filter((t) => (t.name === tool ? on : t.allowed)).map((t) => t.name);
+    if (!(await attempt(async () => props.replace(await api().updateAiServer(s.id, { allowed_tools: allowed }))))) props.reload();
+  }
   async function remove(s: AiServer) {
     if (!(await confirm(`Remove ${s.name}?`, { body: "Its saved sign-in is deleted.", action: "Remove", danger: true }))) return;
     if (await attempt(() => api().deleteAiServer(s.id))) props.onChange(props.servers.filter((x) => x.id !== s.id));
@@ -171,7 +175,14 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
           <Show when={open() === s.id}>
             <ul class="ai-tools">
               <For each={s.tools}>{(t) => (
-                <li><code>{t.name}</code> <span class="muted">{t.read_only ? "reads" : "asks before running"}</span><Show when={t.description}><div class="hint">{t.description}</div></Show></li>
+                <li>
+                  <label class="row">
+                    <input type="checkbox" checked={t.allowed} onChange={(e) => allow(s, t.name, e.currentTarget.checked)} />
+                    <code>{t.name}</code>
+                    <span class="muted">{t.allowed ? "runs without asking" : "asks first"}{t.read_only ? " · the server says it only reads" : ""}</span>
+                  </label>
+                  <Show when={t.description}><div class="hint">{t.description}</div></Show>
+                </li>
               )}</For>
             </ul>
           </Show>
@@ -180,7 +191,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       <form class="row block ai-form" onSubmit={add}>
         <div>
           <label for="ai-server-name">Add an MCP server</label>
-          <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Tools that change things ask you first.</div>
+          <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Its tools ask you before each call until you allow them under Tools.</div>
         </div>
         <input id="ai-server-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         <input type="url" required placeholder="https://mcp.example.com/mcp" aria-label="Server URL" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />

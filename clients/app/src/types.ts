@@ -349,7 +349,10 @@ export interface AiProvider {
 export interface AiTool {
   name: string;
   description?: string;
+  // The server's own claim; it does not change whether the tool asks first.
   read_only: boolean;
+  // The user chose to let it run without asking.
+  allowed: boolean;
 }
 
 // A third-party MCP server the user added. Secrets are write-only.

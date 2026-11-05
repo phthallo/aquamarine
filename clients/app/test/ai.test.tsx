@@ -13,11 +13,11 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // The fake server plus the /ai routes, with every AI request recorded.
-function aiServer() {
+function aiServer(servers: any[] = []) {
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers: [], servers: [] as any[] };
+  const settings = { ai_enabled: false, ready: false, providers: [], servers };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -28,6 +28,10 @@ function aiServer() {
     if (path === "/ai/settings" && method === "GET") return json(settings);
     if (path === "/ai/settings") return json({ ...settings, ai_enabled: body.ai_enabled });
     if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
+    if (path === "/ai/servers/s2" && method === "PATCH") {
+      const s = servers[0];
+      return json({ ...s, tools: s.tools.map((t: any) => ({ ...t, allowed: body.allowed_tools.includes(t.name) })) });
+    }
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
     if (path === "/ai/runs") return json({ id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, actions: [] }, 202);
     if (path === "/ai/runs/r1") return json({ id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, actions: [action] });
@@ -104,6 +108,31 @@ describe("AI", () => {
     await wait();
     expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
     expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
+    el.remove();
+    store.stop();
+  });
+
+  it("lets the user allow one server tool to run without asking, keeping the others asking", async () => {
+    const tools = [
+      { name: "search", read_only: true, allowed: false },
+      { name: "react", read_only: false, allowed: true },
+      { name: "send_message", read_only: false, allowed: false },
+    ];
+    const { ai, fetch } = aiServer([{ id: "s2", name: "Slack", url: "https://mcp.slack.com/mcp", enabled: true, auth_kind: "header", status: "ready", tools, last_error: null }]);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    fireEvent.click([...el.querySelectorAll("button")].find((b) => b.textContent === "Tools")!);
+    await wait();
+    const box = (name: string) => [...el.querySelectorAll<HTMLLabelElement>(".ai-tools label")].find((l) => l.textContent!.includes(name))!.querySelector("input")!;
+    expect(box("search").checked).toBe(false);
+    fireEvent.change(box("search"), { target: { checked: true } });
+    await wait();
+    expect(ai.find((r) => r.method === "PATCH")!.body).toEqual({ allowed_tools: ["search", "react"] });
+    expect(box("search").checked).toBe(true);
     el.remove();
     store.stop();
   });

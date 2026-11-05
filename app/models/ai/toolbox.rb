@@ -1,7 +1,7 @@
 # The tools one user's AI can call in one workspace: every McpWorkspace tool,
 # plus the cached tools of each enabled, signed-in third-party server. A
-# workspace tool that writes, and every remote tool its server did not mark
-# read-only, is proposed to the user instead of run.
+# workspace tool that writes, and every remote tool the user has not allowed
+# to run without asking, is proposed to the user instead of run.
 class Ai::Toolbox
   NAME_LIMIT = 64
   RESULT_LIMIT = 20_000
@@ -82,7 +82,7 @@ class Ai::Toolbox
         name = "#{server.slug}__#{tool['name']}".gsub(/[^A-Za-z0-9_-]/, "_").first(NAME_LIMIT)
         next unless taken.add?(name)
         Tool.new(name: name, description: "[#{server.name}] #{tool['description']}".first(1_000), input_schema: tool["input_schema"] || { "type" => "object" },
-          write: !tool["read_only"], server: server, remote_name: tool["name"])
+          write: !server.allowed_tool?(tool["name"]), server: server, remote_name: tool["name"])
       end
     end
   end

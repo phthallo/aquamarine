@@ -51,6 +51,6 @@ class Api::V1::Ai::ServersController < Api::V1::Ai::BaseController
   end
 
   def server_params
-    params.permit(:name, :url, :enabled, :auth_kind, :header_name, :header_value, :oauth_client_id, :oauth_client_secret).to_h.symbolize_keys
+    params.permit(:name, :url, :enabled, :auth_kind, :header_name, :header_value, :oauth_client_id, :oauth_client_secret, allowed_tools: []).to_h.symbolize_keys
   end
 end

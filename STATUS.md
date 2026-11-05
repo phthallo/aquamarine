@@ -8,7 +8,7 @@ Updated 2026-11-04.
   by workspace (`X-Aquamarine-Account` header, or `/:account_id/app` on the
   web), UUID keys, every record scoped to a workspace. Rails renders only
   the sign-in, profile and workspace pages and the mails; no Hotwire,
-  importmap or Action Cable. 219 tests, 1851 assertions, green. RuboCop
+  importmap or Action Cable. 219 tests, 1861 assertions, green. RuboCop
   clean; Brakeman reports two older warnings (`permit!` in the passkeys
   controller, a redirect in the GitHub integration).
 - Client: one SolidJS and TypeScript app in `clients/app` (Kobalte and
@@ -53,7 +53,8 @@ Updated 2026-11-04.
   the bar polls. The agent uses the workspace MCP tools, plus AI-only event
   create/edit/move/delete and page move/archive that `/mcp` does not
   expose, plus the user's server tools. Every write, and every remote tool
-  not marked read-only, comes back as a proposed action to accept or skip;
+  the user has not allowed in Settings > AI (all of them by default, read-only
+  or not), comes back as a proposed action to accept or skip;
   accepted workspace changes can be undone unless the records were edited
   since. Outbound URLs are checked against private ranges in production,
   each connection goes to the address that was checked, and redirects from
@@ -273,8 +274,9 @@ Out of scope (reason):
 - AI residuals: replies are not streamed (the bar polls until the run
   ends, and a run still going after 15 minutes is marked failed); a
   proposed create has no id yet, so one run cannot chain edits onto it;
-  remote "read-only" is the server's own claim, and those tools run
-  without asking, so injected text can send data out through them; the
+  a remote tool the user allowed runs without asking, so injected text can
+  still send data out through it (the permission is dropped when the
+  server changes that tool's arguments or the server's URL changes); the
   Anthropic client pins its address by replacing the SDK's internal
   requester, which an SDK upgrade could break; there is no run history
   screen; the workspace Ask page still uses its own workspace key. Local
