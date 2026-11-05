@@ -1,0 +1,62 @@
+<% page_title "MCP server" %>
+<% url = "#{request.base_url}/mcp" %>
+<h1>MCP server</h1>
+<p class="docs-lede">An MCP endpoint for assistants and agents to read and write a workspace's notes, tasks and routines.</p>
+
+<%= doc_heading "Connecting" %>
+<p><code>POST <%= url %></code> is a streamable HTTP MCP endpoint without a server-to-client stream: each request carries one JSON-RPC message and is answered in full. It accepts only bearer tokens, never the browser's session cookie.</p>
+<p>Make a token in the app under Settings → Devices. Give it only the scopes the client needs. Add the workspace id in <code>X-Aquamarine-Account</code>; it can be left out when you have one workspace or the token is scoped.</p>
+<pre><code>{
+  "mcpServers": {
+    "aquamarine": {
+      "type": "http",
+      "url": "<%= url %>",
+      "headers": {
+        "Authorization": "Bearer &lt;token&gt;",
+        "X-Aquamarine-Account": "&lt;workspace id&gt;"
+      }
+    }
+  }
+}</code></pre>
+<p>To check a token by hand:</p>
+<pre><code>curl <%= url %> \
+  -H "Authorization: Bearer &lt;token&gt;" \
+  -H "X-Aquamarine-Account: &lt;workspace id&gt;" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'</code></pre>
+<p>A call needing a scope the token lacks is refused with HTTP 403 and <code>{ "error", "scopes" }</code> before it reaches the server. <code>tools/list</code> and <code>resources/templates/list</code> show only what the token can use. The scopes are the same as the <%= link_to "REST API's", doc_path("api", anchor: "scopes") %>.</p>
+
+<%= doc_heading "Tools" %>
+<% McpWorkspace::TOOLS.each do |name, tool| %>
+  <div class="endpoint">
+    <p class="endpoint-head">
+      <code><%= name %></code>
+      <span class="endpoint-scope"><%= mcp_scope_label(tool[:scope]) %></span>
+    </p>
+    <p><%= inline_code(tool[:description]) %></p>
+    <% if tool[:properties].any? %>
+      <ul class="endpoint-args">
+        <% required = tool[:required] || [] %>
+        <% tool[:properties].each do |key, schema| %>
+          <li>
+            <code><%= key %></code>
+            <span class="muted"><%= schema_type(schema) %><%= required.include?(key.to_s) ? ", required" : "" %></span>
+            <% if schema[:description] %> · <%= inline_code(schema[:description]) %><% end %>
+          </li>
+        <% end %>
+      </ul>
+    <% end %>
+  </div>
+<% end %>
+
+<%= doc_heading "Resources" %>
+<p><code>resources/list</code> lists the 200 most recently changed notes to a token holding <code>read:notes</code>. Each record family is also a resource template:</p>
+<% McpWorkspace::RESOURCES.each do |family, scope| %>
+  <div class="endpoint">
+    <p class="endpoint-head">
+      <code><%= McpWorkspace::URI_PREFIX %><%= family %>/{id}</code>
+      <span class="endpoint-scope"><code><%= scope %></code></span>
+    </p>
+    <p>One <%= family.singularize %> as JSON, the same shape the REST API answers.</p>
+  </div>
+<% end %>

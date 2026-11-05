@@ -1,0 +1,58 @@
+<% page_title "REST API" %>
+<% base = "#{request.base_url}/api/v1" %>
+<h1>REST API</h1>
+<p class="docs-lede">The JSON API the web app, desktop app and browser extension use. Everything they do, you can do with a token.</p>
+
+<%= doc_heading "Requests" %>
+<p>Send JSON to <code><%= base %></code> and read JSON back. Every request after sign-in carries a token:</p>
+<pre><code>curl <%= base %>/tasks \
+  -H "Authorization: Bearer &lt;token&gt;" \
+  -H "X-Aquamarine-Account: &lt;workspace id&gt;"</code></pre>
+<p>Make a token in the app under Settings → Devices, or with <code>POST /settings/devices</code>. Native clients get one from the sign-in endpoints below. <code>X-Aquamarine-Account</code> (or an <code>account_id</code> parameter) picks the workspace; it can be left out when the person has one workspace or the token is scoped, since a scoped token only works in the workspace it was made in.</p>
+<p>Clients that keep a local copy poll <code>GET /changes?since=&lt;cursor&gt;</code> to catch up with what changed elsewhere.</p>
+
+<%= doc_heading "Scopes" %>
+<p>A token made without a scope list can do everything its owner can. A token with a list is refused anything outside it. GET requests need the read scope of their family; other methods need the write scope.</p>
+<div class="docs-table">
+  <table>
+    <thead><tr><th>Scope</th><th>Covers</th></tr></thead>
+    <tbody>
+      <% ApiScope::FAMILIES.each do |family, what| %>
+        <tr><td><code>read:<%= family %></code></td><td>Read <%= what %></td></tr>
+        <tr><td><code>write:<%= family %></code></td><td>Change <%= what %></td></tr>
+      <% end %>
+      <% ApiScope::EXTRA.each do |scope, what| %>
+        <tr><td><code><%= scope %></code></td><td><%= what %></td></tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>
+<p>Each endpoint below lists what a scoped token needs. "Full token" means scoped tokens are refused.</p>
+
+<%= doc_heading "Errors" %>
+<p>Errors answer <code>{ "error": "…" }</code> with these statuses:</p>
+<div class="docs-table">
+  <table>
+    <tbody>
+      <tr><td><code>401</code></td><td>No token, or one that has been signed out.</td></tr>
+      <tr><td><code>403</code></td><td>The token lacks a scope (the body lists them under <code>scopes</code>), the profile is not set up, or the workspace is not the caller's.</td></tr>
+      <tr><td><code>404</code></td><td>No such record in this workspace.</td></tr>
+      <tr><td><code>409</code></td><td>The action needs confirmation, such as taking a published page down. The body says what would be affected; repeat the request with the flag it names.</td></tr>
+      <tr><td><code>422</code></td><td>The record did not validate. <code>error</code> holds the messages.</td></tr>
+      <tr><td><code>429</code></td><td>Too many sign-in attempts. Try again in a few minutes.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<% ApiDocs.sections.each do |controller, endpoints| %>
+  <%= doc_heading api_section_title(controller) %>
+  <% endpoints.each do |endpoint| %>
+    <div class="endpoint">
+      <p class="endpoint-head">
+        <code><%= endpoint.verbs.join(", ") %> <%= endpoint.path %></code>
+        <span class="endpoint-scope"><%= api_scope_label(endpoint.scope) %></span>
+      </p>
+      <p><%= inline_code(endpoint.description) %></p>
+    </div>
+  <% end %>
+<% end %>
