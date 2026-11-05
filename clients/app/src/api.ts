@@ -6,10 +6,13 @@ import type { GithubWebStart, Onboarding, OnboardingStep, Publication, Publicati
 
 export class ApiError extends Error {
   status: number;
+  // The parsed error body, e.g. the publications a 409 names.
+  data: any;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, data: any = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 
   get unauthenticated(): boolean {
@@ -82,7 +85,7 @@ export class Api {
     if (response.status >= 400) {
       let data: any = null;
       try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
-      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`);
+      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`, data);
       if (error.unauthenticated) this.onUnauthenticated?.(error);
       throw error;
     }
@@ -126,7 +129,9 @@ export class Api {
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
   // Owner only; every record in the workspace goes with it.
   // Published pages go offline with it, which the caller has confirmed.
-  deleteWorkspace(id: string) { return this.send("DELETE", `/accounts/${id}`, { body: { confirm_takedown: true } }); }
+  deleteWorkspace(id: string, confirmTakedown = false) {
+    return this.send("DELETE", `/accounts/${id}`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }

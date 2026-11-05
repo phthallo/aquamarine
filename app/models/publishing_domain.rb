@@ -80,8 +80,9 @@ class PublishingDomain < ApplicationRecord
     raise Publication::ConfirmationNeeded.new(live, action: "moves") if live.any? && !ActiveModel::Type::Boolean.new.cast(confirmed)
     transaction do
       moved.each(&:move_to_main_host!)
-      # Whoever verifies the host next decides what its addresses show.
-      PublishedSlug.where(host: host).delete_all
+      # Whoever verifies the host next decides what its addresses show. A
+      # pending copy of a host another workspace verified owns none of them.
+      PublishedSlug.where(host: host).delete_all if verified?
       destroy!
     end
     moved

@@ -70,7 +70,7 @@ The `Page` JSON gains `publication: { url, published_at, stale }`, where
 
 Rails serves an HTML page at `/p/:slug` (default host) or `/:slug` (a
 verified custom domain). Markdown is turned into HTML in the browser by a
-second Vite entry, `clients/app/src/public.ts`, which imports the same
+second Vite entry, `clients/app/src/published.ts`, which imports the same
 `markdown.ts` and `theme.ts` as the app. That gives one renderer, not two
 that drift apart.
 
@@ -94,14 +94,15 @@ The server never sends the raw snapshot. At view time it builds a
   reach the snapshot at all.
 
 The response embeds `{ view_body, title, look, display, author, edited_at,
-published_at, counts }` as JSON in a nonce'd script tag. `public.ts`
+published_at, counts }` as JSON in a `type="application/json"` script tag. `published.ts`
 renders it. `<noscript>` shows the view body as escaped preformatted
 text. The meta description is the first 160 plain characters, plus
 Open Graph tags.
 
 Headers and CSP for published pages:
-`script-src 'self' 'nonce-…'`, `style-src 'self' 'nonce-…'` (custom CSS
-goes into a nonce'd style tag), `img-src https: data:`, `connect-src
+`script-src 'self'`, `style-src 'self' 'unsafe-inline'` (published.ts
+writes the theme tokens and custom CSS into style tags at runtime, which a
+per-response nonce can't cover), `img-src https: data:`, `connect-src
 'self'`, `form-action 'self'`, `frame-ancestors 'none'`. Browser session
 cookies are HttpOnly and never needed here. An optional `PUBLISH_HOST`
 env var serves published pages from a separate host. That is
@@ -218,7 +219,7 @@ is unpublished later goes grey without a republish.
   outside this repo; the docs page explains it. **Likely blocker:** proxy
   config can't be verified from the repo.
 - Removing a domain: confirmation lists its publications. They move to the
-  default host under the same slug, or a suffixed one on collision. The
+  default host under the same slug, or a new default slug on collision. The
   panel shows the new URLs. Old domain URLs stop resolving once DNS
   changes.
 
@@ -291,8 +292,9 @@ automatically.
   and MCP, self-hosting). No gradients, no icon grid of cards.
 - Theme selector: a compact select in the header with System, Light, Dark
   and the presets from `theme.ts`. It applies at once via `applyTheme` and
-  is remembered in localStorage (try/catch). Home, docs and the password
-  and expired screens share the `public.ts` bundle.
+  is remembered in localStorage (try/catch). Home and docs use the
+  `site.ts` bundle; published pages and their password screen use
+  `published.ts`.
 
 ## Docs
 
@@ -321,8 +323,8 @@ automatically.
 | Tag links | plain text |
 | Backlink count | only live published backlinks |
 | Frontmatter (may hold private data) | hidden by default; Properties toggle shows it, and the check lists the keys |
-| Obsidian `%%comments%%`, HTML comments | stripped at publish |
-| Custom CSS | loaded on the published page only, in a nonce'd style tag; never on the password screen; HTML is already sanitized by `markdown.ts` |
+| Obsidian `%%comments%%`, HTML comments | stripped at publish everywhere except fenced code that opens a block (start of body or after a blank line). Inline code is not trusted: its comments are stripped and its links rewritten, since a regex can't match CommonMark's inline rules and a mismatch would send private text raw. A body with a `<pre>`, `<script>`, `<style>`, `<textarea>`, `<?` or `<!` HTML block keeps no code at all. |
+| Custom CSS | loaded on the published page and its password screen (the author's look, at the user's request; the page content is not sent until unlocked); `</style>` can't break out since it is set as `textContent`; HTML is already sanitized by `markdown.ts` |
 | Custom CSS hides the badge | allowed; the badge is a toggle anyway |
 | Slug taken / reserved / bad characters | inline error under the field, with a suggested free slug |
 | Slug changed | `301` from the old one |
@@ -401,3 +403,26 @@ Approved 2026-11-04.
 2. The credited author is the member who first published the page.
 3. Published pages are served under `/p/` on the main host; `PUBLISH_HOST`
    is not built for now.
+4. Password-locked pages load the author's theme and custom CSS.
+
+## Status
+
+Built and verified on `feat/web-publishing`, through two review rounds.
+
+Outside the repo: the TLS proxy for custom domains (Caddy
+`on_demand_tls` with `ask` pointed at `/domains/tls_allowed`) is not set
+up here and is unverified.
+
+Known gaps, not blocking:
+
+- The `check` call reads the saved display settings, so turning
+  Properties on in the same publish skips the frontmatter link warning.
+  The alias is still the only text shown.
+- An unclosed `%%` inside inline code hides the rest of the page.
+- The custom-domain index shows the published date when that toggle is
+  off. It also lists every page without a password.
+- A malformed `expires_at` is saved as no expiry.
+- Takedown confirmation lists are read outside the transaction that acts
+  on them, and two first publishes racing for one slug report it as
+  taken.
+- `/up`, `/client` and `/extensions` also answer on custom hosts.

@@ -15,9 +15,15 @@ class Publication < ApplicationRecord
   RESERVED = %w[p docs api mcp session profile accounts integrations up client assets].freeze
 
   LINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/
-  # Code is matched first so links and comments inside it are kept as typed.
+  # Links and comments inside code are kept as typed, so anything matched as
+  # code must also be code to the renderer, or private text is sent raw.
+  # Only fences that open a block and close no later than CommonMark's are
+  # matched; inline code is not, so comments in it are dropped too.
+  FENCE = /(?:\A|(?<=\n\n))(?:(?<tick>`{3,})[^`\n]*\n.*?(?:^ {0,3}\k<tick>[^\n]*$|\z)|(?<tilde>~{3,})[^\n]*\n.*?(?:^ {0,3}\k<tilde>[^\n]*$|\z))/m
+  # HTML blocks of these kinds run across blank lines and swallow fences.
+  RAW_HTML_BLOCK = /^ {0,3}(?:<(?:pre|script|style|textarea)\b|<[?!])/i
+  NO_CODE = /(?!)/
   # An unclosed comment runs to the end, as in Obsidian.
-  CODE = /^(?<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^\k<fence>[^\n]*$|\z)|(?<tick>`+)(?:(?!\k<tick>).)+?\k<tick>/m
   COMMENT = /%%.*?(?:%%|\z)|<!--.*?(?:-->|\z)/m
   FILE = /\.(?!md\z)[a-z0-9]{1,5}\z/i
 
@@ -114,7 +120,11 @@ class Publication < ApplicationRecord
 
   # Drops Obsidian and HTML comments outside code.
   def self.strip_comments(text)
-    text.gsub(Regexp.union(CODE, COMMENT)) { |match| match.match?(/\A[`~]/) ? match : "" }
+    text.gsub(Regexp.union(code(text), COMMENT)) { |match| match.match?(/\A[`~]/) ? match : "" }
+  end
+
+  def self.code(text)
+    text.match?(RAW_HTML_BLOCK) ? NO_CODE : FENCE
   end
 
   def self.default_slug(title)
@@ -296,7 +306,8 @@ class Publication < ApplicationRecord
     pages = page.account.pages.where(id: targets.values.compact).index_by(&:id)
     publications = where(page_id: pages.keys).index_by(&:page_id)
     own_expiry = page.publication&.expires_at
-    items = draft.body.sub(Page::FRONTMATTER, "").gsub(CODE, "").scan(LINK).uniq.filter_map do |embed, title, _label|
+    shown = draft.display["properties"] ? draft.body : draft.body.sub(Page::FRONTMATTER, "")
+    items = shown.gsub(code(shown), "").scan(LINK).uniq.filter_map do |embed, title, _label|
       title = title.strip
       target = pages[targets[title.downcase]]
       kind = embed.present? ? "embed" : "link"
@@ -334,7 +345,7 @@ class Publication < ApplicationRecord
   end
 
   def view_body(source, hrefs)
-    source.gsub(Regexp.union(CODE, LINK)) do |match|
+    source.gsub(Regexp.union(Publication.code(source), LINK)) do |match|
       next match if match.match?(/\A[`~]/)
       embed, target, label = match.match(LINK).captures
       target = target.strip
@@ -355,13 +366,18 @@ class Publication < ApplicationRecord
   def properties
     match = body.match(Page::FRONTMATTER) or return {}
     data = YAML.safe_load(match[1], permitted_classes: Page::PROPERTY_CLASSES)
-    data.is_a?(Hash) ? data.transform_values { _1.is_a?(Array) ? _1.map(&:to_s) : _1.to_s } : {}
+    return {} unless data.is_a?(Hash)
+    # Like a link in the body, an aliased link shows only its alias.
+    text = ->(value) { value.to_s.gsub(LINK) { ($3.to_s.strip.presence || $2).strip } }
+    data.transform_values { _1.is_a?(Array) ? _1.map(&text) : text.(_1) }
   rescue Psych::Exception
     {}
   end
 
   def counts(source)
-    words = source.gsub(LINK) { ($3.to_s.strip.presence || $2).strip }.split(/\s+/).count(&:present?)
+    # Counted as visitors read it, so a hidden title's length stays hidden.
+    source = source.gsub(LINK) { ($3.to_s.strip.presence || $2).strip }
+    words = source.split(/\s+/).count(&:present?)
     backlinks = page_id ? Publication.live.where.not(id: id).where("? = ANY(linked_page_ids)", page_id).count : 0
     { words: words, characters: source.length, backlinks: backlinks }
   end

@@ -103,8 +103,8 @@ class PublishedPagesController < ActionController::Base
     json = %(<script type="application/json" id="publication">#{ERB::Util.json_escape(data.to_json)}</script>)
     SHELL.read
       .gsub(%r{(src|href)="\./}, '\1="/client/')
-      .sub("<head>", "<head>#{head}")
-      .sub(%(<div id="published"></div>), %(<div id="published">#{content}</div>#{json}))
+      .sub("<head>") { "<head>#{head}" }
+      .sub(%(<div id="published"></div>)) { %(<div id="published">#{content}</div>#{json}) }
   end
 
   def meta_tags(view)

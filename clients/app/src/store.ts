@@ -245,10 +245,10 @@ export class Store extends EventTarget {
 
   // Deletes the current workspace and moves to another, or to the
   // workspace chooser when none is left.
-  async deleteWorkspace() {
+  async deleteWorkspace(confirmTakedown = false) {
     const id = this.accountId;
     if (!id) return;
-    await this.api.deleteWorkspace(id);
+    await this.api.deleteWorkspace(id, confirmTakedown);
     this.stop();
     this.accounts = this.accounts.filter((a) => a.id !== id);
     this.me = null;

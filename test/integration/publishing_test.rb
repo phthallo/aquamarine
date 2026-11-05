@@ -75,7 +75,10 @@ class PublishingTest < ActionDispatch::IntegrationTest
     page = @account.pages.create!(title: "Index", body: <<~MD)
       [[Hiring]] [[Old]] [[Nowhere]] [[Locked]] [[Brief]] [[Index]]
       ![[chart.png]]
-      `[[In code]]`
+
+      ```
+      [[In code]]
+      ```
     MD
 
     put api_v1_page_publication_path(page), headers: @headers, as: :json
@@ -235,23 +238,47 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_nil view["author"]
   end
 
-  test "comments are left out of the snapshot and code is kept as typed" do
+  test "comments are left out of the snapshot and fenced code is kept as typed" do
     page = @account.pages.create!(title: "Notes", body: <<~MD)
       Kept %%hidden one%% text <!-- hidden two -->
-      Inline `%%code%%` stays.
 
       ```
       %%fenced%% stays
       ```
 
+      Press ` to open it
+
+      %%hidden four%% and [[Secret plan|the plan]]
+
+      then \\``code` %%hidden five%% ` and
+      - a `b
+      - %%hidden six%% `
+      # title `
+      %%hidden seven%% `
+          `x
+      %%hidden eight%% [[Secret plan|alias]] `
+      ```
+      %%hidden nine%% after a paragraph
+      ```
+
       Tail %%hidden three
       to the end
     MD
-    publish(page)
+    @account.pages.create!(title: "Secret plan", body: "")
+    publish(page, confirm: true)
     get json["path"]
 
-    %w[hidden\ one hidden\ two hidden\ three to\ the\ end].each { assert_not_includes response.body, _1 }
-    [ "`%%code%%`", "%%fenced%% stays", "Kept", "Tail" ].each { assert_includes view["body"], _1 }
+    hidden = %w[one two three four five six seven eight nine].map { "hidden #{_1}" }
+    [ *hidden, "Secret plan", "to the end" ].each { assert_not_includes response.body, _1 }
+    [ "%%fenced%% stays", "Kept", "Tail" ].each { assert_includes view["body"], _1 }
+  end
+
+  test "an HTML block that spans blank lines turns off code detection" do
+    page = @account.pages.create!(title: "Notes", body: "<pre>\n\n```\n%%hidden%% [[Secret plan|alias]]\n```\n</pre>\n")
+    @account.pages.create!(title: "Secret plan", body: "")
+    publish(page, confirm: true)
+    get json["path"]
+    [ "hidden", "Secret plan" ].each { assert_not_includes response.body, _1 }
   end
 
   test "counts, author and toggles" do
@@ -269,6 +296,18 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_nil view["author"]
     assert_nil view["counts"]
     assert view["display"]["outline"]
+  end
+
+  test "shown properties hide aliased link titles and their links are checked" do
+    @account.pages.create!(title: "Secret plan", body: "x")
+    page = @account.pages.create!(title: "Notes", body: "---\nrelated: \"[[Secret plan|the plan]]\"\n---\nhi")
+    publish(page, display: { properties: true }, confirm: true)
+
+    get check_api_v1_page_publication_path(page), headers: @headers
+    assert_includes json["items"].map { [ _1["title"], _1["reason"] ] }, [ "Secret plan", "private" ]
+    get published_page_path(slug(page))
+    assert_equal({ "related" => "the plan" }, view["properties"])
+    assert_not_includes response.body, "Secret plan"
   end
 
   test "the first publisher stays credited after leaving the workspace" do
@@ -405,6 +444,13 @@ class PublishingTest < ActionDispatch::IntegrationTest
     page = @account.pages.create!(title: "Garden", body: "x")
     put api_v1_page_publication_path(page), headers: @headers, params: { domain_id: domain.id }, as: :json
     address = slug(page)
+
+    _, _, rival = create_workspace("rival@aquamarine.test")
+    rival.publishing_domains.create!(host: "notes.example.org").remove!(false)
+    host! "notes.example.org"
+    get "/#{address}"
+    assert_response :success
+    host! "www.example.com"
 
     delete api_v1_publishing_domain_path(domain), headers: @headers
     assert_response :conflict

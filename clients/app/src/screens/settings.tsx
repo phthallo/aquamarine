@@ -7,6 +7,8 @@ import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
 import { confirm } from "./confirm";
+import { shortList } from "./takedown";
+import { ApiError } from "../api";
 import { Row } from "./settings/row";
 import { Members } from "./settings/members";
 import { Devices } from "./settings/devices";
@@ -77,12 +79,23 @@ export function Settings(props: { store: Store }) {
     if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) props.store.signOut();
   }
   async function deleteWorkspace() {
-    const live = [...store().pages.values()].filter((p) => p.publication?.live);
-    const body = live.length
-      ? `${live.length === 1 ? "1 published page goes" : `${live.length} published pages go`} offline for good: ${live.map((p) => store().publicUrl(p.publication!)).join(", ")}.`
-      : undefined;
-    const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { body, action: "Delete workspace", danger: true });
-    if (ok) await attempt(() => props.store.deleteWorkspace());
+    const offline = (urls: string[]) =>
+      `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline for good: ${shortList(urls)}.`;
+    const shown = [...store().pages.values()].filter((p) => p.publication?.live).map((p) => store().publicUrl(p.publication!));
+    const title = `Delete the workspace "${store().workspaceName}" and everything in it for every member?`;
+    if (!(await confirm(title, { body: shown.length ? offline(shown) : undefined, action: "Delete workspace", danger: true }))) return;
+    await attempt(async () => {
+      try {
+        await props.store.deleteWorkspace();
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        // The local page list can be partial; the server names every live page.
+        const urls: string[] = (e.data?.publications || []).map((p: { url: string }) => p.url);
+        if (urls.some((u) => !shown.includes(u)) &&
+          !(await confirm(title, { body: offline(urls), action: "Delete workspace", danger: true }))) return;
+        await props.store.deleteWorkspace(true);
+      }
+    });
   }
   function onKey(e: KeyboardEvent) {
     const i = SETTINGS_TABS.indexOf(tab());
