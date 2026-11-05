@@ -21,7 +21,8 @@ module DocsHelper
       plugins: { syntax_highlighter: nil })
     doc = Nokogiri::HTML5.fragment(html)
     doc.css("h2, h3").each do |heading|
-      heading["id"] = heading.text.parameterize
+      # GitHub's anchor for the heading, so the files' own #links work in both places.
+      heading["id"] = heading.text.strip.downcase.gsub(/[^\p{Word}\- ]/, "").tr(" ", "-")
       (@doc_outline ||= []) << [ heading["id"], heading.text ] if heading.name == "h2"
     end
     doc.css("ul, ol").each { _1["class"] = "docs-list" }

@@ -9,7 +9,7 @@ class Api::V1::ExtensionRecordsController < Api::V1::BaseController
   def index
     filter = params[:filter].present? ? JSON.parse(params[:filter]) : nil
     return render(json: { error: "filter must be a JSON object" }, status: :bad_request) unless filter.nil? || filter.is_a?(Hash)
-    render json: ExtensionRecord.search(records, query: params[:query], filter: filter, limit: params[:limit]).map { serialize(_1) }
+    render json: ExtensionRecord.search(records, query: params[:query], filter: filter, limit: params[:limit], offset: params[:offset]).map { serialize(_1) }
   rescue JSON::ParserError
     render json: { error: "filter must be a JSON object" }, status: :bad_request
   end

@@ -48,8 +48,12 @@ export interface Installed {
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
-// What a view's action may answer: a path in the same view to open.
-export interface ViewResult { go?: string }
+// What a view's action may answer: a path in the same view to open, and a
+// status line, optionally with a button that runs another action.
+export interface ViewResult { go?: string; toast?: string | { text?: string; undo?: { action?: string; value?: unknown; label?: string } } }
+export interface ViewToast { text: string; undo: { action: string; value: string; label: string } | null }
+export interface ViewOutcome { path: string; toast: ViewToast | null }
+const TOAST_LIMIT = 200;
 
 export interface ExtensionState {
   id: string;
@@ -393,7 +397,7 @@ export class ExtensionHost extends EventTarget {
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
     const sandbox = this.makeSandbox(ext.code, {
-      manifest: { id: manifest.id, name: manifest.name, version: manifest.version },
+      manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
     const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), seq: 0, pending: new Map(), commandsRunning: 0 };
@@ -567,15 +571,15 @@ export class ExtensionHost extends EventTarget {
   }
 
   // Runs a view's action for something the person did, and answers the
-  // path to show next.
-  async viewAction(extensionId: string, viewId: string, name: string, data: Record<string, unknown>, path: string): Promise<string> {
+  // path to show next and any status line to show.
+  async viewAction(extensionId: string, viewId: string, name: string, data: Record<string, unknown>, path: string): Promise<ViewOutcome> {
     const ext = this.running.get(extensionId);
     if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
     ext.commandsRunning++;
     try {
       const result = await this.ask(ext, { t: "action", view: viewId, name, data, ctx: { path } }, COMMAND_TIMEOUT) as ViewResult | null;
       const go = result && typeof result.go === "string" ? result.go : path;
-      return VIEW_PATH.test(go) ? go : path;
+      return { path: VIEW_PATH.test(go) ? go : path, toast: viewToast(result?.toast) };
     } finally {
       ext.commandsRunning--;
     }
@@ -701,6 +705,7 @@ const HANDLERS: Record<string, Handler> = {
     if (typeof o.query === "string" && o.query) query.query = o.query;
     if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
     if (typeof o.limit === "number") query.limit = String(o.limit);
+    if (typeof o.offset === "number") query.offset = String(o.offset);
     return ext.api.get(recordsPath(ext, name), query);
   },
   "records.get"(ext, [name, recordId]) { return ext.api.get(`${recordsPath(ext, name)}/${id(recordId)}`); },
@@ -708,6 +713,18 @@ const HANDLERS: Record<string, Handler> = {
   "records.update"(ext, [name, recordId, data]) { return ext.api.patch(`${recordsPath(ext, name)}/${id(recordId)}`, { data: obj(data, "data") }); },
   async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); }
 };
+
+// A toast is plain text the app shows itself; its button can only run one
+// of the view's actions.
+function viewToast(toast: ViewResult["toast"]): ViewToast | null {
+  const t = typeof toast === "string" ? { text: toast } : toast && typeof toast === "object" ? toast : null;
+  if (!t || typeof t.text !== "string" || !t.text.trim()) return null;
+  const u = t.undo && typeof t.undo === "object" && typeof t.undo.action === "string" && t.undo.action ? t.undo : null;
+  return {
+    text: t.text.slice(0, TOAST_LIMIT),
+    undo: u ? { action: u.action!, value: u.value == null ? "" : String(u.value), label: typeof u.label === "string" && u.label ? u.label.slice(0, 30) : "Undo" } : null
+  };
+}
 
 // Only the extension's own declared collections, so a name never reaches
 // another path.

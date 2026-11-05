@@ -394,9 +394,12 @@ export function fakeServer(options = {}) {
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");
         const query = (u.searchParams.get("query") || "").toLowerCase();
+        const offset = Number(u.searchParams.get("offset") || 0);
+        const limit = Math.min(Number(u.searchParams.get("limit") || 500), 500);
         return json(mine
           .filter((r) => !filter || contains(r.data, JSON.parse(filter)))
-          .filter((r) => !query || JSON.stringify(Object.values(r.data)).toLowerCase().includes(query)));
+          .filter((r) => !query || JSON.stringify(Object.values(r.data)).toLowerCase().includes(query))
+          .slice(offset, offset + limit));
       }
       if (!recordId && method === "POST") {
         const record = { id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data };

@@ -60,7 +60,7 @@ module ExtensionDocs
       | `GET /api/v1/extensions` | The registered extensions, with their collections and MCP tool names |
       | `PUT /api/v1/extensions/<id>` | Registers `{ name, version, collections, tools }`; needs `write:settings` |
       | `DELETE /api/v1/extensions/<id>` | Removes the registration and its tools; the records stay |
-      | `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text, `filter` (a JSON object) keeps records that contain it, `limit` up to #{ExtensionRecord::LIST_LIMIT} |
+      | `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text, `filter` (a JSON object) keeps records that contain it, `limit` up to #{ExtensionRecord::LIST_LIMIT}, `offset` skips that many matches |
       | `POST /api/v1/extensions/<id>/records/<collection>` | Creates a record from `{ data }` |
       | `GET /api/v1/extensions/<id>/records/<collection>/<record id>` | One record |
       | `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it |
@@ -74,7 +74,7 @@ module ExtensionDocs
       Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
       become underscores), shown to tokens with `read:extensions` for `list`
       and `get` and `write:extensions` for the rest. `list` takes `query`,
-      `filter` and `limit`; `get` and `delete` take `id`; `create` takes the
+      `filter`, `limit` and `offset`; `get` and `delete` take `id`; `create` takes the
       collection's schema; `update` takes `id` and any of the schema's fields.
 
       ## MCP server

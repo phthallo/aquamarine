@@ -179,13 +179,28 @@ How the HTML talks back to the extension:
 | `data-go="<path>"` | Opens that path in the view. `""` is the view's root. |
 | `<form data-action="x">` | On submit, `action("x", fields, { path })`. A field named `x[]` arrives as a list. |
 | `<button data-action="x" data-value="v">` | On click, `action("x", { value: "v" }, { path })`. |
-| `<input>`/`<select>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. |
+| `<input>`/`<select>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. A checkbox's `data-value` arrives as `item`. |
 | `data-url="https://..."` | Opens the address in the system browser. `href` is removed. |
 | `data-command="<id>"` | Runs one of the extension's commands. |
+| `data-note="<page id>"` | Opens that page of the workspace. |
+| `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
 
-`action` may return `{ go: path }` to move to another path. Paths are
-segments of letters, digits, `-` and `_` separated by `/`, such as
-`<record id>/edit`.
+`action` may return `{ go: path }` to move to another path, and `toast`
+for a line in the status bar: `{ toast: "Saved" }`, or
+`{ toast: { text: "Deleted", undo: { action: "restore", value: id } } }`
+for one with an Undo button that runs that action. Paths are segments of
+letters, digits, `-` and `_` separated by `/`, such as `<record id>/edit`.
+
+The same tab, with search, a form built from the schema, editing and
+Delete with Undo, takes one call:
+
+```js
+aquamarine.ui.crud({ id: "books", name: "Reading list", icon: "book", collection: "books", singular: "book" });
+```
+
+[Components](components.md) covers it and the other builders: forms,
+tables, confirmations, dates, charts, page and tag pickers and sortable
+lists.
 
 Do not name a form field `name`, `id` or anything else that is a property
 of a form element: the app removes it. The recipes extension uses

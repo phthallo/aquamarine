@@ -87,6 +87,16 @@ class ApiExtensionRecordsTest < ActionDispatch::IntegrationTest
     assert_equal "Banana nut bread", json.dig("data", "name")
   end
 
+  test "listing pages through matches with limit and offset" do
+    %w[Ada Grace Hedy].each { post "/api/v1/extensions/people/records/people", params: { data: { name: _1 } }.to_json, headers: @full }
+    pages = [ 0, 2, 3 ].map do |offset|
+      get "/api/v1/extensions/people/records/people", params: { limit: 2, offset: offset }, headers: @full
+      json.map { _1.dig("data", "name") }
+    end
+    assert_equal [ 2, 1, 0 ], pages.map(&:size)
+    assert_equal %w[Ada Grace Hedy], pages.flatten.sort
+  end
+
   test "listing filters by contained values and searches text" do
     post "/api/v1/extensions/people/records/people", params: { data: { name: "Ada", company: "Analytical" } }.to_json, headers: @full
     ada = json["id"]

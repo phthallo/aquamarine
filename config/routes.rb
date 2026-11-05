@@ -17,7 +17,7 @@ Rails.application.routes.draw do
   post "mcp", to: "mcp#create"
   match "mcp", to: "mcp#unsupported", via: %i[get delete]
   get "docs", to: "docs#index", as: :docs
-  get "docs/:page", to: "docs#show", as: :doc, constraints: { page: /api|mcp|publishing|self-hosting|extensions|extension-api|sharing-extensions/ }
+  get "docs/:page", to: "docs#show", as: :doc, constraints: { page: /api|mcp|publishing|self-hosting|extensions|extension-components|extension-api|sharing-extensions/ }
 
   # Sign in and sign up share one screen.
   resource :session, only: %i[new create destroy] do

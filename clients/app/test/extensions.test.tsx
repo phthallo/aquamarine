@@ -12,6 +12,7 @@ import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/exten
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView } from "../src/extensions/view";
+import { drawCharts, enhancePickers, enhanceReorder, shortcutTarget } from "../src/extensions/enhance";
 import spec from "../src/extensions/spec.json";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
@@ -44,9 +45,9 @@ async function workspace() {
 
 // Installs an extension made of `code` with `scopes`, enabled, and returns a
 // way to call its API as the sandbox would.
-async function running(code: string, scopes: string[] = ["read:notes"]) {
+async function running(code: string, scopes: string[] = ["read:notes"], extra: Record<string, unknown> = {}) {
   const ctx = await workspace();
-  const manifest = { ...MANIFEST, scopes };
+  const manifest = { ...MANIFEST, scopes, ...extra };
   ctx.host.fetchFn = ((url: string) => Promise.resolve(new Response(url.endsWith("manifest.json") ? JSON.stringify(manifest) : url.endsWith("index.json") ? JSON.stringify([{ id: "probe", name: "Probe", url: "probe/" }]) : code))) as typeof fetch;
   await ctx.host.install((await ctx.host.index())[0]);
   await ctx.host.enable("probe");
@@ -374,7 +375,7 @@ describe("extension tabs", () => {
 
     // Moving "Cream together" above the preheat note goes through the redrawn
     // form; "Beat in" must follow it to its new number for the table to match.
-    const edit = (data: Record<string, unknown>) => host.viewAction("recipes", "recipes", "save", data, "new");
+    const edit = async (data: Record<string, unknown>) => (await host.viewAction("recipes", "recipes", "save", data, "new")).path;
     await edit({ ...BANANA_BREAD, op: "up:1" });
     const id = await edit(submitted(await host.renderView("recipes", "recipes", "new"), "save"));
     const saved = [...server.state.requests].reverse().find((r: any) => r.method === "POST" && r.path === "/extensions/recipes/records/recipes")!;
@@ -400,7 +401,7 @@ describe("extension tabs", () => {
 
     await host.viewAction("recipes", "recipes", "servings", { value: "2" }, id);
     expect(await host.renderView("recipes", "recipes", id)).toContain("4 eggs");
-    expect(await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).toBe("");
+    expect((await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).path).toBe("");
     expect(server.state.records).toEqual([]);
 
     await host.uninstall("recipes");
@@ -411,13 +412,13 @@ describe("extension tabs", () => {
   it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {
     const { host, server } = await community("recipes");
     const render = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("recipes", "recipes", path)); return el; };
-    const act = (name: string, data: Record<string, unknown>, path = "") => host.viewAction("recipes", "recipes", name, data, path);
+    const act = async (name: string, data: Record<string, unknown>, path = "") => (await host.viewAction("recipes", "recipes", name, data, path)).path;
     const ingredients = [...BANANA_BREAD.step_ingredients];
     ingredients[5] = "1/2 cup walnuts, chopped #baking";
     const bread = await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "save" }, "new");
     await act("save", { recipe_name: "Toast", keywords: "breakfast", cook_minutes: "5", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "save" }, "new");
 
-    const walnuts = server.state.records.find((r: any) => r.id === bread).data.steps[5].ingredients[0];
+    const walnuts = server.state.records.find((r: any) => r.id === bread)!.data.steps[5].ingredients[0];
     expect(walnuts).toEqual({ amount: 0.5, unit: "cup", food: "walnuts", note: "chopped", category: "baking" });
     expect((await render(`${bread}/edit`)).textContent).toContain("½ cup walnuts, chopped #baking");
     const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
@@ -448,7 +449,7 @@ describe("extension tabs", () => {
 
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
     const { host, server, store } = await community("people");
-    const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("people", "people", name, data, path);
+    const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
     const ada = await act("save", { full_name: "Ada", birthday_month: ["12"], birthday_day: ["10"], birthday_year: [""] }, "new");
     const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"] }, "new");
     await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, ada);
@@ -470,7 +471,7 @@ describe("extension tabs", () => {
     await act("gift", { gift_status: "idea", gift_title: "Punch cards" }, ada);
     await act("debt", { debt_direction: "they_owe", debt_amount: "30" }, ada);
     await act("debt", { debt_direction: "you_owe", debt_amount: "12.5", debt_reason: "Lunch" }, ada);
-    const idea = server.state.records.find((r: any) => r.collection === "gifts").id;
+    const idea = server.state.records.find((r: any) => r.collection === "gifts")!.id;
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 1));
     try {
@@ -480,7 +481,7 @@ describe("extension tabs", () => {
     }
     expect(await host.renderView("people", "people", ada)).toContain("They owe you 17.50");
     await act("gift_given", { value: idea }, ada);
-    await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe").id }, ada);
+    await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
     const settled = await host.renderView("people", "people", ada);
     expect(settled).toContain("You owe them 12.50");
     expect(settled).not.toContain("Mark given");
@@ -503,6 +504,89 @@ describe("extension tabs", () => {
 
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
+  });
+
+  it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
+    const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: {
+      name: { type: "string", maxLength: 300 }, pages: { type: "integer", minimum: 1 }, read: { type: "boolean" },
+      shelf: { enum: ["home", "work"], "x-labels": { home: "At home", work: "At work" } }, tags: { type: "array", items: { type: "string" }, "x-input": "tags" }
+    } } };
+    const { host, server } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book", pageSize: 2 })`, [], { collections: { books } });
+    const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("probe", "books", name, data, path);
+    const page = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("probe", "books", path)); return el; };
+
+    // A property called `name` survives the cleaning, and a bad save keeps what was typed.
+    expect(await act("crud:books:save", { ...submitted(await host.renderView("probe", "books", "new"), "save"), "f.pages": "0" }, "new")).toEqual({ path: "new", toast: null });
+    const retry = await page("new");
+    expect([...retry.querySelectorAll(".ext-field-error")].map((e) => e.textContent)).toEqual(["Required", "At least 1"]);
+    expect(retry.querySelector<HTMLInputElement>("input[name='f.pages']")!.value).toBe("0");
+
+    const saved = await act("crud:books:save", { "f.name": "Piranesi", "f.pages": "272", "f.read": "true", "f.shelf": "home", "f.tags": ["fantasy"] }, "new");
+    const id = saved.path;
+    expect(saved.toast).toEqual({ text: "Saved", undo: null });
+    expect(server.state.records.find((r: any) => r.id === id)!.data).toEqual({ name: "Piranesi", pages: 272, read: true, shelf: "home", tags: ["fantasy"] });
+    expect((await page(id)).querySelector(".ext-facts-list")!.textContent).toContain("At home");
+
+    await act("crud:books:save", { ...submitted(await host.renderView("probe", "books", `${id}/edit`), "save"), "f.pages": "" }, `${id}/edit`);
+    expect(server.state.records.find((r: any) => r.id === id)!.data).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+
+    // Past the 500 records one list call answers, search still finds a record.
+    for (let i = 0; i < 600; i++) server.state.records.push({ id: `b${i}`, extension_id: "probe", collection: "books", data: { name: `Filler ${i}` } });
+    const titles = async () => [...(await page("")).querySelectorAll(".ext-rows strong")].map((s) => s.textContent);
+    expect(await titles()).toHaveLength(2);
+    await act("list:books:more", {}, "");
+    expect(await titles()).toHaveLength(4);
+    await act("list:books:search", { query: "filler 555" }, "");
+    expect(await titles()).toEqual(["Filler 555"]);
+    await act("list:books:clear", {}, "");
+
+    const gone = await act("crud:books:delete", { value: id }, id);
+    expect(gone).toEqual({ path: "", toast: { text: "Deleted book", undo: { action: "crud:books:restore", value: "1", label: "Undo" } } });
+    expect(server.state.records.some((r: any) => r.id === id)).toBe(false);
+    const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
+    expect(server.state.records.find((r: any) => r.id === back.path)!.data).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+  });
+
+  it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {
+    const { host, store } = await running(`
+      const { html, notePicker, tagPicker, sortable, chart } = aquamarine.ui;
+      aquamarine.views.register({ id: "v", name: "V", render: () => html\`
+        <form data-action="save">\${notePicker("page", "")}\${tagPicker("tags", ["<b>"])}</form>
+        \${sortable([{ id: "a", t: "A" }, { id: "b", t: "B" }, { id: "c", t: "C" }], { action: "reorder", label: (i) => i.t })}
+        \${chart({ type: "bar", label: "Books", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }] })}
+        <button data-go="new" data-key="n">New</button>\` });
+    `, []);
+    const root = document.createElement("div");
+    document.body.append(root);
+    root.innerHTML = sanitizeView(await host.renderView("probe", "v", ""));
+    const moves: [string, string[]][] = [];
+    enhancePickers(root, store);
+    enhanceReorder(root, (action, order) => moves.push([action, order]));
+    drawCharts(root);
+
+    const [pageBox, tagBox] = root.querySelectorAll<HTMLInputElement>("form input[role=combobox]");
+    pageBox.value = "hom";
+    pageBox.dispatchEvent(new Event("input"));
+    pageBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    tagBox.value = "#reading";
+    tagBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    const sent = new FormData(root.querySelector("form")!);
+    expect(pageBox.value).toBe("Home");
+    expect(sent.get("page")).toBe("p1");
+    expect(sent.getAll("tags[]")).toEqual(["<b>", "reading"]);
+
+    const b = root.querySelectorAll<HTMLElement>("[data-reorder] li")[1];
+    b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
+    expect(moves).toEqual([["reorder", ["b", "a", "c"]]]);
+
+    expect(root.querySelectorAll("[data-chart] svg path.mark")).toHaveLength(2);
+    expect(root.querySelector("[data-chart] table")!.textContent).toBe("Sep3Oct5");
+
+    expect(shortcutTarget(root, new KeyboardEvent("keydown", { key: "n" }))!.dataset.go).toBe("new");
+    const typing = new KeyboardEvent("keydown", { key: "n" });
+    Object.defineProperty(typing, "target", { value: tagBox });
+    expect(shortcutTarget(root, typing)).toBeNull();
+    root.remove();
   });
 
   it("cleans a view's HTML down to the forms and tables extensions build with", () => {
@@ -542,7 +626,7 @@ describe("sandbox", () => {
     };
     global.self = global;
     const context = createContext(global);
-    const source = workerSource("function Object() {}\naquamarine.settings; fetch('https://evil')", { manifest: { id: "x", name: "X", version: "1.0.0" }, methods: ["settings.get"], appVersion: "0.1.0", apiVersion: 1 });
+    const source = workerSource("function Object() {}\naquamarine.ui.html`<p>${1}</p>`; fetch('https://evil')", { manifest: { id: "x", name: "X", version: "1.0.0", collections: {} }, methods: ["settings.get"], appVersion: "0.1.0", apiVersion: 1 });
     runInContext(source, context);
     for (const name of DENIED_GLOBALS) expect(global[name]).toBeUndefined();
     expect(DENIED_GLOBALS).toEqual(expect.arrayContaining(["fetch", "XMLHttpRequest", "WebSocket", "importScripts", "indexedDB"]));
