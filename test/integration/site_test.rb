@@ -13,4 +13,24 @@ class SiteTest < ActionDispatch::IntegrationTest
     assert_select "header a[href=?]", accounts_path, text: "Open app"
     assert_select "header a", text: "Sign in", count: 0
   end
+
+  test "the docs pages render for visitors" do
+    get docs_path
+    assert_response :success
+
+    get doc_path("api")
+    assert_response :success
+    assert_select ".endpoint-head code", text: "GET /tasks"
+
+    get doc_path("mcp")
+    assert_response :success
+    assert_select ".endpoint-head code", text: "notes_list"
+
+    get doc_path("publishing")
+    assert_response :success
+    assert_select "td code", text: "_aquamarine.notes.example.com"
+
+    get "/docs/nope"
+    assert_response :not_found
+  end
 end

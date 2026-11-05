@@ -15,6 +15,9 @@
     <header class="site-header">
       <div class="site-bar">
         <%= link_to "Aquamarine", root_path, class: "site-wordmark" %>
+        <nav class="site-nav" aria-label="Site">
+          <%= link_to "Docs", docs_path, "aria-current": (controller_name == "docs" ? "page" : nil) %>
+        </nav>
         <div class="site-actions">
           <select data-theme-select aria-label="Theme" class="site-theme">
             <option value="system">System</option>
@@ -27,6 +30,6 @@
         </div>
       </div>
     </header>
-    <%= yield %>
+    <%= content_for?(:site_body) ? yield(:site_body) : yield %>
   </body>
 </html>

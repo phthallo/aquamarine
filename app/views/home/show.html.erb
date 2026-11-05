@@ -9,6 +9,7 @@
       <% else %>
         <%= link_to "Sign in", new_session_path, class: "btn-primary" %>
       <% end %>
+      <%= link_to "Read the docs", docs_path, class: "btn" %>
     </div>
   </section>
 
@@ -50,7 +51,7 @@
   <section class="home-feature">
     <h2>API and MCP</h2>
     <div>
-      <p>Everything the app does goes through a JSON API. Tokens can be limited to scopes such as <code>read:notes</code>. An MCP endpoint lets assistants read and write notes and tasks under the same scopes.</p>
+      <p>Everything the app does goes through a JSON API. Tokens can be limited to scopes such as <code>read:notes</code>. An MCP endpoint lets assistants read and write notes and tasks under the same scopes. See the <%= link_to "API", doc_path("api") %> and <%= link_to "MCP", doc_path("mcp") %> docs.</p>
     </div>
   </section>
 

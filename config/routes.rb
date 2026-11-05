@@ -1,11 +1,13 @@
 Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
-  # Before the ":account_id" scope, which would take "mcp" or "p" as a workspace.
+  # Before the ":account_id" scope, which would take "mcp", "p" or "docs" as a workspace.
   get "p/:slug", to: "published_pages#show", as: :published_page
   post "p/:slug", to: "published_pages#unlock"
   post "mcp", to: "mcp#create"
   match "mcp", to: "mcp#unsupported", via: %i[get delete]
+  get "docs", to: "docs#index", as: :docs
+  get "docs/:page", to: "docs#show", as: :doc, constraints: { page: /api|mcp|publishing/ }
 
   # Sign in and sign up share one screen.
   resource :session, only: %i[new create destroy] do
