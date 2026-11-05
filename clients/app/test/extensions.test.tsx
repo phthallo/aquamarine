@@ -161,9 +161,38 @@ describe("install, enable, disable, uninstall", () => {
     expect(again.states()[0]).toMatchObject({ id: "people", official: false });
   });
 
+  // A version raised in a manifest but not in the index never reaches installed copies.
+  it("lists each extension at its manifest's version in the index", async () => {
+    const { host } = await workspace();
+    for (const entry of await host.index()) {
+      const manifest = await (await communityFetch(`https://s/extensions/${entry.url}manifest.json`)).json();
+      expect(entry.version, entry.id).toBe(manifest.version);
+    }
+  });
+
+  it("offers an update when the index has a newer version, and keeps it enabled", async () => {
+    const { store, host } = await workspace();
+    const entries = await host.index();
+    await host.install(entries.find((e) => e.id === "word-count")!);
+    await host.enable("word-count");
+    expect(host.updates(entries)).toEqual([]);
+
+    const saved = JSON.parse(store.read("ext:word-count")!);
+    store.write("ext:word-count", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "0.9.0" } }));
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    const [update] = again.updates(entries);
+    expect(update).toMatchObject({ id: "word-count", version: "1.0.0" });
+
+    await again.install(update);
+    await settle();
+    expect(again.updates(entries)).toEqual([]);
+    expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.0" } });
+  });
+
   it("refuses an index entry whose manifest claims another id", async () => {
     const { host } = await workspace();
-    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "" })).rejects.toThrow(/lists other but its manifest says word-count/);
+    await expect(host.install({ id: "other", name: "Other", url: "word-count/", description: "", author: "", version: null })).rejects.toThrow(/lists other but its manifest says word-count/);
     expect(host.states()).toEqual([]);
   });
 });

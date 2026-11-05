@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: how you met, relationships, important dates with reminders, notes and a log of when you last talked.",
   "author": "Aquamarine",
