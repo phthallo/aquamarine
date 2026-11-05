@@ -12,14 +12,16 @@ Requirements: Ruby 3.4, Postgres 16 or 17, Node 22 and pnpm.
 ```
 cp .env.example .env
 bin/setup --skip-server
-(cd clients/app && pnpm install && pnpm build)
-bin/rails server
+bin/dev
 ```
 
 `bin/setup` creates the database and seeds a demo workspace for
-`sam@aquamarine.test` in development. `pnpm build` writes
-`clients/app/dist`, which `/:account/app` serves through the `public/client`
-symlink; until it exists that route answers 503. Rails renders only the
+`sam@aquamarine.test` in development. `bin/dev` runs the Rails server and a
+Vite watcher that rebuilds `clients/app/dist` whenever the client source
+changes; reload the browser to pick up a rebuild. `/:account/app` serves
+`dist` through the `public/client` symlink and answers 503 until the first
+build finishes. Without `bin/dev`, run `pnpm build` in `clients/app` after
+each client change. Rails renders only the
 sign-in, profile and workspace pages itself, with a plain stylesheet and
 script under `app/assets` (no importmap or Hotwire).
 
