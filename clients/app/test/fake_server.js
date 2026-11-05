@@ -14,6 +14,7 @@ export function fakeServer(options = {}) {
     projects: options.projects || [],
     focusSessions: options.focusSessions || [],
     notifications: options.notifications || [],
+    events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
@@ -120,6 +121,32 @@ export function fakeServer(options = {}) {
     }
     if (path === "/settings/passkeys") return json(state.passkeys);
     if (path === "/today") return json({ date: "2026-11-03", scheduled: [], due: [], overdue: [], events: [], routines: [], inbox_count: state.tasks.filter((t) => t.status === "inbox").length, next_task: null });
+    if (path === "/calendar") {
+      const from = u.searchParams.get("from");
+      const to = u.searchParams.get("to");
+      const days = [];
+      for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`); d.setDate(d.getDate() + 1)) {
+        const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled: [], due: [] });
+      }
+      return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
+    }
+    if (path === "/calendar_events" && method === "POST") {
+      const event = { ...body, id: `e${state.events.length + 1}`, source: "aquamarine" };
+      state.events.push(event);
+      return json(event, 201);
+    }
+    const eventMatch = path.match(/^\/calendar_events\/([^/]+)$/);
+    if (eventMatch) {
+      const event = state.events.find((e) => e.id === eventMatch[1]);
+      if (!event) return json({ error: "Not found" }, 404);
+      if (method === "DELETE") {
+        state.events = state.events.filter((e) => e !== event);
+        return json(null, 204);
+      }
+      Object.assign(event, body);
+      return json(event);
+    }
     if (path === "/tasks" && method === "GET") return json(state.tasks);
     if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));
     if (path === "/projects" && method === "POST") {

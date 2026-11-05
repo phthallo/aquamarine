@@ -819,7 +819,7 @@ button.page-row:hover { background: var(--surface-2); }
 .task-editor .subtasks li button { margin-left: auto; }
 
 /* Notes */
-.note {
+#note {
   position: fixed;
   left: 50%;
   bottom: 24px;
@@ -835,8 +835,9 @@ button.page-row:hover { background: var(--surface-2); }
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
   @starting-style { opacity: 0; transform: translate(-50%, 8px); }
 }
-.note.error { background: var(--danger); color: var(--danger-ink); }
-.note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
+#note.error { background: var(--danger); color: var(--danger-ink); }
+#note.warning { background: var(--warn-bg); color: var(--warn); border: 1px solid currentColor; }
+#note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
 
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
 .muted { color: var(--ink-3); }

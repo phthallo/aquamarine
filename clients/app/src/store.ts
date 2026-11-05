@@ -1,10 +1,12 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { OnboardingStep } from "./types";
-import { setDateFormat } from "./format";
+import { isoDate, setDateFormat } from "./format";
+import { addDays } from "./calendar";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
+const CALENDARS_KEPT = 12;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
 // The server keeps daily notes under this page and starts them from this
@@ -45,6 +47,8 @@ type Entry =
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: "done" | "pause"; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
+  | { kind: "event.create" | "event.update"; id: string; attrs: Partial<CalendarEvent> }
+  | { kind: "event.delete"; id: string }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
@@ -91,6 +95,8 @@ export class Store extends EventTarget {
   // The 50 most recent focus sessions, the running one among them.
   focusSessions = new Map<string, FocusSession>();
   notifications = new Map<string, Notification>();
+  // The server's last answer per "from:to" range, oldest first.
+  calendars = new Map<string, Calendar>();
   accounts: Account[] = [];
   error: string | null = null;
   syncing = false;
@@ -468,6 +474,120 @@ export class Store extends EventTarget {
     }
   }
 
+  // Calendar ---------------------------------------------------------------
+
+  // The calendar for a date range, with the event writes still waiting laid
+  // over it. With the server unreachable it is built from the tasks on this
+  // device and the events last fetched.
+  async calendar(from: string, to: string): Promise<Calendar> {
+    const generation = this._generation;
+    const key = `${from}:${to}`;
+    try {
+      // A write being sent lands before the range is read back.
+      if (this._flushing) await this._flushing;
+      const calendar = await this.api.calendar(from, to);
+      if (this.stale(generation)) return calendar;
+      this.calendars.delete(key);
+      this.calendars.set(key, calendar);
+      for (const old of this.calendars.keys()) {
+        if (this.calendars.size <= CALENDARS_KEPT) break;
+        this.calendars.delete(old);
+      }
+      this.snapshot();
+      return this.withPendingEvents(calendar);
+    } catch (e) {
+      if (!(e instanceof ApiError) || !e.unreachable || this.stale(generation)) throw e;
+      const wasOffline = this.offline;
+      this.fail(e);
+      if (!wasOffline) this.changed();
+      return this.withPendingEvents(this.localCalendar(from, to));
+    }
+  }
+
+  createEvent(attrs: Partial<CalendarEvent>) {
+    const id = localId();
+    this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
+    this.enqueue({ kind: "event.create", id, attrs });
+  }
+
+  updateEvent(id: string, attrs: Partial<CalendarEvent>) {
+    const known = this.findEvent(id, []);
+    if (known) this.placeOnToday(id, { ...known, ...attrs, id });
+    this.enqueue({ kind: "event.update", id, attrs });
+  }
+
+  deleteEvent(id: string) {
+    this.placeOnToday(id, null);
+    // An event the server never saw is just forgotten.
+    if (isLocal(id)) {
+      this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
+      this.snapshot();
+      this.changed();
+      return;
+    }
+    this.enqueue({ kind: "event.delete", id });
+  }
+
+  private findEvent(id: string, days: CalendarDay[]): CalendarEvent | undefined {
+    const all = [days, ...[...this.calendars.values()].reverse().map((c) => c.days), this.today ? [{ events: this.today.events }] : []];
+    for (const list of all) for (const day of list) {
+      const event = day.events.find((e) => e.id === id);
+      if (event) return event;
+    }
+    return undefined;
+  }
+
+  private placeOnToday(id: string, event: CalendarEvent | null) {
+    if (!this.today) return;
+    const day = { date: this.today.date, events: this.today.events.filter((e) => e.id !== id) };
+    if (event) placeEvent([day], event);
+    this.today = { ...this.today, events: day.events };
+  }
+
+  // The server's version of an event, or null once deleted, replaces the
+  // one in the fetched ranges kept on this device.
+  private settleEvent(ids: string[], event: CalendarEvent | null) {
+    for (const calendar of this.calendars.values()) {
+      for (const day of calendar.days) day.events = day.events.filter((e) => !ids.includes(e.id));
+      if (event) placeEvent(calendar.days, event);
+    }
+    for (const id of ids) this.placeOnToday(id, null);
+    if (event) this.placeOnToday(event.id, event);
+  }
+
+  private withPendingEvents(calendar: Calendar): Calendar {
+    const entries = this.outbox.filter((e) => e.kind.startsWith("event."));
+    if (!entries.length) return calendar;
+    const days = calendar.days.map((d) => ({ ...d, events: [...d.events] }));
+    for (const entry of entries) {
+      if (!("id" in entry)) continue;
+      const known = entry.kind === "event.create" ? undefined : this.findEvent(entry.id, days);
+      for (const day of days) day.events = day.events.filter((e) => e.id !== entry.id);
+      if (entry.kind === "event.create") placeEvent(days, { source: "aquamarine", ...entry.attrs, id: entry.id } as CalendarEvent);
+      else if (entry.kind === "event.update" && known) placeEvent(days, { ...known, ...entry.attrs, id: entry.id });
+    }
+    return { ...calendar, days };
+  }
+
+  private localCalendar(from: string, to: string): Calendar {
+    const cached = [...this.calendars.values()].reverse();
+    const roots = [...this.tasks.values()].filter((t) => t.parent_id == null);
+    const time = (t: Task) => new Date(t.scheduled_at!).getTime();
+    const days: CalendarDay[] = [];
+    for (let date = from; date <= to; date = addDays(date, 1)) {
+      const events = this.today?.date === date
+        ? this.today.events
+        : cached.flatMap((c) => c.days).find((d) => d.date === date)?.events || [];
+      days.push({
+        date,
+        events,
+        scheduled: roots.filter((t) => t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date).sort((a, b) => time(a) - time(b)),
+        due: roots.filter((t) => !t.scheduled_at && t.status !== "done" && t.due_on === date)
+      });
+    }
+    return { from, to, today: this.today?.date || isoDate(new Date()), hours: cached[0]?.hours || [], days };
+  }
+
   // Writes -----------------------------------------------------------------
 
   // Queues an entry and starts a flush. The local change is already made.
@@ -516,6 +636,7 @@ export class Store extends EventTarget {
   private async revert(entry: Entry) {
     try {
       if ("id" in entry && isLocal(entry.id)) {
+        this.placeOnToday(entry.id, null);
         this.tasks.delete(entry.id);
         this.pages.delete(entry.id);
         this.projects.delete(entry.id);
@@ -540,6 +661,8 @@ export class Store extends EventTarget {
         this.replaceRecords(this.notifications, await this.api.notifications());
       } else if (entry.kind === "prefs") {
         this.takeMe(await this.api.me());
+      } else if (entry.kind.startsWith("event.")) {
+        this.today = await this.api.today();
       }
     } catch (e) {
       // A deleted record answers 404; the next refresh settles it.
@@ -616,6 +739,7 @@ export class Store extends EventTarget {
       case "page.create": {
         const page = await api.createPage(entry.title, entry.body, entry.parent_id, entry.page_kind);
         this.adopt(entry.id, page.id);
+        this.rebase(page);
         this.accept(this.pages, page);
         break;
       }
@@ -630,6 +754,7 @@ export class Store extends EventTarget {
           }
         }
         const page = await api.updatePage(entry.id, entry.attrs);
+        this.rebase(page);
         this.accept(this.pages, page);
         break;
       }
@@ -637,6 +762,7 @@ export class Store extends EventTarget {
       case "page.restore":
       case "page.favorite": {
         const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        this.rebase(page);
         this.accept(this.pages, page);
         break;
       }
@@ -706,9 +832,31 @@ export class Store extends EventTarget {
       case "notification.read_all":
         this.replaceRecords(this.notifications, await api.readAllNotifications());
         break;
+      case "event.create": {
+        const event = await api.createEvent(entry.attrs);
+        const local = entry.id;
+        this.adopt(local, event.id);
+        this.settleEvent([local, event.id], event);
+        break;
+      }
+      case "event.update":
+        this.settleEvent([entry.id], await api.updateEvent(entry.id, entry.attrs));
+        break;
+      case "event.delete":
+        await api.deleteEvent(entry.id);
+        this.settleEvent([entry.id], null);
+        break;
       case "prefs":
         this.takeMe(await api.updatePreferences(entry.prefs));
         break;
+    }
+  }
+
+  // Edits queued behind a page write were based on this device's own
+  // unsent version, so the server's answer is their base, not a conflict.
+  private rebase(page: Page) {
+    for (const entry of this.outbox.slice(1)) {
+      if (entry.kind === "page.update" && entry.id === page.id) entry.base = page.updated_at;
     }
   }
 
@@ -885,6 +1033,18 @@ export class Store extends EventTarget {
     const page = this.patchPage(id, { archived_at: new Date().toISOString() });
     this.enqueue({ kind: "page.archive", id });
     return page;
+  }
+
+  // Drops a page nobody wrote in. One the server has not been sent yet is
+  // forgotten; otherwise it is archived.
+  discardPage(id: string) {
+    const sending = this._flushing ? this.outbox[0] : null;
+    const unsent = isLocal(id) && this.outbox.some((e) => e !== sending && e.kind === "page.create" && e.id === id);
+    if (!unsent) return this.archivePage(id);
+    this.pages.delete(id);
+    this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
+    this.snapshot();
+    this.changed();
   }
 
   async restorePage(id: string) {
@@ -1197,6 +1357,7 @@ export class Store extends EventTarget {
       routines: [...this.routines.values()],
       focusSessions: [...this.focusSessions.values()],
       notifications: [...this.notifications.values()],
+      calendars: [...this.calendars],
       outbox: this.outbox,
       adopted: [...this.adopted]
     }));
@@ -1215,6 +1376,7 @@ export class Store extends EventTarget {
       this.replaceRecords(this.routines, data.routines || []);
       this.replaceRecords(this.focusSessions, data.focusSessions || []);
       this.replaceRecords(this.notifications, data.notifications || []);
+      this.calendars = new Map(Array.isArray(data.calendars) ? data.calendars : []);
       this.outbox = Array.isArray(data.outbox) ? data.outbox : [];
       this.adopted = new Map(Array.isArray(data.adopted) ? data.adopted : []);
       this.accounts = this.me?.accounts || [];
@@ -1227,6 +1389,7 @@ export class Store extends EventTarget {
     this.today = null;
     this.outbox = [];
     this.adopted.clear();
+    this.calendars.clear();
     for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
     this.write("snapshot", null);
   }
@@ -1238,6 +1401,20 @@ export class Store extends EventTarget {
     map.clear();
     for (const record of records) map.set(record.id, record);
     for (const [id, record] of waiting) map.set(id, record);
+  }
+}
+
+// Adds an event to each day it overlaps, in start order.
+function placeEvent(days: { date: string; events: CalendarEvent[] }[], event: CalendarEvent) {
+  const start = new Date(event.starts_at).getTime();
+  const end = new Date(event.ends_at).getTime();
+  for (const day of days) {
+    const [y, m, d] = day.date.split("-").map(Number);
+    const dayStart = new Date(y, m - 1, d).getTime();
+    const dayEnd = new Date(y, m - 1, d + 1).getTime();
+    if (start < dayEnd && (end > dayStart || start >= dayStart)) {
+      day.events = [...day.events, event].sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime());
+    }
   }
 }
 

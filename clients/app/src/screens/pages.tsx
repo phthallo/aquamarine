@@ -102,6 +102,9 @@ function PageEditor(props: PageViewProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
   let dirty = false;
+  // Whether this editor made the page, so leaving it blank throws it away.
+  let created = false;
+  const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
 
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
@@ -130,6 +133,7 @@ function PageEditor(props: PageViewProps) {
   function save() {
     clearTimeout(timer);
     if (saving) { dirty = true; return; }
+    if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: title().trim() || "Untitled", body: body() };
     setState("Saving");
     saving = attempt(async () => {
@@ -138,6 +142,7 @@ function PageEditor(props: PageViewProps) {
         await props.store.updatePage(id, attrs);
       } else {
         const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
+        created = true;
         setPageId(made.id);
         if (!disposed) props.nav.replace(`page/${made.id}`);
       }
@@ -145,7 +150,13 @@ function PageEditor(props: PageViewProps) {
       saving = null;
       setState(ok ? "Saved" : "Not saved");
       if (dirty) { dirty = false; save(); }
+      else if (disposed) discardIfBlank();
     });
+  }
+
+  function discardIfBlank() {
+    const id = serverId();
+    if (created && id && blank()) attempt(() => props.store.discardPage(id));
   }
 
   function changed() {
@@ -212,7 +223,11 @@ function PageEditor(props: PageViewProps) {
       return false;
     }
   });
-  onCleanup(() => { disposed = true; flush(); });
+  onCleanup(() => {
+    disposed = true;
+    flush();
+    if (!saving) discardIfBlank();
+  });
 
   return (
     <Show when={!loading()} fallback={<div class="empty">Loading</div>}>

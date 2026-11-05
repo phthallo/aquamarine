@@ -14,7 +14,7 @@ export function note(text: string, kind = "") {
   el.className = `note ${kind}`;
   el.hidden = false;
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { el.hidden = true; }, kind === "error" ? 5000 : 2500);
+  noteTimer = setTimeout(() => { el.hidden = true; }, kind === "error" || kind === "warning" ? 6000 : 2500);
 }
 
 // Runs an action and shows an API failure as a note. Resolves true on success.

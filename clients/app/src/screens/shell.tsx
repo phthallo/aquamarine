@@ -1,4 +1,4 @@
-import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, type LucideProps } from "lucide-solid";
 import { hostFor } from "../extensions/host";
@@ -8,7 +8,7 @@ import type { Page, Routine, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
-import { attempt } from "../notify";
+import { attempt, note } from "../notify";
 import { pageScreen } from "./pages";
 import { PageTree } from "./page_tree";
 import { Notifications } from "./notifications";
@@ -91,6 +91,11 @@ const MORE: [string, string, Icon][] = [
 export function Shell(props: { store: Store }) {
   const s = props.store;
   const store = useStore(s);
+  const offline = createMemo(() => store().offline);
+  createEffect(on(offline, (now, before) => {
+    if (now) note("Can't reach the server. Changes are kept on this device and sync when it's back.", "warning");
+    else if (before) note("Back online.");
+  }));
   const [route, setRoute] = createSignal("");
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);

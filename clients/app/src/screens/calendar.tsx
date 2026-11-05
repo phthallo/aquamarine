@@ -6,7 +6,6 @@ import type { Nav, Screen } from "./shell";
 import type { Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
@@ -40,12 +39,14 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   });
   const today = () => data()?.today || store().today?.date || isoDate(new Date());
 
+  // A memo, so other store changes (such as going offline) don't refetch.
+  const syncedAt = createMemo(() => store().syncedAt?.getTime());
   let generation = 0;
-  createEffect(on([range, version, () => store().syncedAt], async () => {
+  createEffect(on([range, version, syncedAt], async () => {
     const mine = ++generation;
     const { from, to } = range();
     try {
-      const next = await props.store.api.calendar(from, to);
+      const next = await props.store.calendar(from, to);
       if (mine === generation) { setData(next); setError(""); }
     } catch (e) {
       if (mine === generation) setError((e as Error).message);
@@ -327,20 +328,21 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   async function save() {
     if (!title().trim()) { titleInput.focus(); return; }
     if (!starts() || !ends()) return;
+    // Checked here because the write may be queued offline.
+    if (new Date(ends()) <= new Date(starts())) { setStatus("The end must be after the start"); return; }
     clearTimeout(parseTimer);
     setStatus("Saving");
     await parseNow();
-    const ok = await attempt(() => {
-      const a = attrs();
-      return existing ? props.store.api.updateEvent(existing.id, a) : props.store.api.createEvent(a);
-    });
-    setStatus("");
-    if (ok) props.onClose(true);
+    const a = attrs();
+    if (existing) props.store.updateEvent(existing.id, a);
+    else props.store.createEvent(a);
+    props.onClose(true);
   }
 
   async function remove() {
     if (!(await confirm(`Delete “${existing!.title}”?`, { action: "Delete", danger: true }))) return;
-    if (await attempt(() => props.store.api.deleteEvent(existing!.id))) props.onClose(true);
+    props.store.deleteEvent(existing!.id);
+    props.onClose(true);
   }
 
   // The same title and time, as a scheduled task instead.

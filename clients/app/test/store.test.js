@@ -246,6 +246,59 @@ describe("outbox", () => {
     expect(again.openTasks.map((t) => t.title)).toEqual(["Pack bags"]);
   });
 
+  it("shows the calendar while the server is down, from the last fetch and the tasks on this device", async () => {
+    const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
+    const { store, server } = make({ events: [standup] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.calendar("2026-11-02", "2026-11-08");
+
+    server.state.down = true;
+    await store.updateTask("t1", { scheduled_at: "2026-11-05T09:00:00" });
+    const offline = await store.calendar("2026-11-02", "2026-11-08");
+    expect(store.offline).toBe(true);
+    const thursday = offline.days.find((d) => d.date === "2026-11-05");
+    expect(thursday.events.map((e) => e.title)).toEqual(["Standup"]);
+    expect(thursday.scheduled.map((t) => t.title)).toEqual(["Buy milk"]);
+    expect(offline.hours[0]).toBe(8);
+
+    // Survives a restart with the server still down.
+    const again = new Store(store.storage, { fetch: server.fetch });
+    again.restore();
+    const restored = await again.calendar("2026-11-02", "2026-11-08");
+    expect(restored.days.find((d) => d.date === "2026-11-05").events.map((e) => e.title)).toEqual(["Standup"]);
+  });
+
+  it("keeps calendar event writes made while the server is down and sends them once it is back", async () => {
+    const standup = { id: "e1", title: "Standup", starts_at: "2026-11-05T10:00:00", ends_at: "2026-11-05T10:30:00", all_day: false };
+    const review = { id: "e2", title: "Review", starts_at: "2026-11-06T15:00:00", ends_at: "2026-11-06T16:00:00", all_day: false };
+    const { store, server } = make({ events: [standup, review] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.calendar("2026-11-02", "2026-11-08");
+
+    server.state.down = true;
+    store.createEvent({ title: "Lunch", starts_at: "2026-11-04T12:00:00", ends_at: "2026-11-04T13:00:00" });
+    store.updateEvent("e1", { starts_at: "2026-11-06T09:00:00", ends_at: "2026-11-06T09:30:00" });
+    store.deleteEvent("e2");
+    await store.flush();
+    const titles = (cal, date) => cal.days.find((d) => d.date === date).events.map((e) => e.title);
+    const offline = await store.calendar("2026-11-02", "2026-11-08");
+    expect(titles(offline, "2026-11-04")).toEqual(["Lunch"]);
+    expect(titles(offline, "2026-11-05")).toEqual([]);
+    expect(titles(offline, "2026-11-06")).toEqual(["Standup"]);
+
+    const again = new Store(store.storage, { fetch: server.fetch });
+    again.restore();
+    expect(titles(await again.calendar("2026-11-02", "2026-11-08"), "2026-11-04")).toEqual(["Lunch"]);
+
+    server.state.down = false;
+    await again.sync();
+    expect(again.pending).toBe(0);
+    expect(server.state.events.map((e) => [e.title, e.starts_at])).toEqual([["Standup", "2026-11-06T09:00:00"], ["Lunch", "2026-11-04T12:00:00"]]);
+    const online = await again.calendar("2026-11-02", "2026-11-08");
+    expect(titles(online, "2026-11-04")).toEqual(["Lunch"]);
+    expect(titles(online, "2026-11-06")).toEqual(["Standup"]);
+  });
+
   it("reorders and archives projects locally and sends the writes, with the new project's server id, once back online", async () => {
     const projects = [{ id: "pr1", name: "Work", position: 0, archived_at: null }, { id: "pr2", name: "Home", position: 1, archived_at: null }];
     const { store, server } = make({ projects }, { server: "https://s", token: "tok", account: "a1" });
@@ -412,5 +465,20 @@ describe("outbox", () => {
     await store.flush();
     expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
     expect(store.pageList.map((p) => p.title).sort()).toEqual(["Home", "Home (conflict copy)"]);
+  });
+
+  it("makes no conflict copy for edits that only this device made while offline", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    const draft = store.createPage("Draft", "");
+    await store.updatePage(draft.id, { body: "new" });
+    await store.updatePage("p1", { body: "one" });
+    await store.updatePage("p1", { body: "two" });
+    await store.flush();
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.body]).sort()).toEqual([["Draft", "new"], ["Home", "two"]]);
   });
 });
