@@ -2,17 +2,39 @@ import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { Plugin } from "vite";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const src = fileURLToPath(new URL("./src/", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 
+// bin/dev rebuilds without emptying dist, so the running app never loses its
+// files mid-build. Assets of the build before last are removed afterwards;
+// those of the last one stay for pages still open on it.
+function removeStaleAssets(): Plugin {
+  let previous = new Set<string>();
+  return {
+    name: "remove-stale-assets",
+    apply: "build",
+    writeBundle(options, bundle) {
+      const current = new Set(Object.keys(bundle));
+      const dir = join(options.dir!, "assets");
+      for (const name of readdirSync(dir)) {
+        const path = `assets/${name}`;
+        if (!current.has(path) && !previous.has(path)) rmSync(join(dir, name));
+      }
+      previous = current;
+    }
+  };
+}
+
 // Tauri serves the built files from dist and runs the dev server on 1420.
 // The stylesheet and the task views come from the Rails app so the two
 // clients share them.
 export default defineConfig({
-  plugins: [solid(), tailwindcss()],
+  plugins: [solid(), tailwindcss(), removeStaleAssets()],
   clearScreen: false,
   // Extensions compare their minAppVersion against this.
   define: { __APP_VERSION__: JSON.stringify(version) },

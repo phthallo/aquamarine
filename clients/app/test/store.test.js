@@ -186,6 +186,29 @@ describe("sync", () => {
     expect(again.workspaceName).toBe("Personal");
   });
 
+  it("starts from the change feed after a recent refresh and refetches everything after an old one", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.change("Task", { id: "t9", title: "New", status: "inbox", position: 0, tags: [] });
+    const paths = () => server.state.requests.map((r) => r.path);
+    const relaunch = async () => {
+      server.state.requests.length = 0;
+      const again = Store.load(store.storage, { fetch: server.fetch });
+      while (again.syncing || !again.syncedAt) await tick();
+      again.stop();
+      return again;
+    };
+
+    const recent = await relaunch();
+    expect(paths()).not.toContain("/tasks");
+    expect(paths()).toEqual(expect.arrayContaining(["/me", "/today"]));
+    expect(recent.inbox.map((t) => t.id)).toContain("t9");
+
+    store.storage.setItem("refreshed_at", String(Date.now() - 2 * 24 * 60 * 60 * 1000));
+    await relaunch();
+    expect(paths()).toContain("/tasks");
+  });
+
   it("capture adds the task and updates preferences", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

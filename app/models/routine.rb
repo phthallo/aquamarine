@@ -17,6 +17,13 @@ class Routine < ApplicationRecord
   scope :active, -> { where(archived_at: nil) }
   scope :ordered, -> { order(:position, :created_at) }
 
+  # The routines with their steps and step predictions loaded in two queries.
+  def self.with_predictions(routines)
+    routines = routines.includes(:steps).to_a
+    RoutineStep.preload_actuals(routines.flat_map(&:steps))
+    routines
+  end
+
   def archived?
     archived_at.present?
   end

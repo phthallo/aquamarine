@@ -212,7 +212,7 @@ class McpWorkspace
       serialize(task)
     when "tasks_complete" then serialize(@account.tasks.find(args[:id]).tap(&:complete!))
     when "tasks_reopen" then serialize(@account.tasks.find(args[:id]).tap(&:reopen!))
-    when "routines_list" then @account.routines.active.ordered.includes(:steps).map { serialize(_1) }
+    when "routines_list" then Routine.with_predictions(@account.routines.active.ordered).map { serialize(_1) }
     when "routines_get"
       routine = @account.routines.find(args[:id])
       serialize(routine).merge(running_run_id: routine.running_run&.id)

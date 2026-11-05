@@ -3,14 +3,10 @@ import type { Nav, Screen } from "./shell";
 import { todayScreen } from "./today";
 import { inboxScreen } from "./inbox";
 import { calendarScreen } from "./calendar";
-import { routinesScreen, routineRunScreen } from "./routines";
 import { pagesScreen, pageScreen } from "./pages";
 import { projectsScreen } from "./projects";
-import { settingsScreen } from "./settings";
-import { focusScreen } from "./focus";
 import { notificationsScreen } from "./notifications";
 import { searchScreen } from "./search";
-import { reportScreen } from "./report";
 import { viewsScreen } from "./views";
 import { tagScreen } from "./tag";
 import { extensionViewScreen } from "../extensions/view";
@@ -20,9 +16,30 @@ export const ROUTE_NAMES: Record<string, string> = {
   focus: "Focus", notifications: "Notifications", search: "Search", report: "Report"
 };
 
+// Screens off the usual start pages load on first visit, keeping them out of
+// the bundle parsed at launch. The loaded screen's element takes the
+// placeholder's place, so CSS child selectors on screen roots still match.
+function lazyScreen(load: () => Promise<Screen>): Screen {
+  const placeholder = document.createElement("div");
+  let inner: Screen | null = null;
+  let disposed = false;
+  load().then((screen) => {
+    if (disposed) return screen.dispose?.();
+    inner = screen;
+    placeholder.replaceWith(screen.el);
+  });
+  return {
+    get el() { return inner?.el ?? placeholder; },
+    update: () => inner?.update?.(),
+    dispose: () => { disposed = true; inner?.dispose?.(); },
+    shortcut: (e) => inner?.shortcut?.(e) ?? false
+  };
+}
+
 const SCREENS: Record<string, (store: Store, nav: Nav) => Screen> = {
-  today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, routines: routinesScreen, pages: pagesScreen, settings: (store) => settingsScreen(store),
-  notifications: notificationsScreen, search: searchScreen, report: reportScreen
+  today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, pages: pagesScreen, notifications: notificationsScreen, search: searchScreen,
+  routines: (store, nav) => lazyScreen(async () => (await import("./routines")).routinesScreen(store, nav)),
+  report: (store, nav) => lazyScreen(async () => (await import("./report")).reportScreen(store, nav))
 };
 
 // The screen for a plain route: one the shell shows in the main view, or a
@@ -30,10 +47,10 @@ const SCREENS: Record<string, (store: Store, nav: Nav) => Screen> = {
 // task list, a new page) are built by the shell.
 export function screenFor(store: Store, nav: Nav, path: string): Screen {
   const [head, id] = path.split("/");
-  if (head === "routines" && id) return routineRunScreen(store, nav, id);
-  if (head === "focus") return focusScreen(store, nav, id || undefined);
+  if (head === "routines" && id) return lazyScreen(async () => (await import("./routines")).routineRunScreen(store, nav, id));
+  if (head === "focus") return lazyScreen(async () => (await import("./focus")).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return viewsScreen(store, nav, id);
-  if (head === "settings") return settingsScreen(store, path.slice("settings/".length));
+  if (head === "settings") return lazyScreen(async () => (await import("./settings")).settingsScreen(store, path.slice("settings/".length)));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
   if (head === "ext") return extensionViewScreen(store, nav, path);

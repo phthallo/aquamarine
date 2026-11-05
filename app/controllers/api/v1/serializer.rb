@@ -9,9 +9,8 @@ module Api::V1::Serializer
         .merge(tags: record.tags.map(&:name), scheduled_end: record.scheduled_end)
     when Project then record.slice(:id, :name, :color, :keyword, :position, :archived_at, :updated_at)
     when Page
-      props = record.properties
       record.slice(:id, :kind, :title, :icon, :body, :parent_id, :position, :template, :favorite, :archived_at, :updated_at)
-        .merge(tags: record.tags.map(&:name), links: record.wikilink_titles, category: props["category"].to_s.presence, date: props["date"].to_s.presence,
+        .merge(tags: record.tags.map(&:name), links: record.link_titles, category: record.category, date: record.note_date,
           publication: record.publication && publication_summary(record.publication))
     when Publication
       publication_summary(record).merge(record.slice(:id, :slug, :author_name, :display, :edited_at, :taken_down_at, :takedown_reason, :expires_at, :domain_id))

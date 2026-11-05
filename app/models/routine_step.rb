@@ -21,8 +21,21 @@ class RoutineStep < ApplicationRecord
     sorted.size.odd? ? sorted[mid] : ((sorted[mid - 1] + sorted[mid]) / 2.0).round
   end
 
+  # Set by preload_actuals for a list about to be serialized; otherwise each
+  # call reads the runs again, so a run just recorded counts.
+  attr_writer :recent_actuals
+
   def recent_actuals
-    step_runs.where(outcome: "done").where.not(started_at: nil).order(ended_at: :desc).limit(HISTORY).map(&:actual_seconds)
+    @recent_actuals || step_runs.completed.order(ended_at: :desc).limit(HISTORY).map(&:actual_seconds)
+  end
+
+  # One query for the recent runs of every step instead of one per step.
+  def self.preload_actuals(steps)
+    return if steps.empty?
+    ranked = RoutineStepRun.completed.where(routine_step_id: steps.map(&:id))
+      .select("routine_step_runs.*, ROW_NUMBER() OVER (PARTITION BY routine_step_id ORDER BY ended_at DESC) AS history_rank")
+    runs = RoutineStepRun.from(ranked, :routine_step_runs).where("history_rank <= ?", HISTORY).order(ended_at: :desc).group_by(&:routine_step_id)
+    steps.each { |step| step.recent_actuals = (runs[step.id] || []).map(&:actual_seconds) }
   end
 
   def learned?

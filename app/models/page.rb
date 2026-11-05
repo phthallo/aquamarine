@@ -154,8 +154,12 @@ class Page < ApplicationRecord
   private
 
   # Tags and aliases named in the frontmatter or inline join the page's own.
+  # Links, category and date are kept in columns so listing pages parses no bodies.
   def apply_frontmatter
     props = properties
+    self.link_titles = wikilink_titles
+    self.category = props["category"].to_s.presence
+    self.note_date = props["date"].to_s.presence
     self.aliases = Array(props["aliases"] || props["alias"]).map(&:to_s).map(&:strip).reject(&:blank?).uniq
     listed = props["tags"] || props["tag"]
     listed = listed.to_s.split(",") unless listed.is_a?(Array)

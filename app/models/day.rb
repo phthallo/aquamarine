@@ -29,7 +29,7 @@ class Day
   end
 
   def routines
-    account.routines.active.ordered.select { |r| r.due_today?(date) }
+    Routine.with_predictions(account.routines.active.ordered).select { |r| r.due_today?(date) }
   end
 
   def done_tasks

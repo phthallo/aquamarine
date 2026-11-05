@@ -8,6 +8,8 @@ class RoutineStepRun < ApplicationRecord
 
   validates :outcome, inclusion: { in: OUTCOMES }, allow_nil: true
 
+  scope :completed, -> { where(outcome: "done").where.not(started_at: nil) }
+
   delegate :name, :icon, :optional, to: :routine_step
 
   def elapsed_seconds(now = Time.current)

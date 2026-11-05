@@ -6,6 +6,9 @@ import { addDays } from "./calendar";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
+// A snapshot older than this is refetched in full on start; the server
+// prunes the change feed after 90 days, and the page list is capped.
+const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
@@ -122,6 +125,8 @@ export class Store extends EventTarget {
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _flushing: Promise<void> | null = null;
   private _refreshAgain = false;
+  // The snapshot as last written to storage.
+  private _snapshot: string | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
@@ -137,7 +142,10 @@ export class Store extends EventTarget {
   // Storage ----------------------------------------------------------------
 
   read(key: string) { return this.storage.getItem(key); }
-  write(key: string, value: unknown) { value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value)); }
+  write(key: string, value: unknown) {
+    value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value));
+    if (key === "snapshot") this._snapshot = value == null ? null : String(value);
+  }
 
   get server() { return this.read("server"); }
   get token() { return this.read("token"); }
@@ -309,7 +317,7 @@ export class Store extends EventTarget {
 
   // Forgets the token and the workspace data on this device.
   dropSession() {
-    for (const key of ["token", "account", "cursor", "needs_profile"]) this.write(key, null);
+    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile"]) this.write(key, null);
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -328,7 +336,9 @@ export class Store extends EventTarget {
   start() {
     this.stop();
     if (typeof navigator !== "undefined" && navigator.onLine === false) this.offline = true;
-    this.refresh();
+    const refreshedAt = Number(this.read("refreshed_at") || 0);
+    if (this.me && this.cursor > 0 && Date.now() - refreshedAt < REFRESH_EVERY) this.sync({ resume: true });
+    else this.refresh();
     this._timer = setInterval(() => this.sync(), SYNC_EVERY);
     globalThis.addEventListener?.("online", this._onOnline);
     globalThis.addEventListener?.("offline", this._onOffline);
@@ -380,6 +390,7 @@ export class Store extends EventTarget {
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
       this.write("cursor", me.cursor);
+      this.write("refreshed_at", Date.now());
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
@@ -401,11 +412,15 @@ export class Store extends EventTarget {
   }
 
   // Incremental fetch from the change feed, after the outbox flushes.
-  async sync() {
+  // `resume` is the first sync after a restart: the workspace list and
+  // Today's date may have moved on without a change in the feed.
+  async sync({ resume = false } = {}) {
     if (this.syncing || !this.hasWorkspace) return;
     const generation = this._generation;
     this.syncing = true;
     try {
+      // A sync that sent and received nothing leaves the snapshot as it was.
+      let received = this.outbox.length > 0;
       if (this.outbox.length) await this.flush();
       if (this.stale(generation)) return;
       let touched = false;
@@ -415,6 +430,7 @@ export class Store extends EventTarget {
       while (more) {
         const feed = await this.api.changes(this.cursor);
         if (this.stale(generation)) return;
+        if (feed.changes.length) received = true;
         for (const change of feed.changes) {
           if (change.type === "Account" || change.type === "Tag") meChanged = true;
           else touched = this.apply(change) || touched;
@@ -423,8 +439,8 @@ export class Store extends EventTarget {
         more = feed.more === true;
       }
       const [me, today] = await Promise.all([
-        meChanged ? this.api.me() : null,
-        touched || this.today == null ? this.api.today() : null
+        meChanged || resume ? this.api.me() : null,
+        touched || resume || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
       if (me) {
@@ -435,7 +451,7 @@ export class Store extends EventTarget {
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
-      this.snapshot();
+      if (received || me || today) this.snapshot();
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
@@ -1400,8 +1416,9 @@ export class Store extends EventTarget {
 
   // Persistence ------------------------------------------------------------
 
+  // Storage writes are synchronous, so an unchanged snapshot is not written again.
   snapshot() {
-    this.write("snapshot", JSON.stringify({
+    const text = JSON.stringify({
       me: this.me,
       today: this.today,
       tasks: [...this.tasks.values()],
@@ -1413,11 +1430,13 @@ export class Store extends EventTarget {
       calendars: [...this.calendars],
       outbox: this.outbox,
       adopted: [...this.adopted]
-    }));
+    });
+    if (text !== this._snapshot) this.write("snapshot", text);
   }
 
   restore() {
     const raw = this.read("snapshot");
+    this._snapshot = raw;
     if (!raw) return;
     try {
       const data = JSON.parse(raw);
