@@ -95,8 +95,9 @@ function mount(view: View, root: HTMLElement) {
   if (view.edited_at) meta.append(el("span", {}, "Edited ", date(view.edited_at)));
   if (view.published_at) meta.append(el("span", {}, "Published ", date(view.published_at)));
 
-  const article = el("article", { class: "published-page" }, el("h1", { class: "published-title" }, view.title));
-  if (meta.childElementCount) article.append(meta);
+  const header = el("header", { class: "published-header" }, el("h1", { class: "published-title" }, view.title));
+  if (meta.childElementCount) header.append(meta);
+  const article = el("article", { class: "published-page" });
   if (view.properties && Object.keys(view.properties).length) article.append(properties(view.properties));
   article.append(body);
   if (view.counts) {
@@ -105,15 +106,17 @@ function mount(view: View, root: HTMLElement) {
       el("span", {}, plural(c.words, "word")), el("span", {}, plural(c.characters, "character")), el("span", {}, plural(c.backlinks, "backlink"))));
   }
 
-  const layout = el("main", { class: toc.length ? "published has-toc" : "published" });
+  const layout = el("main", { class: toc.length ? "published has-toc" : "published" }, header);
   if (toc.length) {
+    // Indent from the highest level used, so a page without an h1 starts flush.
+    const top = Math.min(...toc.map((h) => h.level));
     const nav = el("nav", { class: "published-toc", "aria-label": "Contents" }, el("p", {}, "Contents"));
-    for (const h of toc) nav.append(el("a", { href: `#${h.id}`, class: `level-${h.level}` }, h.text));
+    for (const h of toc) nav.append(el("a", { href: `#${h.id}`, class: `level-${h.level - top + 1}` }, h.text));
     layout.append(nav);
   }
   layout.append(article);
+  if (view.display.badge && !badgeHidden()) layout.append(badge());
   root.replaceChildren(layout);
-  if (view.display.badge && !badgeHidden()) document.body.append(badge());
 }
 
 const data = document.getElementById("publication");

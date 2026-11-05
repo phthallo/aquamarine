@@ -7,6 +7,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published { max-width: 720px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 48px 20px 64px; box-sizing: border-box; display: flex; flex-direction: column; }
 .published.has-toc { gap: 24px; }
 .published-page { flex: 1; display: flex; flex-direction: column; }
+.published.has-toc .published-header > :last-child { margin-bottom: 0; }
 
 .published-title { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 8px; overflow-wrap: anywhere; }
 .published-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 24px; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
@@ -34,16 +35,21 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 
 /* Equal side columns keep the page centred with the contents in the right one. */
 @media (min-width: 1300px) {
-  .published.has-toc { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr); gap: 48px; }
-  .published.has-toc .published-page { grid-column: 2; grid-row: 1; }
-  .published.has-toc .published-toc { grid-column: 3; grid-row: 1; max-width: 220px; position: sticky; top: 48px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; border-bottom: 0; padding-bottom: 0; }
+  .published.has-toc { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 48px; }
+  .published.has-toc .published-header { grid-column: 2; grid-row: 1; padding-bottom: 24px; }
+  .published.has-toc .published-page { grid-column: 2; grid-row: 2; }
+  .published.has-toc .published-toc { grid-column: 3; grid-row: 1 / span 2; max-width: 220px; position: sticky; top: 48px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; border-bottom: 0; padding-bottom: 0; }
 }
 
-.published-badge { position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); }
+/* Fixed only when the margin beside the 720px column fits it; otherwise it would sit on the text, so it ends the page. */
+.published-badge { align-self: center; margin-top: 24px; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); }
 .published-badge a { color: var(--ink-2); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
 .published-badge a:hover { color: var(--ink); }
 .published-badge-close { width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--ink-3); font-size: 15px; line-height: 1; cursor: pointer; }
 .published-badge-close:hover { background: var(--surface-2); color: var(--ink); }
+@media (min-width: 1200px) {
+  .published-badge { position: fixed; right: 16px; bottom: 16px; margin: 0; }
+}
 
 @media print {
   .published-badge, .published-toc { display: none; }
