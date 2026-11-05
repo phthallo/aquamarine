@@ -13,11 +13,11 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // The fake server plus the /ai routes, with every AI request recorded.
-function aiServer(servers: any[] = [], done: Record<string, unknown> = {}) {
+function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, providers: any[] = []) {
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers: [], servers };
+  const settings = { ai_enabled: false, ready: false, providers, servers };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -32,6 +32,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}) {
       const s = servers[0];
       return json({ ...s, tools: s.tools.map((t: any) => ({ ...t, allowed: body.allowed_tools.includes(t.name) })) });
     }
+    if (path === "/ai/providers/p1" && method === "PATCH") return json({ ...providers[0], ...body });
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
     if (path === "/ai/runs") return json({ id: "r1", conversation_id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [] }, 202);
     if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, question: null, actions: [action], ...done });
@@ -132,6 +133,31 @@ describe("AI", () => {
     await wait();
     expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
     expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
+    el.remove();
+    store.stop();
+  });
+
+  it("edits a saved model in place and keeps its key when the key field is left blank", async () => {
+    const provider = { id: "p1", name: "Ollama", kind: "openai", base_url: "http://localhost:11434/v1", endpoint: "http://localhost:11434/v1", model: "llama3.1", selected: true, key_set: true, key_hint: "…abcd" };
+    const { ai, fetch } = aiServer([], {}, [provider]);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    const editButton = [...el.querySelectorAll("button")].find((b) => b.textContent === "Edit")!;
+    fireEvent.click(editButton);
+    const form = el.querySelector<HTMLFormElement>("form:has(#ai-provider-name)")!;
+    expect(form.querySelector<HTMLInputElement>('[aria-label="Model"]')!.value).toBe("llama3.1");
+    fireEvent.input(form.querySelector('[aria-label="Model"]')!, { target: { value: "qwen3" } });
+    fireEvent.submit(form);
+    await wait();
+
+    expect(ai.some((r) => r.path === "/ai/providers" && r.method === "POST")).toBe(false);
+    const patch = ai.find((r) => r.path === "/ai/providers/p1" && r.method === "PATCH")!;
+    expect(patch.body).toEqual({ kind: "openai", name: "Ollama", base_url: "http://localhost:11434/v1", model: "qwen3" });
+    expect(form.querySelector("button[type=submit]")!.textContent).toBe("Add model");
     el.remove();
     store.stop();
   });

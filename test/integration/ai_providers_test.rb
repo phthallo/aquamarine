@@ -43,6 +43,17 @@ class AiProvidersTest < ActionDispatch::IntegrationTest
     assert_nil @user.reload.web_search_provider
   end
 
+  test "a base URL pasted with the API's request path is saved as the base URL the client appends to" do
+    {
+      "openai" => [ "https://ai.hackclub.com/proxy/v1/chat/completions/", "https://ai.hackclub.com/proxy/v1" ],
+      "anthropic" => [ "https://proxy.example.com/v1/messages", "https://proxy.example.com" ]
+    }.each do |kind, (pasted, saved)|
+      post api_v1_ai_providers_path, headers: @headers, params: { name: kind, kind: kind, model: "m", base_url: pasted }
+      assert_response :created
+      assert_equal saved, json["endpoint"]
+    end
+  end
+
   test "another member of the same workspace cannot see or change a user's providers" do
     provider = @user.ai_providers.create!(name: "Mine", kind: "openai", model: "gpt-5", api_key: KEY)
     other_identity, other_user, = create_workspace("other@aquamarine.test")

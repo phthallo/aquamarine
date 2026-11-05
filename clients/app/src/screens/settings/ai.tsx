@@ -55,14 +55,25 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
   const [baseUrl, setBaseUrl] = createSignal("");
   const [model, setModel] = createSignal("");
   const [key, setKey] = createSignal("");
+  const [editing, setEditing] = createSignal<AiProvider | null>(null);
 
-  async function add(e: SubmitEvent) {
+  function reset() {
+    setEditing(null); setKind("anthropic"); setName(""); setBaseUrl(""); setModel(""); setKey("");
+  }
+  function edit(p: AiProvider) {
+    setEditing(p); setKind(p.kind); setName(p.name); setBaseUrl(p.base_url ?? ""); setModel(p.model); setKey("");
+    document.getElementById("ai-provider-name")?.focus();
+  }
+  async function save(e: SubmitEvent) {
     e.preventDefault();
+    const attrs = { kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined };
+    const current = editing();
     const ok = await attempt(async () => {
-      await api().createAiProvider({ kind: kind(), name: name().trim(), base_url: baseUrl().trim() || null, model: model().trim(), api_key: key().trim() || undefined });
+      if (current) await api().updateAiProvider(current.id, attrs);
+      else await api().createAiProvider(attrs);
       props.reload();
     });
-    if (ok) { setName(""); setBaseUrl(""); setModel(""); setKey(""); }
+    if (ok) reset();
   }
   async function select(p: AiProvider) {
     if (await attempt(() => api().updateAiProvider(p.id, { selected: true }))) props.onChange(props.providers.map((x) => ({ ...x, selected: x.id === p.id })));
@@ -72,7 +83,9 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
   }
   async function remove(p: AiProvider) {
     if (!(await confirm(`Remove ${p.name}?`, { action: "Remove", danger: true }))) return;
-    if (await attempt(() => api().deleteAiProvider(p.id))) props.reload();
+    if (!(await attempt(() => api().deleteAiProvider(p.id)))) return;
+    if (editing()?.id === p.id) reset();
+    props.reload();
   }
   const hint = (p: AiProvider) => [p.model, p.endpoint, p.key_set ? `key ending ${p.key_hint?.replace("…", "")}` : "no key"].join(" · ");
 
@@ -83,25 +96,29 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
         <Row label={p.selected ? `${p.name} (in use)` : p.name} hint={hint(p)}>
           <div class="row">
             <Show when={!p.selected}><Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button></Show>
+            <Button size="sm" variant="outline" onClick={() => edit(p)}>Edit</Button>
             <Button size="sm" variant="outline" onClick={() => test(p)}>Test</Button>
             <Button size="sm" variant="destructive" onClick={() => remove(p)}>Remove</Button>
           </div>
         </Row>
       )}</For>
-      <form class="row block ai-form" onSubmit={add}>
+      <form class="row block ai-form" onSubmit={save}>
         <div>
-          <label for="ai-provider-name">Add a model</label>
+          <label for="ai-provider-name">{editing() ? `Edit ${editing()!.name}` : "Add a model"}</label>
           <div class="hint">Anthropic, or any OpenAI-compatible server such as OpenRouter, Ollama or LM Studio. The key is stored encrypted and only you can use it.</div>
         </div>
         <select aria-label="API" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiProvider["kind"])}>
           <option value="anthropic">Anthropic</option>
           <option value="openai">OpenAI-compatible</option>
         </select>
-        <input id="ai-provider-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <input required placeholder={kind() === "anthropic" ? "claude-opus-5-5" : "gpt-4o, llama3.1, ..."} aria-label="Model" value={model()} onInput={(e) => setModel(e.currentTarget.value)} />
+        <input type="text" id="ai-provider-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+        <input type="text" required placeholder={kind() === "anthropic" ? "claude-opus-5-5" : "gpt-4o, llama3.1, ..."} aria-label="Model" value={model()} onInput={(e) => setModel(e.currentTarget.value)} />
         <input type="url" placeholder={kind() === "anthropic" ? "https://api.anthropic.com (default)" : "https://api.openai.com/v1 (default)"} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
-        <input type="password" autocomplete="off" placeholder="API key" aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
-        <div class="form-actions"><Button size="sm" type="submit">Add model</Button></div>
+        <input type="password" autocomplete="off" placeholder={editing()?.key_set ? `API key (blank keeps key ending ${editing()!.key_hint?.replace("…", "")})` : "API key"} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
+        <div class="form-actions">
+          <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button></Show>
+          <Button size="sm" type="submit">{editing() ? "Save changes" : "Add model"}</Button>
+        </div>
       </form>
     </div>
   );
@@ -258,7 +275,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
           <label for="ai-server-name">Add an MCP server</label>
           <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Its tools ask you before each call until you allow them under Tools.</div>
         </div>
-        <input id="ai-server-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+        <input type="text" id="ai-server-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         <input type="url" required placeholder="https://mcp.example.com/mcp" aria-label="Server URL" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
         <select aria-label="Sign-in" value={auth()} onChange={(e) => setAuth(e.currentTarget.value as AiServer["auth_kind"])}>
           <option value="oauth">OAuth sign-in</option>
@@ -266,7 +283,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
           <option value="none">None</option>
         </select>
         <Show when={auth() === "header"}>
-          <input required placeholder="Header" aria-label="Header name" value={headerName()} onInput={(e) => setHeaderName(e.currentTarget.value)} />
+          <input type="text" required placeholder="Header" aria-label="Header name" value={headerName()} onInput={(e) => setHeaderName(e.currentTarget.value)} />
           <input type="password" required autocomplete="off" placeholder="Bearer ..." aria-label="Header value" value={headerValue()} onInput={(e) => setHeaderValue(e.currentTarget.value)} />
         </Show>
         <div class="form-actions"><Button size="sm" type="submit">Add server</Button></div>

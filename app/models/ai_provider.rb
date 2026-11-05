@@ -16,7 +16,14 @@ class AiProvider < ApplicationRecord
   validates :api_key, length: { maximum: 2_000 }
   validate :base_url_is_reachable_from_here
 
-  before_validation { self.base_url = base_url.to_s.strip.chomp("/").presence }
+  # The clients append these paths themselves, but providers' docs often show the full request URL.
+  REQUEST_PATHS = { "anthropic" => "/v1/messages", "openai" => "/chat/completions" }.freeze
+
+  before_validation do
+    url = base_url.to_s.strip.chomp("/")
+    url = url.delete_suffix(REQUEST_PATHS[kind]) if REQUEST_PATHS[kind]
+    self.base_url = url.chomp("/").presence
+  end
   after_save :deselect_others, if: -> { saved_change_to_selected? && selected? }
 
   scope :ordered, -> { order(:created_at) }
