@@ -1,5 +1,5 @@
 import { createSignal, createResource, For, Show } from "solid-js";
-import { Globe } from "lucide-solid";
+import { Check, Copy, ExternalLink, Globe } from "lucide-solid";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
@@ -13,7 +13,7 @@ import { publishedLinkers, shortList } from "./takedown";
 
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
   author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
-  counts: "Word count", properties: "Properties", badge: "“Written with Aquamarine” badge"
+  counts: "Word count", properties: "Properties", badge: "Aquamarine badge"
 };
 
 const DEFAULT_DISPLAY = Object.fromEntries(PUBLICATION_DISPLAY.map((k) => [k, k !== "properties"])) as PublicationDisplay;
@@ -167,16 +167,18 @@ function PublishPanel(props: { store: Store; page: Page }) {
   return (
     <div class="publish-panel">
       <div class="publish-state" data-state={state()}>
+        <span class="dot" aria-hidden="true" />
         <strong>{STATE_LABELS[state()]}</strong>
         <Show when={props.page.publication?.published_at && state() !== "none"}>
-          <span>{state() === "live" ? "" : "Published "}{fmtRelative(props.page.publication!.published_at)}</span>
+          <span class="when">{state() === "live" ? "" : "Published "}{fmtRelative(props.page.publication!.published_at)}</span>
         </Show>
       </div>
       <Show when={published() && url()}>
         {(link) => (
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
-            <Button size="sm" variant="outline" onClick={() => copyPublicLink(props.store, props.page)}>Copy</Button>
+            <button type="button" aria-label="Copy link" title="Copy link" onClick={() => copyPublicLink(props.store, props.page)}><Copy size={14} /></button>
+            <a class="open" href={link()} target="_blank" rel="noopener" aria-label="Open page" title="Open page"><ExternalLink size={14} /></a>
           </div>
         )}
       </Show>
@@ -198,15 +200,17 @@ function PublishPanel(props: { store: Store; page: Page }) {
 
       <fieldset class="publish-show">
         <legend>Show on page</legend>
-        <For each={PUBLICATION_DISPLAY}>{(key) => (
-          <label class="check" classList={{ wide: key === "badge" }}>
-            <input type="checkbox" checked={display()[key]} onChange={(e) => change({ display: { [key]: e.currentTarget.checked } })} />
-            {SHOW_LABELS[key]}
-          </label>
-        )}</For>
+        <div class="publish-pills">
+          <For each={PUBLICATION_DISPLAY}>{(key) => (
+            <button type="button" aria-pressed={display()[key]} title={key === "badge" ? "“Written with Aquamarine” in the corner of the page" : undefined} onClick={() => change({ display: { [key]: !display()[key] } })}>
+              <Show when={display()[key]}><Check size={12} /></Show>
+              {SHOW_LABELS[key]}
+            </button>
+          )}</For>
+        </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset class="publish-access">
         <legend>Access</legend>
         <Show when={domains()?.length}>
           <label for="publish-domain">Domain</label>

@@ -788,26 +788,38 @@ button.page-row:hover { background: var(--surface-2); }
 .doc .toolbar .page-actions .publish-trigger[aria-pressed="true"] { color: var(--accent); }
 .publish-trigger .dot { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; background: var(--warn); }
 .publish-pop { width: 320px; max-width: calc(100vw - 24px); max-height: 75vh; overflow-y: auto; padding: 14px 16px; }
-.publish-panel { display: flex; flex-direction: column; gap: 14px; font-size: 13px; }
-.publish-panel fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.publish-panel legend { padding: 0; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
-.publish-panel label.check { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.publish-panel label.check input { flex-shrink: 0; margin: 0; }
-.publish-panel .publish-show { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-.publish-panel .publish-show .wide { grid-column: 1 / -1; }
-.publish-panel label:not(.check) { font-size: 12px; color: var(--ink-2); }
-.publish-panel fieldset label:not(.check):not(:first-of-type) { margin-top: 6px; }
-.publish-panel input:not([type="checkbox"]), .publish-panel select { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; }
-.publish-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
-.publish-state > * { white-space: nowrap; }
-.publish-state span { color: var(--ink-3); font-size: 12px; }
-.publish-state[data-state="live"] strong { color: var(--ok); }
-.publish-state[data-state="stale"] strong, .publish-state[data-state="expired"] strong { color: var(--warn); }
-.publish-url { display: flex; align-items: center; gap: 8px; }
-.publish-url a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--link); }
-.publish-row { display: flex; gap: 6px; }
-.publish-slug { align-items: center; gap: 2px; font-family: var(--font-mono); font-size: 12px; }
-.publish-slug span { color: var(--ink-2); }
+.publish-panel { display: flex; flex-direction: column; gap: 16px; font-size: 13px; }
+.publish-panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.publish-panel legend { padding: 0; margin-bottom: 8px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.publish-panel input:not([type="checkbox"]), .publish-panel select { flex: 1; min-width: 0; height: 28px; min-height: 0; box-sizing: border-box; font: inherit; font-size: 13px; padding: 0 8px; }
+
+.publish-state { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.publish-state strong { font-weight: 600; white-space: nowrap; }
+.publish-state .when { margin-left: auto; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.publish-state .dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--ink-3); }
+.publish-state[data-state="live"] .dot { background: var(--ok); }
+.publish-state[data-state="stale"] .dot, .publish-state[data-state="expired"] .dot { background: var(--warn); }
+.publish-state[data-state="down"] .dot { background: var(--danger); }
+
+.publish-url { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 2px 0 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.publish-url a:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); text-decoration: none; font-size: 12px; }
+.publish-url a:first-child:hover { color: var(--ink); }
+.publish-url button, .publish-url .open { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: 0; border-radius: calc(var(--radius) - 2px); background: none; color: var(--ink-3); cursor: pointer; }
+.publish-url button:hover, .publish-url .open:hover { background: var(--surface-2); color: var(--ink); }
+
+.publish-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.publish-pills button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.publish-pills button:hover { color: var(--ink); border-color: var(--line-strong); }
+.publish-pills button[aria-pressed="true"] { padding-left: 8px; color: var(--ink); background: var(--accent-soft); border-color: transparent; }
+.publish-pills button[aria-pressed="true"] svg { color: var(--accent); }
+
+.publish-access { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 8px 10px; }
+.publish-access > label { font-size: 12px; color: var(--ink-2); }
+.publish-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.publish-row > button { height: 28px; }
+.publish-slug { gap: 0; font-family: var(--font-mono); font-size: 12px; }
+.publish-slug span { align-self: stretch; display: flex; align-items: center; padding: 0 6px; color: var(--ink-3); background: var(--surface); border: 1px solid var(--line-strong); border-right: 0; border-radius: var(--radius) 0 0 var(--radius); }
+.publish-panel .publish-slug input { font-family: var(--font-mono); font-size: 12px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 
 /* Custom domains (settings) */
 .domain-status { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
@@ -827,7 +839,8 @@ button.page-row:hover { background: var(--surface-2); }
 .publish-check li .reason { flex-shrink: 0; color: var(--ink-2); }
 .publish-check li[data-blocking="false"] .reason { color: var(--ink-3); }
 /* Pinned to the bottom of the scrolling popover so it stays in reach below the settings. */
-.publish-actions { position: sticky; bottom: -14px; display: flex; justify-content: flex-end; gap: 8px; margin: 0 -16px -14px; padding: 10px 16px 14px; background: var(--popover); border-top: 1px solid var(--line); }
+.publish-actions { position: sticky; bottom: -14px; display: flex; justify-content: flex-end; gap: 6px; margin: 0 -16px -14px; padding: 10px 16px 14px; background: var(--popover); border-top: 1px solid var(--line); }
+.publish-actions button { height: 30px; }
 
 .notif-pop { width: 360px; max-height: 60vh; overflow-y: auto; padding: 8px 16px 12px; }
 .notif-pop .pop-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
