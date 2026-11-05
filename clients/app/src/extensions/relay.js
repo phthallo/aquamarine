@@ -5,9 +5,10 @@ onmessage = function (e) {
   try {
     var url = URL.createObjectURL(new Blob([e.data.source], { type: "text/javascript" }));
     var worker = new Worker(url);
-    URL.revokeObjectURL(url);
-    worker.onmessage = function (m) { port.postMessage(m.data); };
-    worker.onerror = function (m) { port.postMessage({ t: "error", message: m.message || "the extension crashed" }); };
+    // WebKit fails the worker's own importScripts of a blob if its script URL is revoked before it runs.
+    var release = function () { if (url) { URL.revokeObjectURL(url); url = null; } };
+    worker.onmessage = function (m) { release(); port.postMessage(m.data); };
+    worker.onerror = function (m) { release(); port.postMessage({ t: "error", message: m.message || "the extension crashed" }); };
     port.onmessage = function (m) { worker.postMessage(m.data); };
   } catch (x) {
     port.postMessage({ t: "error", message: "this app cannot start extensions: " + (x && x.message) });
