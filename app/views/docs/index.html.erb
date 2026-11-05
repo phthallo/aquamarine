@@ -1,8 +1,10 @@
 <% page_title "Docs" %>
 <h1>Docs</h1>
-<p class="docs-lede">Reference for building on Aquamarine and for sharing pages publicly.</p>
+<p class="docs-lede">Running Aquamarine, building on it and sharing pages publicly.</p>
 
 <dl class="docs-index">
+  <dt><%= link_to "Self-hosting", doc_path("self-hosting") %></dt>
+  <dd>Running the Docker image with Postgres: secrets, sign-in and integrations.</dd>
   <dt><%= link_to "REST API", doc_path("api") %></dt>
   <dd>Every endpoint under <code>/api/v1</code>, the token scopes and the error format.</dd>
   <dt><%= link_to "MCP server", doc_path("mcp") %></dt>

@@ -1,5 +1,5 @@
 class DocsController < SiteController
-  PAGES = { "api" => "REST API", "mcp" => "MCP server", "publishing" => "Publishing" }.freeze
+  PAGES = { "api" => "REST API", "mcp" => "MCP server", "publishing" => "Publishing", "self-hosting" => "Self-hosting" }.freeze
 
   layout "docs"
 

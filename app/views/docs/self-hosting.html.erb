@@ -1,0 +1,58 @@
+<% page_title "Self-hosting" %>
+<h1>Self-hosting</h1>
+<p class="docs-lede">Run Aquamarine on your own server from one Docker image and a Postgres database.</p>
+
+<%= doc_heading "Requirements" %>
+<ul class="docs-list">
+  <li>Docker</li>
+  <li>Postgres 16 or 17</li>
+  <li>A domain with HTTPS in front of the container. Passkeys and OAuth sign-in need it.</li>
+</ul>
+
+<%= doc_heading "Build the image" %>
+<pre><code>git clone &lt;repository&gt; aquamarine
+cd aquamarine
+docker build -t aquamarine .</code></pre>
+
+<%= doc_heading "Generate secrets" %>
+<p>Production won't start without these. Generate them once and keep them. Changing the encryption keys makes stored API keys and connected accounts unreadable.</p>
+<pre><code>openssl rand -hex 64   # SECRET_KEY_BASE
+openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_PRIMARY_KEY
+openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY
+openssl rand -hex 32   # AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT</code></pre>
+
+<%= doc_heading "Configure" %>
+<p>Put these settings in an env file. Per-user choices such as themes, routines and connected accounts are set in the app.</p>
+<pre><code>AQUAMARINE_HOST=notes.example.org
+AQUAMARINE_PORT=443
+AQUAMARINE_SCHEME=https
+AQUAMARINE_MAIL_FROM="Aquamarine &lt;no-reply@notes.example.org&gt;"
+
+AQUAMARINE_DATABASE_HOST=db.internal
+AQUAMARINE_DATABASE_PORT=5432
+AQUAMARINE_DATABASE_USER=aquamarine
+AQUAMARINE_DATABASE_PASSWORD=...
+
+SECRET_KEY_BASE=...
+AQUAMARINE_ENCRYPTION_PRIMARY_KEY=...
+AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY=...
+AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT=...</code></pre>
+<p>The database user needs to create databases. The app uses three: <code>aquamarine_production</code>, <code>aquamarine_production_cache</code> and <code>aquamarine_production_queue</code>.</p>
+
+<%= doc_heading "Sign-in" %>
+<p>Set up at least one way to create an account:</p>
+<ul class="docs-list">
+  <li><strong>GitHub</strong>: create an OAuth app with callback URL <code>https://&lt;host&gt;/session/github</code> and Device Flow on, then set <code>AQUAMARINE_GITHUB_CLIENT_ID</code> and <code>AQUAMARINE_GITHUB_CLIENT_SECRET</code>.</li>
+  <li><strong>Emailed codes</strong>: set <code>AQUAMARINE_SMTP_ADDRESS</code>, <code>AQUAMARINE_SMTP_PORT</code>, <code>AQUAMARINE_SMTP_USER</code> and <code>AQUAMARINE_SMTP_PASSWORD</code>. Used when GitHub is not set up.</li>
+</ul>
+<p>Passkeys can be added after the first sign-in.</p>
+
+<%= doc_heading "Run" %>
+<pre><code>docker run -d --name aquamarine --env-file aquamarine.env -p 8080:80 aquamarine</code></pre>
+<p>The container creates and migrates the databases on start, and runs background jobs in the same process. Point your reverse proxy at port 8080.</p>
+
+<%= doc_heading "Integrations" %>
+<p>Slack, Google Calendar and Todoist each need an OAuth app with redirect URI <code>https://&lt;host&gt;/integrations/&lt;provider&gt;/callback</code>. Set the client ID and secret as listed in <code>.env.example</code>. A provider without credentials shows as not set up.</p>
+
+<%= doc_heading "Updating" %>
+<p>Pull, rebuild the image and restart the container. Migrations run on start.</p>

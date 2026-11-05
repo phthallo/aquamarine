@@ -5,6 +5,7 @@ class SiteTest < ActionDispatch::IntegrationTest
     get root_path
     assert_response :success
     assert_select "header a[href=?]", new_session_path, text: "Sign in"
+    assert_select "footer a[href=?]", doc_path("self-hosting")
 
     identity, = create_workspace("home@aquamarine.test")
     sign_in_as(identity)
@@ -29,6 +30,10 @@ class SiteTest < ActionDispatch::IntegrationTest
     get doc_path("publishing")
     assert_response :success
     assert_select "td code", text: "_aquamarine.notes.example.com"
+
+    get doc_path("self-hosting")
+    assert_response :success
+    assert_select "code", text: /AQUAMARINE_ENCRYPTION_PRIMARY_KEY/
 
     get "/docs/nope"
     assert_response :not_found

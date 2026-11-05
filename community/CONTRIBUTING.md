@@ -4,6 +4,9 @@ The community index is `index.json` in this folder. Every Aquamarine
 server serves its copy at `/extensions/index.json`, and the app can point
 at any other copy from Settings → Extensions → Change index.
 
+New to extensions? Start with [docs/extensions/guide.md](../docs/extensions/guide.md),
+which builds one step by step.
+
 ## What an extension is
 
 A folder with two files:
@@ -84,6 +87,6 @@ full example.
 
 ## Trying it locally
 
-Unpack the folder into `<vault>/.aquamarine/extensions/<id>/` and press
+Unpack the folder into `<workspace folder>/.aquamarine/extensions/<id>/` and press
 Rescan folder in Settings → Extensions. Folder extensions load before the
 index and cannot be uninstalled from the app; remove the folder instead.
