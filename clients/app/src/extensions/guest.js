@@ -21,6 +21,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
   const commands = new Map();
   const views = new Map();
   const listeners = new Map();
+  const lists = new Map();
 
   const call = (method, args) => new Promise((resolve, reject) => {
     const id = ++seq;
@@ -49,7 +50,12 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
     } else if (m.t === "view") {
       answer(m.id, () => { const v = views.get(m.view); return v ? v.render(m.ctx) : ""; });
     } else if (m.t === "action") {
-      answer(m.id, () => { const v = views.get(m.view); if (v && v.action) return v.action(m.name, m.data, m.ctx); });
+      answer(m.id, () => {
+        const [prefix, listId, what] = String(m.name).split(":");
+        if (prefix === LIST_ACTION && lists.has(listId)) return lists.get(listId).act(what, m.data || {});
+        const v = views.get(m.view);
+        if (v && v.action) return v.action(m.name, m.data, m.ctx);
+      });
     } else if (m.t === "command") {
       answer(m.id, () => { const c = commands.get(m.command); if (c) return c.run(); });
     } else if (m.t === "event") {
@@ -104,8 +110,113 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       return () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
     }
   };
+  namespaces.ui = {
+    list(def) {
+      const control = createList(def);
+      if (lists.has(control.id)) throw new Error(`a list called ${control.id} already exists`);
+      lists.set(control.id, control);
+      return control.api;
+    }
+  };
   for (const space of Object.values(namespaces)) Object.freeze(space);
   return Object.freeze({ apiVersion, app: Object.freeze({ version: appVersion }), manifest: Object.freeze({ ...manifest }), ...namespaces });
+}
+
+// Actions named "list:<id>:<search|sort|filter|clear>" belong to the list
+// toolbar and never reach the view's own `action`.
+const LIST_ACTION = "list";
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+function strings(node, out = []) {
+  if (typeof node === "string") out.push(node);
+  else if (Array.isArray(node)) for (const v of node) strings(v, out);
+  else if (node && typeof node === "object") for (const v of Object.values(node)) strings(v, out);
+  return out;
+}
+
+// A search box, sort menu and filter menus for a list of records. The state
+// lives in the extension for as long as it runs, like any module variable.
+function createList(def) {
+  if (!def || typeof def !== "object") throw new Error("a list needs a definition");
+  const id = def.id;
+  if (typeof id !== "string" || !/^[a-z0-9_-]+$/.test(id)) throw new Error("a list id must be lowercase letters, digits, - and _");
+  const sorts = Array.isArray(def.sorts) ? def.sorts : [];
+  const filters = Array.isArray(def.filters) ? def.filters : [];
+  for (const s of sorts) if (!s || typeof s.id !== "string" || typeof s.key !== "function") throw new Error("a sort needs an id and a key function");
+  for (const f of filters) if (!f || typeof f.id !== "string" || typeof f.match !== "function") throw new Error("a filter needs an id and a match function");
+  const text = typeof def.text === "function" ? def.text : (item) => strings(item && item.data);
+  const state = { search: "", sort: sorts[0] ? sorts[0].id : "", filters: {} };
+  const action = (what) => `${LIST_ACTION}:${id}:${what}`;
+
+  function act(what, data) {
+    const value = String(data.value ?? data.query ?? "").trim();
+    if (what === "search") state.search = value;
+    else if (what === "sort" && sorts.some((s) => s.id === value)) state.sort = value;
+    else if (what === "clear") { state.search = ""; state.filters = {}; }
+    else if (what.startsWith("filter-")) {
+      const filterId = what.slice(7);
+      if (filters.some((f) => f.id === filterId)) {
+        if (value) state.filters[filterId] = value;
+        else delete state.filters[filterId];
+      }
+    }
+  }
+
+  function compare(sort) {
+    const dir = sort.desc ? -1 : 1;
+    return (a, b) => {
+      const x = sort.key(a);
+      const y = sort.key(b);
+      // Items without a value go last whichever way the sort runs.
+      if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+      if (y == null || y === "") return -1;
+      if (typeof x === "string" && typeof y === "string") return dir * x.localeCompare(y, undefined, { sensitivity: "base", numeric: true });
+      return dir * (x < y ? -1 : x > y ? 1 : 0);
+    };
+  }
+
+  function apply(items) {
+    const all = Array.isArray(items) ? items : [];
+    const needle = state.search.toLowerCase();
+    let out = all.filter((item) => filters.every((f) => !state.filters[f.id] || f.match(item, state.filters[f.id])));
+    if (needle) out = out.filter((item) => text(item).some((t) => String(t ?? "").toLowerCase().includes(needle)));
+    const sort = sorts.find((s) => s.id === state.sort);
+    if (sort) out = out.slice().sort(compare(sort));
+    const active = !!needle || Object.keys(state.filters).length > 0;
+    return { items: out, active, toolbar: toolbar(all, active) };
+  }
+
+  function toolbar(all, active) {
+    const placeholder = escapeHtml(def.placeholder || "Search");
+    const select = (what, label, options, current) =>
+      `<select data-action="${action(what)}" aria-label="${escapeHtml(label)}">` +
+      options.map((o) => `<option value="${escapeHtml(o.value)}"${String(o.value) === current ? " selected" : ""}>${escapeHtml(o.label)}</option>`).join("") +
+      `</select>`;
+    const filterMenus = filters.map((f) => {
+      const options = typeof f.options === "function" ? f.options(all) : f.options || [];
+      if (!options.length && !state.filters[f.id]) return "";
+      const list = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
+      return select(`filter-${f.id}`, f.label || f.id, [{ value: "", label: f.all || `Any ${String(f.label || f.id).toLowerCase()}` }, ...list], state.filters[f.id] || "");
+    }).join("");
+    const sortMenu = sorts.length > 1 ? select("sort", "Sort by", sorts.map((s) => ({ value: s.id, label: s.label || s.id })), state.sort) : "";
+    return `<div class="ext-toolbar">` +
+      `<form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" value="${escapeHtml(state.search)}" placeholder="${placeholder}" aria-label="${placeholder}"></form>` +
+      filterMenus + sortMenu +
+      (active ? `<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "") +
+      `</div>`;
+  }
+
+  const api = Object.freeze({
+    apply,
+    get search() { return state.search; },
+    get sort() { return state.sort; },
+    filter(filterId) { return state.filters[filterId] || ""; },
+    clearAction: action("clear")
+  });
+  return { id, act, api };
 }
 
 // Runs the extension's own code with `aquamarine` as its only binding.

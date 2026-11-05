@@ -467,6 +467,40 @@ describe("extension tabs", () => {
     }
     expect([...store.tasks.values()].find((t) => t.title === "Ada's birthday")).toMatchObject({ due_on: "2027-12-10" });
 
+    await act("gift", { gift_status: "idea", gift_title: "Punch cards" }, ada);
+    await act("debt", { debt_direction: "they_owe", debt_amount: "30" }, ada);
+    await act("debt", { debt_direction: "you_owe", debt_amount: "12.5", debt_reason: "Lunch" }, ada);
+    const idea = server.state.records.find((r: any) => r.collection === "gifts").id;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 1));
+    try {
+      expect(await host.renderView("people", "people", "")).toContain("1 gift idea");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await host.renderView("people", "people", ada)).toContain("They owe you 17.50");
+    await act("gift_given", { value: idea }, ada);
+    await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe").id }, ada);
+    const settled = await host.renderView("people", "people", ada);
+    expect(settled).toContain("You owe them 12.50");
+    expect(settled).not.toContain("Mark given");
+
+    const list = () => host.renderView("people", "people", "");
+    const order = (html: string) => [ada, grace].sort((a, b) => html.lastIndexOf(`data-go="${a}"`) - html.lastIndexOf(`data-go="${b}"`));
+    expect(order(await list())).toEqual([ada, grace]);
+    await act("list:people:sort", { value: "talked" }, "");
+    expect(order(await list())).toEqual([grace, ada]);
+    await act("list:people:search", { query: "gra" }, "");
+    expect(await list()).not.toContain(`data-go="${ada}"`);
+    await act("list:people:clear", {}, "");
+
+    await act("archive", {}, grace);
+    expect(await list()).not.toContain(`data-go="${grace}"`);
+    await act("list:people:filter-show", { value: "archived" }, "");
+    const archived = await list();
+    expect(archived).toContain(`data-go="${grace}"`);
+    expect(archived).not.toContain(`data-go="${ada}"`);
+
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
   });
