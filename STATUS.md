@@ -8,8 +8,9 @@ Updated 2026-11-04.
   by workspace (`X-Aquamarine-Account` header, or `/:account_id/app` on the
   web), UUID keys, every record scoped to a workspace. Rails renders only
   the sign-in, profile and workspace pages and the mails; no Hotwire,
-  importmap or Action Cable. 162 tests, 922 assertions, green. RuboCop and
-  Brakeman clean.
+  importmap or Action Cable. 219 tests, 1861 assertions, green. RuboCop
+  clean; Brakeman reports two older warnings (`permit!` in the passkeys
+  controller, a redirect in the GitHub integration).
 - Client: one SolidJS and TypeScript app in `clients/app` (Kobalte and
   Tailwind 4 components in `src/ui`), built by Vite for the Tauri desktop
   app and served as the web app at `/:account/app` from the same `dist`.
@@ -42,6 +43,23 @@ Updated 2026-11-04.
 - Ask (optional, off by default): per-workspace encrypted Anthropic key,
   full-text search picks the pages, one call per question through the
   official gem; tests run against a stubbed API.
+- AI (per user, off by default; nothing is sent while off): each user adds
+  their own models (Anthropic, or any OpenAI-compatible endpoint with its
+  own base URL, model and key; keys encrypted and never returned) and their
+  own remote MCP servers (streamable HTTP, static header or MCP OAuth 2.1
+  with dynamic registration). Ctrl/Cmd+J opens the AI bar; Ctrl/Cmd+Shift+J
+  also sends the selected text and the tasks, events and pages under the
+  selection. Each request runs as a background job (the `ai` queue) that
+  the bar polls. The agent uses the workspace MCP tools, plus AI-only event
+  create/edit/move/delete and page move/archive that `/mcp` does not
+  expose, plus the user's server tools. Every write, and every remote tool
+  the user has not allowed in Settings > AI (all of them by default, read-only
+  or not), comes back as a proposed action to accept or skip;
+  accepted workspace changes can be undone unless the records were edited
+  since. Outbound URLs are checked against private ranges in production,
+  each connection goes to the address that was checked, and redirects from
+  a model endpoint are refused. Tests stub the model APIs, an MCP server
+  and an OAuth server.
 - Integrations: Slack, Google Calendar and Todoist with per-workspace connect,
   disconnect and settings, pull and push, inbound webhooks with signature
   checks. Contract tests run against recorded provider responses.
@@ -245,17 +263,24 @@ Out of scope (reason):
 - Graph view, canvas, Excalidraw drawings, Dataview queries, Templater
   scripts (no plugin runtime; notes stay plain Markdown).
 - Map view (a task's location is free text, not coordinates).
-- Dysperse's AI Sidekick, voice capture and email forwarding (no AI on
-  core paths; no inbound mail).
+- Voice capture and email forwarding (no inbound mail).
 
 ## Not done
 
-- The Rust side of the desktop app has not compiled here: the machine lacks
-  `webkit2gtk4.1-devel`, `libsoup3-devel` and `javascriptcoregtk4.1-devel`.
-  The JavaScript builds and tests pass. Running the app against a server is
-  the owner's test. Extensions in the desktop app (a worker started from a
-  sandboxed iframe under the Tauri CSP in WebKitGTK) are untested here for
-  the same reason.
+- The Rust side of the desktop app passes `cargo check` (2026-11-04); it
+  has not been launched here. Running the app against a server is the
+  owner's test. Extensions in the desktop app (a worker started from a
+  sandboxed iframe under the Tauri CSP in WebKitGTK) are untested here.
+- AI residuals: replies are not streamed (the bar polls until the run
+  ends, and a run still going after 15 minutes is marked failed); a
+  proposed create has no id yet, so one run cannot chain edits onto it;
+  a remote tool the user allowed runs without asking, so injected text can
+  still send data out through it (the permission is dropped when the
+  server changes that tool's arguments or the server's URL changes); the
+  Anthropic client pins its address by replacing the SDK's internal
+  requester, which an SDK upgrade could break; there is no run history
+  screen; the workspace Ask page still uses its own workspace key. Local
+  models work only when the server can reach them.
 - Android: not covered since the Flutter app was removed. Tauri 2 can
   target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app

@@ -51,8 +51,16 @@ export function dragPayload() {
 
 // Attributes for an element that starts a drag of `payload` (a record or
 // a function returning one) when the pointer moves while pressed on it.
+// The record an element stands for, as the AI bar reads it from a selection.
+function refOf(p: Payload) {
+  if (p.type === "task" && p.task_id) return `task:${p.task_id}`;
+  if (p.type === "page") return `page:${p.page_id}`;
+  return undefined;
+}
+
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string)) {
   return {
+    get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
     // Links and images start a native drag on their own, which ends the
     // pointer events this drag runs on.
     ondragstart: (e: DragEvent) => e.preventDefault(),

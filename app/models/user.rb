@@ -2,6 +2,17 @@ class User < ApplicationRecord
   belongs_to :identity
   has_many :memberships, dependent: :destroy
   has_many :accounts, through: :memberships
+  has_many :ai_providers, dependent: :destroy
+  has_many :remote_mcp_servers, dependent: :destroy
+  has_many :ai_runs, dependent: :destroy
+
+  def ai_provider
+    ai_providers.find_by(selected: true) || ai_providers.ordered.first
+  end
+
+  def ai_ready?
+    ai_enabled && ai_provider.present?
+  end
 
   validates :name, presence: true, length: { maximum: 80 }
   validates :timezone, inclusion: { in: ActiveSupport::TimeZone.all.map(&:name) + ActiveSupport::TimeZone::MAPPING.values }

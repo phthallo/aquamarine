@@ -17,6 +17,7 @@ import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
 import { Import } from "./settings/import";
 import { AskKey } from "./settings/ask_key";
+import { AiSettingsPanel } from "./settings/ai";
 import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { Extensions } from "./settings/extensions";
@@ -29,7 +30,7 @@ import { PreferenceControl, type PreferenceField } from "./preference_control";
 // preference_fields.js each get a tab of their own; the rest of the
 // workspace's settings are grouped by what they belong to.
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Workday", "Notifications", "Ask", "Workspace", "Account", "Integrations", "Data"] as const;
+export const SETTINGS_TABS = ["Appearance", "Theme", "Workday", "Notifications", "Ask", "AI", "Workspace", "Account", "Integrations", "Data"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // The tab stays chosen while the app runs, so coming back lands where you were.
@@ -129,6 +130,7 @@ export function Settings(props: { store: Store }) {
               <Fields store={props.store} group="Ask" />
               <div class="group"><AskKey store={props.store} /></div>
             </Match>
+            <Match when={tab() === "AI"}><AiSettingsPanel store={props.store} /></Match>
             <Match when={tab() === "Workspace"}>
               <div class="group">
                 <Row label={store().workspaceName} hint={store().userName}>

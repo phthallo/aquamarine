@@ -282,7 +282,7 @@ export interface Account {
 }
 
 export interface Me {
-  user: { id: string; name: string };
+  user: { id: string; name: string; ai_enabled?: boolean };
   account: Account;
   accounts: Account[];
   cursor: number;
@@ -387,6 +387,84 @@ export interface AskSettings {
   ai_model: string;
   key_set: boolean;
   key_hint: string | null;
+}
+
+// A model endpoint the user added for the AI bar. The key never comes back.
+export interface AiProvider {
+  id: string;
+  name: string;
+  kind: "anthropic" | "openai";
+  base_url: string | null;
+  endpoint: string;
+  model: string;
+  selected: boolean;
+  key_set: boolean;
+  key_hint: string | null;
+}
+
+export interface AiTool {
+  name: string;
+  description?: string;
+  // The server's own claim; it does not change whether the tool asks first.
+  read_only: boolean;
+  // The user chose to let it run without asking.
+  allowed: boolean;
+}
+
+// A third-party MCP server the user added. Secrets are write-only.
+export interface AiServer {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  auth_kind: "none" | "header" | "oauth";
+  header_name: string | null;
+  header_set: boolean;
+  oauth_client_id: string | null;
+  oauth_client_secret_set: boolean;
+  status: "ready" | "disabled" | "needs_sign_in" | "error";
+  last_error: string | null;
+  tools: AiTool[];
+  tools_refreshed_at: string | null;
+}
+
+export interface AiSettings {
+  ai_enabled: boolean;
+  ready: boolean;
+  providers: AiProvider[];
+  servers: AiServer[];
+}
+
+export interface AiAction {
+  id: string;
+  tool: string;
+  summary: string;
+  // Exactly what is sent when the action is accepted.
+  arguments: Record<string, unknown>;
+  status: "proposed" | "applied" | "rejected" | "failed" | "undone";
+  error: string | null;
+  remote: boolean;
+  server: string | null;
+  undoable: boolean;
+}
+
+export interface AiRun {
+  id: string;
+  prompt: string;
+  reply: string | null;
+  status: "running" | "done" | "failed";
+  error: string | null;
+  actions: AiAction[];
+}
+
+// What the user had open or selected when they opened the AI bar.
+export interface AiContext {
+  selection?: string;
+  page_id?: string;
+  screen?: string;
+  task_ids?: string[];
+  event_ids?: string[];
+  page_ids?: string[];
 }
 
 export interface TagUse {

@@ -5,7 +5,8 @@ import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Page, Routine, Task } from "../types";
+import type { AiContext, Page, Routine, Task } from "../types";
+import { AiBar, collectContext } from "./ai_bar";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtRelative } from "../format";
@@ -102,6 +103,7 @@ export function Shell(props: { store: Store }) {
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [searchOpen, setSearchOpen] = createSignal(false);
+  const [aiContext, setAiContext] = createSignal<AiContext | null>(null);
   const [notifOpen, setNotifOpen] = createSignal(false);
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
@@ -187,7 +189,11 @@ export function Shell(props: { store: Store }) {
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && (e.key === "k" || e.key === "p")) {
+    if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
+      // Read before the dialog takes focus and clears the selection.
+      e.preventDefault();
+      setAiContext(collectContext(route(), e.shiftKey));
+    } else if (mod && (e.key === "k" || e.key === "p")) {
       e.preventDefault();
       setPaletteOpen(true);
     } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
@@ -347,6 +353,9 @@ export function Shell(props: { store: Store }) {
       <Show when={paletteOpen()}>
         <Palette store={s} nav={nav} onClose={() => setPaletteOpen(false)} openSearch={() => setSearchOpen(true)} openNotifications={() => setNotifOpen(true)} />
       </Show>
+      <Show when={aiContext()}>{(context) => (
+        <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
+      )}</Show>
       <Dialog open={searchOpen()} onOpenChange={setSearchOpen}>
         <DialogContent class="search-pop block max-w-[680px] top-[10vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
           <DialogTitle class="sr-only">Search</DialogTitle>

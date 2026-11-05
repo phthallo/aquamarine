@@ -26,6 +26,11 @@ class McpWorkspace
     domain_id: { type: "string", description: "A verified custom domain's id; an empty string is the main address" }
   }.freeze
 
+  EVENT_FIELDS = {
+    title: TEXT, starts_at: { type: "string", description: "ISO 8601 time" }, ends_at: { type: "string", description: "ISO 8601 time" },
+    all_day: { type: "boolean" }, location: TEXT, meeting_url: TEXT, tags: TAGS
+  }.freeze
+
   TOOLS = {
     "notes_list" => { scope: "read:notes", description: "List active notes, newest first, without bodies. `query` searches titles and bodies.",
                       properties: { query: TEXT, limit: { type: "integer", minimum: 1, maximum: 200 } } },
@@ -55,6 +60,23 @@ class McpWorkspace
     "search" => { scope: ApiScope::ANY_READ, description: "Search notes, tasks, projects and routines; only the families the token can read are searched.",
                   properties: { query: TEXT }, required: %w[query] }
   }.freeze
+
+  # Only the in-app AI runs these, and only after the user accepts each
+  # write; the /mcp endpoint and its tokens never see them.
+  AI_TOOLS = {
+    "notes_move" => { scope: "write:notes", description: "Move a page or folder into a folder or section, or to the top level when `parent_id` is null.",
+                      properties: { id: ID, parent_id: { type: %w[string null], description: "The new parent's id, or null for the top level" },
+                                    position: { type: "integer", minimum: 0 } }, required: %w[id parent_id] },
+    "notes_archive" => { scope: "write:notes", description: "Archive a page or folder. A folder's pages move up to where the folder was.",
+                         properties: { id: ID }, required: %w[id] },
+    "events_list" => { scope: "read:calendar", description: "List calendar events overlapping a range of days, 14 days from today by default.",
+                       properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, inclusive" } } },
+    "events_create" => { scope: "write:calendar", description: "Create a calendar event.", properties: EVENT_FIELDS, required: %w[title starts_at ends_at] },
+    "events_update" => { scope: "write:calendar", description: "Change or reschedule a calendar event.", properties: { id: ID }.merge(EVENT_FIELDS), required: %w[id] },
+    "events_delete" => { scope: "write:calendar", description: "Delete a calendar event.", properties: { id: ID }, required: %w[id] }
+  }.freeze
+
+  AGENT_TOOLS = TOOLS.merge(AI_TOOLS).freeze
 
   RESOURCES = { "notes" => "read:notes", "tasks" => "read:tasks", "routines" => "read:routines" }.freeze
 
@@ -145,6 +167,24 @@ class McpWorkspace
     when "notes_unpublish"
       publication = @account.pages.find(args[:id]).publication or raise ActiveRecord::RecordNotFound
       serialize(publication.unpublish!(args[:confirm_takedown]))
+    when "notes_move"
+      page = @account.pages.find(args[:id])
+      parent_id = args[:parent_id].present? ? @account.pages.find(args[:parent_id]).id : nil
+      attrs = { parent_id: parent_id }
+      attrs[:position] = args[:position] if args[:position]
+      page.update!(attrs)
+      serialize(page).except(:body)
+    when "notes_archive" then serialize(@account.pages.find(args[:id]).tap(&:archive!)).except(:body)
+    when "events_list"
+      from = args[:from].present? ? Date.parse(args[:from]) : Time.zone.today
+      to = args[:to].present? ? Date.parse(args[:to]) : from + 13
+      @account.calendar_events.includes(:tags).between(from.beginning_of_day, (to + 1).beginning_of_day).limit(500).map { serialize(_1) }
+    when "events_create" then serialize(@account.calendar_events.create!(event_attrs(args)))
+    when "events_update"
+      event = @account.calendar_events.find(args[:id])
+      event.update!(event_attrs(args))
+      serialize(event)
+    when "events_delete" then serialize(@account.calendar_events.find(args[:id]).tap(&:destroy!))
     when "tasks_list"
       scope = @account.tasks.roots.includes(:tags)
       scope = scope.where(status: args[:status]) if args[:status].present?
@@ -272,6 +312,16 @@ class McpWorkspace
     attrs[:project_id] = @account.projects.find(args[:project_id]).id if args[:project_id].present?
     attrs[:page_id] = @account.pages.find(args[:page_id]).id if args[:page_id].present?
     attrs[:parent_id] = @account.tasks.find(args[:parent_id]).id if args[:parent_id].present?
+    attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs
+  end
+
+  def event_attrs(args)
+    attrs = args.slice(:title, :all_day, :location, :meeting_url)
+    %i[starts_at ends_at].each do |key|
+      next unless args[key].present?
+      attrs[key] = Time.zone.parse(args[key].to_s) or raise ArgumentError, "#{key} is not a time"
+    end
     attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
     attrs
   end

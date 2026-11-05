@@ -128,6 +128,30 @@ extension_records#create: "Creates a record from the `data` object and answers 2
 extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
 extension_records#destroy: "Deletes a record."
 
+ai/settings#show: "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers."
+ai/settings#update: "Turns AI on or off with `ai_enabled` and answers the same shape as `GET /ai/settings`."
+
+ai/providers#index: "The signed-in user's AI providers. Keys are never returned, only whether one is set."
+ai/providers#create: "Adds a provider from `name`, `kind`, `base_url`, `model` and `api_key`. The first provider is selected. Answers 201."
+ai/providers#update: "Changes a provider. A blank `api_key` keeps the saved key; `clear_key` removes it. `selected` makes it the one used."
+ai/providers#destroy: "Removes a provider. When it was selected, the next one is selected."
+ai/providers#test: "Sends one short request with the saved settings. Answers `ok` and the reply, or 422 with the provider's error."
+
+ai/servers#index: "The signed-in user's MCP servers. Secrets are never returned, only whether they are set."
+ai/servers#create: "Adds an MCP server from `name`, `url`, `enabled`, `auth_kind`, header or OAuth client settings and `allowed_tools`. Answers 201."
+ai/servers#update: "Changes an MCP server. A blank secret keeps the saved one."
+ai/servers#destroy: "Removes an MCP server."
+ai/servers#refresh: "Fetches the server's tool list again. Answers 422 with the error when the server can't be reached."
+ai/servers#sign_in: "The browser `url` that starts the server's OAuth sign-in. Answers 422 for a server that doesn't use OAuth."
+
+ai/runs#index: "The 20 latest AI requests the signed-in user made in this workspace, with their proposed actions."
+ai/runs#show: "One AI request and its proposed actions."
+ai/runs#create: "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `task_ids`, `event_ids`, `page_ids`). Runs in the background and answers 202 with the run."
+
+ai/actions#apply: "Applies a proposed action. Answers 409 when it can no longer be applied."
+ai/actions#reject: "Rejects a proposed action. Answers 409 when it was already applied or rejected."
+ai/actions#undo: "Undoes an applied action. Answers 409 when the record has changed since."
+
 settings/webhooks#index: "The workspace's webhooks."
 settings/webhooks#create: "Creates a webhook from `url`, `enabled` and `events`. The signing secret is in this response only."
 settings/webhooks#update: "Changes a webhook's `url`, `enabled` or `events`."

@@ -208,6 +208,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     class={block.item.kind === "event" ? "block event" : `block${block.item.kind === "task" && block.item.task.status === "done" ? " done" : ""}`}
                     style={blockStyle(block, firstHour())}
                     title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
+                    data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}
                   >

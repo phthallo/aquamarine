@@ -37,6 +37,8 @@ Rails.application.routes.draw do
 
   # Provider callbacks and inbound webhooks carry no account in the URL.
   namespace :integrations do
+    get "mcp/start", to: "mcp#start", as: :mcp_start
+    get "mcp/callback", to: "mcp#callback", as: :mcp_callback
     get ":provider/callback", to: "callbacks#show", as: :callback
     get ":provider/start", to: "starts#show", as: :start
     post "slack/events", to: "slack_events#create"
@@ -116,6 +118,26 @@ Rails.application.routes.draw do
           get ":id", action: :show
           patch ":id", action: :update
           delete ":id", action: :destroy
+        end
+      end
+      namespace :ai do
+        resource :settings, only: %i[show update]
+        resources :providers, only: %i[index create update destroy] do
+          member { post :test }
+        end
+        resources :servers, only: %i[index create update destroy] do
+          member do
+            post :refresh
+            post :sign_in
+          end
+        end
+        resources :runs, only: %i[index show create]
+        resources :actions, only: [] do
+          member do
+            post :apply
+            post :reject
+            post :undo
+          end
         end
       end
       namespace :settings do
