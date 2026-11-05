@@ -972,6 +972,7 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-log { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .ext-log select { flex: 0 0 auto; width: auto; }
 .ext-log input[type="date"] { flex: 0 0 auto; width: 150px; }
+.ext-log input[type="number"] { flex: 0 0 auto; width: 110px; }
 .ext-log input[type="text"] { flex: 1 1 200px; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
 .ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
