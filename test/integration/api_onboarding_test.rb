@@ -34,9 +34,10 @@ class ApiOnboardingTest < ActionDispatch::IntegrationTest
     assert_match(/Theme/, json["error"])
 
     tokens = { "dark" => { "bg" => "#0f1420", "radius" => "8px" } }
-    patch api_v1_onboarding_path, headers: @headers, as: :json, params: { step: "look", preferences: { theme: "dark", theme_tokens: tokens, accent: "teal", font: "mono" } }
+    patch api_v1_onboarding_path, headers: @headers, as: :json, params: { step: "look", preferences: { theme: "dark", theme_tokens: tokens, theme_style: "discord", accent: "teal", font: "mono" } }
     assert_response :success
     assert_equal "dark", json.dig("preferences", "theme")
+    assert_equal "discord", json.dig("preferences", "theme_style")
     assert_equal tokens, json.dig("preferences", "theme_tokens")
     @account.reload
     assert_equal tokens, @account.theme_tokens

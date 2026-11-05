@@ -7,7 +7,7 @@ import { attempt } from "../notify";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference_control";
 import { fileName } from "../vault";
-import { PRESETS, activeScheme, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
+import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
 
 // First run of a new workspace, the same three steps as the web: workday,
@@ -141,14 +141,16 @@ export function Onboarding(props: { store: Store }) {
             <div class="brand">{store().workspaceName}</div>
             <div class="stack">
               {field(MODE, () => store().preferences.theme, pickScheme)}
-              <div class="field">
-                <span class="label">Theme</span>
-                <div class="preset-grid" role="group" aria-label="Theme">
-                  <For each={schemePresets()}>{(p) => (
-                    <PresetButton preset={p} label={p.name} pressed={preset()?.id === p.id} onClick={() => saveLook(presetPrefs(p))} />
-                  )}</For>
+              <For each={[{ label: "Colours", style: false }, { label: "Styles", style: true }]}>{(g) => (
+                <div class="field">
+                  <span class="label">{g.label}</span>
+                  <div class="preset-grid" role="group" aria-label={g.label}>
+                    <For each={schemePresets().filter((p) => isStyle(p) === g.style)}>{(p) => (
+                      <PresetButton preset={p} label={p.name} pressed={preset()?.id === p.id} onClick={() => saveLook(presetPrefs(p))} />
+                    )}</For>
+                  </div>
                 </div>
-              </div>
+              )}</For>
               <For each={LOOK_FIELDS}>{(f) => field(f, () => store().preferences[f.key], (value) => saveLook({ [f.key]: value }))}</For>
               <div class="row">
                 <Button onClick={() => go("first")}>Next</Button>

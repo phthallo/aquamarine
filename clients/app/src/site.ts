@@ -1,4 +1,4 @@
-import { PRESETS, activeScheme, applyTheme, cleanSchemeTokens, familyVariant, tokenCss, presetFamilies, presetPrefs, type Preset, type PresetFamily } from "./theme";
+import { PRESETS, activeScheme, applyTheme, cleanSchemeTokens, familyVariant, tokenCss, presetCss, presetFamilies, presetPrefs, type Preset, type PresetFamily } from "./theme";
 
 // The theme picker on the home and docs pages: one dropdown for the theme
 // and a second for its variant when it has several. The choice is kept in
@@ -39,7 +39,7 @@ function apply(id: string, remember: boolean) {
   applyTheme(document, prefs);
   if (!remember) return;
   try {
-    const css = tokenCss(cleanSchemeTokens(prefs.theme_tokens));
+    const css = tokenCss(cleanSchemeTokens(prefs.theme_tokens)) + "\n" + presetCss(prefs.theme_style);
     localStorage.setItem(KEY, JSON.stringify({ id, theme: document.documentElement.dataset.theme, css }));
   } catch {
     // Storage can be refused in private windows; the choice lasts for this page only.

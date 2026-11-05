@@ -7,12 +7,16 @@ import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { Row } from "./row";
 import {
-  TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme,
+  TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
   matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
   type Preset, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
 } from "../../theme";
 
 const families = presetFamilies();
+const GROUPS = [
+  { label: "Colours", families: families.filter((f) => !f.presets.some(isStyle)) },
+  { label: "Styles", families: families.filter((f) => f.presets.some(isStyle)) }
+];
 
 export function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
   const t = () => props.preset.tokens;
@@ -53,6 +57,7 @@ function describe(snap: ThemeSnapshot) {
   const overrides = Object.values(snap.tokens).reduce((n, t) => n + Object.keys(t).length, 0);
   const parts = [snap.look.theme, snap.look.accent, snap.look.font];
   if (overrides) parts.push(`${overrides} ${overrides === 1 ? "override" : "overrides"}`);
+  if (snap.style) parts.push(`${snap.style} style`);
   if (snap.css.trim()) parts.push("custom CSS");
   return parts.join(" · ");
 }
@@ -134,17 +139,22 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Sets the theme and its colours. Font and density stay as they are, and so does the accent unless the preset has its own." block>
-        <div class="preset-grid">
-          <For each={families}>{(f) => (
-            <PresetButton
-              preset={shownVariant(f)}
-              label={f.name}
-              pressed={activeFamily()?.name === f.name}
-              onClick={() => activeFamily()?.name !== f.name && save(presetPrefs(familyVariant(f, scheme())))}
-            />
-          )}</For>
-        </div>
+      <Row label="Preset" hint="Colours change the palette; styles also restyle the layout after other apps. Your custom CSS still applies on top. Font and density stay as they are." block>
+        <For each={GROUPS}>{(g) => (
+          <div class="preset-group">
+            <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
+            <div class="preset-grid" role="group" aria-labelledby={`preset-group-${g.label}`}>
+              <For each={g.families}>{(f) => (
+                <PresetButton
+                  preset={shownVariant(f)}
+                  label={f.name}
+                  pressed={activeFamily()?.name === f.name}
+                  onClick={() => activeFamily()?.name !== f.name && save(presetPrefs(familyVariant(f, scheme())))}
+                />
+              )}</For>
+            </div>
+          </div>
+        )}</For>
         <Show when={withVariants()}>{(f) => (
           <div class="preset-grid variants" role="group" aria-label={`${f().name} variants`}>
             <For each={f().presets}>{(p) => (

@@ -27,7 +27,7 @@ export function App(props: { store: Store }) {
   // when the look changes, not on every store change.
   const look = createMemo(() => {
     const prefs = store().preferences;
-    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.custom_css]);
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css]);
   });
   createEffect(on(look, () => applyTheme(document, props.store.preferences)));
 
