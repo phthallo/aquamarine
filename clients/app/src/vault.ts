@@ -32,6 +32,9 @@ const APPEARANCE = ["theme", "accent", "font", "density", "theme_tokens", "theme
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 const LEGACY_PATH_KEY = "vault_path";
+// Page bodies fetched at once on the first mirror of a workspace.
+const BODY_FETCHES = 6;
+const SCHEDULE_DELAY = 300;
 
 // `title` and `parent` are what the page had when its file was written; a
 // file stays at its path until one of them changes.
@@ -163,6 +166,7 @@ export class Vault extends EventTarget {
   // Set while this vault's own change event is out, so the store change it
   // causes does not schedule another run.
   private notifying = false;
+  private scheduled: ReturnType<typeof setTimeout> | null = null;
   // The workspace and folder the current run works on.
   private account: string | null;
   private root: string | null = null;
@@ -239,13 +243,18 @@ export class Vault extends EventTarget {
     else { this.unwatch?.(); this.unwatch = null; }
   }
 
-  // Called on every store change; coalesces into one run after the current.
+  // Called on every store change and folder event. A burst of them becomes
+  // one run, started once they stop or after the current run.
   schedule() {
     if (this.notifying) return;
-    this.follow();
-    if (!this.enabled || this.store.syncing) return;
-    if (this.busy) { this.queued = true; return; }
-    this.run();
+    if (this.scheduled) clearTimeout(this.scheduled);
+    this.scheduled = setTimeout(() => {
+      this.scheduled = null;
+      this.follow();
+      if (!this.enabled || this.store.syncing) return;
+      if (this.busy) { this.queued = true; return; }
+      this.run();
+    }, SCHEDULE_DELAY);
   }
 
   // Pull first so an edit in the folder is not overwritten by the mirror.
@@ -362,18 +371,22 @@ export class Vault extends EventTarget {
     const pages = new Map<string, Page>([...store.pages.values()].filter((p) => !p.archived_at).map((p) => [p.id, p]));
     // The page list leaves bodies out; fetch the ones not seen yet. One that
     // can't be fetched (offline) keeps its file until a later run.
-    for (const page of pages.values()) {
-      if (page.body != null || !isNote(page)) continue;
-      let full;
-      try {
-        full = await store.api.page(page.id);
-      } catch {
-        continue;
+    const missing = [...pages.values()].filter((p) => p.body == null && isNote(p));
+    const fetchNext = async () => {
+      for (let page = missing.shift(); page; page = missing.shift()) {
+        let full;
+        try {
+          full = await store.api.page(page.id);
+        } catch {
+          continue;
+        }
+        if (store.stale(generation)) return;
+        store.pages.set(page.id, { ...page, ...full });
+        pages.set(page.id, store.pages.get(page.id)!);
       }
-      if (store.stale(generation)) return;
-      store.pages.set(page.id, { ...page, ...full });
-      pages.set(page.id, store.pages.get(page.id)!);
-    }
+    };
+    await Promise.all(Array.from({ length: BODY_FETCHES }, fetchNext));
+    if (store.stale(generation)) return;
     // A page keeps its file while its title and parent are what they were
     // when the file was written, so adopted notes stay where they are and
     // no new page takes their path.
