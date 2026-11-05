@@ -6,6 +6,9 @@ import { addDays } from "./calendar";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
+// A snapshot older than this is refetched in full on start; the server
+// prunes the change feed after 90 days, and the page list is capped.
+const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
@@ -309,7 +312,7 @@ export class Store extends EventTarget {
 
   // Forgets the token and the workspace data on this device.
   dropSession() {
-    for (const key of ["token", "account", "cursor", "needs_profile"]) this.write(key, null);
+    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile"]) this.write(key, null);
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -328,7 +331,9 @@ export class Store extends EventTarget {
   start() {
     this.stop();
     if (typeof navigator !== "undefined" && navigator.onLine === false) this.offline = true;
-    this.refresh();
+    const refreshedAt = Number(this.read("refreshed_at") || 0);
+    if (this.me && this.cursor > 0 && Date.now() - refreshedAt < REFRESH_EVERY) this.sync({ resume: true });
+    else this.refresh();
     this._timer = setInterval(() => this.sync(), SYNC_EVERY);
     globalThis.addEventListener?.("online", this._onOnline);
     globalThis.addEventListener?.("offline", this._onOffline);
@@ -380,6 +385,7 @@ export class Store extends EventTarget {
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
       this.write("cursor", me.cursor);
+      this.write("refreshed_at", Date.now());
       this.accounts = me.accounts;
       this.offline = false;
       this.syncedAt = new Date();
@@ -401,7 +407,9 @@ export class Store extends EventTarget {
   }
 
   // Incremental fetch from the change feed, after the outbox flushes.
-  async sync() {
+  // `resume` is the first sync after a restart: the workspace list and
+  // Today's date may have moved on without a change in the feed.
+  async sync({ resume = false } = {}) {
     if (this.syncing || !this.hasWorkspace) return;
     const generation = this._generation;
     this.syncing = true;
@@ -423,8 +431,8 @@ export class Store extends EventTarget {
         more = feed.more === true;
       }
       const [me, today] = await Promise.all([
-        meChanged ? this.api.me() : null,
-        touched || this.today == null ? this.api.today() : null
+        meChanged || resume ? this.api.me() : null,
+        touched || resume || this.today == null ? this.api.today() : null
       ]);
       if (this.stale(generation)) return;
       if (me) {
