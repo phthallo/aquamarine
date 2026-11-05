@@ -59,6 +59,18 @@ class Ai::ExecutorTest < ActiveSupport::TestCase
     assert_equal 0, @account.calendar_events.count
   end
 
+  test "undo is refused once someone edited the record after the change" do
+    page = as_account(@account) { @account.pages.create!(title: "Draft", body: "one") }
+    action = propose("notes_update", { "id" => page.id, "body" => "two" })
+    Ai::Executor.new(action).apply!
+    travel 1.minute do
+      as_account(@account) { page.reload.update!(body: "three") }
+    end
+    assert_raises(Ai::Executor::Refused) { Ai::Executor.new(action).undo! }
+    assert_equal "three", page.reload.body
+    assert_equal "applied", action.reload.status
+  end
+
   test "a change that fails is marked failed and writes nothing" do
     action = propose("tasks_update", { "id" => SecureRandom.uuid, "title" => "Nope" })
     Ai::Executor.new(action).apply!

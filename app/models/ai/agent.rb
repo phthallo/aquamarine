@@ -41,6 +41,11 @@ class Ai::Agent
   rescue Ai::ProviderError => e
     run&.update!(transcript: transcript || [], status: "failed", error: e.message)
     run || raise
+  rescue StandardError => e
+    raise unless run
+    Rails.error.report(e, handled: true)
+    run.update!(transcript: transcript || [], status: "failed", error: "The model's answer could not be read.")
+    run
   end
 
   private
@@ -52,8 +57,9 @@ class Ai::Agent
     return { id: call[:id], content: "The arguments were not valid JSON.", error: true } if input.key?("_unparsed")
 
     if tool.write
+      args = Ai::Toolbox.sent_args(tool, input)
       action = run.ai_actions.create!(user: @user, account: @account, remote_mcp_server: tool.server, tool: tool.action_tool,
-        arguments: input, summary: Ai::Summary.for(tool, input, @account))
+        arguments: args, summary: Ai::Summary.for(tool, args, @account))
       { id: call[:id], content: "Proposed as change #{action.id}: #{action.summary}. Nothing has changed yet; the user accepts or rejects it after you reply. " \
         "Do not propose it again, and do not use ids from proposed creates, which do not exist yet.", error: false }
     else

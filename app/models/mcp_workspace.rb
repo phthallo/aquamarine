@@ -28,11 +28,6 @@ class McpWorkspace
     "notes_get" => { scope: "read:notes", description: "A note with its body, tags and links.", properties: { id: ID }, required: %w[id] },
     "notes_create" => { scope: "write:notes", description: "Create a note.", properties: PAGE_FIELDS, required: %w[title] },
     "notes_update" => { scope: "write:notes", description: "Change a note's title, body, parent or tags.", properties: { id: ID }.merge(PAGE_FIELDS), required: %w[id] },
-    "notes_move" => { scope: "write:notes", description: "Move a page or folder into a folder or section, or to the top level when `parent_id` is null.",
-                      properties: { id: ID, parent_id: { type: %w[string null], description: "The new parent's id, or null for the top level" },
-                                    position: { type: "integer", minimum: 0 } }, required: %w[id parent_id] },
-    "notes_archive" => { scope: "write:notes", description: "Archive a page or folder. A folder's pages move up to where the folder was.",
-                         properties: { id: ID }, required: %w[id] },
     "tasks_list" => { scope: "read:tasks", description: "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
                       properties: { status: { type: "string", enum: Task::STATUSES }, date: { type: "string", description: "YYYY-MM-DD" } } },
     "tasks_get" => { scope: "read:tasks", description: "A task with its subtasks.", properties: { id: ID }, required: %w[id] },
@@ -40,11 +35,6 @@ class McpWorkspace
     "tasks_update" => { scope: "write:tasks", description: "Change a task's fields.", properties: { id: ID }.merge(TASK_FIELDS), required: %w[id] },
     "tasks_complete" => { scope: "write:tasks", description: "Mark a task done.", properties: { id: ID }, required: %w[id] },
     "tasks_reopen" => { scope: "write:tasks", description: "Reopen a done task.", properties: { id: ID }, required: %w[id] },
-    "events_list" => { scope: "read:calendar", description: "List calendar events overlapping a range of days, 14 days from today by default.",
-                       properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, inclusive" } } },
-    "events_create" => { scope: "write:calendar", description: "Create a calendar event.", properties: EVENT_FIELDS, required: %w[title starts_at ends_at] },
-    "events_update" => { scope: "write:calendar", description: "Change or reschedule a calendar event.", properties: { id: ID }.merge(EVENT_FIELDS), required: %w[id] },
-    "events_delete" => { scope: "write:calendar", description: "Delete a calendar event.", properties: { id: ID }, required: %w[id] },
     "routines_list" => { scope: "read:routines", description: "List active routines with their steps.", properties: {} },
     "routines_get" => { scope: "read:routines", description: "A routine with its steps and the id of its running run.", properties: { id: ID }, required: %w[id] },
     "routines_start" => { scope: "write:routines", description: "Start a routine, or answer the run already going.",
@@ -52,6 +42,23 @@ class McpWorkspace
     "search" => { scope: ApiScope::ANY_READ, description: "Search notes, tasks, projects and routines; only the families the token can read are searched.",
                   properties: { query: TEXT }, required: %w[query] }
   }.freeze
+
+  # Only the in-app AI runs these, and only after the user accepts each
+  # write; the /mcp endpoint and its tokens never see them.
+  AI_TOOLS = {
+    "notes_move" => { scope: "write:notes", description: "Move a page or folder into a folder or section, or to the top level when `parent_id` is null.",
+                      properties: { id: ID, parent_id: { type: %w[string null], description: "The new parent's id, or null for the top level" },
+                                    position: { type: "integer", minimum: 0 } }, required: %w[id parent_id] },
+    "notes_archive" => { scope: "write:notes", description: "Archive a page or folder. A folder's pages move up to where the folder was.",
+                         properties: { id: ID }, required: %w[id] },
+    "events_list" => { scope: "read:calendar", description: "List calendar events overlapping a range of days, 14 days from today by default.",
+                       properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, inclusive" } } },
+    "events_create" => { scope: "write:calendar", description: "Create a calendar event.", properties: EVENT_FIELDS, required: %w[title starts_at ends_at] },
+    "events_update" => { scope: "write:calendar", description: "Change or reschedule a calendar event.", properties: { id: ID }.merge(EVENT_FIELDS), required: %w[id] },
+    "events_delete" => { scope: "write:calendar", description: "Delete a calendar event.", properties: { id: ID }, required: %w[id] }
+  }.freeze
+
+  AGENT_TOOLS = TOOLS.merge(AI_TOOLS).freeze
 
   RESOURCES = { "notes" => "read:notes", "tasks" => "read:tasks", "routines" => "read:routines" }.freeze
 

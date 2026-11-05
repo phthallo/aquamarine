@@ -106,6 +106,15 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     assert_not_requested :any, /.*/
   end
 
+  test "an endpoint that answers something other than a chat completion fails the run instead of leaving it running" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    stub_request(:post, "https://llm.example.com/v1/chat/completions").to_return(json_response([ "not", "a", "completion" ]))
+
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "hello" }, as: :json
+    assert_response :bad_gateway
+    assert_equal "failed", @user.ai_runs.sole.status
+  end
+
   private
 
   def call(id, name, args)

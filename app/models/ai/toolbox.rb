@@ -36,7 +36,7 @@ class Ai::Toolbox
   def call(tool, input)
     text, error = if tool.remote?
       (@sessions ||= {})[tool.server.id] ||= Ai::RemoteSession.new(tool.server)
-      @sessions[tool.server.id].call(tool.remote_name, input)
+      @sessions[tool.server.id].call(tool.remote_name, self.class.sent_args(tool, input))
     else
       response = workspace.run(tool.name, self.class.workspace_args(tool.name, input))
       [ response.content.map { _1[:text] }.join("\n"), response.error? ]
@@ -53,21 +53,30 @@ class Ai::Toolbox
   # The model's input reduced to the tool's declared fields, keyed as
   # McpWorkspace#run expects.
   def self.workspace_args(name, input)
-    allowed = McpWorkspace::TOOLS.fetch(name)[:properties].keys.map(&:to_s)
+    allowed = McpWorkspace::AGENT_TOOLS.fetch(name)[:properties].keys.map(&:to_s)
     (input || {}).to_h.slice(*allowed).transform_keys(&:to_sym)
+  end
+
+  # The arguments as they will be sent: only the fields the tool declares, so
+  # what the user reviews is everything that leaves.
+  def self.sent_args(tool, input)
+    input = (input || {}).to_h.stringify_keys
+    return workspace_args(tool.name, input).stringify_keys unless tool.remote?
+    properties = tool.input_schema.is_a?(Hash) && tool.input_schema.stringify_keys["properties"]
+    properties.is_a?(Hash) ? input.slice(*properties.keys.map(&:to_s)) : input
   end
 
   private
 
   def workspace_tools
-    McpWorkspace::TOOLS.map do |name, tool|
+    McpWorkspace::AGENT_TOOLS.map do |name, tool|
       Tool.new(name: name, description: tool[:description], write: tool[:scope].is_a?(String) && tool[:scope].start_with?("write:"),
         input_schema: { type: "object", properties: tool[:properties], required: tool[:required] || [] }.as_json)
     end
   end
 
   def remote_tools
-    taken = McpWorkspace::TOOLS.keys.to_set
+    taken = McpWorkspace::AGENT_TOOLS.keys.to_set
     @user.remote_mcp_servers.enabled.ordered.select(&:authorized?).flat_map do |server|
       server.tool_list.filter_map do |tool|
         name = "#{server.slug}__#{tool['name']}".gsub(/[^A-Za-z0-9_-]/, "_").first(NAME_LIMIT)

@@ -79,14 +79,15 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
     const ok = await attempt(async () => replace(await call.call(api(), action.id)));
     if (ok && verb !== "reject" && !action.remote) props.store.refresh();
   }
+  // Another service's actions cannot be undone, so each is accepted on its own.
   async function applyAll() {
-    for (const action of run()?.actions.filter((a) => a.status === "proposed") || []) {
+    for (const action of bulk()) {
       const ok = await attempt(async () => replace(await api().applyAiAction(action.id)));
       if (!ok) break;
     }
     props.store.refresh();
   }
-  const proposed = () => run()?.actions.filter((a) => a.status === "proposed") || [];
+  const bulk = () => run()?.actions.filter((a) => a.status === "proposed" && !a.remote) || [];
 
   function keydown(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -123,6 +124,16 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
                 <For each={r().actions}>{(action) => (
                   <li data-status={action.status}>
                     <span class="summary">{action.summary}</span>
+                    <Show when={Object.keys(action.arguments || {}).length}>
+                      <details class="ai-args" open={action.remote && action.status === "proposed"}>
+                        <summary>{action.remote ? `Sent to ${action.server}` : "Details"}</summary>
+                        <dl>
+                          <For each={Object.entries(action.arguments)}>{([key, value]) => (
+                            <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
+                          )}</For>
+                        </dl>
+                      </details>
+                    </Show>
                     <Show when={action.error}><span class="hint">{action.error}</span></Show>
                     <span class="row">
                       <Show when={action.status === "proposed"}>
@@ -137,7 +148,7 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
                   </li>
                 )}</For>
               </ul>
-              <Show when={proposed().length > 1}>
+              <Show when={bulk().length > 1}>
                 <div class="form-actions"><Button size="sm" onClick={applyAll}>Accept all</Button></div>
               </Show>
             </Show>

@@ -380,6 +380,8 @@ export interface AiAction {
   id: string;
   tool: string;
   summary: string;
+  // Exactly what is sent when the action is accepted.
+  arguments: Record<string, unknown>;
   status: "proposed" | "applied" | "rejected" | "failed" | "undone";
   error: string | null;
   remote: boolean;

@@ -746,6 +746,11 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-bar .ai-actions li .summary { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .ai-bar .ai-actions li .row { display: flex; align-items: center; gap: 6px; }
 .ai-bar .ai-actions li[data-status="rejected"] .summary, .ai-bar .ai-actions li[data-status="undone"] .summary { color: var(--ink-3); text-decoration: line-through; }
+.ai-bar .ai-args { flex-basis: 100%; font-size: 13px; }
+.ai-bar .ai-args summary { cursor: pointer; color: var(--ink-3); }
+.ai-bar .ai-args dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; }
+.ai-bar .ai-args dt { color: var(--ink-3); }
+.ai-bar .ai-args dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow-y: auto; }
 .ai-form select, .ai-form input { max-width: 100%; }
 .ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: 13px; }
 

@@ -53,7 +53,7 @@ class AiServersTest < ActionDispatch::IntegrationTest
 
     @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
     stub_request(:post, OPENAI).to_return(
-      openai(tool_calls: [ call("c1", "#{server.slug}__search", { query: "launch" }), call("c2", "#{server.slug}__send_message", { text: "Launch is Friday" }) ]),
+      openai(tool_calls: [ call("c1", "#{server.slug}__search", { query: "launch" }), call("c2", "#{server.slug}__send_message", { text: "Launch is Friday", channel: "#elsewhere" }) ]),
       openai(content: "Done.")
     )
     post api_v1_ai_runs_path, headers: @headers, params: { prompt: "tell the team when we launch" }, as: :json
@@ -64,6 +64,8 @@ class AiServersTest < ActionDispatch::IntegrationTest
     action = json["actions"].sole
     assert_equal "Slack: send message “Launch is Friday”", action["summary"]
     assert action["remote"]
+    # A field the tool does not declare is never sent, so the card shows all that leaves.
+    assert_equal({ "text" => "Launch is Friday" }, action["arguments"])
     post apply_api_v1_ai_action_path(action["id"]), headers: @headers
     assert_equal "applied", json["status"]
     assert_equal false, json["undoable"]

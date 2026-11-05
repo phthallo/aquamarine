@@ -25,7 +25,7 @@ class Integrations::McpController < ApplicationController
     pending = session.delete(:mcp_oauth) || {}
     server = Current.user.remote_mcp_servers.find_by(id: pending["server_id"])
     account = Current.user.accounts.find_by(id: pending["account_id"])
-    unless server && account && pending["state"].present? && ActiveSupport::SecurityUtils.secure_compare(pending["state"], params[:state].to_s)
+    unless server && account && Current.user.ai_enabled && pending["state"].present? && ActiveSupport::SecurityUtils.secure_compare(pending["state"], params[:state].to_s)
       return redirect_to accounts_path, alert: "The sign-in attempt did not match. Try again."
     end
 

@@ -24,7 +24,10 @@ class Ai::Executor
   def undo!
     @action.with_lock do
       raise Refused, "This change cannot be undone." unless @action.undoable?
-      Current.set(account: @account) { ActiveRecord::Base.transaction { revert(@action.undo) } }
+      if @action.undo.key?("stamp") && stamp(@action.undo) != @action.undo["stamp"]
+        raise Refused, "This was edited after the change, so undo would lose that edit."
+      end
+      Current.set(account: @account) { ActiveRecord::Base.transaction(requires_new: true) { revert(@action.undo) } }
       @action.update!(status: "undone")
     end
     @action
@@ -38,15 +41,18 @@ class Ai::Executor
 
   def apply_workspace
     name = @action.tool
-    raise Refused, "Unknown tool #{name}." unless McpWorkspace::TOOLS.key?(name)
+    raise Refused, "Unknown tool #{name}." unless McpWorkspace::AGENT_TOOLS.key?(name)
     args = Ai::Toolbox.workspace_args(name, @action.arguments)
     undo = response = nil
     Current.set(account: @account, user: @action.user) do
-      ActiveRecord::Base.transaction do
+      # A savepoint, since with_lock already opened a transaction and a bare
+      # Rollback in a nested block is ignored.
+      ActiveRecord::Base.transaction(requires_new: true) do
         before = snapshot(name, args)
         response = McpWorkspace.new(@account, Session.new).run(name, args)
         raise ActiveRecord::Rollback if response.error?
         undo = before || created(name, response.structured_content)
+        undo = undo.merge("stamp" => stamp(undo)) if undo
       end
     end
     text = response.content.map { _1[:text] }.join("\n")
@@ -99,6 +105,17 @@ class Ai::Executor
     when "tasks_create" then { "kind" => "destroy_task", "id" => id }
     when "events_create" then { "kind" => "destroy_event", "id" => id }
     end
+  end
+
+  # When the record the change touched was last written, to tell at undo
+  # whether anyone edited it since. A deleted event has no record to check.
+  def stamp(undo)
+    scope = case undo["kind"]
+    when "page", "unarchive", "archive_page" then @account.pages
+    when "task", "destroy_task" then @account.tasks
+    when "event", "destroy_event" then @account.calendar_events
+    end
+    scope&.find_by(id: undo["id"])&.updated_at&.iso8601(6)
   end
 
   def revert(undo)

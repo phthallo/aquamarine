@@ -8,7 +8,6 @@ class McpTest < ActionDispatch::IntegrationTest
     @page = @account.pages.create!(title: "Plans", body: "# Plans\n\nShip the extension system.")
     @task = @account.tasks.create!(title: "Write the MCP test")
     @routine = @account.routines.create!(name: "Morning", steps_attributes: [ { name: "Coffee", estimated_seconds: 300 } ])
-    @event = @account.calendar_events.create!(title: "Standup", starts_at: 1.hour.from_now, ends_at: 2.hours.from_now, source: "aquamarine")
   end
 
   def headers(scopes)
@@ -25,11 +24,6 @@ class McpTest < ActionDispatch::IntegrationTest
     case tool
     when "notes_get", "notes_update" then { id: @page.id, title: "Plans" }
     when "notes_create" then { title: "From MCP", tags: [ "mcp" ] }
-    when "notes_move" then { id: @page.id, parent_id: nil }
-    when "notes_archive" then { id: @account.pages.create!(title: "Old").id }
-    when "events_create" then { title: "Lunch", starts_at: 1.day.from_now.iso8601, ends_at: (1.day.from_now + 1.hour).iso8601 }
-    when "events_update" then { id: @event.id, title: "Daily standup" }
-    when "events_delete" then { id: @event.id }
     when "tasks_get", "tasks_update", "tasks_complete", "tasks_reopen" then { id: @task.id }
     when "tasks_create" then { title: "From MCP" }
     when "routines_get", "routines_start" then { id: @routine.id }
