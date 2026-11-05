@@ -34,6 +34,16 @@ class Publication < ApplicationRecord
     end
   end
 
+  # Publishing with links that will go grey, without `confirm`.
+  class LinksNeedConfirming < StandardError
+    attr_reader :items
+
+    def initialize(items)
+      @items = items
+      super("Some links will not work for visitors.")
+    end
+  end
+
   # Raises ConfirmationNeeded unless `confirmed` or nothing in `publications`
   # is live.
   def self.guard!(publications, confirmed)
@@ -86,6 +96,14 @@ class Publication < ApplicationRecord
     publication
   end
 
+  # publish! for the API and MCP: links the check finds unreachable need
+  # `confirm`, or LinksNeedConfirming is raised with the list.
+  def self.publish_checked!(page, by:, confirm:, display: nil, access: {})
+    items = check(page)
+    raise LinksNeedConfirming, items if items.any? { _1[:blocking] } && !ActiveModel::Type::Boolean.new.cast(confirm)
+    publish!(page, by: by, display: display, access: access)
+  end
+
   def self.clean_display(raw)
     return {} unless raw.respond_to?(:to_h)
     raw.to_h.stringify_keys.slice(*DISPLAY).transform_values { ActiveModel::Type::Boolean.new.cast(_1) == true }
@@ -132,6 +150,23 @@ class Publication < ApplicationRecord
       update!(taken_down_at: Time.current, takedown_reason: reason)
       release_slugs
     end
+  end
+
+  # Takes the page down. Other live pages linking here need
+  # `confirm_takedown`, or ConfirmationNeeded is raised.
+  def unpublish!(confirm_takedown)
+    return self if taken_down_at
+    Publication.guard!(self, confirm_takedown) if Publication.linking_to([ self ]).exists?
+    takedown!("unpublished")
+    self
+  end
+
+  # Settings only; the snapshot stays as it is.
+  def update_settings!(display: nil, access: {})
+    self.display = self.display.merge(Publication.clean_display(display))
+    assign_access(access)
+    save!
+    self
   end
 
   # Brings back a publication its page's archive took down, if no one has

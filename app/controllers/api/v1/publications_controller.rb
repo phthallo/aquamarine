@@ -16,33 +16,21 @@ class Api::V1::PublicationsController < Api::V1::BaseController
   # `confirm: true`; without it the answer is 409 with the list `check`
   # gives. PATCH changes the settings and keeps the snapshot.
   def update
-    return update_settings if request.patch?
-    items = Publication.check(@page)
-    if items.any? { _1[:blocking] } && !ActiveModel::Type::Boolean.new.cast(params[:confirm])
-      return render json: { error: "Some links will not work for visitors.", items: items }, status: :conflict
+    if request.patch?
+      publication = @page.publication or raise ActiveRecord::RecordNotFound
+      return render json: serialize(publication.update_settings!(display: display_params, access: access_params))
     end
-    publication = Publication.publish!(@page, by: Current.user, display: display_params, access: access_params)
-    render json: serialize(publication)
+    render json: serialize(Publication.publish_checked!(@page, by: Current.user, confirm: params[:confirm], display: display_params, access: access_params))
+  rescue Publication::LinksNeedConfirming => e
+    render json: { error: e.message, items: e.items }, status: :conflict
   end
 
   def destroy
     publication = @page.publication or raise ActiveRecord::RecordNotFound
-    if publication.taken_down_at.nil?
-      Publication.guard!(publication, params[:confirm_takedown]) if Publication.linking_to([ publication ]).exists?
-      publication.takedown!("unpublished")
-    end
-    render json: serialize(publication)
+    render json: serialize(publication.unpublish!(params[:confirm_takedown]))
   end
 
   private
-
-  def update_settings
-    publication = @page.publication or raise ActiveRecord::RecordNotFound
-    publication.display = publication.display.merge(Publication.clean_display(display_params))
-    publication.assign_access(access_params)
-    publication.save!
-    render json: serialize(publication)
-  end
 
   def display_params
     params[:display].is_a?(ActionController::Parameters) ? params[:display].permit(*Publication::DISPLAY) : nil

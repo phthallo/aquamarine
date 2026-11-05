@@ -269,10 +269,14 @@ New scope `publish:notes`. Publishing makes content public, which is a
 bigger step than `write:notes`, so it gets its own scope. Full tokens
 have it.
 
-MCP tools, all needing `publish:notes`: `notes_publish` (same check; it
-returns the unreachable list and needs `confirm: true`),
-`notes_unpublish` (needs `confirm_takedown` when other published pages
-link to it), `notes_publication_get`. `ExtensionDocs` picks these up
+MCP tools: `notes_publish` (`publish:notes`; same check; it returns the
+unreachable list and needs `confirm: true`), `notes_unpublish`
+(`publish:notes`; needs `confirm_takedown` when other published pages
+link to it), `notes_publication_get` (`read:notes`, like `GET
+publication`; includes the check). Both transports call
+`Publication.publish_checked!` and `#unpublish!`, so the rules can't
+drift apart. MCP has no archive or delete tool, so unpublishing is the
+only takedown it can cause. `ExtensionDocs` picks the tools up
 automatically.
 
 ## Home page
@@ -354,7 +358,7 @@ data if wrong comes first.
    slug field and domain select arrive with steps 7 and 8. Publishing
    sends queued edits first and refuses while any are left, so the
    snapshot never misses an edit made on this device.
-6. MCP tools and regenerated extension docs.
+6. Done. MCP tools and regenerated extension docs.
 7. Custom slugs and redirects.
 8. Custom domains, DNS verification, TLS ask endpoint.
 9. Home page and theme selector.

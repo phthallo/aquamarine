@@ -23,6 +23,8 @@ class McpTest < ActionDispatch::IntegrationTest
   def arguments_for(tool)
     case tool
     when "notes_get", "notes_update" then { id: @page.id, title: "Plans" }
+    # notes_publish comes before notes_unpublish in TOOLS, so there is a publication to take down.
+    when "notes_publication_get", "notes_publish", "notes_unpublish" then { id: @page.id }
     when "notes_create" then { title: "From MCP", tags: [ "mcp" ] }
     when "tasks_get", "tasks_update", "tasks_complete", "tasks_reopen" then { id: @task.id }
     when "tasks_create" then { title: "From MCP" }
@@ -91,6 +93,37 @@ class McpTest < ActionDispatch::IntegrationTest
     assert_equal [ "aquamarine://notes/#{@page.id}" ], rpc(headers(%w[read:notes]), "resources/list")["result"]["resources"].map { _1["uri"] }
   end
 
+  test "publishing and unpublishing through MCP need the same confirmations as the API" do
+    @account.pages.create!(title: "Salaries", body: "private")
+    @page.update!(body: "See [[Salaries]].")
+    full = headers(nil)
+    call = ->(name, args) { rpc(full, "tools/call", { name: name, arguments: args })["result"] }
+
+    check = call.("notes_publication_get", { id: @page.id })["structuredContent"]
+    assert_nil check["publication"]
+    assert_equal [ [ "Salaries", "private" ] ], check["check"].map { [ _1["title"], _1["reason"] ] }
+
+    refused = call.("notes_publish", { id: @page.id })
+    assert refused["isError"]
+    assert_includes refused["content"].first["text"], "Salaries"
+    assert_nil @page.reload.publication
+
+    published = call.("notes_publish", { id: @page.id, confirm: true, password: "open sesame" })
+    assert_not published["isError"]
+    assert @page.reload.publication.live?
+    assert @page.publication.protected?
+
+    linker = @account.pages.create!(title: "Index", body: "Start at [[Plans]].")
+    Publication.publish!(linker, by: @user)
+    refused = call.("notes_unpublish", { id: @page.id })
+    assert refused["isError"]
+    assert_includes refused["content"].first["text"], linker.publication.path
+    assert @page.publication.reload.live?
+
+    assert_not call.("notes_unpublish", { id: @page.id, confirm_takedown: true })["isError"]
+    assert_equal "unpublished", @page.publication.reload.takedown_reason
+  end
+
   test "a browser session does not sign in and GET is refused" do
     sign_in_as(@identity)
     post "/mcp", params: { jsonrpc: "2.0", id: 1, method: "ping" }.to_json, headers: { "Content-Type" => "application/json" }
@@ -108,7 +141,7 @@ class McpTest < ActionDispatch::IntegrationTest
 
     client.connect
     assert_equal "aquamarine", client.server_implementation["name"]
-    assert_equal %w[notes_get notes_list search tasks_complete tasks_create tasks_get tasks_list tasks_reopen tasks_update], client.tools.map(&:name).sort
+    assert_equal %w[notes_get notes_list notes_publication_get search tasks_complete tasks_create tasks_get tasks_list tasks_reopen tasks_update], client.tools.map(&:name).sort
 
     result = client.call_tool(name: "tasks_create", arguments: { title: "Review the MCP slice", due_on: "2026-11-05", tags: [ "review" ] })
     created = result.dig("result", "structuredContent")
