@@ -1,7 +1,7 @@
 {
   "id": "recipes",
   "name": "Recipes",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minAppVersion": "0.1.0",
   "description": "A Recipes tab: steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. MCP clients can import recipes they read online.",
   "author": "Aquamarine",
@@ -52,7 +52,8 @@
                       "amount": { "type": ["number", "null"], "minimum": 0 },
                       "unit": { "type": "string", "maxLength": 30, "description": "Such as g, ml, cup, tbsp, tsp, large; empty for a count" },
                       "food": { "type": "string", "minLength": 1, "maxLength": 120 },
-                      "note": { "type": "string", "maxLength": 200, "description": "Such as \"ripe\" or \"chopped\"" }
+                      "note": { "type": "string", "maxLength": 200, "description": "Such as \"ripe\" or \"chopped\"" },
+                      "category": { "enum": ["produce", "protein", "dairy", "grain", "baking", "spice", "sauce", "other"], "description": "What kind of ingredient it is: protein covers meat, fish, tofu and beans; spice covers herbs; sauce covers oils, vinegars, stocks and condiments. Leave unset to have the app guess from the food." }
                     }
                   }
                 }
@@ -68,7 +69,7 @@
       "name": "import",
       "collection": "recipes",
       "action": "create",
-      "description": "Save a recipe, for example one read from a web page. Split the method into short steps, attach each ingredient to the step that first uses it, give amounts as numbers (1 1/3 is 1.333), and set `uses` when a step combines the results of earlier steps (mix the dry ingredients in one step, the wet in another, then a step that uses both). Put the page address in source_url."
+      "description": "Save a recipe, for example one read from a web page. Split the method into short steps, attach each ingredient to the step that first uses it, give each ingredient a category, give amounts as numbers (1 1/3 is 1.333), and set `uses` when a step combines the results of earlier steps (mix the dry ingredients in one step, the wet in another, then a step that uses both). Put the page address in source_url."
     },
     { "name": "list", "collection": "recipes", "action": "list", "description": "List saved recipes, newest first; `query` matches any text in a recipe." },
     { "name": "get", "collection": "recipes", "action": "get", "description": "One saved recipe." },

@@ -5,13 +5,38 @@ const COLLECTION = "recipes";
 const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "teaspoon", "teaspoons", "tablespoon", "tablespoons", "cup", "cups", "oz", "lb", "lbs", "pinch", "pinches", "clove", "cloves", "can", "cans", "stick", "sticks", "slice", "slices", "quart", "quarts", "pint", "pints", "large", "medium", "small", "bunch", "handful", "sprig", "sprigs", "dash"]);
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
 const GLYPHS = { "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4 };
+// In the order the ingredients list groups them. Must match the manifest enum.
+const CATEGORIES = [
+  ["produce", "Produce"], ["protein", "Meat, fish & beans"], ["dairy", "Dairy & eggs"], ["grain", "Grains & bread"],
+  ["baking", "Baking"], ["spice", "Spices & herbs"], ["sauce", "Sauces & oils"], ["other", "Other"]
+];
+const CATEGORY_NAMES = new Map(CATEGORIES);
+// For ingredients saved without a category. First match wins, so "peanut
+// butter" is a sauce, "ground beef" protein and "ground ginger" a spice.
+const GUESSES = [
+  ["sauce", /\b(sauces?|ketchup|mustard|mayo(nnaise)?|vinegar|oils?|dressing|salsa|paste|syrup|honey|sriracha|miso|tahini|pesto|stock|broth|peanut butter|molasses|worcestershire)\b/],
+  ["baking", /\b(flour|baking (powder|soda)|bicarb|yeast|cocoa|cornstarch|cornflour|sugar|vanilla|chocolate|gelatine?|cream of tartar|sprinkles)\b/],
+  ["protein", /\b(chicken|beef|pork|lamb|turkey|bacon|sausages?|ham|fish|salmon|tuna|cod|shrimps?|prawns?|tofu|tempeh|beans|lentils|chickpeas|steak|mince|anchov(y|ies))\b/],
+  ["produce", /\b((bell|sweet) peppers?|jalape(n|ñ)os?|poblanos?|serranos?)\b/],
+  ["spice", /\b(salt|pepper|peppercorns?|cumin|paprika|turmeric|cinnamon|nutmeg|cardamom|coriander|oregano|thyme|basil|rosemary|sage|parsley|cilantro|dill|mint|bay lea(f|ves)|cayenne|garam masala|allspice|seasoning|spices?|herbs?|sumac|saffron|star anise|ground|powder|flakes|seeds)\b/],
+  ["dairy", /\b(milk|butter|buttermilk|cream|cheese|yogh?urt|eggs?|yolks?|parmesan|mozzarella|cheddar|ricotta|feta|ghee)\b/],
+  ["grain", /\b(rice|pasta|spaghetti|noodles?|bread|breadcrumbs|oats|quinoa|couscous|tortillas?|barley|penne|macaroni|buns?|panko)\b/],
+  ["produce", /\b(onions?|garlic|shallots?|tomato(es)?|potato(es)?|carrots?|celery|lettuce|spinach|kale|cabbage|broccoli|cauliflower|zucchini|courgettes?|eggplants?|aubergines?|mushrooms?|cucumbers?|chil(i|e|li)e?s?|lemons?|limes?|oranges?|apples?|bananas?|berries|avocados?|peas|corn|leeks?|scallions?|ginger|squash|pumpkin|beets?|radish(es)?|fruit|vegetables?|zest)\b/]
+];
+const TIMES = [["", "Any time"], ["15", "15 min or less"], ["30", "30 min or less"], ["60", "1 h or less"]];
+const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Quickest"], ["fewest", "Fewest ingredients"]];
 
-// Per-recipe servings the person picked, the list search, and the edit form
-// while steps are added, moved or removed. None is worth saving: they reset
-// when the app restarts.
+// Per-recipe servings the person picked, the list's filters and sort, and the
+// edit form while steps are added, moved or removed. None is worth saving:
+// they reset when the app restarts.
 const servingsFor = new Map();
 const drafts = new Map();
 let search = "";
+let keyword = "";
+let maxMinutes = 0;
+let sort = "recent";
+// The filter bar stays collapsed until asked for, as on the Tasks tab.
+let showFilters = false;
 let problem = "";
 
 function escape(text) {
@@ -31,10 +56,24 @@ function amountText(n) {
   return String(Math.round(n * 100) / 100);
 }
 
+function categoryOf(ing) {
+  if (CATEGORY_NAMES.has(ing.category)) return ing.category;
+  const food = String(ing.food || "").toLowerCase();
+  return (GUESSES.find(([, pattern]) => pattern.test(food)) || ["other"])[0];
+}
+
 function ingredientText(ing, scale) {
   const amount = ing.amount == null ? "" : amountText(ing.amount * scale);
   const head = [amount, ing.unit, ing.food].filter(Boolean).map(escape).join(" ");
   return ing.note ? `${head}<span class="muted">, ${escape(ing.note)}</span>` : head;
+}
+
+function totalMinutes(d) {
+  return (d.prep_minutes || 0) + (d.cook_minutes || 0) || (d.steps || []).reduce((sum, s) => sum + (s.minutes || 0), 0);
+}
+
+function ingredientCount(d) {
+  return (d.steps || []).reduce((sum, s) => sum + (s.ingredients || []).length, 0);
 }
 
 function minutesText(m) {
@@ -99,10 +138,14 @@ function tableView(recipe, scale) {
   const body = rows.map((cells) => `<tr>${cells.map((c) => {
     const span = `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ""}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ""}`;
     if (c.blank) return `<td${span}></td>`;
-    if (c.ingredient) return `<td class="recipe-ingredient"${span}>${ingredientText(c.ingredient, scale)}</td>`;
+    if (c.ingredient) return `<td class="recipe-ingredient recipe-cat-${categoryOf(c.ingredient)}"${span}>${ingredientText(c.ingredient, scale)}</td>`;
     return `<td class="recipe-step"${span}>${stepText(steps[c.step])}</td>`;
   }).join("")}</tr>`).join("");
-  return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>`;
+  const used = new Set(steps.flatMap((s) => (s.ingredients || []).map(categoryOf)));
+  const legend = used.size > 1
+    ? `<ul class="recipe-legend" aria-label="Ingredient categories">${CATEGORIES.filter(([id]) => used.has(id)).map(([id, label]) => `<li class="recipe-cat-${id}">${escape(label)}</li>`).join("")}</ul>`
+    : "";
+  return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>${legend}`;
 }
 
 // Ticking an ingredient or step is only a mark while cooking: it lives in the
@@ -110,34 +153,74 @@ function tableView(recipe, scale) {
 function stepsView(recipe, scale) {
   const steps = recipe.steps || [];
   const all = steps.flatMap((s) => s.ingredients || []);
+  const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
   const list = all.length
-    ? `<section class="recipe-ingredients"><h2>Ingredients</h2><ul class="recipe-checks">${all.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul></section>`
+    ? `<section class="recipe-ingredients"><h2>Ingredients</h2>${groups.map(([id, label, items]) =>
+        `<h3 class="recipe-cat-${id}">${escape(label)}</h3><ul class="recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
     : "";
   const method = `<section class="recipe-method"><h2>Method</h2><ol class="recipe-steps">${steps.map((step) => {
-    const ings = (step.ingredients || []).map((i) => `<li>${ingredientText(i, scale)}</li>`).join("");
+    const ings = (step.ingredients || []).map((i) => `<li class="recipe-cat-${categoryOf(i)}">${ingredientText(i, scale)}</li>`).join("");
     return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
   }).join("")}</ol></section>`;
   return `<div class="recipe-body">${list}${method}</div>`;
 }
 
-function listPage(recipes) {
-  const items = recipes.map((r) => {
+function filterCount() {
+  return [search, keyword, maxMinutes].filter(Boolean).length;
+}
+
+// Recipes with no times set are left out by a time limit and sort last by
+// time, since how long they take is unknown.
+function arrange(recipes) {
+  const shown = recipes.filter((r) => {
+    if (keyword && !(r.data.keywords || []).includes(keyword)) return false;
+    if (maxMinutes) { const t = totalMinutes(r.data); if (!t || t > maxMinutes) return false; }
+    return true;
+  });
+  const time = (r) => totalMinutes(r.data) || Infinity;
+  const byName = (a, b) => a.data.name.localeCompare(b.data.name);
+  if (sort === "name") return shown.sort(byName);
+  if (sort === "quickest") return shown.sort((a, b) => time(a) - time(b) || byName(a, b));
+  if (sort === "fewest") return shown.sort((a, b) => ingredientCount(a.data) - ingredientCount(b.data) || byName(a, b));
+  return shown;
+}
+
+function options(list, selected) {
+  return list.map(([value, label]) => `<option value="${escape(value)}"${String(value) === String(selected) ? " selected" : ""}>${escape(label)}</option>`).join("");
+}
+
+function filterBar(everyone) {
+  const keywords = [...new Set(everyone.flatMap((r) => r.data.keywords || []))].sort((a, b) => a.localeCompare(b));
+  if (keyword && !keywords.includes(keyword)) keywords.unshift(keyword);
+  return `<div class="vfilter recipe-filter${filterCount() ? " active" : ""}">` +
+    `<form data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search" aria-label="Search recipes"></form>` +
+    (keywords.length ? `<select data-action="keyword" aria-label="Keyword">${options([["", "Any keyword"], ...keywords.map((k) => [k, k])], keyword)}</select>` : "") +
+    `<select data-action="time" aria-label="Time">${options(TIMES, maxMinutes || "")}</select>` +
+    `<select data-action="sort" aria-label="Sort">${options(SORTS.map(([v, l]) => [v, `Sort: ${l}`]), sort)}</select>` +
+    (filterCount() ? `<button type="button" class="btn-quiet small" data-action="clear">Clear</button>` : "") +
+  `</div>`;
+}
+
+function listPage(recipes, everyone) {
+  const items = arrange(recipes).map((r) => {
     const d = r.data;
-    const time = minutesText((d.prep_minutes || 0) + (d.cook_minutes || 0));
+    const time = minutesText(totalMinutes(d));
     const keywords = (d.keywords || []).slice(0, 3);
     return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
       `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
       `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button></li>`;
   }).join("");
-  const empty = search
-    ? `<div class="ext-empty"><p>No recipe matches “${escape(search)}”.</p><button type="button" class="btn" data-action="search" data-value="">Show all recipes</button></div>`
+  const empty = everyone.length
+    ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
     : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn-primary" data-go="new">Write a recipe</button></div>`;
-  const searchForm = recipes.length || search
-    ? `<form class="ext-search" data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search recipes" aria-label="Search recipes">${search ? `<button type="button" class="btn" data-action="search" data-value="">Clear</button>` : ""}</form>`
+  const count = filterCount();
+  const toggle = everyone.length
+    ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
     : "";
-  return `<header><h1>Recipes</h1><div class="actions"><button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
-    searchForm + (items ? `<ul class="ext-rows">${items}</ul>` : empty);
+  return `<header><h1>Recipes</h1><div class="actions">${toggle}<button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
+    (showFilters && everyone.length ? filterBar(everyone) : "") +
+    (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
 
 function recipePage(record) {
@@ -183,7 +266,7 @@ function hostname(url) {
 }
 
 function ingredientLine(i) {
-  return `${[i.amount == null ? "" : amountText(i.amount), i.unit, i.food].filter(Boolean).join(" ")}${i.note ? `, ${i.note}` : ""}`;
+  return `${[i.amount == null ? "" : amountText(i.amount), i.unit, i.food].filter(Boolean).join(" ")}${i.note ? `, ${i.note}` : ""}${CATEGORY_NAMES.has(i.category) ? ` #${i.category}` : ""}`;
 }
 
 function parseAmount(tokens) {
@@ -204,17 +287,24 @@ function parseAmount(tokens) {
   return total == null ? null : Math.round(total * 1000) / 1000;
 }
 
-// "2 cups flour, sifted": amount, unit, food, then a note after the comma.
+// "2 cups flour, sifted #baking": amount, unit, food, a note after the comma,
+// and a category at the end.
 function parseIngredient(line) {
-  const [main, ...rest] = line.replace(/^[-*•]\s+/, "").split(",");
+  let text = line.replace(/^[-*•]\s+/, "");
+  const tag = /(?:^|\s)#([a-z]+)\s*$/i.exec(text);
+  const category = tag && CATEGORY_NAMES.has(tag[1].toLowerCase()) ? tag[1].toLowerCase() : "";
+  if (category) text = text.slice(0, tag.index);
+  const [main, ...rest] = text.split(",");
   const tokens = main.trim().split(/\s+/).filter(Boolean);
   const amount = parseAmount(tokens);
   const unit = tokens.length > 1 && UNITS.has(tokens[0].toLowerCase().replace(/\.$/, "")) ? tokens.shift() : "";
   const out = { food: tokens.join(" ") || main.trim() };
+  if (!out.food) return null;
   if (amount != null) out.amount = amount;
   if (unit) out.unit = unit;
   const note = rest.join(",").trim();
   if (note) out.note = note;
+  if (category) out.category = category;
   return out;
 }
 
@@ -271,6 +361,7 @@ function editPage(record, draft) {
       `</div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Steps</h2>` +
+      `<p class="muted recipe-hint">Ingredients are grouped by a category guessed from their name. To pick one, end the line with ${CATEGORIES.map(([id]) => `#${id}`).join(", ")}.</p>` +
       `<ol class="recipe-edit-steps">${steps.map((s, i) => stepFieldset(s, i, steps, inputs)).join("")}</ol>` +
       `<div><button class="btn small" name="op" value="add">Add a step</button></div>` +
     `</section>` +
@@ -296,7 +387,7 @@ function formSteps(f) {
     const step = { instruction: String(instructions[i] || "").trim() };
     const m = parseInt(minutes[i], 10);
     if (m >= 0) step.minutes = m;
-    const ings = String(ingredients[i] || "").split("\n").map((l) => l.trim()).filter(Boolean).map(parseIngredient);
+    const ings = String(ingredients[i] || "").split("\n").map((l) => l.trim()).filter(Boolean).map(parseIngredient).filter(Boolean);
     if (ings.length) step.ingredients = ings;
     step.uses = list(f[`step_uses_${i}`]).map(Number).filter((j) => Number.isInteger(j) && j >= 0 && j < i);
     return step;
@@ -354,7 +445,10 @@ aquamarine.views.register({
     const [id, sub] = path.split("/");
     if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
-      if (!id) return listPage(await aquamarine.records.list(COLLECTION, search ? { query: search } : {}));
+      if (!id) {
+        const everyone = await aquamarine.records.list(COLLECTION);
+        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone);
+      }
       if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id);
       if (sub === "edit") return editPage(record, drafts.get(path));
@@ -367,6 +461,11 @@ aquamarine.views.register({
   async action(name, data, { path }) {
     const [id] = path.split("/");
     if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
+    if (name === "filters") { showFilters = !showFilters; return; }
+    if (name === "keyword") { keyword = String(data.value || ""); return; }
+    if (name === "time") { maxMinutes = Number(data.value) || 0; return; }
+    if (name === "sort") { sort = SORTS.some(([v]) => v === data.value) ? data.value : "recent"; return; }
+    if (name === "clear") { search = ""; keyword = ""; maxMinutes = 0; return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") { await aquamarine.records.delete(COLLECTION, id); return { go: "" }; }

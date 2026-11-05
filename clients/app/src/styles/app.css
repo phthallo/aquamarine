@@ -1070,6 +1070,24 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-steps .ext-chips { margin: 0 0 0 21px; }
 .recipe-steps .ext-chips > li { font-size: 12px; }
 .recipe-table-wrap { overflow-x: auto; margin-top: 12px; }
+/* Mid tones that keep 3:1 against both the light and the dark background. */
+.recipe-cat-produce { --cat: #3f9a5a; }
+.recipe-cat-protein { --cat: #c4554d; }
+.recipe-cat-dairy { --cat: #4a86c8; }
+.recipe-cat-grain { --cat: #a8843a; }
+.recipe-cat-baking { --cat: #c46f9e; }
+.recipe-cat-spice { --cat: #c56d1f; }
+.recipe-cat-sauce { --cat: #8b63c6; }
+.recipe-cat-other { --cat: var(--line-strong); }
+.recipe-ingredients h3 { margin: 14px 0 2px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.recipe-ingredients h2 + h3 { margin-top: 0; }
+.recipe-ingredients h3::before, .recipe-steps .ext-chips > li::before, .recipe-legend li::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--cat); }
+.recipe-table .recipe-ingredient { box-shadow: inset 3px 0 0 var(--cat, transparent); }
+.recipe-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-3); }
+.recipe-hint { margin: -4px 0 4px; font-size: 13px; }
+.ext-html > header .btn.on { color: var(--accent); border-color: var(--accent); }
+.recipe-filter { margin: -4px 0 12px; }
+.recipe-filter form { display: contents; }
 
 .recipe-edit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .recipe-edit-step { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }

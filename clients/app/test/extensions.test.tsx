@@ -408,6 +408,44 @@ describe("extension tabs", () => {
     expect(store.read("ext_registered:a1:recipes")).toBeNull();
   });
 
+  it("groups a recipe's ingredients by category and filters and sorts the recipe list", async () => {
+    const { host, server } = await community("recipes");
+    const render = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("recipes", "recipes", path)); return el; };
+    const act = (name: string, data: Record<string, unknown>, path = "") => host.viewAction("recipes", "recipes", name, data, path);
+    const ingredients = [...BANANA_BREAD.step_ingredients];
+    ingredients[5] = "1/2 cup walnuts, chopped #baking";
+    const bread = await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "save" }, "new");
+    await act("save", { recipe_name: "Toast", keywords: "breakfast", cook_minutes: "5", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "save" }, "new");
+
+    const walnuts = server.state.records.find((r: any) => r.id === bread).data.steps[5].ingredients[0];
+    expect(walnuts).toEqual({ amount: 0.5, unit: "cup", food: "walnuts", note: "chopped", category: "baking" });
+    expect((await render(`${bread}/edit`)).textContent).toContain("½ cup walnuts, chopped #baking");
+    const groups = [...(await render(bread)).querySelectorAll(".recipe-ingredients h3")].map((h) => `${h.textContent}: ${[...h.nextElementSibling!.querySelectorAll("li")].map((li) => li.textContent).join("; ")}`);
+    expect(groups).toEqual([
+      "Produce: 3 ripe bananas, mashed",
+      "Dairy & eggs: ½ cup butter, softened; 2 eggs",
+      "Baking: 1 cup sugar; 2 cup flour; 1 tsp baking soda; ½ cup walnuts, chopped",
+      "Spices & herbs: ¼ tsp salt"
+    ]);
+
+    const names = async () => [...(await render("")).querySelectorAll(".ext-rows strong")].map((s) => s.textContent);
+    expect((await render("")).querySelector(".recipe-filter")).toBeNull();
+    await act("filters", {});
+    expect((await render("")).querySelector(".recipe-filter")).not.toBeNull();
+    await act("sort", { value: "name" });
+    expect(await names()).toEqual(["Banana bread", "Toast"]);
+    await act("sort", { value: "quickest" });
+    expect(await names()).toEqual(["Toast", "Banana bread"]);
+    await act("time", { value: "30" });
+    await act("filters", {});
+    const list = await render("");
+    expect(list.querySelector(".recipe-filter")).toBeNull();
+    expect(list.querySelector("[data-action=filters]")!.textContent).toBe("Filter · 1");
+    expect(await names()).toEqual(["Toast"]);
+    await act("clear", {});
+    expect(await names()).toEqual(["Toast", "Banana bread"]);
+  });
+
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
     const { host, server, store } = await community("people");
     const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("people", "people", name, data, path);

@@ -10,9 +10,9 @@
   {
     "id": "recipes",
     "name": "Recipes",
-    "description": "A Recipes tab with steps, scaling by servings and a table view. MCP clients can import recipes from the web.",
+    "description": "A Recipes tab with steps, ingredients grouped by kind, scaling by servings, a table view, and filters and sorting. MCP clients can import recipes from the web.",
     "author": "Aquamarine",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "url": "recipes/"
   },
   {
