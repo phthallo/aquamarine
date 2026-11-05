@@ -126,12 +126,18 @@ show only what the token can use.
 | `notes_get` | `read:notes` | `id` | A note with its body, tags and links. |
 | `notes_create` | `write:notes` | `title`, `body?`, `parent_id?`, `tags?` | Create a note. |
 | `notes_update` | `write:notes` | `id`, `title?`, `body?`, `parent_id?`, `tags?` | Change a note's title, body, parent or tags. |
+| `notes_move` | `write:notes` | `id`, `parent_id`, `position?` | Move a page or folder into a folder or section, or to the top level when `parent_id` is null. |
+| `notes_archive` | `write:notes` | `id` | Archive a page or folder. A folder's pages move up to where the folder was. |
 | `tasks_list` | `read:tasks` | `status?`, `date?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
 | `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Create a task. |
 | `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?` | Change a task's fields. |
 | `tasks_complete` | `write:tasks` | `id` | Mark a task done. |
 | `tasks_reopen` | `write:tasks` | `id` | Reopen a done task. |
+| `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. |
+| `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `tags?` | Create a calendar event. |
+| `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `tags?` | Change or reschedule a calendar event. |
+| `events_delete` | `write:calendar` | `id` | Delete a calendar event. |
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or answer the run already going. |

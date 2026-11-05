@@ -1,0 +1,119 @@
+require "test_helper"
+
+class AiRunsTest < ActionDispatch::IntegrationTest
+  OPENAI = "https://llm.example.com/v1/chat/completions".freeze
+  ANTHROPIC = "https://api.anthropic.com/v1/messages".freeze
+
+  setup do
+    @identity, @user, @account = create_workspace("runs@aquamarine.test")
+    @user.update!(ai_enabled: true)
+    @headers = device_headers(@identity, @account)
+  end
+
+  test "reads run at once, writes wait for the user, and an accepted change can be undone" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    task = as_account(@account) { @account.tasks.create!(title: "Write report") }
+    stub_request(:post, OPENAI).to_return(
+      openai(tool_calls: [ call("c1", "tasks_list", {}) ]),
+      openai(tool_calls: [ call("c2", "tasks_create", { title: "Book flights", due_on: "2026-11-20" }), call("c3", "tasks_update", { id: task.id, title: "Write the report" }) ]),
+      openai(content: "I proposed two changes.")
+    )
+
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "plan my trip" }, as: :json
+    assert_response :created
+    assert_equal "I proposed two changes.", json["reply"]
+    assert_requested(:post, OPENAI, at_least_times: 1) { |req| JSON.parse(req.body)["messages"].any? { _1["role"] == "tool" && _1["content"].include?("Write report") } }
+
+    create, update = json["actions"]
+    assert_equal [ "proposed", "proposed" ], [ create["status"], update["status"] ]
+    assert_equal "Create task “Book flights” on 2026-11-20", create["summary"]
+    assert_not @account.tasks.exists?(title: "Book flights")
+    assert_equal "Write report", task.reload.title
+
+    post apply_api_v1_ai_action_path(create["id"]), headers: @headers
+    assert_equal "applied", json["status"]
+    post apply_api_v1_ai_action_path(update["id"]), headers: @headers
+    assert_equal "Write the report", task.reload.title
+    post apply_api_v1_ai_action_path(update["id"]), headers: @headers
+    assert_response :conflict
+
+    post undo_api_v1_ai_action_path(update["id"]), headers: @headers
+    assert_equal "undone", json["status"]
+    assert_equal "Write report", task.reload.title
+    post undo_api_v1_ai_action_path(create["id"]), headers: @headers
+    assert_not @account.tasks.exists?(title: "Book flights")
+  end
+
+  test "an Anthropic run sends the selection, keeps assistant turns unchanged, and proposes the rewrite" do
+    @user.ai_providers.create!(name: "Claude", kind: "anthropic", model: "claude-opus-5-5", api_key: "sk-ant-x", selected: true)
+    page = as_account(@account) { @account.pages.create!(title: "Draft", body: "teh quick fox") }
+    _, _, elsewhere = create_workspace("elsewhere@aquamarine.test")
+    hidden = as_account(elsewhere) { elsewhere.tasks.create!(title: "Secret task") }
+    thinking = { type: "thinking", thinking: "Fix the typo.", signature: "sig-abc" }
+    replies = [
+      anthropic([ thinking, { type: "tool_use", id: "tu_1", name: "notes_update", input: { id: page.id, body: "the quick fox" } } ], "tool_use"),
+      anthropic([ { type: "text", text: "Fixed the typo." } ], "end_turn")
+    ]
+    sent = []
+    stub_request(:post, ANTHROPIC).to_return { |request| sent << JSON.parse(request.body); replies.shift }
+
+    post api_v1_ai_runs_path, headers: @headers, as: :json,
+      params: { prompt: "fix spelling", context: { selection: "teh quick fox", page_id: page.id, task_ids: [ hidden.id ] } }
+    assert_response :created
+
+    first, second = sent
+    question = first["messages"][0]["content"]
+    assert_includes question, "<selection>\nteh quick fox\n</selection>"
+    assert_includes question, page.id
+    assert_not_includes question, "Secret task"
+    assert_equal({ "type" => "thinking", "thinking" => "Fix the typo.", "signature" => "sig-abc" }, second["messages"][1]["content"][0])
+    assert_equal "tool_result", second["messages"][2]["content"][0]["type"]
+
+    action = json["actions"].sole
+    assert_equal "Edit page “Draft”: body", action["summary"]
+    assert_equal "teh quick fox", page.reload.body
+    post apply_api_v1_ai_action_path(action["id"]), headers: @headers
+    assert_equal "the quick fox", page.reload.body
+  end
+
+  test "another member of the workspace cannot see, accept or undo a user's AI changes" do
+    run = @user.ai_runs.create!(account: @account, prompt: "x", status: "done")
+    action = run.ai_actions.create!(user: @user, account: @account, tool: "tasks_create", arguments: { title: "Mine" }, summary: "Create task")
+    other_identity, other_user, = create_workspace("member@aquamarine.test")
+    @account.add_member(other_user)
+    other_user.update!(ai_enabled: true)
+    other = device_headers(other_identity, @account)
+
+    get api_v1_ai_runs_path, headers: other
+    assert_equal [], json
+    %i[apply reject undo].each do |verb|
+      post send("#{verb}_api_v1_ai_action_path", action), headers: other
+      assert_response :not_found
+    end
+    assert_equal "proposed", action.reload.status
+  end
+
+  test "a user who has not turned AI on cannot start a run, and no request leaves the server" do
+    @user.update!(ai_enabled: false)
+    @user.ai_providers.create!(name: "Claude", kind: "anthropic", model: "claude-opus-5-5", api_key: "sk-ant-x")
+
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "hello" }, as: :json
+    assert_response :forbidden
+    assert_not_requested :any, /.*/
+  end
+
+  private
+
+  def call(id, name, args)
+    { id: id, type: "function", function: { name: name, arguments: args.to_json } }
+  end
+
+  def openai(content: nil, tool_calls: nil)
+    json_response({ choices: [ { message: { role: "assistant", content: content, tool_calls: tool_calls }.compact, finish_reason: tool_calls ? "tool_calls" : "stop" } ] })
+  end
+
+  def anthropic(content, stop_reason)
+    json_response({ id: "msg_#{SecureRandom.hex(4)}", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: stop_reason,
+      content: content, usage: { input_tokens: 1, output_tokens: 1 } })
+  end
+end

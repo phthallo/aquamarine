@@ -1,0 +1,80 @@
+# The tools one user's AI can call in one workspace: every McpWorkspace tool,
+# plus the cached tools of each enabled, signed-in third-party server. A
+# workspace tool that writes, and every remote tool its server did not mark
+# read-only, is proposed to the user instead of run.
+class Ai::Toolbox
+  NAME_LIMIT = 64
+  RESULT_LIMIT = 20_000
+
+  Tool = Struct.new(:name, :description, :input_schema, :write, :server, :remote_name, keyword_init: true) do
+    def remote? = server.present?
+
+    # The name stored on an AiAction. Remote tools are keyed by server id, so
+    # renaming a server never changes what an action calls, and a removed
+    # server can never resolve to a workspace tool.
+    def action_tool = remote? ? "#{server.id}__#{remote_name}" : name
+  end
+
+  def initialize(user, account)
+    @user = user
+    @account = account
+  end
+
+  def tools
+    @tools ||= workspace_tools + remote_tools
+  end
+
+  def definitions
+    tools.map { |t| { name: t.name, description: t.description, input_schema: t.input_schema } }
+  end
+
+  def find(name)
+    tools.find { _1.name == name }
+  end
+
+  # Runs a tool now; only reads come here. Answers [text, error?].
+  def call(tool, input)
+    text, error = if tool.remote?
+      (@sessions ||= {})[tool.server.id] ||= Ai::RemoteSession.new(tool.server)
+      @sessions[tool.server.id].call(tool.remote_name, input)
+    else
+      response = workspace.run(tool.name, self.class.workspace_args(tool.name, input))
+      [ response.content.map { _1[:text] }.join("\n"), response.error? ]
+    end
+    [ text.to_s.first(RESULT_LIMIT), error ]
+  rescue Ai::RemoteSession::Error => e
+    [ e.message, true ]
+  end
+
+  def workspace
+    @workspace ||= McpWorkspace.new(@account, Session.new)
+  end
+
+  # The model's input reduced to the tool's declared fields, keyed as
+  # McpWorkspace#run expects.
+  def self.workspace_args(name, input)
+    allowed = McpWorkspace::TOOLS.fetch(name)[:properties].keys.map(&:to_s)
+    (input || {}).to_h.slice(*allowed).transform_keys(&:to_sym)
+  end
+
+  private
+
+  def workspace_tools
+    McpWorkspace::TOOLS.map do |name, tool|
+      Tool.new(name: name, description: tool[:description], write: tool[:scope].is_a?(String) && tool[:scope].start_with?("write:"),
+        input_schema: { type: "object", properties: tool[:properties], required: tool[:required] || [] }.as_json)
+    end
+  end
+
+  def remote_tools
+    taken = McpWorkspace::TOOLS.keys.to_set
+    @user.remote_mcp_servers.enabled.ordered.select(&:authorized?).flat_map do |server|
+      server.tool_list.filter_map do |tool|
+        name = "#{server.slug}__#{tool['name']}".gsub(/[^A-Za-z0-9_-]/, "_").first(NAME_LIMIT)
+        next unless taken.add?(name)
+        Tool.new(name: name, description: "[#{server.name}] #{tool['description']}".first(1_000), input_schema: tool["input_schema"] || { "type" => "object" },
+          write: !tool["read_only"], server: server, remote_name: tool["name"])
+      end
+    end
+  end
+end

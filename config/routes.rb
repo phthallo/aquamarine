@@ -91,6 +91,14 @@ Rails.application.routes.draw do
         resources :providers, only: %i[index create update destroy] do
           member { post :test }
         end
+        resources :runs, only: %i[index show create]
+        resources :actions, only: [] do
+          member do
+            post :apply
+            post :reject
+            post :undo
+          end
+        end
       end
       namespace :settings do
         resources :passkeys, only: %i[index create update destroy] do
