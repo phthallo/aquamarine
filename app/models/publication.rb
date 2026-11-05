@@ -21,6 +21,26 @@ class Publication < ApplicationRecord
   COMMENT = /%%.*?(?:%%|\z)|<!--.*?(?:-->|\z)/m
   FILE = /\.(?!md\z)[a-z0-9]{1,5}\z/i
 
+  # Raised by an action that would take live publications down before the
+  # caller has confirmed it. The API answers 409 with `details`.
+  class ConfirmationNeeded < StandardError
+    attr_reader :details
+
+    def initialize(publications)
+      publications = Array(publications)
+      @details = { publications: publications.map { { title: _1.title, path: _1.path } },
+                   linked_from: Publication.linking_to(publications).map { { title: _1.title, path: _1.path } } }
+      super("This takes #{publications.size == 1 ? "a published page" : "#{publications.size} published pages"} offline.")
+    end
+  end
+
+  # Raises ConfirmationNeeded unless `confirmed` or nothing in `publications`
+  # is live.
+  def self.guard!(publications, confirmed)
+    live = Array(publications).compact.select(&:live?)
+    raise ConfirmationNeeded, live if live.any? && !ActiveModel::Type::Boolean.new.cast(confirmed)
+  end
+
   belongs_to :page, optional: true
   belongs_to :author_user, class_name: "User", optional: true
   has_many :published_slugs, dependent: :nullify
@@ -30,6 +50,11 @@ class Publication < ApplicationRecord
   validate :body_fits
 
   scope :live, -> { where(taken_down_at: nil).where("expires_at IS NULL OR expires_at > ?", Time.current) }
+  # Other live publications whose links lead to any of `publications`.
+  scope :linking_to, ->(publications) {
+    live.where("linked_page_ids && ARRAY[?]::uuid[]", publications.map(&:page_id).compact.presence || [ nil ])
+      .where.not(id: publications.map(&:id))
+  }
 
   # Runs before the slugs are unlinked, so a deleted workspace's URLs stay
   # held for the hold period.
@@ -84,6 +109,19 @@ class Publication < ApplicationRecord
       update!(taken_down_at: Time.current, takedown_reason: reason)
       release_slugs
     end
+  end
+
+  # Brings back a publication its page's archive took down, if no one has
+  # claimed the slug since. Returns whether it is live again.
+  def revive!
+    return false unless takedown_reason == "archived"
+    held = PublishedSlug.find_by(host: "", slug: slug)
+    return false unless held&.publication_id == id
+    transaction do
+      update!(taken_down_at: nil, takedown_reason: nil)
+      held.update!(released_at: nil)
+    end
+    true
   end
 
   def check_publishable(page)

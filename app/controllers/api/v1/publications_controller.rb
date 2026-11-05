@@ -26,7 +26,10 @@ class Api::V1::PublicationsController < Api::V1::BaseController
 
   def destroy
     publication = @page.publication or raise ActiveRecord::RecordNotFound
-    publication.takedown!("unpublished") if publication.taken_down_at.nil?
+    if publication.taken_down_at.nil?
+      Publication.guard!(publication, params[:confirm_takedown]) if Publication.linking_to([ publication ]).exists?
+      publication.takedown!("unpublished")
+    end
     render json: serialize(publication)
   end
 

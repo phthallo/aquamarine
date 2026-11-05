@@ -344,7 +344,8 @@ data if wrong comes first.
    transformation, `/p/:slug` rendering, REST publish and unpublish,
    `publish:notes` scope.
 2. Done. Link resolution at view time, pre-publish check, backlinks count.
-3. Lifecycle guards and the `409` flow, including the outbox.
+3. Done. Lifecycle guards and the `409` flow, including the outbox. The
+   confirmation dialogs get screenshotted with the step 5 screens.
 4. Password and expiry.
 5. Publish panel in the app, "Changes not published" state.
 6. MCP tools and regenerated extension docs.

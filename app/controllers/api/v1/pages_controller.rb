@@ -37,7 +37,7 @@ class Api::V1::PagesController < Api::V1::BaseController
   end
 
   def archive
-    @page.archive!
+    @page.archive!(confirm_takedown: params[:confirm_takedown])
     render json: serialize(@page)
   end
 

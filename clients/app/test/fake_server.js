@@ -166,6 +166,10 @@ export function fakeServer(options = {}) {
     if (pageAction) {
       const page = state.pages.find((p) => p.id === pageAction[1]);
       if (!page) return json({ error: "not found" }, 404);
+      if (pageAction[2] === "archive" && page.publication?.live) {
+        if (!body?.confirm_takedown) return json({ error: "This takes a published page offline.", publications: [{ path: page.publication.path }], linked_from: [] }, 409);
+        page.publication = { ...page.publication, live: false };
+      }
       if (pageAction[2] === "archive") page.archived_at = "2026-11-03T12:00:00Z";
       if (pageAction[2] === "restore") page.archived_at = null;
       if (pageAction[2] === "favorite") page.favorite = !page.favorite;

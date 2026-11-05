@@ -399,6 +399,27 @@ describe("outbox", () => {
     expect(store.error).toBe("Title is too long");
   });
 
+  it("keeps a page out of the trash when it was published from another device before the trash flushed", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    server.state.down = true;
+    await store.archivePage("p1");
+    await store.flush();
+    server.state.pages.find((p) => p.id === "p1").publication = { path: "/p/home-abc123", live: true, stale: false, published_at: "2026-11-03T11:00:00Z" };
+    server.state.down = false;
+    const refusals = [];
+    store.addEventListener("refused", (e) => refusals.push(e.detail));
+    await store.sync();
+    expect(store.pending).toBe(0);
+    expect(store.pages.get("p1").archived_at).toBeFalsy();
+    expect(refusals).toEqual(["Not moved to trash: this page was published from another device."]);
+
+    await store.archivePage("p1", { confirmTakedown: true });
+    await store.flush();
+    expect(store.pages.get("p1").archived_at).toBeTruthy();
+    expect(store.pages.get("p1").publication.live).toBe(false);
+  });
+
   it("keeps a note edited elsewhere as a conflict copy when this device's edit flushes", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

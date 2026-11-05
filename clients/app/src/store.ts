@@ -34,7 +34,8 @@ type Entry =
   | { kind: "capture"; id: string; text: string }
   | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
-  | { kind: "page.archive" | "page.restore" | "page.favorite"; id: string }
+  | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
+  | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
   | { kind: "project.reorder"; ids: string[] }
@@ -496,11 +497,15 @@ export class Store extends EventTarget {
       } catch (e) {
         if (this.stale(generation)) return;
         if (!(e instanceof ApiError)) throw e;
-        this.fail(e);
+        // Published from another device after this one queued the trash.
+        const refusal = e.status === 409 && entry.kind === "page.archive"
+          ? new ApiError(409, "Not moved to trash: this page was published from another device.") : e;
+        this.fail(refusal);
         if (e.unreachable || e.unauthenticated) {
           this.changed();
           return;
         }
+        this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
         this.outbox.shift();
         await this.revert(entry);
         continue;
@@ -636,7 +641,7 @@ export class Store extends EventTarget {
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
-        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
         this.accept(this.pages, page);
         break;
       }
@@ -877,14 +882,21 @@ export class Store extends EventTarget {
   }
 
   // As on the server, what a folder or section held moves up a level.
-  async archivePage(id: string) {
+  // A published page goes offline with it; pass `confirmTakedown` once the
+  // user has agreed to that.
+  async archivePage(id: string, { confirmTakedown = false } = {}) {
     const known = this.pages.get(id);
     if (known && !isNote(known)) {
       for (const child of this.pages.values()) if (child.parent_id === id && !child.archived_at) this.patchPage(child.id, { parent_id: known.parent_id ?? null });
     }
     const page = this.patchPage(id, { archived_at: new Date().toISOString() });
-    this.enqueue({ kind: "page.archive", id });
+    this.enqueue(confirmTakedown ? { kind: "page.archive", id, confirm_takedown: true } : { kind: "page.archive", id });
     return page;
+  }
+
+  // The public address of a published page.
+  publicUrl(path: string) {
+    return new URL(path, this.server || location.origin).toString();
   }
 
   async restorePage(id: string) {

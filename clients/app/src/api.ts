@@ -125,7 +125,8 @@ export class Api {
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
   // Owner only; every record in the workspace goes with it.
-  deleteWorkspace(id: string) { return this.delete(`/accounts/${id}`); }
+  // Published pages go offline with it, which the caller has confirmed.
+  deleteWorkspace(id: string) { return this.send("DELETE", `/accounts/${id}`, { body: { confirm_takedown: true } }); }
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }
@@ -170,7 +171,10 @@ export class Api {
     return this.post<Page>("/pages", { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) });
   }
   updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
-  archivePage(id: string) { return this.post<Page>(`/pages/${id}/archive`); }
+  // A published page needs `confirmTakedown`, or the server answers 409.
+  archivePage(id: string, confirmTakedown = false) {
+    return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
+  }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
   // Toggles the favorite flag.
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }

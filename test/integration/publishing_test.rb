@@ -58,7 +58,7 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "Secret plan"
     assert_not_includes response.body, secret.id
 
-    delete api_v1_page_publication_path(open), headers: @headers
+    delete api_v1_page_publication_path(open), headers: @headers, params: { confirm_takedown: true }, as: :json
     get published_page_path(slug(page))
     assert_includes view["body"], %(<span class="link-off">Open notes</span>), "an unpublished target goes grey without a republish"
   end
@@ -88,6 +88,84 @@ class PublishingTest < ActionDispatch::IntegrationTest
     get check_api_v1_page_publication_path(page), headers: @headers
     assert_equal 6, json["items"].size
     publish(page, confirm: true)
+  end
+
+  test "trashing a published page needs confirming and restoring it brings it back" do
+    page = @account.pages.create!(title: "Roadmap", body: "x")
+    publish(page)
+    path = json["path"]
+    linker = @account.pages.create!(title: "Home", body: "[[Roadmap]]")
+    publish(linker)
+
+    post archive_api_v1_page_path(page), headers: @headers, as: :json
+    assert_response :conflict
+    assert_equal [ path ], json["publications"].pluck("path")
+    assert_equal [ "Home" ], json["linked_from"].pluck("title")
+    assert_not page.reload.archived?
+
+    post archive_api_v1_page_path(page), headers: @headers, params: { confirm_takedown: true }, as: :json
+    assert_response :success
+    get path
+    assert_response :gone
+    assert_includes response.body, "This page was removed."
+    get published_page_path(slug(linker))
+    assert_includes view["body"], %(<span class="link-off">Roadmap</span>)
+
+    post restore_api_v1_page_path(page), headers: @headers, as: :json
+    get path
+    assert_response :success
+  end
+
+  test "restoring after the slug went to another page leaves it offline" do
+    page = @account.pages.create!(title: "Roadmap", body: "x")
+    publish(page)
+    address = slug(page)
+    post archive_api_v1_page_path(page), headers: @headers, params: { confirm_takedown: true }, as: :json
+    PublishedSlug.find_by!(slug: address).update!(released_at: (Publication::HOLD + 1.day).ago)
+    other = @account.pages.create!(title: "Other", body: "y")
+    publish(other)
+    other.publication.update!(slug: address)
+    other.publication.claim_slug!
+
+    post restore_api_v1_page_path(page), headers: @headers, as: :json
+    assert_not page.reload.archived?
+    assert_not page.publication.live?
+    get published_page_path(address)
+    assert_includes view["body"], "y"
+  end
+
+  test "trashing a folder never takes the pages in it offline" do
+    folder = @account.pages.create!(title: "Docs", kind: "folder")
+    page = @account.pages.create!(title: "Inside", body: "x", parent: folder)
+    publish(page)
+
+    post archive_api_v1_page_path(folder), headers: @headers, as: :json
+    assert_response :success
+    get published_page_path(slug(page))
+    assert_response :success
+  end
+
+  test "unpublishing a page other published pages link to needs confirming" do
+    page = @account.pages.create!(title: "Roadmap", body: "x")
+    publish(page)
+    publish(@account.pages.create!(title: "Home", body: "[[Roadmap]]"))
+
+    delete api_v1_page_publication_path(page), headers: @headers
+    assert_response :conflict
+    assert_equal [ "Home" ], json["linked_from"].pluck("title")
+    delete api_v1_page_publication_path(page), headers: @headers, params: { confirm_takedown: true }, as: :json
+    assert_response :success
+    assert_equal "unpublished", page.reload.publication.takedown_reason
+  end
+
+  test "deleting a workspace with published pages needs confirming" do
+    publish(@account.pages.create!(title: "Roadmap", body: "x"))
+
+    delete api_v1_account_path(@account), headers: @headers
+    assert_response :conflict
+    assert Account.exists?(@account.id)
+    delete api_v1_account_path(@account), headers: @headers, params: { confirm_takedown: true }, as: :json
+    assert_response :no_content
   end
 
   test "comments are left out of the snapshot and code is kept as typed" do

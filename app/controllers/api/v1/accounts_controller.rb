@@ -14,6 +14,7 @@ class Api::V1::AccountsController < Api::V1::BaseController
   def destroy
     account = Current.user.accounts.find(params[:id])
     return render(json: { error: "Only the owner can delete a workspace." }, status: :forbidden) unless account.owner == Current.user
+    Publication.guard!(account.publications.to_a, params[:confirm_takedown])
     account.destroy!
     head :no_content
   end

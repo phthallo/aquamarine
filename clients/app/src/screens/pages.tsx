@@ -12,6 +12,7 @@ import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
+import { confirmArchive } from "./takedown";
 
 // Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
@@ -181,7 +182,11 @@ function PageEditor(props: PageViewProps) {
 
   async function archive() {
     flush();
-    if (await attempt(() => props.store.archivePage(serverId()!))) props.nav.go("pages");
+    const id = serverId()!;
+    const page = props.store.pages.get(id);
+    const options = page ? await confirmArchive(props.store, page) : {};
+    if (!options) return;
+    if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
   }
 
   // Pages that link to this one by title. The server lists each page's

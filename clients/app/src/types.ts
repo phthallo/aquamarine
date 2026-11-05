@@ -97,9 +97,17 @@ export interface Project {
 
 export type PageKind = "page" | "folder" | "section";
 
+export interface PagePublication {
+  path: string;
+  live: boolean;
+  stale: boolean;
+  published_at: string;
+}
+
 export interface Page {
   id: string;
   kind?: PageKind;
+  publication?: PagePublication | null;
   title: string;
   body?: string;
   parent_id?: string | null;

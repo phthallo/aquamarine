@@ -76,7 +76,11 @@ export function Settings(props: { store: Store }) {
     if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) props.store.signOut();
   }
   async function deleteWorkspace() {
-    const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { action: "Delete workspace", danger: true });
+    const live = [...store().pages.values()].filter((p) => p.publication?.live);
+    const body = live.length
+      ? `${live.length === 1 ? "1 published page goes" : `${live.length} published pages go`} offline for good: ${live.map((p) => store().publicUrl(p.publication!.path)).join(", ")}.`
+      : undefined;
+    const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { body, action: "Delete workspace", danger: true });
     if (ok) await attempt(() => props.store.deleteWorkspace());
   }
   function onKey(e: KeyboardEvent) {
