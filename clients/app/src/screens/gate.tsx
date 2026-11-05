@@ -6,6 +6,7 @@ import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { Logo } from "~/ui/logo";
 import { attempt } from "../notify";
 import { openExternal } from "../platform";
 
@@ -61,7 +62,7 @@ export function Setup(props: { store: Store }) {
 
   return (
     <Gate>
-      <h1>Aquamarine</h1>
+      <h1><Logo size={24} />Aquamarine</h1>
       <div class="brand">Connect to your server</div>
       <TextField class="field" value={url()} onChange={setUrl} validationState={error() ? "invalid" : "valid"}>
         <TextFieldLabel>Server</TextFieldLabel>
@@ -207,7 +208,7 @@ export function SignIn(props: { store: Store }) {
 
   return (
     <Gate>
-      <h1>Aquamarine</h1>
+      <h1><Logo size={24} />Aquamarine</h1>
       <div class="brand">{store().server}</div>
       <div class="stack">
         <Switch>

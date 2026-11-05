@@ -42,14 +42,20 @@ type DialogContentProps<T extends ValidComponent = "div"> =
   DialogPrimitive.DialogContentProps<T> & {
     class?: string | undefined
     children?: JSX.Element
-    // The palette has no room for a close button; Escape and the backdrop still close it.
     closeButton?: boolean
+    // "launcher": the palette, search and AI bar. A field across the top, no
+    // close button (Escape and the backdrop close it), pinned near the top.
+    variant?: "default" | "launcher"
   }
+
+const LAUNCHER =
+  "launcher flex flex-col max-w-[640px] max-h-[76vh] overflow-hidden gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none"
 
 const DialogContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>
 ) => {
-  const [, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton"])
+  const [, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant"])
+  const launcher = () => props.variant === "launcher"
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -57,12 +63,13 @@ const DialogContent = <T extends ValidComponent = "div">(
         class={cn(
           // Centering uses the translate property, so the enter and exit keyframes only fade and scale.
           "fixed left-1/2 top-1/2 z-50 grid max-h-screen w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto border bg-background p-6 shadow-lg duration-200 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.98] data-[expanded]:zoom-in-[0.96] sm:rounded-lg",
+          launcher() && LAUNCHER,
           props.class
         )}
         {...rest}
       >
         {props.children}
-        <Show when={props.closeButton !== false}>
+        <Show when={props.closeButton ?? !launcher()}>
         <DialogPrimitive.CloseButton class="absolute right-4 top-4 inline-flex size-6 cursor-pointer appearance-none items-center justify-center rounded-sm border-0 bg-transparent p-0 text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
           <svg
             xmlns="http://www.w3.org/2000/svg"

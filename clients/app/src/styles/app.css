@@ -17,7 +17,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   background: var(--bg);
 }
 .gate .card { width: min(100%, 380px); }
-.gate h1 { font-size: 20px; margin: 0 0 4px; }
+.gate h1 { font-size: 20px; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
 .gate .brand { font-size: 13px; color: var(--ink-3); margin-bottom: 20px; }
 .gate .code { font-family: var(--font-mono); font-size: 28px; letter-spacing: 0.12em; text-align: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .gate .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--ink-2); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
@@ -73,6 +73,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .app > .status .sync.offline { color: var(--warn); }
 .app > .status .spin { animation: spin 1s linear infinite; }
 .app > .side {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
@@ -91,7 +92,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    whose tracks come from the saved layout; its 1px background shows
    between the leaves. */
 .content > .workspace { display: flex; height: 100%; min-height: 0; }
-.workspace > * { flex: 1; min-width: 0; min-height: 0; }
+.content > .workspace > * { flex: 1; min-width: 0; min-height: 0; }
 .split { display: grid; min-width: 0; min-height: 0; background: var(--line); }
 .leaf { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 .leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -142,9 +143,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body.screen > .page > header h1 { font-size: 18px; }
 .widget-body h3 { font-size: 11px; font-weight: 600; color: var(--ink-3); margin: 8px 0 4px; text-transform: none; }
 .widget-body h3:first-child { margin-top: 0; }
-.widget-body a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.widget-body a:hover { color: var(--ink); }
-.widget-body a.missing { color: var(--ink-3); }
+.widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-body:not(.screen) a:hover { color: var(--ink); }
+.widget-body:not(.screen) a.missing { color: var(--ink-3); }
 .widget-body .toc .l2 { padding-left: 10px; }
 .widget-body .toc .l3 { padding-left: 20px; }
 .widget-body .tag-cloud { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -238,7 +239,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   width: 100%;
 }
 .side .workspace:hover { background: var(--surface); }
-.side .head { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; }
+.side .head { display: flex; flex: none; align-items: center; gap: 2px; padding: 6px 8px 0; }
+.side-resizer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: 4px; cursor: col-resize; touch-action: none; }
+.side-resizer:hover, .side-resizer:focus-visible, .resizing-sidebar .side-resizer { background: color-mix(in srgb, var(--accent) 40%, transparent); outline: none; }
+.resizing-sidebar, .resizing-sidebar * { cursor: col-resize !important; user-select: none; }
+.menu-scope { display: contents; }
+.settings .row.flash { animation: row-flash 1.6s var(--ease-out); }
+@keyframes row-flash { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } }
 .side .head .workspace { flex: 1; min-width: 0; padding: 6px 8px; }
 .side .tool {
   position: relative;
@@ -275,7 +282,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .side .workspace .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side .workspace .caret { color: var(--ink-3); font-size: 11px; }
 
-.side nav { padding: 4px 8px; }
+.side nav { flex: none; padding: 4px 8px; }
+.side nav a.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.side nav a.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .side nav a, .side nav button.nav {
   display: flex;
   align-items: center;
@@ -328,7 +337,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
   user-select: none;
   transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out);
 }
-.tree-row:hover { background: var(--surface); color: var(--ink); }
+.tree-row:hover { background: var(--surface); color: var(--ink); text-decoration: none; }
 .tree-row[aria-current="page"] { background: var(--surface); color: var(--ink); font-weight: 500; }
 .tree-row[aria-current="page"] .glyph { color: var(--accent); }
 .tree-row .glyph { width: 16px; display: inline-flex; justify-content: center; flex: none; color: var(--ink-3); font-size: 12px; }
@@ -732,20 +741,22 @@ button.page-row:hover { background: var(--surface-2); }
 .capture textarea { width: 100%; min-height: 72px; font-size: 15px; resize: vertical; }
 .capture .hint { font-size: 12px; color: var(--ink-3); }
 
-.palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; font-size: 16px; background: none; outline: none; color: var(--ink); border-radius: 0; }
-.palette ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+/* Palette, search and AI bar: one field across the top, results below. */
+/* application.css styles the web palette with its own width and margin. */
+.launcher { width: 100%; margin: 0; }
+.launcher > input, .launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: 16px; line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
+.launcher > input, .launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
+.launcher > :is(ul, .ai-result), .search-pop > div { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.palette ul { list-style: none; margin: 0; padding: 6px; }
 .palette li { padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; }
 .palette li[aria-selected="true"] { background: var(--surface-2); }
 .palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .palette li .kind { margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
-/* The thread scrolls on its own; the dialog's 1px focus-guard spans would otherwise add a second scrollbar. */
-[role="dialog"].ai-bar { overflow: hidden; }
-.ai-bar textarea { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; font-size: 16px; background: none; outline: none; color: var(--ink); border-radius: 0; resize: none; font: inherit; }
 .ai-bar .ai-context { display: flex; gap: 12px; padding: 6px 16px; font-size: 12px; }
 .ai-bar .ai-busy { margin-left: auto; }
 .ai-bar .ai-error { color: var(--danger); font-size: 13px; margin: 0; padding: 8px 16px; }
-.ai-bar .ai-result { padding: 4px 16px 14px; max-height: 55vh; overflow-y: auto; border-bottom: 1px solid var(--line); }
+.ai-bar .ai-result { padding: 4px 16px 14px; border-bottom: 1px solid var(--line); }
 .ai-bar .ai-new { margin-left: auto; background: none; border: 0; padding: 0; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-bar .ai-new:hover { color: var(--ink); }
 .ai-run + .ai-run { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -770,8 +781,11 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: 13px; }
 
 /* Search and notifications open over the app from the sidebar header. */
-.search-pop { padding: 12px; max-height: 70vh; overflow-y: auto; }
-.search-pop .section { margin-top: 16px; }
+.search-pop .ask-form .search-box { flex: 1; }
+.search-pop .ask-form { gap: 0; padding-right: 10px; position: sticky; top: 0; z-index: 1; background: var(--bg); }
+.search-pop > div { padding-bottom: 8px; }
+.search-pop > div > :not(.ask-form) { margin-left: 16px; margin-right: 16px; }
+.search-pop .section { margin-top: 12px; margin-bottom: 0; }
 /* Publish panel */
 .doc .toolbar .page-actions .publish-trigger { position: relative; }
 .doc .toolbar .page-actions .publish-trigger[aria-pressed="true"] { color: var(--accent); }

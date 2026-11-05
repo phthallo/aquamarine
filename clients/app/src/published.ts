@@ -2,6 +2,7 @@ import "../../../app/assets/stylesheets/application.css";
 import "./styles/published.css";
 import { render } from "./markdown";
 import { applyTheme, snapshotPrefs, type ThemeSnapshot } from "./theme";
+import { logoMarkup } from "./logo";
 
 // A published page, rendered from the JSON Rails puts in the page. Links
 // were already resolved on the server; anything private arrives as plain
@@ -60,7 +61,9 @@ function badgeHidden() {
 
 function badge() {
   const close = el("button", { type: "button", class: "published-badge-close", "aria-label": "Hide badge" }, "×");
-  const box = el("div", { class: "published-badge" }, el("a", { href: "/" }, "Written with Aquamarine"), close);
+  const link = el("a", { href: "/" }, "Written with Aquamarine");
+  link.insertAdjacentHTML("afterbegin", logoMarkup(14));
+  const box = el("div", { class: "published-badge" }, link, close);
   close.addEventListener("click", () => {
     box.remove();
     try {

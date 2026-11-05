@@ -98,7 +98,7 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine"): Pr
       };
       return (
         <Dialog open onOpenChange={(open) => { if (!open) close(null); }}>
-          <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
+          <DialogContent variant="launcher" class="palette">
             <input type="search" placeholder="Search" aria-label="Search" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
             <ul>
               <For each={shown()} fallback={<li class="none">{items.length ? "Nothing matches" : `No ${needs}s yet`}</li>}>{(i) => (

@@ -166,7 +166,7 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent class="ai-bar block max-w-[640px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
+      <DialogContent variant="launcher" class="ai-bar">
         <DialogTitle class="sr-only">Ask AI</DialogTitle>
         <Show when={runs().length}>
           <div class="ai-result" ref={thread}>
@@ -182,7 +182,7 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
           </div>
         </Show>
         <textarea
-          rows={2}
+          rows={1}
           placeholder={runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
           aria-label="Ask AI"
           value={prompt()}

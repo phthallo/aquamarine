@@ -33,7 +33,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "routines" && id) return routineRunScreen(store, nav, id);
   if (head === "focus") return focusScreen(store, nav, id || undefined);
   if (head === "tasks") return viewsScreen(store, nav, id);
-  if (head === "settings") return settingsScreen(store, id);
+  if (head === "settings") return settingsScreen(store, path.slice("settings/".length));
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
   if (head === "ext") return extensionViewScreen(store, nav, path);

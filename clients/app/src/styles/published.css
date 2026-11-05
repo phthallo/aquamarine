@@ -3,8 +3,10 @@
 
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); }
 
-.published { max-width: 720px; margin: 0 auto; padding: 48px 20px 96px; box-sizing: border-box; }
-.published.has-toc { display: flex; flex-direction: column; gap: 24px; }
+/* Bottom padding keeps the counts clear of the fixed badge. */
+.published { max-width: 720px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 48px 20px 64px; box-sizing: border-box; display: flex; flex-direction: column; }
+.published.has-toc { gap: 24px; }
+.published-page { flex: 1; display: flex; flex-direction: column; }
 
 .published-title { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 8px; overflow-wrap: anywhere; }
 .published-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 24px; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
@@ -13,7 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-properties dt { color: var(--ink-3); }
 .published-properties dd { margin: 0; overflow-wrap: anywhere; }
 
-.published-page .prose { max-width: none; overflow-wrap: break-word; }
+.published-page .prose { max-width: none; overflow-wrap: break-word; margin-bottom: 48px; }
 .published-page .prose a { color: var(--link); }
 .published-page .prose a[href^="/p/"] { background: var(--accent-soft); padding: 0 3px; border-radius: 3px; text-decoration: none; }
 .published-page .prose .link-off { color: var(--ink-2); }
@@ -21,7 +23,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 .published-page .prose img { max-width: 100%; height: auto; }
 .published-page .prose h1, .published-page .prose h2, .published-page .prose h3 { scroll-margin-top: 16px; }
 
-.published-counts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-top: 48px; padding-top: 8px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }
+.published-counts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-top: auto; padding-top: 8px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }
 
 .published-toc { font-size: 13px; display: flex; flex-direction: column; gap: 2px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .published-toc p { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
@@ -36,7 +38,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
 }
 
 .published-badge { position: fixed; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); }
-.published-badge a { color: var(--ink-2); text-decoration: none; }
+.published-badge a { color: var(--ink-2); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
 .published-badge a:hover { color: var(--ink); }
 .published-badge-close { width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--ink-3); font-size: 15px; line-height: 1; cursor: pointer; }
 .published-badge-close:hover { background: var(--surface-2); color: var(--ink); }

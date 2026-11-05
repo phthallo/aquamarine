@@ -196,4 +196,44 @@ describe("app", () => {
     expect(container.querySelector(".side")).not.toBeNull();
     store.stop();
   });
+
+  it("keeps the sidebar order and hidden links the next time the app opens", async () => {
+    const server = fakeServer();
+    const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" });
+    const links = (root: HTMLElement) => [...root.querySelectorAll(".side nav a")].map((a) => a.getAttribute("href")!.slice(2));
+    const link = (root: HTMLElement, route: string) => root.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
+
+    const store = new Store(storage, { fetch: server.fetch });
+    const first = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const root = first.container;
+    // jsdom has no layout: the pointer is over the element the move is sent
+    // to, and the top half of a 100px row means "drop before it".
+    const pointer = (type: string, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0 });
+    const today = link(root, "today");
+    today.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON() {} });
+    link(root, "calendar").dispatchEvent(pointer("pointerdown", 0));
+    window.dispatchEvent(pointer("pointermove", 30));
+    today.dispatchEvent(pointer("pointermove", 10));
+    window.dispatchEvent(pointer("pointerup", 10));
+    expect(links(root).slice(0, 3)).toEqual(["calendar", "today", "inbox"]);
+
+    fireEvent.contextMenu(link(root, "routines"));
+    await wait();
+    const hide = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Hide")!;
+    hide.focus();
+    fireEvent.keyDown(hide, { key: "Enter" });
+    await wait();
+    expect(links(root)).not.toContain("routines");
+    store.stop();
+    first.unmount();
+
+    const again = new Store(storage, { fetch: server.fetch });
+    const second = render(() => <App store={again} />);
+    await again.refresh();
+    await wait();
+    expect(links(second.container)).toEqual(["calendar", "today", "inbox", "tasks", "projects", "pages"]);
+    again.stop();
+  });
 });

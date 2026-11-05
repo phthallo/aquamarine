@@ -1,0 +1,222 @@
+import { createSignal, For, Show, onCleanup, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { ArrowDown, ArrowUp, Eye, EyeOff, PanelTop, Puzzle, type LucideProps } from "lucide-solid";
+import type { Component } from "solid-js";
+import type { Store } from "../store";
+import { draggable, dropTarget, type Payload } from "../dnd";
+import { extensionSettingsRoute } from "../extensions/menu";
+import {
+  ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
+} from "~/ui/context-menu";
+
+type Icon = Component<LucideProps>;
+
+export interface NavItem {
+  route: string;
+  label: string;
+  icon: string | Icon;
+  // Set when an extension added the item.
+  extensionId?: string;
+}
+
+const ORDER_KEY = "sidebar_order";
+const HIDDEN_KEY = "sidebar_hidden";
+const WIDTH_KEY = "sidebar_width";
+const WIDTH_DEFAULT = 220;
+// The header (workspace button and three tools) needs this much to stay whole.
+const WIDTH_MIN = 200;
+const WIDTH_MAX = 480;
+
+function readList(store: Store, key: string): string[] {
+  try {
+    const value = JSON.parse(store.read(key) || "[]");
+    return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function Glyph(props: { of: string | Icon }) {
+  return (
+    <span class="glyph">
+      <Show when={typeof props.of === "string"} fallback={<Dynamic component={props.of as Icon} size={15} />}>{props.of as string}</Show>
+    </span>
+  );
+}
+
+// The sidebar's links, in the order the person set, without the ones they hid.
+// Order and hidden items are kept on this device.
+export function SidebarNav(props: {
+  store: Store;
+  items: NavItem[];
+  route: string;
+  badge(route: string): number;
+  go(path: string): void;
+  openTab(path: string): void;
+}) {
+  const [order, setOrder] = createSignal(readList(props.store, ORDER_KEY));
+  const [hidden, setHidden] = createSignal(readList(props.store, HIDDEN_KEY));
+
+  // Items not in the saved order (new ones, or from a new extension) go after
+  // the ordered ones, in their default order.
+  const sorted = () => {
+    const rank = new Map(order().map((r, i) => [r, i]));
+    return props.items
+      .map((item, i) => ({ item, i }))
+      .sort((a, b) => (rank.get(a.item.route) ?? order().length + a.i) - (rank.get(b.item.route) ?? order().length + b.i))
+      .map(({ item }) => item);
+  };
+  const visible = () => sorted().filter((item) => !hidden().includes(item.route));
+  const hiddenItems = () => sorted().filter((item) => hidden().includes(item.route));
+
+  function saveOrder(routes: string[]) {
+    setOrder(routes);
+    props.store.write(ORDER_KEY, JSON.stringify(routes));
+  }
+  function saveHidden(routes: string[]) {
+    setHidden(routes);
+    props.store.write(HIDDEN_KEY, routes.length ? JSON.stringify(routes) : null);
+  }
+
+  // Moves `route` to just before `before` (or to the end), counting hidden
+  // items too so they come back where they were.
+  function move(route: string, before: string | null) {
+    const routes = sorted().map((item) => item.route).filter((r) => r !== route);
+    const at = before ? routes.indexOf(before) : routes.length;
+    routes.splice(at < 0 ? routes.length : at, 0, route);
+    saveOrder(routes);
+  }
+  function shift(route: string, by: -1 | 1) {
+    const list = visible().map((item) => item.route);
+    const i = list.indexOf(route);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= list.length) return;
+    // Past the neighbour when moving down, before it when moving up.
+    move(route, by === 1 ? (list[j + 1] ?? null) : list[j]);
+  }
+
+  const active = (route: string) => (props.route === route || props.route.startsWith(`${route}/`) ? "page" : undefined);
+  const isItem = (payload: Payload): payload is Extract<Payload, { type: "route" }> =>
+    payload.type === "route" && props.items.some((item) => item.route === payload.route);
+
+  function target(el: HTMLElement, item: NavItem) {
+    const below = (e: MouseEvent) => {
+      const rect = el.getBoundingClientRect();
+      return e.clientY > rect.top + rect.height / 2;
+    };
+    const clear = () => el.classList.remove("drop-before", "drop-after");
+    const off = dropTarget(el, {
+      accepts: (payload) => isItem(payload) && payload.route !== item.route,
+      over: (_payload, e) => {
+        clear();
+        el.classList.add(below(e) ? "drop-after" : "drop-before");
+      },
+      leave: clear,
+      drop: (payload, e) => {
+        if (!isItem(payload)) return;
+        const list = visible().map((i) => i.route);
+        const at = list.indexOf(item.route);
+        move(payload.route, below(e) ? (list[at + 1] ?? null) : item.route);
+      }
+    });
+    onCleanup(off);
+  }
+
+  return (
+    <nav>
+      <For each={visible()}>{(item) => (
+        <ContextMenu>
+          <ContextMenuTrigger
+            as="a"
+            href={`#/${item.route}`}
+            aria-current={active(item.route)}
+            title="Drag to reorder, or into a pane"
+            ref={(el: HTMLElement) => target(el, item)}
+            {...draggable({ type: "route", route: item.route }, item.label)}
+          >
+            <Glyph of={item.icon} />{item.label}
+            <Show when={props.badge(item.route)}><span class="count">{props.badge(item.route)}</span></Show>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem onSelect={() => props.openTab(item.route)}><PanelTop size={14} />Open in new tab</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={visible()[0] === item} onSelect={() => shift(item.route, -1)}><ArrowUp size={14} />Move up</ContextMenuItem>
+            <ContextMenuItem disabled={visible()[visible().length - 1] === item} onSelect={() => shift(item.route, 1)}><ArrowDown size={14} />Move down</ContextMenuItem>
+            <ContextMenuItem disabled={visible().length === 1} onSelect={() => saveHidden([...hidden(), item.route])}><EyeOff size={14} />Hide</ContextMenuItem>
+            <Show when={hiddenItems().length}>
+              <ContextMenuSub overlap gutter={4}>
+                <ContextMenuSubTrigger><Eye size={14} />Show hidden</ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  <For each={hiddenItems()}>{(h) => (
+                    <ContextMenuItem onSelect={() => saveHidden(hidden().filter((r) => r !== h.route))}>{h.label}</ContextMenuItem>
+                  )}</For>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            </Show>
+            <Show when={item.extensionId}>{(id) => (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => props.go(extensionSettingsRoute(id()))}><Puzzle size={14} />Extension settings</ContextMenuItem>
+              </>
+            )}</Show>
+          </ContextMenuContent>
+        </ContextMenu>
+      )}</For>
+    </nav>
+  );
+}
+
+// The sidebar's width, kept on this device, as the `--sidebar` the app grid reads.
+export function sidebarWidth(store: Store) {
+  const saved = Number(store.read(WIDTH_KEY));
+  const [width, setWidth] = createSignal(saved >= WIDTH_MIN && saved <= WIDTH_MAX ? saved : WIDTH_DEFAULT);
+  const set = (px: number, save: boolean) => {
+    const next = Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, px)));
+    setWidth(next);
+    if (save) store.write(WIDTH_KEY, next === WIDTH_DEFAULT ? null : next);
+  };
+  return { width, set };
+}
+
+// A handle on the sidebar's right edge. Double-click goes back to the default.
+export function SidebarResizer(props: { width: number; set(px: number, save: boolean): void }): JSX.Element {
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    const start = { x: e.clientX, width: props.width };
+    el.setPointerCapture(e.pointerId);
+    document.documentElement.classList.add("resizing-sidebar");
+    const move = (ev: PointerEvent) => props.set(start.width + ev.clientX - start.x, false);
+    const up = (ev: PointerEvent) => {
+      props.set(start.width + ev.clientX - start.x, true);
+      document.documentElement.classList.remove("resizing-sidebar");
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+  return (
+    <div
+      class="side-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuenow={props.width}
+      aria-valuemin={WIDTH_MIN}
+      aria-valuemax={WIDTH_MAX}
+      tabIndex={0}
+      onPointerDown={down}
+      onDblClick={() => props.set(WIDTH_DEFAULT, true)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          props.set(props.width + (e.key === "ArrowRight" ? 16 : -16), true);
+        }
+      }}
+    />
+  );
+}

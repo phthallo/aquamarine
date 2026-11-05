@@ -64,7 +64,7 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
   );
 }
 
-export function Settings(props: { store: Store }) {
+export function Settings(props: { store: Store; extension?: string }) {
   const store = useStore(props.store);
   const vault = () => store().vault;
   const vaultStatus = () => {
@@ -194,7 +194,7 @@ export function Settings(props: { store: Store }) {
                 <Connections store={props.store} />
               </div>
               <Webhooks store={props.store} />
-              <Extensions store={props.store} />
+              <Extensions store={props.store} focus={props.extension} />
             </Match>
             <Match when={tab() === "Data"}>
               <div class="group">
@@ -214,8 +214,11 @@ export function Settings(props: { store: Store }) {
 }
 
 // `settings/<tab>` opens on that tab, named in lower case as in the route.
+// `settings/integrations/<extension id>` also scrolls to that extension.
 export function settingsScreen(store: Store, initial?: string): Screen {
-  const match = initial && SETTINGS_TABS.find((t) => t.toLowerCase() === initial.toLowerCase());
+  const [name, extension] = (initial || "").split("/");
+  const match = name && SETTINGS_TABS.find((t) => t.toLowerCase() === name.toLowerCase());
   if (match) setTab(match);
-  return mountScreen(() => <Settings store={store} />, "page settings");
+  const focus = match === "Integrations" && extension ? decodeURIComponent(extension) : undefined;
+  return mountScreen(() => <Settings store={store} extension={focus} />, "page settings");
 }

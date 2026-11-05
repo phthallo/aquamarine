@@ -28,7 +28,15 @@ function Verified() {
   return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={15} aria-hidden="true" /><span class="sr-only">Official</span></span>;
 }
 
-export function Extensions(props: { store: Store }) {
+// The row to bring into view, for links that open settings on one extension.
+function reveal(el: HTMLElement) {
+  requestAnimationFrame(() => {
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+  });
+}
+
+export function Extensions(props: { store: Store; focus?: string }) {
   const store = useStore(props.store);
   const host = () => (store(), hostFor(props.store));
   const states = () => host()?.states() || [];
@@ -40,6 +48,7 @@ export function Extensions(props: { store: Store }) {
   const available = () => (index() || []).filter((entry) => !states().some((s) => s.id === entry.id));
   const updateFor = (id: string) => host()?.updates(index() || []).find((entry) => entry.id === id);
   const [indexUrl, setIndexUrl] = createSignal<string | null>(null);
+  let revealed = false;
 
   async function enable(state: ExtensionState) {
     const scopes = state.manifest.scopes;
@@ -61,6 +70,7 @@ export function Extensions(props: { store: Store }) {
       <h2>Extensions</h2>
       <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the extensions folder."><span /></Row>}>{(state) => (
         <Row
+          ref={(el) => { if (!revealed && state.id === props.focus) { revealed = true; reveal(el); } }}
           label={<>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></>}
           hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
         >

@@ -9,6 +9,7 @@ import type { AiContext, Page, Routine, Task } from "../types";
 import { AiBar, collectContext } from "./ai_bar";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Logo } from "~/ui/logo";
 import { fmtRelative } from "../format";
 import { attempt, note } from "../notify";
 import { pageScreen } from "./pages";
@@ -24,6 +25,7 @@ import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace";
 import { draggable } from "../dnd";
+import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
 // What the shell builds into the active tab. Screens still ported from the
 // old DOM code keep this contract; Solid screens mount under it.
@@ -245,6 +247,15 @@ export function Shell(props: { store: Store }) {
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
   const badge = (key: string) => (key === "inbox" ? store().inbox.length : 0);
+  const sidebar = sidebarWidth(s);
+  const builtinItems: NavItem[] = NAV.map(([route, label, icon]) => ({ route, label, icon }));
+  // The same objects come back while nothing changed, so the list keeps its rows.
+  const navItems = createMemo<NavItem[]>((prev) => {
+    const views = (store(), hostFor(s)?.views() || []).map((v) => ({ route: viewRoute(v.extensionId, v.id), label: v.name, icon: VIEW_ICONS[v.icon] || Puzzle, extensionId: v.extensionId }));
+    const reuse = views.map((v) => prev.find((p) => p.route === v.route && p.label === v.label && p.icon === v.icon) || v);
+    const next = [...builtinItems, ...reuse];
+    return next.length === prev.length && next.every((item, i) => item === prev[i]) ? prev : next;
+  }, []);
   // Following a notification or a search result closes the popup it came from.
   const popNav: Nav = {
     ...nav,
@@ -266,10 +277,12 @@ export function Shell(props: { store: Store }) {
   };
 
   return (
-    <div class="app">
+    <div class="app" style={{ "--sidebar": `${sidebar.width()}px` }}>
       <aside class="side">
+        <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
           <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
+            <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
             <span class="caret">▾</span>
           </button>
@@ -285,23 +298,7 @@ export function Shell(props: { store: Store }) {
           </Popover>
           <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>
         </div>
-        <nav>
-          <For each={NAV}>{([key, label, icon]) => (
-            <a href={`#/${key}`} aria-current={current(key)} title="Drag into a pane" {...draggable({ type: "route", route: key }, label)}>
-              <Glyph of={icon} />{label}
-              <Show when={badge(key)}><span class="count">{badge(key)}</span></Show>
-            </a>
-          )}</For>
-          <For each={(store(), hostFor(s)?.views() || [])}>{(v) => {
-            const to = viewRoute(v.extensionId, v.id);
-            const active = () => (to === route() || route().startsWith(`${to}/`) ? "page" : undefined);
-            return (
-              <a href={`#/${to}`} aria-current={active()} title="Drag into a pane" {...draggable({ type: "route", route: to }, v.name)}>
-                <Glyph of={VIEW_ICONS[v.icon] || Puzzle} />{v.name}
-              </a>
-            );
-          }}</For>
-        </nav>
+        <SidebarNav store={s} items={navItems()} route={route()} badge={badge} go={nav.go} openTab={(path) => nav.openTab(path)} />
         <div class="tree-head">
           Pages
           <button class="icon-btn" onClick={() => nav.daily()} title="Daily note" aria-label="Daily note"><NotebookPen size={13} /></button>
@@ -357,7 +354,7 @@ export function Shell(props: { store: Store }) {
         <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
       )}</Show>
       <Dialog open={searchOpen()} onOpenChange={setSearchOpen}>
-        <DialogContent class="search-pop block max-w-[680px] top-[10vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
+        <DialogContent variant="launcher" class="search-pop">
           <DialogTitle class="sr-only">Search</DialogTitle>
           {/* A task row opens its sheet itself; the search closes under it. */}
           <div onClick={(e) => { if ((e.target as HTMLElement).closest(".task:not(.check-btn)") && !(e.target as HTMLElement).closest(".check-btn")) setSearchOpen(false); }}>
@@ -438,7 +435,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearc
   }
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
-      <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
+      <DialogContent variant="launcher" class="palette">
         <DialogTitle class="sr-only">Go to</DialogTitle>
         <input
           type="search"

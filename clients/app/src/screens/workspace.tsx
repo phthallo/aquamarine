@@ -9,6 +9,7 @@ import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as buil
 import { draggable, dropTarget, bridgeTaskDrag, type Payload } from "../dnd";
 import { hostFor } from "../extensions/host";
 import { ExtensionWidget } from "../extensions/widget";
+import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 
@@ -296,6 +297,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
         <div class="tab-list" role="tablist">
           <For each={(tick(), layout.tabs)}>{(tab, i) => (
+            <ExtensionMenu extensionId={(tick(), extensionOf(tab.route))} go={nav.go}>
             <div class="tab-item" role="presentation">
               <button
                 class="tab"
@@ -310,6 +312,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               </button>
               <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}>×</button>
             </div>
+            </ExtensionMenu>
           )}</For>
         </div>
         <button class="icon-btn" aria-label="New tab" title="New tab (Ctrl T)" onClick={() => tools.openTab(store.pref("start_page") || "today")}>+</button>
@@ -318,12 +321,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         <div class="tray" hidden={!trayOpen()}>
           <Show when={trayOpen()}>
             <For each={[...WIDGETS, ...extensionDefs()]}>{(def) => (
-              <button
-                class="widget-tile"
-                title="Drag anywhere, or click to add on the right"
-                onClick={() => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" })}
-                {...draggable({ type: "kind", kind: def.kind }, def.name)}
-              ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
+              <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
+                <button
+                  class="widget-tile"
+                  title="Drag anywhere, or click to add on the right"
+                  onClick={() => place({ type: "kind", kind: def.kind }, { node: layout.root, side: "right" })}
+                  {...draggable({ type: "kind", kind: def.kind }, def.name)}
+                ><WidgetIcon def={def} /><span class="label">{def.name}</span></button>
+              </ExtensionMenu>
             )}</For>
           </Show>
         </div>
@@ -411,6 +416,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             <For each={leaf.widgets}>{(w, index) => {
               const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };
               return (
+                <ExtensionMenu extensionId={extensionOf(w.kind === SCREEN_WIDGET.kind ? w.route : w.kind)} go={nav.go}>
                 <div class="wtab-item" role="presentation">
                   <button
                     class="wtab"
@@ -426,6 +432,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   </button>
                   <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}>×</button>
                 </div>
+                </ExtensionMenu>
               );
             }}</For>
           </div>
