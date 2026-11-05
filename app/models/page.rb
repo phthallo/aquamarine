@@ -19,6 +19,7 @@ class Page < ApplicationRecord
   has_many :linked_pages, through: :outgoing_links, source: :target_page
   has_many :backlinks, through: :incoming_links, source: :source_page
   has_many :tasks, dependent: :nullify
+  has_one :publication
 
   validates :title, length: { maximum: 200 }
   validates :icon, length: { maximum: 8 }
@@ -82,10 +83,13 @@ class Page < ApplicationRecord
 
   # What a folder or section held moves up to where it was, so archiving it
   # never hides a page.
-  def archive!
+  # A published page goes offline with it, which needs `confirm_takedown`.
+  def archive!(confirm_takedown: false)
+    Publication.guard!(publication, confirm_takedown)
     transaction do
       children.each { |child| child.update!(parent_id: parent_id) } if container?
       update!(archived_at: Time.current)
+      publication.takedown!("archived") if publication && publication.taken_down_at.nil?
     end
   end
 
@@ -94,7 +98,10 @@ class Page < ApplicationRecord
   end
 
   def restore!
-    update!(archived_at: nil)
+    transaction do
+      update!(archived_at: nil)
+      publication&.revive!
+    end
   end
 
   def ancestors

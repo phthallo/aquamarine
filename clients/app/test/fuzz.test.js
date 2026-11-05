@@ -72,7 +72,7 @@ it("keeps the drawn tree consistent through random drags, drops, resizes and rem
     else if (op === 5) step = "page to " + dropOn({ type: "page", page_id: "p1" }, pick(targets()));
     else if (op === 6) step = "tab to " + dropOn(pick(q(".tab")), pick(targets()));
     else if (op === 7) { step = "open tab"; ws.openTab(pick(["page/p1", "tasks/list", "inbox"])); ws.setRoute(ws.activeTab.route); }
-    else { step = "close tab"; pick(q(".tab .close")).click(); ws.setRoute(ws.activeTab.route); }
+    else { step = "close tab"; pick(q('.tab-list button[aria-label^="Close "]')).click(); ws.setRoute(ws.activeTab.route); }
     if (!ws.el.querySelector(".tray").hidden) ws.el.querySelector('[aria-label="Widgets"]').click();
     await new Promise((r) => setTimeout(r, 0));
     log.push(step);

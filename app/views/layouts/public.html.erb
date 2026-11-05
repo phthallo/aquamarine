@@ -11,12 +11,12 @@
     <%= javascript_include_tag "public", defer: true %>
   </head>
   <body>
-    <div class="public">
+    <main class="public">
       <div class="card" style="max-width:<%= content_for(:width) || '400px' %>">
         <span class="wordmark">Aquamarine</span>
         <%= flashes %>
         <%= yield %>
       </div>
-    </div>
+    </main>
   </body>
 </html>

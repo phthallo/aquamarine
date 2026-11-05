@@ -12,6 +12,8 @@ import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
+import { confirmArchive } from "./takedown";
+import { PublishButton } from "./publish";
 
 // Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
@@ -192,7 +194,11 @@ function PageEditor(props: PageViewProps) {
 
   async function archive() {
     flush();
-    if (await attempt(() => props.store.archivePage(serverId()!))) props.nav.go("pages");
+    const id = serverId()!;
+    const page = props.store.pages.get(id);
+    const options = page ? await confirmArchive(props.store, page) : {};
+    if (!options) return;
+    if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
   }
 
   // Pages that link to this one by title. The server lists each page's
@@ -249,6 +255,7 @@ function PageEditor(props: PageViewProps) {
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
+              <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} /></Show>
               <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
               <button type="button" aria-label="Duplicate" title="Duplicate" onClick={duplicate}><Copy size={14} /></button>
               <Show when={p().archived_at} fallback={<button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive size={14} /></button>}>

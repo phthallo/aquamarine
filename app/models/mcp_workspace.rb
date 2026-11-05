@@ -17,12 +17,30 @@ class McpWorkspace
 
   PAGE_FIELDS = { title: TEXT, body: { type: "string", description: "Markdown; Obsidian frontmatter is kept" }, parent_id: ID, tags: TAGS }.freeze
 
+  PUBLICATION_FIELDS = {
+    display: { type: "object", description: "What the public page shows; each key is true or false",
+               properties: Publication::DISPLAY.index_with { { type: "boolean" } } },
+    password: { type: "string", description: "4 to 72 characters; an empty string removes it" },
+    expires_at: { type: "string", description: "ISO 8601 time; an empty string clears it" },
+    slug: { type: "string", description: "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" },
+    domain_id: { type: "string", description: "A verified custom domain's id; an empty string is the main address" }
+  }.freeze
+
   TOOLS = {
     "notes_list" => { scope: "read:notes", description: "List active notes, newest first, without bodies. `query` searches titles and bodies.",
                       properties: { query: TEXT, limit: { type: "integer", minimum: 1, maximum: 200 } } },
     "notes_get" => { scope: "read:notes", description: "A note with its body, tags and links.", properties: { id: ID }, required: %w[id] },
     "notes_create" => { scope: "write:notes", description: "Create a note.", properties: PAGE_FIELDS, required: %w[title] },
     "notes_update" => { scope: "write:notes", description: "Change a note's title, body, parent or tags.", properties: { id: ID }.merge(PAGE_FIELDS), required: %w[id] },
+    "notes_publication_get" => { scope: "read:notes",
+                                 description: "A note's publication, or null, and the links that would not work for visitors if it were published now.",
+                                 properties: { id: ID }, required: %w[id] },
+    "notes_publish" => { scope: "publish:notes",
+                         description: "Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway.",
+                         properties: { id: ID, confirm: { type: "boolean" } }.merge(PUBLICATION_FIELDS), required: %w[id] },
+    "notes_unpublish" => { scope: "publish:notes",
+                           description: "Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`.",
+                           properties: { id: ID, confirm_takedown: { type: "boolean" } }, required: %w[id] },
     "tasks_list" => { scope: "read:tasks", description: "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
                       properties: { status: { type: "string", enum: Task::STATUSES }, date: { type: "string", description: "YYYY-MM-DD" } } },
     "tasks_get" => { scope: "read:tasks", description: "A task with its subtasks.", properties: { id: ID }, required: %w[id] },
@@ -100,6 +118,15 @@ class McpWorkspace
       page = @account.pages.find(args[:id])
       page.update!(page_attrs(args))
       serialize(page)
+    when "notes_publication_get"
+      page = @account.pages.find(args[:id])
+      { publication: page.publication && serialize(page.publication), check: Publication.check(page) }
+    when "notes_publish"
+      access = args.slice(:password, :expires_at, :slug, :domain_id)
+      serialize(Publication.publish_checked!(@account.pages.find(args[:id]), by: Current.user, confirm: args[:confirm], display: args[:display], access: access))
+    when "notes_unpublish"
+      publication = @account.pages.find(args[:id]).publication or raise ActiveRecord::RecordNotFound
+      serialize(publication.unpublish!(args[:confirm_takedown]))
     when "tasks_list"
       scope = @account.tasks.roots.includes(:tags)
       scope = scope.where(status: args[:status]) if args[:status].present?
@@ -128,6 +155,10 @@ class McpWorkspace
     answer(result)
   rescue ActiveRecord::RecordNotFound
     failure("not found")
+  rescue Publication::LinksNeedConfirming => e
+    failure(e.message, items: e.items)
+  rescue Publication::ConfirmationNeeded => e
+    failure(e.message, **e.details)
   rescue ActiveRecord::RecordInvalid => e
     failure(e.record.errors.full_messages.to_sentence)
   rescue ArgumentError, Date::Error => e
@@ -194,7 +225,8 @@ class McpWorkspace
     MCP::Tool::Response.new([ { type: "text", text: JSON.pretty_generate(data) } ], structured_content: data.is_a?(Hash) ? data : { items: data })
   end
 
-  def failure(message)
-    MCP::Tool::Response.new([ { type: "text", text: message } ], error: true)
+  def failure(message, **details)
+    text = details.empty? ? message : "#{message}\n#{JSON.pretty_generate(details.as_json)}"
+    MCP::Tool::Response.new([ { type: "text", text: text } ], error: true)
   end
 end

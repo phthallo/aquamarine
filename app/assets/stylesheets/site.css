@@ -1,0 +1,93 @@
+/* The public home and docs pages (layouts/site.html.erb). */
+
+.site { overflow-x: clip; }
+.site code { background: var(--surface); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; overflow-wrap: anywhere; }
+.site pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+
+.site-header { border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 10; }
+.site-bar { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 20px; }
+.site-wordmark { font-weight: 600; font-size: 16px; color: var(--ink); }
+.site-wordmark:hover { text-decoration: none; }
+.site-nav { display: flex; gap: 16px; }
+.site-nav a { color: var(--ink-2); }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--ink); text-decoration: none; }
+.site-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.site select.site-theme { width: 9.5rem; min-height: 28px; padding: 0 6px; font-size: 13px; }
+
+.site-main { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
+
+/* Home */
+.home-hero { max-width: 680px; padding: 88px 0 48px; }
+.home-hero h1 { font-size: 40px; line-height: 1.12; letter-spacing: -0.02em; }
+.home-lede { margin-top: 20px; font-size: 18px; color: var(--ink-2); max-width: 60ch; }
+.home-cta { margin-top: 28px; display: flex; gap: 10px; flex-wrap: wrap; }
+
+.home-shot { margin: 0 0 72px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
+.home-shot img { display: block; width: 100%; height: auto; }
+.home-shot-dark { display: none !important; }
+[data-theme="dark"] .home-shot-light { display: none !important; }
+[data-theme="dark"] .home-shot-dark { display: block !important; }
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] .home-shot-light { display: none !important; }
+  [data-theme="system"] .home-shot-dark { display: block !important; }
+}
+
+.home-feature { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; padding: 36px 0; border-top: 1px solid var(--line); }
+.home-feature h2 { font-size: 18px; }
+.home-feature div { max-width: 62ch; display: flex; flex-direction: column; gap: 12px; font-size: 16px; color: var(--ink-2); }
+
+/* Docs */
+.docs { max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px; display: grid; grid-template-columns: 180px minmax(0, 1fr) 200px; gap: 48px; align-items: start; }
+.docs-nav, .docs-outline { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.docs-outline { max-height: calc(100vh - 96px); overflow-y: auto; }
+.docs-nav a, .docs-outline a { color: var(--ink-2); padding: 3px 0; }
+.docs-nav a:hover, .docs-outline a:hover { color: var(--ink); text-decoration: none; }
+.docs-nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.docs-outline p { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+.docs-body { max-width: 720px; min-width: 0; font-size: 15px; }
+.docs-body h1 { font-size: 30px; letter-spacing: -0.02em; }
+.docs-body h2 { font-size: 20px; margin: 44px 0 12px; scroll-margin-top: 72px; }
+.docs-body p { margin: 10px 0; }
+.docs-body pre { margin: 12px 0; font-size: 13px; line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.docs-lede { font-size: 17px; color: var(--ink-2); }
+.docs-list { list-style: disc; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.docs-table { overflow-x: auto; margin: 12px 0; }
+.docs-table td, .docs-table th { font-size: 14px; }
+.docs-table td:first-child { white-space: nowrap; }
+.docs-table td:first-child code { overflow-wrap: normal; }
+.docs-index { margin-top: 28px; }
+.docs-index dt { font-weight: 600; margin-top: 18px; }
+.docs-index dd { margin: 4px 0 0; color: var(--ink-2); }
+.endpoint { padding: 12px 0; border-top: 1px solid var(--line); }
+.endpoint p { margin: 4px 0 0; }
+.endpoint .endpoint-head { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.endpoint-head > code { font-weight: 600; background: none; padding: 0; }
+.endpoint-scope { font-size: 13px; color: var(--ink-2); }
+.endpoint-args { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+
+@media (max-width: 1000px) {
+  .docs { grid-template-columns: 160px minmax(0, 1fr); gap: 32px; }
+  .docs-outline { display: none; }
+}
+
+@media (max-width: 720px) {
+  .docs { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 64px; gap: 20px; }
+  .docs-nav { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .docs-body h1 { font-size: 26px; }
+
+  .site-bar { padding: 10px 16px; gap: 12px; }
+  .site select.site-theme { width: 7.5rem; }
+  .site-main { padding: 0 16px 64px; }
+  .home-hero { padding: 48px 0 32px; }
+  .home-hero h1 { font-size: 30px; }
+  .home-lede { font-size: 16px; }
+  .home-shot { margin-bottom: 40px; }
+  .home-feature { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 28px 0; }
+}
+
+/* Below this the wordmark, nav, theme select and sign-in button no longer fit
+   on one line. A wrapped header is too tall to stay sticky. */
+@media (max-width: 380px) {
+  .site-header { position: static; }
+  .site-bar { flex-wrap: wrap; row-gap: 8px; }
+}

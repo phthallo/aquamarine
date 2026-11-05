@@ -10,7 +10,8 @@
     "read:focus", "write:focus",
     "read:notifications", "write:notifications",
     "read:workspace", "write:workspace",
-    "read:settings", "write:settings"
+    "read:settings", "write:settings",
+    "publish:notes"
   ],
   "methods": [
     { "name": "notes.list", "scope": "read:notes", "args": "", "returns": "Note[] without bodies", "description": "Every active page of the workspace, newest first." },

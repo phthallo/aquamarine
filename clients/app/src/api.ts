@@ -2,14 +2,17 @@ import type {
   Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 
 export class ApiError extends Error {
   status: number;
+  // The parsed error body, e.g. the publications a 409 names.
+  data: any;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, data: any = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 
   get unauthenticated(): boolean {
@@ -82,7 +85,7 @@ export class Api {
     if (response.status >= 400) {
       let data: any = null;
       try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
-      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`);
+      const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`, data);
       if (error.unauthenticated) this.onUnauthenticated?.(error);
       throw error;
     }
@@ -125,7 +128,10 @@ export class Api {
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
   // Owner only; every record in the workspace goes with it.
-  deleteWorkspace(id: string) { return this.delete(`/accounts/${id}`); }
+  // Published pages go offline with it, which the caller has confirmed.
+  deleteWorkspace(id: string, confirmTakedown = false) {
+    return this.send("DELETE", `/accounts/${id}`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
 
   // Onboarding
   onboarding() { return this.get<Onboarding>("/onboarding"); }
@@ -170,8 +176,30 @@ export class Api {
     return this.post<Page>("/pages", { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) });
   }
   updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
-  archivePage(id: string) { return this.post<Page>(`/pages/${id}/archive`); }
+  // A published page needs `confirmTakedown`, or the server answers 409.
+  archivePage(id: string, confirmTakedown = false) {
+    return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
+  }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
+  publication(pageId: string) { return this.get<Publication>(`/pages/${pageId}/publication`); }
+  publicationCheck(pageId: string) { return this.get<{ items: PublicationCheckItem[] }>(`/pages/${pageId}/publication/check`); }
+  // Snapshots the page as it is now. Links that will go grey need
+  // `confirm`, or the server answers 409.
+  publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
+    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm } });
+  }
+  // Changes settings and keeps the snapshot.
+  updatePublication(pageId: string, settings: PublicationSettings) { return this.patch<Publication>(`/pages/${pageId}/publication`, settings); }
+  // Published pages that link here need `confirmTakedown`, or 409.
+  unpublish(pageId: string, confirmTakedown = false) {
+    return this.send<Publication>("DELETE", `/pages/${pageId}/publication`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
+  publishingDomains() { return this.get<PublishingDomain[]>("/publishing_domains"); }
+  addPublishingDomain(host: string) { return this.post<PublishingDomain>("/publishing_domains", { host }); }
+  checkPublishingDomain(id: string) { return this.post<PublishingDomain>(`/publishing_domains/${id}/check`); }
+  removePublishingDomain(id: string, confirm = false) {
+    return this.send<{ moved: { title: string; path: string; url: string }[] }>("DELETE", `/publishing_domains/${id}`, { body: confirm ? { confirm: true } : undefined });
+  }
   // Toggles the favorite flag.
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }
   duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }

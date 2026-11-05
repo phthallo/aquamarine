@@ -52,11 +52,11 @@ export const PRESETS: Preset[] = [
   { id: "everforest-dark-hard", name: "Everforest Dark Hard", base: "dark", tokens: { bg: "#272e33", surface: "#2e383c", "surface-2": "#374145", line: "#414b50", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#272e33" } },
   { id: "everforest-dark", name: "Everforest Dark", base: "dark", tokens: { bg: "#2d353b", surface: "#343f44", "surface-2": "#3d484d", line: "#475258", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#2d353b" } },
   { id: "everforest-dark-soft", name: "Everforest Dark Soft", base: "dark", tokens: { bg: "#333c43", surface: "#3a464c", "surface-2": "#434f55", line: "#4d5960", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#333c43" } },
-  { id: "everforest-light-hard", name: "Everforest Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#5c6a72", "ink-2": "#829181", accent: "#8da101", "accent-ink": "#fffbef" } },
-  { id: "everforest-light", name: "Everforest Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#829181", accent: "#8da101", "accent-ink": "#fdf6e3" } },
-  { id: "everforest-light-soft", name: "Everforest Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#829181", accent: "#8da101", "accent-ink": "#f3ead3" } },
+  { id: "everforest-light-hard", name: "Everforest Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fffbef" } },
+  { id: "everforest-light", name: "Everforest Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fdf6e3" } },
+  { id: "everforest-light-soft", name: "Everforest Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#f3ead3" } },
   { id: "nord", name: "Nord", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#d8dee9", accent: "#88c0d0", "accent-ink": "#2e3440" } },
-  { id: "nord-light", name: "Nord Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#5e81ac", "accent-ink": "#eceff4" } }
+  { id: "nord-light", name: "Nord Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } }
 ];
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|color|color-mix)\([^;{}]*\)|[a-z]+)$/i;
@@ -97,10 +97,11 @@ export function declarations(tokens: Tokens): string {
   const lines = Object.entries(tokens).map(([key, value]) => `--${key}: ${value};`);
   if (tokens.accent) {
     lines.push(`--focus: ${tokens.accent};`);
+    lines.push(`--link: ${tokens.accent};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
   }
   if (tokens.line) lines.push(`--line-strong: color-mix(in srgb, ${tokens.line} 60%, var(--ink));`);
-  if (tokens["ink-2"]) lines.push(`--ink-3: color-mix(in srgb, ${tokens["ink-2"]} 80%, var(--bg));`);
+  if (tokens["ink-2"]) lines.push(`--ink-3: color-mix(in srgb, ${tokens["ink-2"]} 90%, var(--bg));`);
   if (tokens.radius) lines.push(`--radius-lg: calc(${tokens.radius} + 4px);`);
   return lines.join(" ");
 }

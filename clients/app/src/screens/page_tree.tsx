@@ -9,6 +9,7 @@ import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { pickIcon } from "./icon_picker";
+import { confirmArchive } from "./takedown";
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger
 } from "~/ui/context-menu";
@@ -120,9 +121,11 @@ export function PageTree(props: TreeProps) {
     if (icon != null && icon !== (p.icon || "")) attempt(() => props.store.updatePage(p.id, { icon: icon || null }));
   }
 
-  function remove(p: Page) {
+  async function remove(p: Page) {
+    const options = await confirmArchive(props.store, p);
+    if (!options) return;
     attempt(async () => {
-      await props.store.archivePage(p.id);
+      await props.store.archivePage(p.id, options);
       note(isNote(p) ? `Deleted ${p.title || "Untitled"}. Restore it from Archived on Pages.` : `Deleted ${p.title}. What it held moved up a level.`);
     });
   }

@@ -193,6 +193,10 @@ export function fakeServer(options = {}) {
     if (pageAction) {
       const page = state.pages.find((p) => p.id === pageAction[1]);
       if (!page) return json({ error: "not found" }, 404);
+      if (pageAction[2] === "archive" && page.publication?.live) {
+        if (!body?.confirm_takedown) return json({ error: "This takes a published page offline.", publications: [{ path: page.publication.path }], linked_from: [] }, 409);
+        page.publication = { ...page.publication, live: false };
+      }
       if (pageAction[2] === "archive") page.archived_at = "2026-11-03T12:00:00Z";
       if (pageAction[2] === "restore") page.archived_at = null;
       if (pageAction[2] === "favorite") page.favorite = !page.favorite;
@@ -202,6 +206,14 @@ export function fakeServer(options = {}) {
         return json(copy, 201);
       }
       return json(page);
+    }
+    // Publishing snapshots the body the server holds at that moment.
+    const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
+    if (publication && method === "PUT") {
+      const page = state.pages.find((p) => p.id === publication[1]);
+      page.publication = { path: "/p/home-abc123", live: true, stale: false, published_at: "2026-11-03T12:00:00Z" };
+      page.published_body = page.body;
+      return json({ id: "pub1", ...page.publication });
     }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {

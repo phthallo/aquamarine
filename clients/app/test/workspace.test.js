@@ -70,13 +70,13 @@ describe("workspace", () => {
   it("keeps the layout as a preference when a widget is removed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.3fr) auto minmax(0, 0.4fr) auto minmax(0, 0.3fr)`);
-    ws.el.querySelector('[data-kind="links"] [aria-label="Remove"]').click();
+    ws.el.querySelector('[data-kind="links"] button[aria-label^="Remove "]').click();
     expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.4286fr) auto minmax(0, 0.5714fr)`);
     await wait(450);
     const saved = store.preferences.layout.root;
     expect(saved.children).toEqual([{ type: "leaf", widgets: [{ kind: "tags" }], active: 0 }, { type: "main" }]);
     expect(saved.sizes[0]).toBeCloseTo(0.3 / 0.7);
-    ws.el.querySelector('[data-kind="tags"] [aria-label="Remove"]').click();
+    ws.el.querySelector('[data-kind="tags"] button[aria-label^="Remove "]').click();
     expect(ws.el.firstElementChild.className).toBe("leaf main-leaf");
   });
 
@@ -236,7 +236,7 @@ describe("workspace", () => {
     ws.el.querySelector(".wtab").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
     expect(ws.layout.root.dir).toBe("col");
-    expect(document.activeElement.textContent).toBe("Tags×");
+    expect(document.activeElement.textContent).toBe("Tags");
   });
 
   it("adds a widget from the tray with a click", async () => {

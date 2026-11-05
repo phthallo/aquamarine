@@ -5,7 +5,7 @@ class Api::V1::PagesController < Api::V1::BaseController
   # folder and section comes along so the tree is never missing a branch.
   def index
     scope = params[:archived].present? ? account.pages : account.pages.active
-    scope = scope.includes(:tags)
+    scope = scope.includes(:tags, :publication)
     records = if params[:q].present?
       scope.notes.search(params[:q]).recent.limit(200)
     else
@@ -37,7 +37,7 @@ class Api::V1::PagesController < Api::V1::BaseController
   end
 
   def archive
-    @page.archive!
+    @page.archive!(confirm_takedown: params[:confirm_takedown])
     render json: serialize(@page)
   end
 

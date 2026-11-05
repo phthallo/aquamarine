@@ -66,3 +66,5 @@ gem "rubyzip", "~> 3.7"
 gem "anthropic", "~> 2.4"
 
 gem "mcp", "~> 1.9"
+
+gem "bcrypt", "~> 3.1"

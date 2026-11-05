@@ -67,8 +67,8 @@ describe("manifest", () => {
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
   });
 
-  it("names every scope the server knows", () => {
-    expect(spec.scopes).toHaveLength(20);
+  // test/models/extension_docs_test.rb checks the list against the server's.
+  it("gives every method a known scope", () => {
     for (const method of spec.methods) expect(method.scope === null || spec.scopes.includes(method.scope)).toBe(true);
   });
 });

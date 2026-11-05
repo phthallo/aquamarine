@@ -13,6 +13,10 @@ class Api::V1::BaseController < ActionController::API
     render json: { error: "not found" }, status: :not_found
   end
 
+  rescue_from Publication::ConfirmationNeeded do |e|
+    render json: { error: e.message, **e.details }, status: :conflict
+  end
+
   rescue_from ActiveRecord::RecordInvalid do |e|
     render json: { error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_entity
   end

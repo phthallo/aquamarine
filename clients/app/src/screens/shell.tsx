@@ -419,17 +419,24 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearc
   return (
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
       <DialogContent class="palette block max-w-[560px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
+        <DialogTitle class="sr-only">Go to</DialogTitle>
         <input
           type="search"
           placeholder="Go to a page, task or routine"
+          aria-label="Go to a page, task or routine"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-list"
+          aria-autocomplete="list"
+          aria-activedescendant={items().length ? `palette-opt-${selected()}` : undefined}
           value={query()}
           onInput={(e) => { setQuery(e.currentTarget.value); setSelected(0); }}
           onKeyDown={keydown}
           ref={(el) => queueMicrotask(() => el.focus())}
         />
-        <ul>
-          <For each={items()} fallback={<li class="none">Nothing matches</li>}>{(item, idx) => (
-            <li aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
+        <ul id="palette-list" role="listbox" aria-label="Results">
+          <For each={items()} fallback={<li class="none" role="presentation">Nothing matches</li>}>{(item, idx) => (
+            <li id={`palette-opt-${idx()}`} role="option" aria-selected={idx() === selected()} onClick={() => pick(idx())} onMouseMove={() => setSelected(idx())}>
               <Glyph of={item.glyph} />{item.label}<span class="kind">{item.kind}</span>
             </li>
           )}</For>

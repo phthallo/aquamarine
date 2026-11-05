@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system" data-accent="blue" data-font="sans" data-density="comfortable">
+  <head>
+    <title><%= content_for(:title) || "Aquamarine" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <% if content_for?(:description) %><meta name="description" content="<%= content_for(:description) %>"><% end %>
+    <%= csp_meta_tag %>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <%= saved_theme_script %>
+    <%= stylesheet_link_tag :app %>
+    <%= site_script_tags %>
+  </head>
+  <body class="site">
+    <header class="site-header">
+      <div class="site-bar">
+        <%= link_to "Aquamarine", root_path, class: "site-wordmark" %>
+        <nav class="site-nav" aria-label="Site">
+          <%= link_to "Docs", docs_path, "aria-current": (controller_name == "docs" ? "page" : nil) %>
+        </nav>
+        <div class="site-actions">
+          <select data-theme-select aria-label="Theme" class="site-theme">
+            <option value="system">System</option>
+          </select>
+          <% if Current.identity %>
+            <%= link_to "Open app", accounts_path, class: "btn-primary small" %>
+          <% else %>
+            <%= link_to "Sign in", new_session_path, class: "btn small" %>
+          <% end %>
+        </div>
+      </div>
+    </header>
+    <%= content_for?(:site_body) ? yield(:site_body) : yield %>
+  </body>
+</html>

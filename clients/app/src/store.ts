@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { OnboardingStep } from "./types";
+import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 
@@ -36,7 +36,8 @@ type Entry =
   | { kind: "capture"; id: string; text: string }
   | { kind: "page.create"; id: string; title: string; body: string; parent_id?: string | null; page_kind?: PageKind }
   | { kind: "page.update"; id: string; attrs: Partial<Page>; base: string | undefined }
-  | { kind: "page.archive" | "page.restore" | "page.favorite"; id: string }
+  | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
+  | { kind: "page.restore" | "page.favorite"; id: string }
   | { kind: "project.create" | "project.update"; id: string; attrs: Partial<Project> }
   | { kind: "project.archive" | "project.restore" | "project.delete"; id: string }
   | { kind: "project.reorder"; ids: string[] }
@@ -250,10 +251,10 @@ export class Store extends EventTarget {
 
   // Deletes the current workspace and moves to another, or to the
   // workspace chooser when none is left.
-  async deleteWorkspace() {
+  async deleteWorkspace(confirmTakedown = false) {
     const id = this.accountId;
     if (!id) return;
-    await this.api.deleteWorkspace(id);
+    await this.api.deleteWorkspace(id, confirmTakedown);
     this.stop();
     this.accounts = this.accounts.filter((a) => a.id !== id);
     this.me = null;
@@ -616,11 +617,15 @@ export class Store extends EventTarget {
       } catch (e) {
         if (this.stale(generation)) return;
         if (!(e instanceof ApiError)) throw e;
-        this.fail(e);
+        // Published from another device after this one queued the trash.
+        const refusal = e.status === 409 && entry.kind === "page.archive"
+          ? new ApiError(409, "Not moved to trash: this page was published from another device.") : e;
+        this.fail(refusal);
         if (e.unreachable || e.unauthenticated) {
           this.changed();
           return;
         }
+        this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
         this.outbox.shift();
         await this.revert(entry);
         continue;
@@ -761,7 +766,7 @@ export class Store extends EventTarget {
       case "page.archive":
       case "page.restore":
       case "page.favorite": {
-        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
+        const page = await (entry.kind === "page.archive" ? api.archivePage(entry.id, entry.confirm_takedown) : entry.kind === "page.restore" ? api.restorePage(entry.id) : api.favoritePage(entry.id));
         this.rebase(page);
         this.accept(this.pages, page);
         break;
@@ -1025,13 +1030,15 @@ export class Store extends EventTarget {
   }
 
   // As on the server, what a folder or section held moves up a level.
-  async archivePage(id: string) {
+  // A published page goes offline with it; pass `confirmTakedown` once the
+  // user has agreed to that.
+  async archivePage(id: string, { confirmTakedown = false } = {}) {
     const known = this.pages.get(id);
     if (known && !isNote(known)) {
       for (const child of this.pages.values()) if (child.parent_id === id && !child.archived_at) this.patchPage(child.id, { parent_id: known.parent_id ?? null });
     }
     const page = this.patchPage(id, { archived_at: new Date().toISOString() });
-    this.enqueue({ kind: "page.archive", id });
+    this.enqueue(confirmTakedown ? { kind: "page.archive", id, confirm_takedown: true } : { kind: "page.archive", id });
     return page;
   }
 
@@ -1045,6 +1052,38 @@ export class Store extends EventTarget {
     this.outbox = this.outbox.filter((e) => !("id" in e && e.id === id));
     this.snapshot();
     this.changed();
+  }
+
+  // The public address of a published page.
+  publicUrl(publication: PagePublication) {
+    return publication.domain ? `https://${publication.domain}${publication.path}` : new URL(publication.path, this.server || location.origin).toString();
+  }
+
+  // Publishing talks to the server directly: a snapshot taken from a
+  // queued, half-sent body would publish the wrong text. Queued edits go
+  // first so the snapshot has them.
+  async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
+    await this.flush();
+    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
+    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm));
+  }
+
+  async updatePublication(pageId: string, settings: PublicationSettings) {
+    return this.keepPublication(pageId, await this.api.updatePublication(pageId, settings));
+  }
+
+  async unpublish(pageId: string, confirmTakedown = false) {
+    return this.keepPublication(pageId, await this.api.unpublish(pageId, confirmTakedown));
+  }
+
+  private keepPublication(pageId: string, publication: Publication) {
+    const known = this.pages.get(pageId);
+    if (known) {
+      const { path, domain, live, stale, published_at } = publication;
+      this.pages.set(pageId, { ...known, publication: { path, domain, live, stale, published_at } });
+      this.changed();
+    }
+    return publication;
   }
 
   async restorePage(id: string) {

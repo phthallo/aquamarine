@@ -324,10 +324,10 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
     >
       <button type="button" class={done ? "check-btn on" : "check-btn"} aria-label={done ? "Reopen" : "Done"} onClick={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }}>✓</button>
       <div class="vbody">
-        <div class="vtitle">
+        <button type="button" class="vtitle open-task">
           {task.title}
           <Show when={priority >= 2}><span class={priority === 3 ? "prio p3" : "prio"}>{"!".repeat(priority - 1)}</span></Show>
-        </div>
+        </button>
         <Show when={meta.length}><div class="vmeta">{meta}</div></Show>
       </div>
     </div>

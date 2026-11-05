@@ -1,0 +1,15 @@
+<% content_for :title, @title %>
+<% content_for :width, "560px" %>
+<h1><%= @title %></h1>
+<% if @publications.any? %>
+  <ul class="published-list">
+    <% @publications.each do |publication| %>
+      <li>
+        <%= link_to publication.title.presence || "Untitled", publication.path %>
+        <time datetime="<%= publication.published_at.iso8601 %>"><%= publication.published_at.strftime("%-d %b %Y") %></time>
+      </li>
+    <% end %>
+  </ul>
+<% else %>
+  <p>Nothing is published here yet.</p>
+<% end %>

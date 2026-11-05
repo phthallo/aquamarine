@@ -82,7 +82,7 @@ module ExtensionDocs
   def scope_rows
     ApiScope::FAMILIES.flat_map do |family, what|
       [ "| `read:#{family}` | Read #{what} |", "| `write:#{family}` | Change #{what} |" ]
-    end.join("\n")
+    end.concat(ApiScope::EXTRA.map { |scope, what| "| `#{scope}` | #{what} |" }).join("\n")
   end
 
   def method_sections(methods)

@@ -1,0 +1,252 @@
+import { createSignal, createResource, For, Show } from "solid-js";
+import { Globe } from "lucide-solid";
+import type { Store } from "../store";
+import { useStore } from "../solid";
+import { PUBLICATION_DISPLAY, type Page, type Publication, type PublicationCheckItem, type PublicationDisplay, type PublicationSettings } from "../types";
+import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
+import { Button } from "~/ui/button";
+import { attempt, note } from "../notify";
+import { fmtRelative } from "../format";
+import { ApiError } from "../api";
+import { confirm } from "./confirm";
+import { publishedLinkers, shortList } from "./takedown";
+
+const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
+  author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
+  counts: "Word count", properties: "Properties", badge: "Badge"
+};
+
+const DEFAULT_DISPLAY = Object.fromEntries(PUBLICATION_DISPLAY.map((k) => [k, k !== "properties"])) as PublicationDisplay;
+
+const REASONS: Record<string, string> = {
+  missing: "no such page", file: "file not included", archived: "in trash", private: "not published",
+  taken_down: "unpublished", expired: "expired", expires_first: "expires before this page",
+  password: "needs a password", shown: "visible to readers"
+};
+
+const EXPIRY = [["", "Never"], ["1", "1 day"], ["7", "7 days"], ["30", "30 days"]] as const;
+
+type State = "none" | "live" | "stale" | "expired" | "down";
+
+function stateOf(page: Page, full: Publication | undefined): State {
+  const summary = page.publication;
+  if (!summary) return "none";
+  if (summary.live) return summary.stale ? "stale" : "live";
+  if (full?.taken_down_at) return full.takedown_reason === "unpublished" ? "none" : "down";
+  return full?.expires_at ? "expired" : "down";
+}
+
+const STATE_LABELS: Record<State, string> = {
+  none: "Not published", live: "Published", stale: "Changes not published", expired: "Expired", down: "Taken down"
+};
+
+// The globe button in the page toolbar and the panel it opens. A dot on the
+// button means the page changed since it was last published.
+export function PublishButton(props: { store: Store; page: Page }) {
+  const store = useStore(props.store);
+  const page = () => store().pages.get(props.page.id) ?? props.page;
+  const [open, setOpen] = createSignal(false);
+  const live = () => page().publication?.live;
+  return (
+    <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
+      <PopoverTrigger as="button" type="button" class="publish-trigger" aria-label="Publish" title={live() ? (page().publication?.stale ? "Changes not published" : "Published") : "Publish"} aria-pressed={!!live()}>
+        <Globe size={14} />
+        <Show when={live() && page().publication?.stale}><span class="dot" aria-hidden="true" /></Show>
+      </PopoverTrigger>
+      <PopoverContent class="publish-pop">
+        <Show when={open()}><PublishPanel store={props.store} page={page()} /></Show>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function PublishPanel(props: { store: Store; page: Page }) {
+  const pageId = props.page.id;
+  const [full, { mutate }] = createResource(async () => {
+    if (!props.page.publication) return undefined;
+    try { return await props.store.api.publication(pageId); } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
+  });
+  const [check, { refetch: recheck }] = createResource(async () => (await props.store.api.publicationCheck(pageId)).items);
+  const state = () => stateOf(props.page, full());
+  const published = () => state() === "live" || state() === "stale";
+
+  // Before the first publish the settings wait here and go with it; once
+  // live, each change is saved at once.
+  const [draft, setDraft] = createSignal<PublicationSettings>({});
+  const display = (): PublicationDisplay => ({ ...DEFAULT_DISPLAY, ...full()?.display, ...draft().display });
+  const [password, setPassword] = createSignal("");
+  const [slug, setSlug] = createSignal<string>();
+  const [domains] = createResource(async () => (await props.store.api.publishingDomains()).filter((d) => d.status === "verified"));
+  const domainId = () => draft().domain_id ?? full()?.domain_id ?? "";
+  const savedSlug = () => draft().slug ?? full()?.slug ?? "";
+  const [busy, setBusy] = createSignal(false);
+
+  async function saveSlug() {
+    const wanted = slug()?.replace(/^-+|-+$/g, "");
+    if (wanted === undefined || wanted === savedSlug()) return setSlug(undefined);
+    if (wanted.length < 3) return note("Use at least 3 letters or numbers");
+    if (await change({ slug: wanted })) {
+      setSlug(undefined);
+      if (published()) note("Address changed. The old one redirects here.");
+    }
+  }
+
+  async function change(settings: PublicationSettings) {
+    if (!published()) {
+      setDraft((d) => ({ ...d, ...settings, display: { ...d.display, ...settings.display } }));
+      return true;
+    }
+    return attempt(async () => mutate(await props.store.updatePublication(pageId, settings)));
+  }
+
+  function expiryFrom(days: string) {
+    return days ? new Date(Date.now() + Number(days) * 86_400_000).toISOString() : "";
+  }
+  const expiresAt = () => draft().expires_at ?? full()?.expires_at ?? "";
+
+  const blocking = () => (check() || []).filter((i) => i.blocking);
+
+  async function publish() {
+    setBusy(true);
+    const settings = { ...draft(), ...(password() ? { password: password() } : {}) };
+    const ok = await attempt(async () => {
+      try {
+        mutate(await props.store.publish(pageId, settings, blocking().length > 0));
+      } catch (e) {
+        // A link went private since the list was loaded.
+        if (e instanceof ApiError && e.status === 409) { await recheck(); throw new ApiError(409, "Some links changed. Check the list and publish again."); }
+        throw e;
+      }
+    });
+    setBusy(false);
+    if (ok) {
+      setDraft({});
+      setPassword("");
+      recheck();
+      note("Published");
+    }
+  }
+
+  async function unpublish() {
+    const linkers = publishedLinkers(props.store, props.page);
+    if (linkers.length) {
+      const names = shortList(linkers.map((p) => `“${p.title}”`));
+      const ok = await confirm(`Unpublish “${props.page.title || "Untitled"}”?`, {
+        body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
+      });
+      if (!ok) return;
+    }
+    setBusy(true);
+    if (await attempt(async () => mutate(await props.store.unpublish(pageId, linkers.length > 0)))) recheck();
+    setBusy(false);
+  }
+
+  async function setOrChangePassword() {
+    if (!password()) return;
+    if (await change({ password: password() })) {
+      setPassword("");
+      if (published()) note("Password set");
+    }
+  }
+
+  const url = () => props.page.publication && props.store.publicUrl(props.page.publication);
+
+  return (
+    <div class="publish-panel">
+      <div class="publish-state" data-state={state()}>
+        <strong>{STATE_LABELS[state()]}</strong>
+        <Show when={props.page.publication?.published_at && state() !== "none"}>
+          <span>{state() === "live" ? "" : "Published "}{fmtRelative(props.page.publication!.published_at)}</span>
+        </Show>
+      </div>
+      <Show when={published() && url()}>
+        {(link) => (
+          <div class="publish-url">
+            <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
+            <Button size="sm" variant="outline" onClick={() => attempt(async () => { await navigator.clipboard.writeText(link()); note("Link copied"); })}>Copy</Button>
+          </div>
+        )}
+      </Show>
+
+      <Show when={state() !== "live" && (check() || []).length}>
+        <div class="publish-check" role="status">
+          <p>Check before publishing:</p>
+          <ul>
+            <For each={check()}>{(item: PublicationCheckItem) => (
+              <li data-blocking={item.blocking}>
+                <span class="title">{item.kind === "properties" ? `Properties: ${item.title}` : item.kind === "embed" ? `![[${item.title}]]` : `[[${item.title}]]`}</span>
+                <span class="reason">{REASONS[item.reason] || item.reason}</span>
+              </li>
+            )}</For>
+          </ul>
+          <Show when={blocking().length}><p class="publish-check-note">Readers see links and embeds that won't work as grey text.</p></Show>
+        </div>
+      </Show>
+
+      <div class="publish-actions">
+        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading} onClick={publish}>
+          {state() === "live" ? "Republish" : blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
+        </Button>
+        <Show when={published()}>
+          <Button size="sm" variant="outline" disabled={busy()} onClick={unpublish}>Unpublish</Button>
+        </Show>
+      </div>
+
+      <fieldset class="publish-show">
+        <legend>Show</legend>
+        <For each={PUBLICATION_DISPLAY}>{(key) => (
+          <label class="check">
+            <input type="checkbox" checked={display()[key]} onChange={(e) => change({ display: { [key]: e.currentTarget.checked } })} />
+            {SHOW_LABELS[key]}
+          </label>
+        )}</For>
+      </fieldset>
+
+      <fieldset>
+        <legend>Access</legend>
+        <Show when={domains()?.length}>
+          <label for="publish-domain">Domain</label>
+          <select id="publish-domain" onChange={async (e) => {
+            const value = e.currentTarget.value;
+            if (await change({ domain_id: value }) && published()) note("Moved. The old address redirects here.");
+          }}>
+            <option value="" selected={!domainId()}>Main address</option>
+            <For each={domains()}>{(d) => <option value={d.id} selected={d.id === domainId()}>{d.host}</option>}</For>
+          </select>
+        </Show>
+        <label for="publish-slug">Address</label>
+        <div class="publish-row publish-slug">
+          <span aria-hidden="true">{domainId() ? "/" : "/p/"}</span>
+          <input id="publish-slug" type="text" maxLength={80} spellcheck={false} autocapitalize="off"
+            placeholder="from the title" value={slug() ?? savedSlug()}
+            onInput={(e) => setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-"))}
+            onBlur={saveSlug}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); saveSlug(); }
+              if (e.key === "Escape" && slug() !== undefined) { e.preventDefault(); e.stopPropagation(); setSlug(undefined); }
+            }} />
+        </div>
+        <label for="publish-password">Password</label>
+        <div class="publish-row">
+          <input id="publish-password" type="password" autocomplete="new-password" minLength={4}
+            placeholder={full()?.password || draft().password ? "Set. Type to change" : "None"}
+            value={password()} onInput={(e) => setPassword(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); setOrChangePassword(); } }} />
+          <Show when={published() && password()}>
+            <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
+          </Show>
+          <Show when={!password() && (full()?.password || draft().password)}>
+            <Button size="sm" variant="ghost" onClick={() => { setPassword(""); change({ password: "" }); }}>Remove</Button>
+          </Show>
+        </div>
+        <label for="publish-expiry">Expires</label>
+        <select id="publish-expiry" onChange={(e) => change({ expires_at: expiryFrom(e.currentTarget.value) })}>
+          <Show when={expiresAt()}>
+            <option value="keep" selected disabled>{new Date(expiresAt()).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</option>
+          </Show>
+          <For each={EXPIRY}>{([days, label]) => <option value={days} selected={!expiresAt() && days === ""}>{label}</option>}</For>
+        </select>
+      </fieldset>
+    </div>
+  );
+}

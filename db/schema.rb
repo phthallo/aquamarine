@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_05_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -225,6 +225,61 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.index ["account_id", "position"], name: "index_projects_on_account_id_and_position"
   end
 
+  create_table "publications", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "page_id"
+    t.string "slug", null: false
+    t.uuid "author_user_id"
+    t.string "author_name", null: false
+    t.string "title", default: "", null: false
+    t.text "body", default: "", null: false
+    t.jsonb "link_targets", default: {}, null: false
+    t.uuid "linked_page_ids", default: [], null: false, array: true
+    t.jsonb "look", default: {}, null: false
+    t.jsonb "display", default: {}, null: false
+    t.datetime "edited_at", null: false
+    t.datetime "published_at", null: false
+    t.string "password_digest"
+    t.integer "password_version", default: 0, null: false
+    t.datetime "expires_at"
+    t.datetime "taken_down_at"
+    t.string "takedown_reason"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "domain_id"
+    t.index ["account_id"], name: "index_publications_on_account_id"
+    t.index ["author_user_id"], name: "index_publications_on_author_user_id"
+    t.index ["domain_id"], name: "index_publications_on_domain_id"
+    t.index ["linked_page_ids"], name: "index_publications_on_linked_page_ids", using: :gin
+    t.index ["page_id"], name: "index_publications_on_page_id", unique: true
+  end
+
+  create_table "published_slugs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "host", default: "", null: false
+    t.string "slug", null: false
+    t.uuid "publication_id"
+    t.datetime "released_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["host", "slug"], name: "index_published_slugs_on_host_and_slug", unique: true
+    t.index ["publication_id"], name: "index_published_slugs_on_publication_id"
+  end
+
+  create_table "publishing_domains", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "host", null: false
+    t.string "token", null: false
+    t.string "status", default: "pending", null: false
+    t.string "failure"
+    t.datetime "checked_at"
+    t.datetime "verified_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "host"], name: "index_publishing_domains_on_account_id_and_host", unique: true
+    t.index ["account_id"], name: "index_publishing_domains_on_account_id"
+    t.index ["host"], name: "index_publishing_domains_on_host", unique: true, where: "((status)::text = 'verified'::text)"
+  end
+
   create_table "routine_runs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.uuid "routine_id", null: false
@@ -398,6 +453,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
   add_foreign_key "memberships", "users"
   add_foreign_key "passkeys", "identities"
   add_foreign_key "pending_sign_ins", "sessions", on_delete: :nullify
+  add_foreign_key "publications", "accounts"
+  add_foreign_key "publications", "pages", on_delete: :nullify
+  add_foreign_key "publications", "publishing_domains", column: "domain_id", on_delete: :nullify
+  add_foreign_key "publications", "users", column: "author_user_id", on_delete: :nullify
+  add_foreign_key "published_slugs", "publications", on_delete: :nullify
+  add_foreign_key "publishing_domains", "accounts"
   add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"

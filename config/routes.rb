@@ -1,9 +1,23 @@
 Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
-  # Before the ":account_id" scope, which would take "mcp" as a workspace.
+  # A verified custom domain answers only with its published pages.
+  constraints(PublishingDomain) do
+    get "/", to: "published_pages#index", as: nil
+    get ":slug", to: "published_pages#show", as: nil
+    post ":slug", to: "published_pages#unlock", as: nil
+    match "*path", to: "published_pages#missing", via: :all, as: nil
+  end
+  # Asked by the TLS proxy before it gets a certificate for a host.
+  get "domains/tls_allowed", to: "publishing_domains#tls_allowed"
+
+  # Before the ":account_id" scope, which would take "mcp", "p" or "docs" as a workspace.
+  get "p/:slug", to: "published_pages#show", as: :published_page
+  post "p/:slug", to: "published_pages#unlock"
   post "mcp", to: "mcp#create"
   match "mcp", to: "mcp#unsupported", via: %i[get delete]
+  get "docs", to: "docs#index", as: :docs
+  get "docs/:page", to: "docs#show", as: :doc, constraints: { page: /api|mcp|publishing/ }
 
   # Sign in and sign up share one screen.
   resource :session, only: %i[new create destroy] do
@@ -65,6 +79,12 @@ Rails.application.routes.draw do
       get "pages/daily", to: "pages#daily", as: :daily_page
       resources :pages, only: %i[index show create update] do
         member { post :archive; post :restore; post :favorite; post :duplicate }
+        resource :publication, only: %i[show update destroy] do
+          get :check
+        end
+      end
+      resources :publishing_domains, only: %i[index show create destroy] do
+        member { post :check }
       end
       resources :captures, only: :create
       resource :parse, only: :create
@@ -105,5 +125,5 @@ Rails.application.routes.draw do
     end
   end
 
-  root "sessions#new"
+  root "home#show"
 end

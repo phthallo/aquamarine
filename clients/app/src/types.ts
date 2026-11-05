@@ -97,9 +97,65 @@ export interface Project {
 
 export type PageKind = "page" | "folder" | "section";
 
+export interface PagePublication {
+  path: string;
+  // A custom domain's host; absent on the main address.
+  domain?: string | null;
+  live: boolean;
+  stale: boolean;
+  published_at: string;
+}
+
+export const PUBLICATION_DISPLAY = ["author", "edited", "published", "outline", "counts", "properties", "badge"] as const;
+export type PublicationDisplay = Record<(typeof PUBLICATION_DISPLAY)[number], boolean>;
+
+export interface Publication extends PagePublication {
+  id: string;
+  slug: string;
+  author_name: string | null;
+  display: PublicationDisplay;
+  edited_at: string | null;
+  taken_down_at: string | null;
+  takedown_reason: string | null;
+  expires_at: string | null;
+  password: boolean;
+  domain_id: string | null;
+}
+
+// One link the pre-publish check found. `blocking` ones go grey for
+// visitors; the rest are information.
+export interface PublicationCheckItem {
+  kind: "link" | "embed" | "properties";
+  title: string;
+  reason: string;
+  blocking: boolean;
+}
+
+// Fields PUT and PATCH accept. An empty password removes it; an empty
+// expires_at clears it.
+export interface PublicationSettings {
+  display?: Partial<PublicationDisplay>;
+  password?: string;
+  expires_at?: string;
+  slug?: string;
+  domain_id?: string;
+}
+
+export interface PublishingDomain {
+  id: string;
+  host: string;
+  status: "pending" | "verified" | "failed";
+  failure: string | null;
+  checked_at: string | null;
+  verified_at: string | null;
+  records: { type: string; name: string; value: string }[];
+  publications: { title: string; path: string; live: boolean }[];
+}
+
 export interface Page {
   id: string;
   kind?: PageKind;
+  publication?: PagePublication | null;
   title: string;
   body?: string;
   parent_id?: string | null;
