@@ -27,6 +27,7 @@ class ApiTest < ActionDispatch::IntegrationTest
       work_days: %w[monday tuesday], focus_minutes: 40, routine_reminders: false, custom_css: "body{}",
       task_filter: { status: "all", tag: "work", from: "2026-11-01", other: "dropped" },
       layout: { tabs: [ { route: "today" } ], panes: { left: { widgets: [ { kind: "toc" } ], size: 240 } } },
+      today_dashboard: { cards: [ { kind: "summary" }, { kind: "note", page_id: "p1" } ] },
       theme_tokens: { dark: { bg: "#101010", radius: "8px" } },
       themes: { "Night" => { look: { theme: "dark", accent: "rose" }, tokens: { dark: { bg: "#101010" } }, css: "" } }
     } }
@@ -37,6 +38,7 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "kanban", json.dig("account", "preferences", "task_view")
     assert_equal({ "status" => "all", "tag" => "work", "from" => "2026-11-01" }, json.dig("account", "preferences", "task_filter"))
     assert_equal [ { "kind" => "toc" } ], json.dig("account", "preferences", "layout", "panes", "left", "widgets")
+    assert_equal [ { "kind" => "summary" }, { "kind" => "note", "page_id" => "p1" } ], json.dig("account", "preferences", "today_dashboard", "cards")
     @account.reload
     assert_equal "rose", @account.accent
     assert_equal "08:30", @account.work_start
@@ -347,6 +349,13 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "Dentist (moved)", json["title"]
     assert_equal true, json["all_day"]
+
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { tags: [ "Health", "errands" ] }
+    assert_equal %w[errands health], json["tags"].sort
+    @account.calendar_events.create!(title: "Untagged", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine")
+    get api_v1_calendar_events_path, headers: @headers, params: { tag: "health" }
+    assert_equal [ id ], json.map { _1["id"] }
+    assert_equal %w[errands health], json.first["tags"].sort
 
     patch api_v1_calendar_event_path(id), headers: @headers, params: { ends_at: "2026-11-06T09:00:00Z" }
     assert_response :unprocessable_entity

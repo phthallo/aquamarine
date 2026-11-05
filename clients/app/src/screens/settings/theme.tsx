@@ -111,12 +111,18 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Sets the theme and its colours. Accent, font and density stay as they are." block>
-        <span class="segment">
+      <Row label="Preset" hint="Sets the theme and its colours. Font and density stay as they are, and so does the accent unless the preset has its own." block>
+        <div class="preset-grid">
           <For each={PRESETS}>{(p) => (
-            <button type="button" aria-pressed={preset()?.id === p.id} onClick={() => save(presetPrefs(p))}>{p.name}</button>
+            <button
+              type="button"
+              class="preset"
+              aria-pressed={preset()?.id === p.id}
+              style={{ "--p-bg": p.tokens.bg, "--p-surface": p.tokens.surface, "--p-line": p.tokens.line, "--p-ink": p.tokens.ink, "--p-accent": p.tokens.accent }}
+              onClick={() => save(presetPrefs(p))}
+            ><span class="swatches" aria-hidden="true"><i /><i /><i /></span>{p.name}</button>
           )}</For>
-        </span>
+        </div>
       </Row>
       <div class="row block tokens">
         <div>

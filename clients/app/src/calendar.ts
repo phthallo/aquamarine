@@ -20,7 +20,11 @@ const MIN_BLOCK_HEIGHT = 18;
 // Overlapping blocks share the column side by side. A block takes the first
 // lane that is free when it starts; a run of overlapping blocks is one
 // cluster and every block in it is as wide as the cluster's lane count.
-export function lanes<T>(items: Timed<T>[]): Placed<T>[] {
+// A block shorter than the minimum height holds its lane for the time it
+// is drawn over, so back-to-back short blocks sit side by side instead of
+// covering each other.
+export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>[] {
+  const drawnMs = (MIN_BLOCK_HEIGHT / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
   let cluster: { timed: Timed<T>; lane: number }[] = [];
   let laneEnds: number[] = [];
@@ -34,26 +38,36 @@ export function lanes<T>(items: Timed<T>[]): Placed<T>[] {
     if (laneEnds.length && laneEnds.every((le) => le <= s)) flush();
     let lane = laneEnds.findIndex((le) => le <= s);
     if (lane === -1) lane = laneEnds.length;
-    laneEnds[lane] = timed.end.getTime();
+    laneEnds[lane] = Math.max(timed.end.getTime(), s + drawnMs);
     cluster.push({ timed, lane });
   }
   flush();
   return result;
 }
 
+// Blocks leave this strip on the right of a column empty, so there is always
+// room to press and drag out a new block beside them.
+const FREE_STRIP = 12;
+
 // Pixel box of one placed block in a column whose first row is `firstHour`.
 export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT): Record<string, string> {
   const startHour = block.start.getHours() + block.start.getMinutes() / 60;
   const minutes = Math.max(0, (block.end.getTime() - block.start.getTime()) / 60000);
-  const style: Record<string, string> = {
+  const lane = `(100% - ${FREE_STRIP}px) / ${block.lanes}`;
+  return {
     top: `${Math.round((startHour - firstHour) * hourHeight)}px`,
-    height: `${Math.round(Math.max((minutes / 60) * hourHeight, MIN_BLOCK_HEIGHT))}px`
+    height: `${Math.round(Math.max((minutes / 60) * hourHeight, MIN_BLOCK_HEIGHT))}px`,
+    left: `calc(${lane} * ${block.lane} + 2px)`,
+    width: `calc(${lane} - 4px)`
   };
-  if (block.lanes > 1) {
-    style.left = `calc(${(block.lane * 100) / block.lanes}% + 3px)`;
-    style.width = `calc(${100 / block.lanes}% - 6px)`;
-  }
-  return style;
+}
+
+// Pixels from the top of a column whose first row is `firstHour` to the
+// time `at`, or null when `at` is outside the rows shown.
+export function offsetOf(at: Date, hours: number[], hourHeight = HOUR_HEIGHT): number | null {
+  const h = at.getHours() + at.getMinutes() / 60;
+  if (!hours.length || h < hours[0] || h >= hours[hours.length - 1] + 1) return null;
+  return Math.round((h - hours[0]) * hourHeight);
 }
 
 // The workday hours widened to cover every block, so nothing is drawn
@@ -79,6 +93,36 @@ export function slotAt(ymd: string, offsetY: number, firstHour: number, hourHeig
   const quarters = Math.max(0, Math.floor((offsetY / hourHeight) * 4));
   const [y, m, d] = ymd.split("-").map(Number);
   return new Date(y, m - 1, d, firstHour + Math.floor(quarters / 4), (quarters % 4) * 15);
+}
+
+// The span a drag from `fromY` to `toY` pixels covers in a column, in either
+// direction: from the quarter hour under the higher point to the end of the
+// quarter hour under the lower one, so it is never empty.
+export function slotRange(ymd: string, fromY: number, toY: number, firstHour: number, hourHeight = HOUR_HEIGHT): { start: Date; end: Date } {
+  const start = slotAt(ymd, Math.min(fromY, toY), firstHour, hourHeight);
+  const last = slotAt(ymd, Math.max(fromY, toY), firstHour, hourHeight);
+  return { start, end: new Date(last.getTime() + 15 * 60000) };
+}
+
+// Where a parsed title puts an event that now runs `start`..`end`. A parsed
+// time moves the start; a parsed date alone moves the event to that day at
+// the same time of day. The length is the parsed one, else the current one.
+// Null when the title named no time, date or length.
+export function parsedEventTimes(
+  p: { scheduled_at: string | null; due_on: string | null; duration_minutes: number | null },
+  start: Date,
+  end: Date
+): { start: Date; end: Date } | null {
+  const current = end.getTime() - start.getTime();
+  const length = p.duration_minutes ? p.duration_minutes * 60000 : current > 0 ? current : 3600000;
+  let at: Date;
+  if (p.scheduled_at) at = new Date(p.scheduled_at);
+  else if (p.due_on) {
+    const [y, m, d] = p.due_on.split("-").map(Number);
+    at = new Date(y, m - 1, d, start.getHours(), start.getMinutes());
+  } else if (p.duration_minutes) at = start;
+  else return null;
+  return { start: at, end: new Date(at.getTime() + length) };
 }
 
 export function addDays(ymd: string, by: number): string {

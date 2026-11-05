@@ -299,8 +299,8 @@ export function fakeServer(options = {}) {
       const task = state.tasks.find((t) => t.id === taskAction[1]);
       if (!task) return json({ error: "not found" }, 404);
       const action = taskAction[2];
-      if (action === "complete") task.status = "done";
-      if (action === "reopen") task.status = "inbox";
+      if (action === "complete") Object.assign(task, { status: "done", completed_at: new Date().toISOString() });
+      if (action === "reopen") Object.assign(task, { status: "inbox", completed_at: null });
       if (action === "pause") task.paused_at = "2026-11-03T12:00:00Z";
       if (action === "resume") task.paused_at = null;
       if (action === "unschedule") Object.assign(task, { scheduled_at: null, status: "inbox" });

@@ -1,11 +1,19 @@
-import { For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, onCleanup, onMount, type Component, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
+import { ArrowLeft, ArrowRight, Check, GripVertical, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { CalendarEvent, Task } from "../types";
-import { fmtDate, fmtTime } from "../format";
+import type { CalendarEvent, Task, Today as Day } from "../types";
+import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
 import { TaskRow, autoplan } from "./tasks";
-import { draggable } from "../dnd";
+import { draggable, dropTarget, type Payload } from "../dnd";
+import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
+import { taskDay, dayOf } from "../views/task_views";
+import {
+  TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide,
+  type Card, type Dashboard
+} from "../today_dashboard";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -16,73 +24,246 @@ export function Section(props: { title: string; count?: number; children: JSX.El
   );
 }
 
+interface CardProps {
+  store: Store;
+  nav: Nav;
+  day: Day;
+}
+
+const ADDABLE: { kind: string; name: string; needs?: "page" | "task" | "routine" }[] = [
+  ...TODAY_CARDS.map((c) => ({ kind: c.kind, name: c.name })),
+  ...WIDGETS.filter((w) => !EXCLUDED_WIDGETS.has(w.kind)).map((w) => ({ kind: w.kind, name: w.name, needs: w.needs }))
+];
+
+function cardName(store: Store, card: Card) {
+  return TODAY_CARDS.find((c) => c.kind === card.kind)?.name || widgetTitle(store, card);
+}
+
 export function Today(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   const day = () => store().today;
   const date = () => { const d = day()?.date; return d ? new Date(`${d}T00:00:00`) : new Date(); };
+  // Compared by content: the store changes on every write, and a new list
+  // would remount every card.
+  const dashboard = createMemo(() => normalizeDashboard(store().preferences.today_dashboard), undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  const [editing, setEditing] = createSignal(false);
+  const [adding, setAdding] = createSignal(false);
+
+  const update = (f: (d: Dashboard) => Dashboard) => props.store.updatePreferences({ today_dashboard: f(dashboard()) });
+
+  async function add(kind: string, needs?: "page" | "task" | "routine") {
+    const picked = needs ? await pickRecord(props.store, needs) : {};
+    if (!picked) return;
+    update((d) => addCard(d, { kind, ...picked }));
+    setAdding(false);
+  }
+
+  return (
+    <>
+      <header>
+        <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
+        <div class="actions">
+          <Show when={!editing()} fallback={
+            <>
+              <button class="btn small" onClick={() => update(defaultDashboard)}><RotateCcw size={14} /> Reset</button>
+              <button class="btn small" aria-expanded={adding()} onClick={() => setAdding(!adding())}><Plus size={14} /> Add card</button>
+              <button class="btn-primary small" onClick={() => { setEditing(false); setAdding(false); }}><Check size={14} /> Done</button>
+            </>
+          }>
+            <a class="btn small" href="#/report">Week report</a>
+            <button class="btn small" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time"} disabled={store().offline} onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button>
+            <button class="btn small" title="Add, remove, move and resize cards" disabled={!store().me} onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>
+          </Show>
+        </div>
+      </header>
+      <Show when={adding()}>
+        <div class="card-picker" role="group" aria-label="Add card">
+          <For each={ADDABLE}>{(k) => <button class="btn small" onClick={() => add(k.kind, k.needs)}>{k.name}</button>}</For>
+        </div>
+      </Show>
+      <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
+        {(d) => (
+          <div class="dashboard" classList={{ editing: editing() }}>
+            <For each={dashboard().cards} fallback={<div class="empty">No cards. Use Edit, then Add card.</div>}>{(card, i) => (
+              <DashboardCard
+                store={props.store} nav={props.nav} day={d()} card={card} index={i()} count={dashboard().cards.length} editing={editing()}
+                onMove={(from, to) => update((x) => moveCard(x, from, to))}
+                onRemove={() => update((x) => removeCard(x, i()))}
+                onWide={() => update((x) => toggleWide(x, i()))}
+                onSave={() => update((x) => x)}
+              />
+            )}</For>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}
+
+function DashboardCard(props: CardProps & {
+  card: Card; index: number; count: number; editing: boolean;
+  onMove(from: number, to: number): void; onRemove(): void; onWide(): void; onSave(): void;
+}) {
+  const store = useStore(props.store);
+  const [drop, setDrop] = createSignal<"before" | "after" | null>(null);
+  const own = () => OWN[props.card.kind];
+  const def = () => widgetByKind(props.card.kind);
+  let el!: HTMLElement;
+  // Before or after this card, split on its middle along the row for a
+  // half-width card and down the card for a full-width one.
+  const side = (e: MouseEvent) => {
+    const r = el.getBoundingClientRect();
+    return (props.card.wide ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2) ? "before" : "after";
+  };
+  onMount(() => {
+    onCleanup(dropTarget(el, {
+      accepts: (p: Payload) => props.editing && p.type === "card" && p.index !== props.index,
+      over: (_p, e) => setDrop(side(e)),
+      leave: () => setDrop(null),
+      drop: (p, e) => { if (p.type === "card") props.onMove(p.index, side(e) === "before" ? props.index : props.index + 1); }
+    }));
+  });
+
+  const widgetProps = (): WidgetProps => ({
+    store: props.store, nav: props.nav, config: props.card,
+    view: () => ({ route: "today", pageId: null }),
+    tools: { openTab: (path, extra) => props.nav.openTab(path, extra), save: props.onSave }
+  });
+
+  return (
+    <section ref={el} class={`card kind-${props.card.kind}`} classList={{ wide: !!props.card.wide, "drop-before": drop() === "before", "drop-after": drop() === "after" }}>
+      <header>
+        <Show when={props.editing}>
+          <button class="icon-btn handle" aria-label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></button>
+        </Show>
+        <h2>{cardName(store(), props.card)}</h2>
+        <Show when={props.editing}>
+          <div class="card-tools">
+            <button class="icon-btn" aria-label="Move earlier" disabled={props.index === 0} onClick={() => props.onMove(props.index, props.index - 1)}><ArrowLeft size={14} /></button>
+            <button class="icon-btn" aria-label="Move later" disabled={props.index === props.count - 1} onClick={() => props.onMove(props.index, props.index + 2)}><ArrowRight size={14} /></button>
+            <button class="icon-btn" aria-label={props.card.wide ? "Half width" : "Full width"} onClick={() => props.onWide()}>{props.card.wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>
+            <button class="icon-btn" aria-label="Remove card" onClick={() => props.onRemove()}><X size={14} /></button>
+          </div>
+        </Show>
+      </header>
+      <div class="card-body">
+        <Show when={own()} fallback={
+          <Show when={def()} fallback={<div class="empty">Unknown card</div>}>{(w) => <Dynamic component={w().component} {...widgetProps()} />}</Show>
+        }>{(c) => <Dynamic component={c()} store={props.store} nav={props.nav} day={props.day} />}</Show>
+      </div>
+    </section>
+  );
+}
+
+// Counts read from the store's tasks so a completed task moves the summary
+// at once, without waiting for the next day fetch.
+function SummaryCard(props: CardProps) {
+  const store = useStore(props.store);
+  const stats = createMemo(() => {
+    const s = store();
+    const tz = s.pref("timezone") || undefined;
+    const today = props.day.date;
+    let done = 0, left = 0, overdue = 0, planned = 0;
+    for (const t of s.tasks.values() as Iterable<Task>) {
+      if (t.parent_id) continue;
+      const on = taskDay(t, tz);
+      if (t.status === "done") {
+        if (t.completed_at && dayOf(new Date(t.completed_at), tz) === today) done++;
+        continue;
+      }
+      if (on === today) {
+        left++;
+        if (t.scheduled_at) planned += t.duration_minutes || Number(s.pref("default_task_minutes")) || 30;
+      } else if (on && on < today) overdue++;
+    }
+    return { done, left, overdue, planned, inbox: s.inbox.length };
+  });
+  const total = () => stats().done + stats().left;
+  const percent = () => (total() ? Math.round((stats().done / total()) * 100) : 0);
+  return (
+    <div class="summary">
+      <div class="progress-line">
+        <span class="big">{stats().done}<span class="of"> of {total()} done</span></span>
+        <span class="muted">{total() ? `${percent()}%` : "Nothing due today"}</span>
+      </div>
+      <div class="progress" role="progressbar" aria-label="Tasks done today" aria-valuemin={0} aria-valuemax={total()} aria-valuenow={stats().done}>
+        <span style={{ width: `${percent()}%` }} />
+      </div>
+      <div class="counts">
+        <Stat n={stats().left} label="Left today" onClick={() => props.nav.openTab("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
+        <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.openTab("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
+        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.go("inbox")} />
+        <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
+      </div>
+    </div>
+  );
+}
+
+function Stat(props: { n: number | string; label: string; warn?: boolean; onClick?: () => void }) {
+  return (
+    <button class="count" classList={{ warn: props.warn && props.n !== 0 }} disabled={!props.onClick} onClick={() => props.onClick?.()}>
+      <b>{props.n}</b>{props.label}
+    </button>
+  );
+}
+
+function dayBefore(ymd: string) {
+  const d = new Date(`${ymd}T00:00:00`);
+  d.setDate(d.getDate() - 1);
+  return isoDate(d);
+}
+
+function NextCard(props: CardProps) {
+  const store = useStore(props.store);
+  return (
+    <Show when={props.day.next_task} fallback={<div class="empty">Nothing left for today</div>}>
+      {(next) => (
+        <div class="next-up" onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
+          <div class="title">{next().title}</div>
+          <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
+        </div>
+      )}
+    </Show>
+  );
+}
+
+function ScheduleCard(props: CardProps) {
+  const store = useStore(props.store);
   // Events and scheduled tasks in one list, in time order.
   const timeline = () => {
-    const d = day();
-    if (!d) return [];
+    const d = props.day;
     const items: { at: string; row: JSX.Element }[] = [
       ...(d.events || []).map((e) => ({ at: e.starts_at || "", row: <EventRow event={e} timeFormat={store().timeFormat} /> })),
       ...(d.scheduled || []).map((t: Task) => ({ at: t.scheduled_at || "", row: <TaskRow store={props.store} task={t} showTime /> }))
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
   };
+  return <For each={timeline()} fallback={<div class="empty">Nothing scheduled</div>}>{(x) => x.row}</For>;
+}
+
+function DueCard(props: CardProps) {
+  return <For each={props.day.due} fallback={<div class="empty">Nothing due</div>}>{(t) => <TaskRow store={props.store} task={t} />}</For>;
+}
+
+function OverdueCard(props: CardProps) {
+  return <For each={props.day.overdue} fallback={<div class="empty">Nothing overdue</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>;
+}
+
+function RoutinesCard(props: CardProps) {
   return (
-    <>
-      <header>
-        <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
-        <div class="actions">
-          <a class="btn small" href="#/report">Week report</a>
-          <button class="btn small" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time"} disabled={store().offline} onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button>
-        </div>
-      </header>
-      <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
-        {(d) => (
-          <>
-            <Show when={d().next_task}>
-              {(next) => (
-                <div class="next-up" title="Next task" onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
-                  <div class="title">{next().title}</div>
-                  <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
-                </div>
-              )}
-            </Show>
-            <Show when={d().routines?.length}>
-              <Section title="Routines">
-                <For each={d().routines}>{(r) => (
-                  <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
-                    <span class="icon">{r.icon || "◷"}</span>
-                    <span>{r.name}</span>
-                    <span class="when">{r.finish_by ? `by ${r.finish_by}` : ""}</span>
-                  </button>
-                )}</For>
-              </Section>
-            </Show>
-            <Section title="Schedule">
-              <For each={timeline()} fallback={<div class="empty">Nothing scheduled</div>}>{(x) => x.row}</For>
-            </Section>
-            <Show when={d().overdue?.length}>
-              <Section title="Overdue" count={d().overdue.length}>
-                <For each={d().overdue}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
-              </Section>
-            </Show>
-            <Show when={d().due?.length}>
-              <Section title="Due today" count={d().due.length}>
-                <For each={d().due}>{(t) => <TaskRow store={props.store} task={t} />}</For>
-              </Section>
-            </Show>
-            <Show when={d().inbox_count}>
-              <div class="section"><button class="link" onClick={() => props.nav.go("inbox")} {...draggable({ type: "route", route: "inbox" }, "Inbox")}>{d().inbox_count} in inbox</button></div>
-            </Show>
-          </>
-        )}
-      </Show>
-    </>
+    <For each={props.day.routines} fallback={<div class="empty">No routines today</div>}>{(r) => (
+      <button class="routine-pill" onClick={() => props.nav.routine(r.id)} {...draggable({ type: "routine", routine_id: r.id }, r.name)}>
+        <span class="icon">{r.icon || "◷"}</span>
+        <span>{r.name}</span>
+        <span class="when">{r.predicted_seconds ? fmtSecondsShort(r.predicted_seconds) : ""}</span>
+      </button>
+    )}</For>
   );
 }
+
+const OWN: Record<string, Component<CardProps>> = {
+  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
+};
 
 function EventRow(props: { event: CalendarEvent; timeFormat: string }) {
   return (

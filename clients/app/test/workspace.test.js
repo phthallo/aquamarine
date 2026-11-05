@@ -122,7 +122,7 @@ describe("workspace", () => {
     expect(ws.layout.tabs[0].route).toBe("today");
   });
 
-  it("splits on an edge drop and stacks as a tab on a middle drop", async () => {
+  it("splits on a body drop and stacks as a tab on a header drop", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
     ws.setRoute("today");
     // The tags widget tab, dragged to the main view's right edge: the
@@ -141,8 +141,8 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["counts", "main", "tags"]);
     expect(ws.layout.root.sizes.map((s) => Math.round(s * 100))).toEqual([30, 35, 35]);
 
-    // A page from the sidebar, dropped in the middle of the counts leaf.
-    drag({ type: "page", page_id: "p1" }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));
+    // A page from the sidebar, dropped on the counts leaf's header.
+    drag({ type: "page", page_id: "p1" }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
     expect(kinds(ws)).toEqual(["counts+note", "main", "tags"]);
     expect(ws.el.querySelector('[data-kind="note"] .wtab[aria-selected="true"] .title').textContent).toBe("Trip");
 
@@ -152,9 +152,9 @@ describe("workspace", () => {
     expect(kinds(ws)).toEqual(["counts+note", "main", "note", "tags"]);
     expect(ws.layout.root.children[1].dir).toBe("col");
 
-    // A note widget dropped in the middle of the main view opens as a tab.
+    // A note widget dropped on the main view's header opens as a tab.
     const note = [...ws.el.querySelectorAll(".wtab")].find((t) => t.textContent.startsWith("Trip"));
-    drag(note, ws.el.querySelector(".main-leaf .leaf-body"));
+    drag(note, ws.el.querySelector(".main-leaf .tabs"));
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "page/p1"]);
     expect(kinds(ws)).toEqual(["counts", "main", "note", "tags"]);
     await wait(450);
@@ -164,17 +164,17 @@ describe("workspace", () => {
   it("refuses drops that change nothing and reorders within a leaf's tab row", async () => {
     const { ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
-    const [tags, counts] = ws.el.querySelectorAll(".wtab");
+    // Dropped on its own leaf's left edge, the tags widget becomes a leaf of its own.
+    drag(ws.el.querySelector(".wtab"), ws.el.querySelector('[data-kind="tags"] .leaf-body'), 5, 50);
+    expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
+    // Alone in its leaf, over that leaf's body, it shows no preview.
+    const tags = ws.el.querySelector('[data-kind="tags"] .wtab');
     const body = ws.el.querySelector('[data-kind="tags"] .leaf-body');
-    // The tags widget over the middle of its own leaf shows no preview.
     tags.dispatchEvent(pointer("pointerdown", 0, 0));
     window.dispatchEvent(pointer("pointermove", 20, 20));
-    box(body).dispatchEvent(pointer("pointermove", 50, 50));
+    box(body).dispatchEvent(pointer("pointermove", 90, 50));
     expect(body.querySelector(".drop-overlay").hidden).toBe(true);
-    window.dispatchEvent(pointer("pointerup", 50, 50));
-    expect(kinds(ws)).toEqual(["tags+counts", "main"]);
-    // Dropped on its own left edge it becomes a leaf of its own.
-    drag(ws.el.querySelector(".wtab"), body, 5, 50);
+    window.dispatchEvent(pointer("pointerup", 90, 50));
     expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
     // Escape cancels a drag.
     const first = ws.el.querySelector(".wtab");
@@ -184,14 +184,13 @@ describe("workspace", () => {
     expect(document.documentElement.classList.contains("layout-drag")).toBe(false);
     window.dispatchEvent(pointer("pointerup", 20, 20));
     expect(kinds(ws)).toEqual(["tags", "counts", "main"]);
-    void counts;
   });
 
   it("tiles or stacks a sidebar entry as a screen widget and opens it as a tab", async () => {
     const { ws, tabChanges } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
-    // Projects, dropped in the middle of the counts pane, stacks as a tab there.
-    drag({ type: "route", route: "projects" }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));
+    // Projects, dropped on the counts pane's header, stacks as a tab there.
+    drag({ type: "route", route: "projects" }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
     expect(kinds(ws)).toEqual(["counts+screen", "main"]);
     expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "screen", route: "projects" });
     expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Projects");
@@ -199,12 +198,12 @@ describe("workspace", () => {
     // Routines, dropped on the main view's right edge, tiles beside it.
     drag({ type: "route", route: "routines" }, ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
     expect(kinds(ws)).toEqual(["counts+screen", "main", "screen"]);
-    // The projects widget tab, dropped in the middle of the main view, becomes a tab there.
-    drag(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"]'), ws.el.querySelector(".main-leaf .leaf-body"));
+    // The projects widget tab, dropped on the main view's header, becomes a tab there.
+    drag(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"]'), ws.el.querySelector(".main-leaf .tabs"));
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "projects"]);
     expect(kinds(ws)).toEqual(["counts", "main", "screen"]);
-    // Calendar, dropped on the tab strip, opens a tab.
-    drag({ type: "route", route: "calendar" }, ws.el.querySelector(".tab-list"));
+    // Calendar, dropped on the empty part of the header past the tabs, opens a tab.
+    drag({ type: "route", route: "calendar" }, ws.el.querySelector(".main-leaf .tabs .spacer"));
     expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "projects", "calendar"]);
     expect(ws.layout.active).toBe(2);
     expect(tabChanges()).toBe(2);
@@ -218,13 +217,17 @@ describe("workspace", () => {
     expect(ws.layout.tabs[1]).toEqual({ route: "tasks/list", filter: { project_id: "pr1" } });
     expect(ws.el.querySelectorAll(".tab .label")[1].textContent).toBe("Garden");
     // A tag from the tags widget, stacked in a pane, keeps its filter.
-    drag({ type: "route", route: "tasks/list", filter: { tag: "trip" } }, ws.el.querySelector('[data-kind="counts"] .leaf-body'));
+    drag({ type: "route", route: "tasks/list", filter: { tag: "trip" } }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
     expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "tasks", view: "list", filter: { tag: "trip" } });
     expect(ws.el.querySelector('.wtab[aria-selected="true"] .title').textContent).toBe("#trip");
-    // A routine has no tab form, so the main view's middle docks it on the right.
-    drag({ type: "routine", routine_id: "r1" }, ws.el.querySelector(".main-leaf .leaf-body"));
+    // A routine just right of the main view's middle docks on the right.
+    drag({ type: "routine", routine_id: "r1" }, ws.el.querySelector(".main-leaf .leaf-body"), 55, 50);
     expect(kinds(ws)).toEqual(["counts+tasks", "main", "routine"]);
     expect(ws.layout.root.children[2].widgets[0]).toEqual({ kind: "routine", routine_id: "r1" });
+    // A page, which has a tab form, also tiles there rather than opening a tab.
+    drag({ type: "page", page_id: "p1" }, ws.el.querySelector(".main-leaf .leaf-body"), 55, 50);
+    expect(ws.layout.tabs).toHaveLength(2);
+    expect(kinds(ws)).toEqual(["counts+tasks", "main", "note", "routine"]);
   });
 
   it("docks a widget to a screen edge with Shift+arrows", async () => {

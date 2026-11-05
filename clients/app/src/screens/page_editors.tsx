@@ -1,0 +1,198 @@
+import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
+import { Portal } from "solid-js/web";
+import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, Quote, Strikethrough } from "lucide-solid";
+import type { EditorView as RichView } from "prosemirror-view";
+import type { EditorView as SourceView } from "@codemirror/view";
+import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
+import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
+import { createSource, syncSource } from "../editor/source";
+import { render, splitFrontmatter } from "../markdown";
+import "prosemirror-view/style/prosemirror.css";
+
+type Open = (link: { wiki?: string; href?: string }) => void;
+
+const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
+const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace(/-/g, "+");
+
+const BUTTONS: { format: Format; label: string; icon: typeof Bold; key?: string }[][] = [
+  [
+    { format: "bold", label: "Bold", icon: Bold },
+    { format: "italic", label: "Italic", icon: Italic },
+    { format: "strike", label: "Strikethrough", icon: Strikethrough },
+    { format: "code", label: "Code", icon: Code },
+    { format: "link", label: "Link", icon: Link, key: "Mod-k" }
+  ],
+  [
+    { format: "h1", label: "Heading 1", icon: Heading1 },
+    { format: "h2", label: "Heading 2", icon: Heading2 },
+    { format: "h3", label: "Heading 3", icon: Heading3 }
+  ],
+  [
+    { format: "bullet", label: "Bulleted list", icon: List },
+    { format: "ordered", label: "Numbered list", icon: ListOrdered },
+    { format: "task", label: "Task list", icon: ListTodo },
+    { format: "quote", label: "Quote", icon: Quote }
+  ]
+];
+
+// Edit mode: the page formatted as it reads, edited in place. The
+// frontmatter is not part of the editor; the property fields above edit it.
+export function RichEditor(props: { body: string; onBody: (body: string) => void; exists: (title: string) => boolean; onOpen: Open; ref?: (focus: () => void) => void }) {
+  let host!: HTMLDivElement;
+  let view: RichView | undefined;
+  let parsed: Parsed;
+  let [front, rest] = splitFrontmatter(props.body);
+  const [menu, setMenu] = createSignal<{ top: number; left: number } | null>(null);
+  const [linking, setLinking] = createSignal<string | null>(null);
+  const [tick, setTick] = createSignal(0);
+  let menuEl: HTMLDivElement | undefined;
+  let linkInput: HTMLInputElement | undefined;
+
+  const options = { placeholder: "Start writing" };
+
+  function place(v: RichView) {
+    const sel = v.state.selection;
+    const idle = sel.empty || !v.hasFocus() || v.state.doc.nodeAt(sel.from)?.type === schema.nodes.raw;
+    if (linking() == null && idle) { setMenu(null); return; }
+    const start = v.coordsAtPos(sel.from);
+    const end = v.coordsAtPos(sel.to);
+    const width = menuEl?.offsetWidth || 360;
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, (start.left + end.left) / 2 - width / 2));
+    const top = start.top > 52 ? start.top - 44 : end.bottom + 8;
+    setMenu({ top, left });
+    setTick((n) => n + 1);
+  }
+
+  function openLink(v: RichView) {
+    const range = markRange(v.state, schema.marks.link);
+    setLinking(range?.href ?? "");
+    place(v);
+    queueMicrotask(() => { linkInput?.focus(); linkInput?.select(); });
+  }
+
+  function applyLink(href: string) {
+    if (!view) return;
+    const { state } = view;
+    if (state.selection.empty && !markRange(state, schema.marks.link)) {
+      // No text selected: the address becomes the link text.
+      if (href.trim()) view.dispatch(state.tr.replaceSelectionWith(schema.text(href.trim(), [schema.marks.link.create({ href: href.trim() })]), false));
+    } else {
+      setLink(href)(state, view.dispatch);
+    }
+    setLinking(null);
+    view.focus();
+  }
+
+  onMount(() => {
+    parsed = fromMarkdown(rest);
+    view = createView(host, createState(parsed.doc, options), {
+      ...options,
+      renderRaw: (source) => render(source, { exists: props.exists }),
+      onChange(doc) {
+        rest = toMarkdown(doc, parsed);
+        props.onBody(front + rest);
+      },
+      onSelection: place,
+      onLinkKey: openLink,
+      onOpen: props.onOpen
+    });
+    view.dom.addEventListener("blur", (e) => {
+      if (menuEl?.contains(e.relatedTarget as globalThis.Node)) return;
+      setMenu(null);
+      setLinking(null);
+    });
+    const reposition = () => { if (view && menu()) place(view); };
+    document.addEventListener("scroll", reposition, true);
+    onCleanup(() => document.removeEventListener("scroll", reposition, true));
+    props.ref?.(() => view?.focus());
+  });
+
+  // A body changed outside the editor (the property fields, a sync) is
+  // loaded again only when the text after the frontmatter differs.
+  createEffect(on(() => props.body, (body) => {
+    const [f, r] = splitFrontmatter(body);
+    front = f;
+    if (r === rest || !view) return;
+    rest = r;
+    parsed = fromMarkdown(r);
+    view.updateState(createState(parsed.doc, options));
+  }, { defer: true }));
+
+  onCleanup(() => view?.destroy());
+
+  return (
+    <>
+      <div class="rich-host" ref={host} />
+      <Show when={menu()}>
+        {(at) => (
+          <Portal>
+            <div
+              class="format-menu"
+              role="toolbar"
+              aria-label="Formatting"
+              ref={menuEl}
+              style={{ top: `${at().top}px`, left: `${at().left}px` }}
+              onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
+            >
+              <Show
+                when={linking() == null}
+                fallback={
+                  <form class="link-form" onSubmit={(e) => { e.preventDefault(); applyLink(linkInput!.value); }}>
+                    <input
+                      ref={linkInput}
+                      type="url"
+                      value={linking() ?? ""}
+                      placeholder="Paste or type a link"
+                      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setLinking(null); view?.focus(); } }}
+                      onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setLinking(null); }}
+                    />
+                    <Show when={linking()}>
+                      <button type="button" onClick={() => applyLink("")}>Remove</button>
+                    </Show>
+                  </form>
+                }
+              >
+                <For each={BUTTONS}>{(group, i) => (
+                  <>
+                    <Show when={i() > 0}><span class="sep" /></Show>
+                    <For each={group}>{(b) => {
+                      const shortcut = keyLabel(b.key ?? KEY_LABEL[b.format]);
+                      return (
+                        <button
+                          type="button"
+                          aria-label={b.label}
+                          title={shortcut ? `${b.label} (${shortcut})` : b.label}
+                          aria-pressed={(tick(), view ? active(view.state, b.format) : false)}
+                          onClick={() => { if (!view) return; if (b.format === "link") openLink(view); else runFormat(view, b.format); }}
+                        >
+                          <b.icon size={15} />
+                        </button>
+                      );
+                    }}</For>
+                  </>
+                )}</For>
+              </Show>
+            </div>
+          </Portal>
+        )}
+      </Show>
+    </>
+  );
+}
+
+// Source mode: the whole body, frontmatter included, as Markdown text.
+export function SourceEditor(props: { body: string; onBody: (body: string) => void; ref?: (focus: () => void) => void }) {
+  let host!: HTMLDivElement;
+  let view: SourceView | undefined;
+  onMount(() => {
+    view = createSource(host, props.body, {
+      placeholder: "Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts.",
+      onChange: (doc) => { if (doc !== props.body) props.onBody(doc); }
+    });
+    props.ref?.(() => view?.focus());
+  });
+  createEffect(on(() => props.body, (body) => { if (view) syncSource(view, body); }, { defer: true }));
+  onCleanup(() => view?.destroy());
+  return <div class="source-host" ref={host} />;
+}

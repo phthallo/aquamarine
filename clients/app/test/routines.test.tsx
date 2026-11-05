@@ -10,7 +10,7 @@ const button = (root: ParentNode, label: string) => [...root.querySelectorAll("b
 const routines = [{ id: "r1", name: "Morning", steps: [{ name: "Stretch", predicted_seconds: 60 }, { name: "Coffee", predicted_seconds: 120 }], predicted_seconds: 180 }];
 
 describe("routine run", () => {
-  it("asks for a finish-by time, then walks the steps to the end", async () => {
+  it("starts without asking, shows the estimated finish, then walks the steps to the end", async () => {
     const server = fakeServer({ routines });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
     await store.refresh();
@@ -19,12 +19,9 @@ describe("routine run", () => {
     document.body.append(screen.el);
     await wait(10);
 
-    const ask = document.querySelector<HTMLElement>(".finish-by")!;
-    expect(ask.textContent).toContain("2 steps, about 3 min");
-    ask.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-    await wait(10);
-    expect(document.querySelector(".finish-by")).toBeNull();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
     expect(screen.el.querySelector(".step-name")!.textContent).toBe("Stretch");
+    expect(screen.el.querySelector(".pace")!.textContent).toMatch(/^Done around \d{1,2}:\d{2}.* · 3 min left$/);
     expect([...screen.el.querySelectorAll(".steps .step .n")].map((n) => n.textContent)).toEqual(["Stretch", "Coffee"]);
 
     button(screen.el, "Done").click();
@@ -37,20 +34,6 @@ describe("routine run", () => {
     expect(screen.el.querySelector(".finished")!.textContent).toBe("Done");
     button(screen.el, "Back to routines").click();
     expect(nav.go).toHaveBeenCalledWith("routines");
-    screen.dispose!();
-  });
-
-  it("goes back to the list when the finish-by dialog is cancelled", async () => {
-    const server = fakeServer({ routines });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
-    await store.refresh();
-    const nav = { go: vi.fn() } as unknown as Nav;
-    const screen = routineRunScreen(store, nav, "r1");
-    await wait(10);
-    button(document.querySelector(".finish-by")!, "Cancel").click();
-    await wait(10);
-    expect(nav.go).toHaveBeenCalledWith("routines");
-    expect(server.state.requests.some((r: { path: string }) => r.path.endsWith("/runs"))).toBe(false);
     screen.dispose!();
   });
 });

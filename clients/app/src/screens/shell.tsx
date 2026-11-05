@@ -1,6 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show, type Component } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, type LucideProps } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, type LucideProps } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -15,6 +15,7 @@ import { Notifications } from "./notifications";
 import { Search as SearchScreen } from "./search";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { screenFor } from "./routes";
+import { tagRoute } from "./tag";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -174,6 +175,8 @@ export function Shell(props: { store: Store }) {
   }
 
   function keydown(e: KeyboardEvent) {
+    // The page editor handles its own formatting keys, such as Mod-k.
+    if (e.defaultPrevented) return;
     if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
@@ -196,9 +199,20 @@ export function Shell(props: { store: Store }) {
     }
   }
 
+  // Tag chips sit inside rows and cards that open on click, so the chip is
+  // caught in the capture phase before the row's own handler runs.
+  function tagClick(e: MouseEvent) {
+    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag]");
+    if (!chip?.dataset.tag) return;
+    e.preventDefault();
+    e.stopPropagation();
+    nav.go(tagRoute(chip.dataset.tag));
+  }
+
   const onHashChange = () => navigate();
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
+  document.addEventListener("click", tagClick, true);
   if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
   navigate();
 
@@ -211,6 +225,7 @@ export function Shell(props: { store: Store }) {
     screen?.dispose?.();
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
+    document.removeEventListener("click", tagClick, true);
     history.replaceState(null, "", location.pathname);
   });
 
@@ -293,10 +308,11 @@ export function Shell(props: { store: Store }) {
       <Dialog open={menuOpen()} onOpenChange={setMenuOpen}>
         <DialogContent>
           <DialogTitle>Workspaces</DialogTitle>
-          <div class="list">
+          <div class="workspace-list">
             <For each={store().accounts}>{(a) => (
-              <button onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
-                {a.name}{a.id === s.accountId ? " ✓" : ""}
+              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
+                {a.name}
+                <Show when={a.id === s.accountId}><Check size={14} /></Show>
               </button>
             )}</For>
           </div>

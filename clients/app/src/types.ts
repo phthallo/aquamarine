@@ -49,6 +49,7 @@ export interface CalendarEvent {
   // "aquamarine" for events made here; anything else came from a connected calendar.
   source?: string;
   task_id?: string | null;
+  tags?: string[];
   updated_at?: string;
   [key: string]: unknown;
 }

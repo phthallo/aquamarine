@@ -22,7 +22,7 @@ const type = (input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const submit = (dialog: HTMLElement) => q(dialog, "form").dispatchEvent(new Event("submit", { cancelable: true }));
-const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent === label)!;
+const button = (root: Element, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label)!;
 type Request = { method: string; path: string; body: Record<string, unknown> };
 const request = (server: { state: { requests: Request[] } }, method: string, path: string) =>
   server.state.requests.find((r) => r.method === method && r.path === path)!;
@@ -60,7 +60,7 @@ describe("task editor", () => {
     await wait(350);
     expect(q(dialog, "#task-priority").value).toBe("1");
     expect(q(dialog, ".save-as").textContent).toBe("Saved as “Plan”");
-    button(dialog, "Cancel").click();
+    button(dialog, "Close").click();
     expect(await closed).toBeNull();
   });
 

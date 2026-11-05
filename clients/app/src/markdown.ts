@@ -51,6 +51,12 @@ export function withoutFrontmatter(source: string) {
   return source.replace(FRONTMATTER, "");
 }
 
+// The frontmatter block as written and the text after it.
+export function splitFrontmatter(source: string): [string, string] {
+  const match = source.match(FRONTMATTER);
+  return match ? [match[0], source.slice(match[0].length)] : ["", source];
+}
+
 // The body with these frontmatter keys set: a list writes `[a, b]`, an
 // empty value removes the key, other keys keep their lines. A body with no
 // frontmatter gets a block when any value is set.

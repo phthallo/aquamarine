@@ -60,12 +60,12 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
   const project = () => store().project(live().project_id);
   const meta = () => {
     const t = live();
-    const out: (string | { color?: string | null; name: string })[] = [];
+    const out: (string | { tag: string } | { color?: string | null; name: string })[] = [];
     if (props.showDue && t.due_on) out.push(`due ${fmtDay(t.due_on, store().today?.date)}`);
     if (t.duration_minutes) out.push(fmtMinutes(t.duration_minutes));
     const p = project();
     if (p) out.push({ color: p.color, name: p.name });
-    for (const tag of t.tags || []) out.push(`#${tag}`);
+    for (const tag of t.tags || []) out.push({ tag });
     return out;
   };
   const toggle = (e: MouseEvent) => {
@@ -83,7 +83,9 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
             <For each={meta()}>{(m, i) => (
               <>
                 {i() ? " · " : ""}
-                {typeof m === "string" ? m : <span><span class="dot" style={m.color ? { background: m.color } : undefined} /> {m.name}</span>}
+                {typeof m === "string" ? m
+                  : "tag" in m ? <span class="tag-link" data-tag={m.tag}>#{m.tag}</span>
+                  : <span><span class="dot" style={m.color ? { background: m.color } : undefined} /> {m.name}</span>}
               </>
             )}</For>
           </div>

@@ -7,10 +7,22 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
-import { Field, TagsField, CategoryField, DateField, LocationField, splitTags } from "./shared_fields";
+import { EditorRow, Field, TagsField, CategoryField, LocationField, splitTags } from "./shared_fields";
+import { AlignLeft, CalendarX2, Check, Clock, Flag, Folder, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
 
-const PRIORITIES = [["0", "None"], ["1", "Low"], ["2", "Medium"], ["3", "High"]];
-const REPEATS = [["", "Never"], ["daily", "Daily"], ["weekdays", "Weekdays"], ["weekly", "Weekly"], ["monthly", "Monthly"]];
+const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
+const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
+const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
+
+// The preset lengths, plus the task's own when it is none of them.
+function durationChoices(current: number): number[] {
+  return current > 0 && !DURATIONS.includes(current) ? [...DURATIONS, current].sort((a, b) => a - b) : DURATIONS;
+}
+
+function fmtMinutes(m: number): string {
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`;
+}
 
 export interface TaskEditorOptions {
   id?: string | null;
@@ -29,7 +41,7 @@ export function taskEditor(store: Store, { id = null, patch = {} }: TaskEditorOp
       };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="task-editor max-w-2xl">
+          <DialogContent class="task-editor sheet max-w-xl">
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
               <TaskEditor store={store} id={id} patch={patch} onClose={close} />
             </Show>
@@ -213,41 +225,59 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       onSubmit={(e) => { e.preventDefault(); save(); }}
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
-      <DialogTitle>{id ? "Task" : "New task"}</DialogTitle>
-      <Field id="task-title" label="Title" after={<div class="save-as">{saveAs()}</div>}>
-        <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Call mum tomorrow at 5pm #family" autofocus maxlength="300" autocomplete="off" />
+      <DialogTitle class="sr-only">{id ? "Task" : "New task"}</DialogTitle>
+      <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
+        <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Add title" autofocus maxlength="300" autocomplete="off" />
       </Field>
-      <div class="form-grid">
-        <DateField prefix="task" label="Due" value={dueOn()} onInput={typed("due_on", setDueOn)} />
-        <Field id="task-scheduled_at" label="Scheduled">
+      <EditorRow icon={<Clock />}>
+        <Field id="task-scheduled_at" label="Scheduled" class="shown">
           <input id="task-scheduled_at" type="datetime-local" value={scheduled()} onInput={edit("scheduled_at", setScheduled)} />
         </Field>
-        <Field id="task-duration_minutes" label="Minutes">
-          <input id="task-duration_minutes" type="number" min="1" max="1440" value={duration()} onInput={edit("duration_minutes", setDuration)} />
+        <Field id="task-duration_minutes" label="Duration">
+          <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
+            <option value="">No duration</option>
+            <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
+          </select>
+        </Field>
+      </EditorRow>
+      <EditorRow icon={<Repeat />}>
+        <Field id="task-recurrence" label="Repeat">
+          <select id="task-recurrence" value={recurrence()} onInput={edit("recurrence", setRecurrence)}>
+            <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
+          </select>
+        </Field>
+      </EditorRow>
+      <EditorRow icon={<Flag />}>
+        <Field id="task-date" label="Due" class="shown">
+          <input id="task-date" type="date" value={dueOn()} onInput={edit("due_on", setDueOn)} />
         </Field>
         <Field id="task-priority" label="Priority">
           <select id="task-priority" value={priority()} onInput={edit("priority", setPriority)}>
             <For each={PRIORITIES}>{([value, name]) => <option value={value}>{name}</option>}</For>
           </select>
         </Field>
+      </EditorRow>
+      <EditorRow icon={<Folder />}>
         <Field id="task-project_id" label="Project">
           <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
             <option value="">No project</option>
             <For each={store().projectList}>{(p) => <option value={p.id}>{p.name}</option>}</For>
           </select>
         </Field>
-        <Field id="task-recurrence" label="Repeat">
-          <select id="task-recurrence" value={recurrence()} onInput={edit("recurrence", setRecurrence)}>
-            <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
-          </select>
+        <CategoryField store={props.store} prefix="task" placeholder="Add category" value={category()} onInput={typed("category", setCategory)} />
+      </EditorRow>
+      <EditorRow icon={<Tag />}>
+        <TagsField store={props.store} prefix="task" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
+      </EditorRow>
+      <EditorRow icon={<MapPin />}>
+        <LocationField store={props.store} prefix="task" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} />
+      </EditorRow>
+      <EditorRow icon={<AlignLeft />}>
+        <Field id="task-notes" label="Notes">
+          <textarea id="task-notes" rows="2" placeholder="Add notes" value={notes()} onInput={edit("notes", setNotes)} />
         </Field>
-        <TagsField store={props.store} prefix="task" value={tags()} onInput={typed("tags", setTags)} />
-        <CategoryField store={props.store} prefix="task" value={category()} onInput={typed("category", setCategory)} />
-        <LocationField store={props.store} prefix="task" value={location()} onInput={typed("location", setLocation)} />
-      </div>
-      <Field id="task-notes" label="Notes">
-        <textarea id="task-notes" rows="2" value={notes()} onInput={edit("notes", setNotes)} />
-      </Field>
+      </EditorRow>
+      <EditorRow icon={<ListChecks />}>
       <div class="field">
         <label for="task-subtask">Subtasks</label>
         <ul class="subtasks">
@@ -276,17 +306,17 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}
         />
       </div>
+      </EditorRow>
       <div class="form-actions">
-        <Button type="submit">Save</Button>
         <Show when={existing}>
-          <Button variant="outline" onClick={finish}>{done ? "Reopen" : "Done"}</Button>
-          <Show when={!done && !isLocal(id)}><Button variant="outline" onClick={focus}>Focus</Button></Show>
-          <Show when={!done}><Button variant="outline" onClick={pause}>{paused ? "Resume" : "Pause"}</Button></Show>
-          <Show when={existing!.scheduled_at}><Button variant="outline" onClick={unschedule}>Unschedule</Button></Show>
-          <Button variant="ghost" onClick={remove}>Delete</Button>
+          <Button size="sm" variant="ghost" onClick={finish}>{done ? <><RotateCcw /> Reopen</> : <><Check /> Done</>}</Button>
+          <Show when={!done && !isLocal(id)}><Button size="sm" variant="ghost" onClick={focus}><Timer /> Focus</Button></Show>
+          <Show when={!done}><Button size="sm" variant="ghost" onClick={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button></Show>
+          <Show when={existing!.scheduled_at}><Button size="sm" variant="ghost" onClick={unschedule}><CalendarX2 /> Unschedule</Button></Show>
+          <Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button>
         </Show>
-        <Button variant="ghost" onClick={() => props.onClose(null)}>Cancel</Button>
-        <span class="muted">{status()}</span>
+        <span class="muted end">{status()}</span>
+        <Button type="submit">Save</Button>
       </div>
     </form>
   );

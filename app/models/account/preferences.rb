@@ -41,6 +41,7 @@ module Account::Preferences
     "ai_model" => "claude-opus-5-5",
     "task_filter" => {},
     "layout" => {},
+    "today_dashboard" => {},
     "theme_tokens" => {},
     "themes" => {}
   }.freeze
@@ -50,9 +51,10 @@ module Account::Preferences
   LISTS = %w[work_days sidebar_sections].freeze
   # Hash preferences the clients edit in place: the global task filter
   # (string fields read by the shared task views), and the pane layout, the
-  # theme token overrides and the saved themes, whose shapes the clients own.
+  # Today dashboard, the theme token overrides and the saved themes, whose
+  # shapes the clients own.
   TASK_FILTER_KEYS = %w[status tag project_id from to priority text].freeze
-  HASHES = { "task_filter" => TASK_FILTER_KEYS, "layout" => nil, "theme_tokens" => nil, "themes" => nil }.freeze
+  HASHES = { "task_filter" => TASK_FILTER_KEYS, "layout" => nil, "today_dashboard" => nil, "theme_tokens" => nil, "themes" => nil }.freeze
 
   included do
     validates :theme, inclusion: { in: THEMES }
@@ -72,6 +74,7 @@ module Account::Preferences
     validates :custom_css, length: { maximum: 20_000 }
     validates :ai_model, format: { with: /\A[\w.-]+\z/ }, length: { maximum: 80 }
     validate { errors.add(:layout, "is too large") if layout.to_json.bytesize > 50_000 }
+    validate { errors.add(:today_dashboard, "is too large") if today_dashboard.to_json.bytesize > 20_000 }
     validate { errors.add(:theme_tokens, "is too large") if theme_tokens.to_json.bytesize > 5_000 }
     validate { errors.add(:themes, "is too large") if themes.to_json.bytesize > 200_000 }
     encrypts :ai_api_key

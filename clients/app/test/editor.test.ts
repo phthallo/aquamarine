@@ -1,0 +1,201 @@
+import { describe, it, expect } from "vitest";
+import { TextSelection, type EditorState } from "prosemirror-state";
+import { fromMarkdown, toMarkdown, schema } from "../src/editor/markdown_doc";
+import { createState, command, setLink, type Format } from "../src/editor/rich";
+import { apply, toggleInline, setHeading, toggleBlock, insertLink } from "../src/editor/format";
+
+const PAGE = [
+  "# Plan",
+  "first line",
+  "second line with [[Roadmap|the roadmap]], ==highlight== and #tag",
+  "",
+  "> [!warning] Careful",
+  "> body",
+  "",
+  "| a | b |",
+  "|---|---|",
+  "| 1 | 2 |",
+  "",
+  "+ plus bullet",
+  "",
+  "- [ ] open",
+  "- [x] done",
+  "",
+  "1) one",
+  "2) two",
+  "",
+  "See [the docs][docs] and _under_ ~~old~~ `code` <span>html</span>",
+  "",
+  "[docs]: https://example.test/docs",
+  "",
+  "```js",
+  "const a = 1;",
+  "```",
+  ""
+].join("\n");
+
+// Positions of `text` inside the rich document, for selecting it.
+function find(state: EditorState, text: string) {
+  let at = -1;
+  state.doc.descendants((node, pos) => {
+    if (at < 0 && node.isText && node.text!.includes(text)) at = pos + node.text!.indexOf(text);
+  });
+  if (at < 0) throw new Error(`no "${text}" in document`);
+  return { from: at, to: at + text.length };
+}
+
+// Selects `text` in a page made from `source`, runs the format and returns
+// the page's Markdown.
+function format(source: string, text: string, f: Format) {
+  const parsed = fromMarkdown(source);
+  let state = createState(parsed.doc, { placeholder: "" });
+  const { from, to } = find(state, text);
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+  command(f)(state, (tr) => { state = state.apply(tr); });
+  return toMarkdown(state.doc, parsed);
+}
+
+describe("rich editor Markdown", () => {
+  it("writes an untouched page back byte for byte", () => {
+    const parsed = fromMarkdown(PAGE);
+    expect(toMarkdown(parsed.doc, parsed)).toBe(PAGE);
+  });
+
+  it("rewrites only the edited block", () => {
+    const out = format(PAGE, "first", "bold");
+    expect(out).toBe(PAGE.replace("first line", "**first** line"));
+  });
+
+  it("keeps Obsidian syntax and line breaks in an edited paragraph", () => {
+    const out = format(PAGE, "second", "italic");
+    expect(out).toContain("*second* line with [[Roadmap|the roadmap]], ==highlight== and #tag\n");
+    expect(out).toContain("first line\n*second*");
+  });
+
+  it("reads ==highlights== as formatting and writes them back", () => {
+    const { doc } = fromMarkdown("a ==bright **bold**== b\n");
+    expect(doc.firstChild!.child(1).marks.map((mk) => mk.type.name)).toEqual(["highlight"]);
+    expect(format("a ==bright **bold**== b\n", "a ", "italic")).toBe("*a* ==bright **bold**== b\n");
+  });
+
+  it("puts back link definitions when the block before them is rewritten", () => {
+    const out = format(PAGE, "See", "bold");
+    expect(out).toContain("[docs]: https://example.test/docs");
+    expect(out).toContain("**See** [the docs](https://example.test/docs)");
+  });
+
+  it("shows tables, HTML blocks and callouts as raw blocks", () => {
+    const { doc } = fromMarkdown(PAGE);
+    const raw = doc.children.filter((n) => n.type === schema.nodes.raw).map((n) => n.attrs.source.split("\n")[0]);
+    expect(raw).toEqual(["> [!warning] Careful", "| a | b |"]);
+  });
+
+  it("keeps a heading and its paragraph together when the heading is rewritten", () => {
+    expect(format("# Plan\nbody\n", "Plan", "italic")).toBe("# *Plan*\nbody\n");
+  });
+
+  it("separates a rewritten paragraph from a list that followed it directly", () => {
+    expect(format("intro\n- item\n", "intro", "bold")).toBe("**intro**\n\n- item\n");
+  });
+
+  it("turns a plain list into a task list and back", () => {
+    expect(format("- a word here\n", "word", "task")).toBe("- [ ] a word here\n");
+  });
+
+  it("reads task items and writes them back after an edit", () => {
+    expect(format("- [ ] open\n- [x] done\n", "open", "bold")).toBe("- [ ] **open**\n- [x] done\n");
+  });
+
+  it.each<[Format, string, string]>([
+    ["bold", "word", "a **word** here\n"],
+    ["italic", "word", "a *word* here\n"],
+    ["strike", "word", "a ~~word~~ here\n"],
+    ["code", "word", "a `word` here\n"],
+    ["h1", "word", "# a word here\n"],
+    ["h2", "word", "## a word here\n"],
+    ["h3", "word", "### a word here\n"],
+    ["bullet", "word", "- a word here\n"],
+    ["ordered", "word", "1. a word here\n"],
+    ["task", "word", "- [ ] a word here\n"],
+    ["quote", "word", "> a word here\n"]
+  ])("%s writes Markdown", (f, text, expected) => {
+    expect(format("a word here\n", text, f)).toBe(expected);
+  });
+
+  it.each<[Format, string, string]>([
+    ["bold", "a **word** here\n", "a word here\n"],
+    ["h2", "## a word here\n", "a word here\n"],
+    ["bullet", "- a word here\n", "a word here\n"],
+    ["task", "- [ ] a word here\n", "a word here\n"],
+    ["quote", "> a word here\n", "a word here\n"]
+  ])("%s again turns it off", (f, source, expected) => {
+    expect(format(source, "word", f)).toBe(expected);
+  });
+
+  it("links the selection", () => {
+    const parsed = fromMarkdown("a word here\n");
+    let state = createState(parsed.doc, { placeholder: "" });
+    const { from, to } = find(state, "word");
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to)));
+    setLink("https://example.test")(state, (tr) => { state = state.apply(tr); });
+    expect(toMarkdown(state.doc, parsed)).toBe("a [word](https://example.test) here\n");
+  });
+
+  it("does not escape callout or wikilink brackets in edited text", () => {
+    const out = format("[!note] tip and [[Page]]\n", "tip", "bold");
+    expect(out).toBe("[!note] **tip** and [[Page]]\n");
+  });
+});
+
+describe("source formatting", () => {
+  const run = (text: string, sel: string, f: (t: string, a: number, b: number) => ReturnType<typeof insertLink>) => {
+    const from = text.indexOf(sel);
+    const edit = f(text, from, from + sel.length);
+    return { text: apply(text, edit), selected: apply(text, edit).slice(edit.selection.from, edit.selection.to) };
+  };
+
+  it.each([
+    ["bold", "a word b", "word", "a **word** b"],
+    ["italic", "a word b", "word", "a *word* b"],
+    ["strike", "a word b", "word", "a ~~word~~ b"],
+    ["code", "a word b", "word", "a `word` b"],
+    ["bold", "a **word** b", "word", "a word b"],
+    ["bold", "a **word** b", "**word**", "a word b"],
+    ["italic", "a **word** b", "word", "a ***word*** b"],
+    ["italic", "a ***word*** b", "word", "a **word** b"],
+    ["bold", "a ***word*** b", "word", "a *word* b"],
+    ["bold", "a word \nnext b", "word \nnext", "a **word** \n**next** b"]
+  ] as const)("%s on %j selecting %j", (kind, text, sel, expected) => {
+    const out = run(text, sel, (t, a, b) => toggleInline(t, a, b, kind));
+    expect(out.text).toBe(expected);
+  });
+
+  it("keeps the wrapped text selected", () => {
+    expect(run("a word b", "word", (t, a, b) => toggleInline(t, a, b, "bold")).selected).toBe("word");
+  });
+
+  it.each([
+    ["one\ntwo", 1, "# one\n# two"],
+    ["## one\n## two", 2, "one\ntwo"],
+    ["### one\ntwo", 1, "# one\n# two"]
+  ] as const)("heading %j to level %i", (text, level, expected) => {
+    expect(run(text, text, (t, a, b) => setHeading(t, a, b, level)).text).toBe(expected);
+  });
+
+  it.each([
+    ["bullet", "one\ntwo", "- one\n- two"],
+    ["ordered", "one\n\ntwo", "1. one\n\n2. two"],
+    ["task", "- one\n- two", "- [ ] one\n- [ ] two"],
+    ["bullet", "- [ ] one", "- one"],
+    ["bullet", "- one\n- two", "one\ntwo"],
+    ["quote", "one\ntwo", "> one\n> two"],
+    ["quote", "> one\n> two", "one\ntwo"]
+  ] as const)("%s on %j", (kind, text, expected) => {
+    expect(run(text, text, (t, a, b) => toggleBlock(t, a, b, kind)).text).toBe(expected);
+  });
+
+  it("links the selection with the url selected", () => {
+    expect(run("see docs", "docs", insertLink)).toEqual({ text: "see [docs](url)", selected: "url" });
+    expect(run("see https://x.test", "https://x.test", insertLink).text).toBe("see [](https://x.test)");
+  });
+});

@@ -3,17 +3,22 @@ import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Calendar, CalendarDay, CalendarEvent, Task } from "../types";
+import type { Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { confirm } from "./confirm";
-import { Field, LocationField } from "./shared_fields";
+import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
+import { taskEditor } from "./task_editor";
+import { Clock, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
-import { HOUR_HEIGHT, addDays, blockStyle, lanes, slotAt, visibleHours, weekStart, type Timed } from "../calendar";
+import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
-type Mode = "day" | "week";
+type Mode = "day" | "three" | "week";
+const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
+const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "Week" };
+const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
 type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task };
 
 // The view mode survives leaving and reopening the screen within a session.
@@ -29,7 +34,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [version, setVersion] = createSignal(0);
 
   const range = createMemo(() => {
-    if (mode() === "day") return { from: anchor(), to: anchor() };
+    if (mode() !== "week") return { from: anchor(), to: addDays(anchor(), DAYS[mode()] - 1) };
     const from = weekStart(anchor(), startsOnSunday());
     return { from, to: addDays(from, 6) };
   });
@@ -49,7 +54,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   onCleanup(() => { generation++; });
 
   const reload = () => setVersion((v) => v + 1);
-  const step = (by: number) => setAnchor(addDays(mode() === "day" ? anchor() : range().from, by * (mode() === "day" ? 1 : 7)));
+  const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
   const switchMode = (next: Mode) => { lastMode = next; setMode(next); };
 
   const timed = (day: CalendarDay): Timed<Item>[] => {
@@ -71,6 +76,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const hours = createMemo(() => visibleHours(data()?.hours || [], columns().flatMap((c) => c.blocks)));
   const firstHour = () => hours()[0] ?? 8;
 
+  const [now, setNow] = createSignal(new Date());
+  const clock = setInterval(() => setNow(new Date()), 30000);
+  onCleanup(() => clearInterval(clock));
+  const nowOffset = (ymd: string) => (ymd === isoDate(now()) ? offsetOf(now(), hours()) : null);
+
   const title = () => {
     const a = localDate(range().from);
     const b = localDate(range().to);
@@ -86,12 +96,43 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     if (item.kind === "task") props.nav.task(item.task.id);
     else editEvent({ event: item.event });
   };
-  // A click on the column's empty space starts an hour-long event there.
-  const onColumnClick = (e: MouseEvent, ymd: string) => {
-    if ((e.target as HTMLElement).closest(".block")) return;
+  // Pressing on a column's empty space and dragging selects the quarter hours
+  // to make an event over; a press without a drag makes an hour-long one.
+  const [selection, setSelection] = createSignal<{ date: string; fromY: number; toY: number } | null>(null);
+  const selectionStyle = (sel: { date: string; fromY: number; toY: number }) =>
+    blockStyle({ ...slotRange(sel.date, sel.fromY, sel.toY, firstHour()), item: null, lane: 0, lanes: 1 }, firstHour());
+  const selectionLabel = (sel: { date: string; fromY: number; toY: number }) => {
+    const { start, end } = slotRange(sel.date, sel.fromY, sel.toY, firstHour());
+    return `${fmtTime(start.toISOString(), store().timeFormat)} – ${fmtTime(end.toISOString(), store().timeFormat)}`;
+  };
+  const onColumnDown = (e: PointerEvent, ymd: string) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".block")) return;
+    e.preventDefault();
     const col = e.currentTarget as HTMLElement;
-    const start = slotAt(ymd, e.clientY - col.getBoundingClientRect().top, firstHour());
-    editEvent({ start, end: new Date(start.getTime() + 3600000) });
+    const offset = (ev: PointerEvent) => Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1);
+    const fromY = offset(e);
+    setSelection({ date: ymd, fromY, toY: fromY });
+    const move = (ev: PointerEvent) => setSelection({ date: ymd, fromY, toY: offset(ev) });
+    const finish = (ev: Event) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("keydown", escape);
+      const sel = selection();
+      setSelection(null);
+      if (!sel || ev.type !== "pointerup") return;
+      if (Math.abs(sel.toY - sel.fromY) < 4) {
+        const start = slotAt(ymd, sel.fromY, firstHour());
+        editEvent({ start, end: new Date(start.getTime() + 3600000) });
+      } else {
+        editEvent(slotRange(ymd, sel.fromY, sel.toY, firstHour()));
+      }
+    };
+    const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("keydown", escape);
   };
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
@@ -111,12 +152,13 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         <h1>{title()}</h1>
         <div class="actions">
           <div class="segment" role="group" aria-label="View">
-            <button type="button" aria-pressed={mode() === "day"} onClick={() => switchMode("day")}>Day</button>
-            <button type="button" aria-pressed={mode() === "week"} onClick={() => switchMode("week")}>Week</button>
+            <For each={["day", "three", "week"] as Mode[]}>{(m) => (
+              <button type="button" aria-pressed={mode() === m} onClick={() => switchMode(m)}>{MODE_LABEL[m]}</button>
+            )}</For>
           </div>
-          <Button size="sm" variant="ghost" aria-label={mode() === "day" ? "Previous day" : "Previous week"} onClick={() => step(-1)}>‹</Button>
+          <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
           <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
-          <Button size="sm" variant="ghost" aria-label={mode() === "day" ? "Next day" : "Next week"} onClick={() => step(1)}>›</Button>
+          <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
           <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
         </div>
       </header>
@@ -148,9 +190,17 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 class={`col${day.date === today() ? " today" : ""}`}
                 data-date={day.date}
                 style={{ height: `${hours().length * HOUR_HEIGHT}px` }}
-                onClick={(e) => onColumnClick(e, day.date)}
+                onPointerDown={(e) => onColumnDown(e, day.date)}
               >
                 <For each={hours()}>{() => <div class="hour" />}</For>
+                <Show when={selection()?.date === day.date && selection()}>{(sel) => (
+                  <div class="block event selecting" style={selectionStyle(sel())} aria-hidden="true">
+                    <span class="t">{selectionLabel(sel())}</span>
+                  </div>
+                )}</Show>
+                <Show when={nowOffset(day.date) !== null}>
+                  <div class="now" style={{ top: `${nowOffset(day.date)}px` }} aria-hidden="true" />
+                </Show>
                 <For each={blocks}>{(block) => (
                   <button
                     type="button"
@@ -197,10 +247,14 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
         queueMicrotask(dispose);
         resolve(result);
       };
+      const asTask = (patch: Partial<Task>) => {
+        queueMicrotask(dispose);
+        taskEditor(store, { patch }).then((saved) => resolve(saved === true));
+      };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
-          <DialogContent class="event-editor">
-            <EventEditor store={store} options={options} onClose={close} />
+          <DialogContent class="event-editor sheet max-w-xl">
+            <EventEditor store={store} options={options} onClose={close} onTask={asTask} />
           </DialogContent>
         </Dialog>
       );
@@ -208,7 +262,7 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
   });
 }
 
-function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void }) {
+function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>) => void }) {
   const existing = props.options.event;
   const [title, setTitle] = createSignal(existing?.title || "");
   const [starts, setStarts] = createSignal(toLocalInput(existing ? parseTime(existing.starts_at) : props.options.start));
@@ -216,24 +270,66 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
+  const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
+  const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   let titleInput!: HTMLInputElement;
+
+  // As in the task sheet: the typed title is parsed for a date, time,
+  // length, place and tags, which fill the fields not set by hand, and the
+  // event is saved under the title without those fragments.
+  const touched = new Set<string>();
+  const typed = (key: string, set: (value: string) => void) => (value: string) => { touched.add(key); set(value); };
+  let parseTimer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(parseTimer));
+
+  async function parseNow() {
+    const raw = title().trim();
+    if (!raw || parsed()?.raw === raw) return;
+    let p: Parsed;
+    try { p = await props.store.api.parse(raw); } catch { return; }
+    if (title().trim() !== raw) return;
+    setParsed({ raw, ...p });
+    if (!touched.has("time") && starts() && ends()) {
+      const moved = parsedEventTimes(p, new Date(starts()), new Date(ends()));
+      if (moved) { setStarts(toLocalInput(moved.start)); setEnds(toLocalInput(moved.end)); }
+    }
+    if (p.location && !touched.has("location")) setLocation(p.location);
+    if (p.tags.length && !touched.has("tags")) setTags([...new Set([...(existing?.tags || []), ...p.tags])].join(", "));
+  }
+
+  function onTitle(value: string) {
+    setTitle(value);
+    setParsed(null);
+    clearTimeout(parseTimer);
+    parseTimer = setTimeout(parseNow, 300);
+  }
+
+  const savedTitle = () => {
+    const raw = title().trim();
+    const p = parsed();
+    return p && p.raw === raw ? p.title : raw;
+  };
+  const saveAs = () => (savedTitle() !== title().trim() ? `Saved as “${savedTitle()}”` : "");
 
   function attrs(): Partial<CalendarEvent> {
     return {
-      title: title().trim(),
+      title: savedTitle(),
       starts_at: new Date(starts()).toISOString(),
       ends_at: new Date(ends()).toISOString(),
       all_day: allDay(),
       location: location().trim() || null,
-      meeting_url: meetingUrl().trim() || null
+      meeting_url: meetingUrl().trim() || null,
+      tags: splitTags(tags())
     };
   }
 
   async function save() {
     if (!title().trim()) { titleInput.focus(); return; }
     if (!starts() || !ends()) return;
+    clearTimeout(parseTimer);
     setStatus("Saving");
+    await parseNow();
     const ok = await attempt(() => {
       const a = attrs();
       return existing ? props.store.api.updateEvent(existing.id, a) : props.store.api.createEvent(a);
@@ -247,6 +343,19 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (await attempt(() => props.store.api.deleteEvent(existing!.id))) props.onClose(true);
   }
 
+  // The same title and time, as a scheduled task instead.
+  function asTask() {
+    // The raw title, so the task sheet parses it again for its own fields.
+    const patch: Partial<Task> = { title: title().trim() };
+    if (starts()) {
+      const start = new Date(starts());
+      patch.scheduled_at = start.toISOString();
+      const minutes = ends() ? Math.round((new Date(ends()).getTime() - start.getTime()) / 60000) : 0;
+      if (minutes > 0) patch.duration_minutes = minutes;
+    }
+    props.onTask(patch);
+  }
+
   return (
     <form
       class="stack"
@@ -254,31 +363,46 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       onSubmit={(e) => { e.preventDefault(); save(); }}
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
-      <DialogTitle>{existing ? "Event" : "New event"}</DialogTitle>
-      <Field id="event-title" label="Title">
-        <input ref={titleInput} id="event-title" type="text" value={title()} onInput={(e) => setTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
+      <DialogTitle class="sr-only">{existing ? "Event" : "New event"}</DialogTitle>
+      <Field id="event-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “lunch friday 1pm 90m @ Café Lune #social”"}</div>}>
+        <input ref={titleInput} id="event-title" type="text" value={title()} placeholder="Add title" onInput={(e) => onTitle(e.currentTarget.value)} autofocus maxlength="300" autocomplete="off" />
       </Field>
-      <div class="form-grid">
+      <Show when={!existing}>
+        <div class="segment kind" role="group" aria-label="Kind">
+          <button type="button" aria-pressed="true">Event</button>
+          <button type="button" aria-pressed="false" onClick={asTask}>Task</button>
+        </div>
+      </Show>
+      <EditorRow icon={<Clock />}>
+        <span class="range">
         <Field id="event-starts_at" label="Starts">
-          <input id="event-starts_at" type="datetime-local" value={starts()} onInput={(e) => setStarts(e.currentTarget.value)} />
+          <input id="event-starts_at" type="datetime-local" value={starts()} onInput={(e) => typed("time", setStarts)(e.currentTarget.value)} />
         </Field>
+        <span class="muted" aria-hidden="true">–</span>
         <Field id="event-ends_at" label="Ends">
-          <input id="event-ends_at" type="datetime-local" value={ends()} onInput={(e) => setEnds(e.currentTarget.value)} />
+          <input id="event-ends_at" type="datetime-local" value={ends()} onInput={(e) => typed("time", setEnds)(e.currentTarget.value)} />
         </Field>
-        <LocationField store={props.store} prefix="event" value={location()} onInput={setLocation} seen={props.options.locations} />
+        </span>
+        <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
+      </EditorRow>
+      <EditorRow icon={<MapPin />}>
+        <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
+      </EditorRow>
+      <EditorRow icon={<Video />}>
         <Field id="event-meeting_url" label="Meeting link">
-          <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="https://meet.google.com/abc-defg-hij" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
+          <input id="event-meeting_url" type="url" value={meetingUrl()} placeholder="Add meeting link" onInput={(e) => setMeetingUrl(e.currentTarget.value)} />
         </Field>
-      </div>
-      <label class="check"><input type="checkbox" checked={allDay()} onChange={(e) => setAllDay(e.currentTarget.checked)} /> All day</label>
+      </EditorRow>
+      <EditorRow icon={<Tag />}>
+        <TagsField store={props.store} prefix="event" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
+      </EditorRow>
       <Show when={existing && existing.source && existing.source !== "aquamarine"}>
         <p class="muted">From {existing!.source}. Changes here do not reach that calendar.</p>
       </Show>
       <div class="form-actions">
-        <Button type="submit">{existing ? "Save" : "Add"}</Button>
-        <Show when={existing}><Button variant="ghost" onClick={remove}>Delete</Button></Show>
-        <Button variant="ghost" onClick={() => props.onClose(false)}>Cancel</Button>
-        <span class="muted">{status()}</span>
+        <Show when={existing}><Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button></Show>
+        <span class="muted end">{status()}</span>
+        <Button type="submit">Save</Button>
       </div>
     </form>
   );

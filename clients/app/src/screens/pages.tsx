@@ -1,4 +1,6 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, onMount, For, Show } from "solid-js";
+import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Pencil, Star } from "lucide-solid";
+import { RichEditor, SourceEditor } from "./page_editors";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -49,13 +51,17 @@ export function pagesScreen(store: Store, nav: Nav): Screen {
 
 type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go">;
 
+const MODES = ["read", "edit", "source"] as const;
+type Mode = (typeof MODES)[number];
+
 interface PageHandle {
   shortcut(e: KeyboardEvent): boolean;
   flush(): void;
 }
 
 // Viewer and editor for one page. Edits save a moment after typing stops,
-// like Obsidian; the toggle switches between rendered and source views.
+// like Obsidian. Read shows the page, edit formats it in place and source
+// shows the Markdown.
 interface PageViewProps {
   store: Store;
   nav: PageNav;
@@ -86,12 +92,12 @@ function PageEditor(props: PageViewProps) {
   const [pageId, setPageId] = createSignal(props.id);
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
-  const [mode, setMode] = createSignal<"read" | "edit">(props.id ? "read" : "edit");
+  const [mode, setMode] = createSignal<Mode>(props.id ? "read" : "edit");
   const [title, setTitle] = createSignal(props.initialTitle || page()?.title || "");
   const [body, setBody] = createSignal(page()?.body || "");
   const [state, setState] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
-  let textarea: HTMLTextAreaElement | undefined;
+  let focusEditor: (() => void) | undefined;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
@@ -145,10 +151,11 @@ function PageEditor(props: PageViewProps) {
     if (state() === "Editing") save();
   }
 
-  function edit() {
-    setMode("edit");
-    queueMicrotask(() => textarea?.focus());
+  function switchTo(next: Mode) {
+    setMode(next);
+    if (next !== "read") queueMicrotask(() => focusEditor?.());
   }
+  const edit = () => switchTo("edit");
 
   function openWiki(name: string) {
     const target = props.store.pageByTitle(name);
@@ -187,7 +194,7 @@ function PageEditor(props: PageViewProps) {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "e") {
         e.preventDefault();
-        if (mode() === "edit") setMode("read"); else edit();
+        switchTo(MODES[(MODES.indexOf(mode()) + 1) % MODES.length]);
         return true;
       }
       if (mod && e.key === "s") {
@@ -215,52 +222,58 @@ function PageEditor(props: PageViewProps) {
       />
       <div class="toolbar">
         <span class="save-state">{state()}</span>
-        <span class="spacer" />
-        <span>{wordCount(body())} words</span>
-        <span>{body().length} characters</span>
-        <span>{backlinks().length} backlinks</span>
         <Show when={page()?.updated_at}>{(at) => <span>Edited {fmtRelative(at())}</span>}</Show>
+        <span class="spacer" />
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
-              <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}>{p().favorite ? "★" : "☆"}</button>
-              <button type="button" onClick={duplicate}>Duplicate</button>
-              <Show when={p().archived_at} fallback={<button type="button" onClick={archive}>Archive</button>}>
-                <button type="button" onClick={() => attempt(() => props.store.restorePage(p().id))}>Restore</button>
+              <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
+              <button type="button" aria-label="Duplicate" title="Duplicate" onClick={duplicate}><Copy size={14} /></button>
+              <Show when={p().archived_at} fallback={<button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive size={14} /></button>}>
+                <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
             </span>
           )}
         </Show>
         <span class="mode">
-          <button aria-pressed={mode() === "read"} onClick={() => setMode("read")}>Read</button>
-          <button aria-pressed={mode() === "edit"} onClick={edit}>Edit</button>
+          <button aria-pressed={mode() === "read"} aria-label="Read" title="Read (Ctrl+E cycles)" onClick={() => switchTo("read")}><BookOpen size={14} /></button>
+          <button aria-pressed={mode() === "edit"} aria-label="Edit" title="Edit" onClick={() => switchTo("edit")}><Pencil size={14} /></button>
+          <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
         </span>
       </div>
       <Show
-        when={mode() === "edit"}
+        when={mode() !== "read"}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openWiki={openWiki} />
         }
       >
-        <Editor store={props.store} body={body()} onBody={(next) => { setBody(next); changed(); }} ref={(el) => (textarea = el)} />
+        <Editor
+          store={props.store}
+          source={mode() === "source"}
+          body={body()}
+          onBody={(next) => { setBody(next); changed(); }}
+          onOpen={(link) => (link.wiki != null ? openWiki(link.wiki) : link.href && openExternal(link.href))}
+          ref={(focus) => (focusEditor = focus)}
+        />
       </Show>
+      <footer class="doc-status">
+        <span>{wordCount(body())} words</span>
+        <span>{body().length} characters</span>
+        <span>{backlinks().length} backlinks</span>
+      </footer>
     </Show>
   );
 }
 
-// The source view: the frontmatter fields above the Markdown. Tags, category
-// and date live in the frontmatter, so an edit in either place shows in the
-// other.
-function Editor(props: { store: Store; body: string; onBody: (body: string) => void; ref: (el: HTMLTextAreaElement) => void }) {
+// Edit and source modes: the frontmatter fields above the editor. Tags,
+// category and date live in the frontmatter, so an edit in either place
+// shows in the other.
+function Editor(props: { store: Store; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string }) => void; ref: (focus: () => void) => void }) {
+  const store = useStore(props.store);
   const initial = properties(props.body);
   const [tags, setTags] = createSignal(splitTags(initial.tags || "").join(", "));
   const [category, setCategory] = createSignal(initial.category || "");
   const [date, setDate] = createSignal(initial.date || "");
-  let el: HTMLTextAreaElement | undefined;
-
-  // The textarea grows with the text so the page scrolls, not the box.
-  const grow = () => { if (el) { el.style.height = "auto"; el.style.height = `${el.scrollHeight}px`; } };
-  createEffect(() => { props.body; requestAnimationFrame(grow); });
 
   function setProps(patch: Record<string, string | string[]>) {
     props.onBody(setProperties(props.body, patch));
@@ -272,13 +285,6 @@ function Editor(props: { store: Store; body: string; onBody: (body: string) => v
     setDate(next.date || "");
     props.onBody(text);
   }
-  function keydown(e: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) {
-    if (e.key !== "Tab") return;
-    e.preventDefault();
-    const { selectionStart, selectionEnd } = e.currentTarget;
-    e.currentTarget.setRangeText("  ", selectionStart, selectionEnd, "end");
-    props.onBody(e.currentTarget.value);
-  }
   return (
     <>
       <div class="props-editor">
@@ -286,15 +292,12 @@ function Editor(props: { store: Store; body: string; onBody: (body: string) => v
         <CategoryField store={props.store} prefix="page" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
         <DateField prefix="page" value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
       </div>
-      <textarea
-        class="body"
-        value={props.body}
-        placeholder="Write in Markdown. [[Link]] pages, #tag lines, > [!note] callouts."
-        spellcheck={true}
-        ref={(node) => { el = node; props.ref(node); }}
-        onInput={(e) => typed(e.currentTarget.value)}
-        onKeyDown={keydown}
-      />
+      <Show
+        when={props.source}
+        fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => store().pageByTitle(t) != null} onOpen={props.onOpen} ref={props.ref} />}
+      >
+        <SourceEditor body={props.body} onBody={typed} ref={props.ref} />
+      </Show>
     </>
   );
 }
