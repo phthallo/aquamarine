@@ -5,10 +5,11 @@
 // it as is.
 //
 // Messages to the host: { t: "call", id, method, args }, { t: "register",
-// what: "widget" | "command", def }, { t: "result", id, value | error },
+// what: "widget" | "command" | "view", def }, { t: "result", id, value | error },
 // { t: "ready" }, { t: "error", message }.
 // Messages from the host: { t: "result", id, value | error }, { t: "render",
-// id, kind, ctx }, { t: "command", id, command }, { t: "event", name, data }.
+// id, kind, ctx }, { t: "view", id, view, ctx }, { t: "action", id, view,
+// name, data, ctx }, { t: "command", id, command }, { t: "event", name, data }.
 //
 // This object is a convenience, not the security boundary: the host checks
 // every message it receives, whatever code sent it.
@@ -18,6 +19,7 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
   const pending = new Map();
   const widgets = new Map();
   const commands = new Map();
+  const views = new Map();
   const listeners = new Map();
 
   const call = (method, args) => new Promise((resolve, reject) => {
@@ -44,6 +46,10 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       m.error ? p.reject(fail(m.error)) : p.resolve(m.value);
     } else if (m.t === "render") {
       answer(m.id, () => { const w = widgets.get(m.kind); return w ? w.render(m.ctx) : ""; });
+    } else if (m.t === "view") {
+      answer(m.id, () => { const v = views.get(m.view); return v ? v.render(m.ctx) : ""; });
+    } else if (m.t === "action") {
+      answer(m.id, () => { const v = views.get(m.view); if (v && v.action) return v.action(m.name, m.data, m.ctx); });
     } else if (m.t === "command") {
       answer(m.id, () => { const c = commands.get(m.command); if (c) return c.run(); });
     } else if (m.t === "event") {
@@ -69,6 +75,15 @@ export function createGuest(port, { manifest, methods, appVersion, apiVersion })
       const kind = text(def.kind, "widget kind");
       widgets.set(kind, def);
       port.post({ t: "register", what: "widget", def: { kind, name: text(def.name, "widget name") } });
+    }
+  };
+  namespaces.views = {
+    register(def) {
+      if (!def || typeof def.render !== "function") throw new Error("a view needs a render function");
+      if (def.action != null && typeof def.action !== "function") throw new Error("a view's action must be a function");
+      const id = text(def.id, "view id");
+      views.set(id, def);
+      port.post({ t: "register", what: "view", def: { id, name: text(def.name, "view name"), icon: typeof def.icon === "string" ? def.icon : "" } });
     }
   };
   namespaces.commands = {

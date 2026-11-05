@@ -11,6 +11,7 @@ import { ExtensionHost, ScopeError } from "../src/extensions/host";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
+import { sanitizeView } from "../src/extensions/view";
 import spec from "../src/extensions/spec.json";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
@@ -68,7 +69,7 @@ describe("manifest", () => {
   });
 
   it("names every scope the server knows", () => {
-    expect(spec.scopes).toHaveLength(20);
+    expect(spec.scopes).toHaveLength(22);
     for (const method of spec.methods) expect(method.scope === null || spec.scopes.includes(method.scope)).toBe(true);
   });
 });
@@ -77,7 +78,7 @@ describe("install, enable, disable, uninstall", () => {
   it("installs the sample word-count extension from the index and runs it", async () => {
     const { server, store, host } = await workspace();
     const entries = await host.index();
-    expect(entries.map((e) => e.id)).toEqual(["word-count"]);
+    expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people"]);
     await host.install(entries[0]);
     expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index" }]);
 
@@ -277,6 +278,136 @@ describe("the aquamarine object", () => {
   it("records an extension that throws on load without stopping the others", async () => {
     const { host } = await running("throw new Error('boom')", []);
     expect(host.states()[0]).toMatchObject({ running: true, error: "boom" });
+  });
+
+  it("reaches only the extension's own declared collections", async () => {
+    const { call, server } = await running("", []);
+    await expect(call("records.list", "recipes")).rejects.toThrow(/declares no collection "recipes"/);
+    await expect(call("records.list", "../../extensions")).rejects.toThrow(/declares no collection/);
+    expect(server.state.requests.some((r: any) => r.path.includes("/records/"))).toBe(false);
+  });
+});
+
+// Installs one of the community extensions from the index, enabled with
+// what its manifest asks for.
+async function community(id: string) {
+  const ctx = await workspace();
+  await ctx.host.install((await ctx.host.index()).find((e) => e.id === id)!);
+  await ctx.host.enable(id);
+  await settle();
+  await settle();
+  return ctx;
+}
+
+const BANANA_BREAD = `Preheat oven to 350°F
+uses: none
+
+Cream together
+- 1/2 cup butter, softened
+- 1 cup sugar
+
+Beat in
+- 2 eggs
+- 3 ripe bananas, mashed
+
+Sift together
+uses: none
+- 2 cup flour
+- 1 tsp baking soda
+- 1/4 tsp salt
+
+Stir in
+uses: 3, 4
+
+Fold in
+- 1/2 cup walnuts, chopped
+
+Bake
+minutes: 60`;
+
+describe("extension tabs", () => {
+  it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
+    const { host, server, store } = await community("recipes");
+    expect(server.state.extensions.recipes).toMatchObject({ name: "Recipes", collections: { recipes: { schema: { required: ["name", "steps"] } } } });
+    expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
+    expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat" }]);
+
+    const id = await host.viewAction("recipes", "recipes", "save", { recipe_name: "Banana bread", servings: "1", servings_unit: "loaf", steps: BANANA_BREAD }, "new");
+    const saved = [...server.state.requests].reverse().find((r: any) => r.method === "POST" && r.path === "/extensions/recipes/records/recipes")!;
+    expect(saved.headers.Authorization).toBe(`Bearer ${store.read("ext_token:a1:recipes")}`);
+    expect(server.state.records[0]).toMatchObject({ id, data: { name: "Banana bread", servings: 1 } });
+    expect(server.state.records[0].data.steps[4]).toEqual({ instruction: "Stir in", uses: [2, 3] });
+
+    await host.viewAction("recipes", "recipes", "view", { value: "table" }, id);
+    const table = document.createElement("div");
+    table.innerHTML = sanitizeView(await host.renderView("recipes", "recipes", id));
+    const cells = (row: Element) => [...row.children].map((td) => `${td.textContent}|${td.getAttribute("colspan") || 1}x${td.getAttribute("rowspan") || 1}`);
+    expect([...table.querySelectorAll(".recipe-table tr")].map(cells)).toEqual([
+      ["Preheat oven to 350°F|6x1"],
+      ["½ cup butter, softened|1x1", "Cream together|1x2", "Beat in|1x4", "Stir in|1x7", "Fold in|1x8", "Bake 1 h|1x8"],
+      ["1 cup sugar|1x1"],
+      ["2 eggs|2x1"],
+      ["3 ripe bananas, mashed|2x1"],
+      ["2 cup flour|1x1", "Sift together|2x3"],
+      ["1 tsp baking soda|1x1"],
+      ["¼ tsp salt|1x1"],
+      ["½ cup walnuts, chopped|4x1"]
+    ]);
+
+    await host.viewAction("recipes", "recipes", "servings", { value: "2" }, id);
+    expect(await host.renderView("recipes", "recipes", id)).toContain("4 eggs");
+    expect(await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).toBe("");
+    expect(server.state.records).toEqual([]);
+
+    await host.uninstall("recipes");
+    expect(server.state.extensions.recipes).toBeUndefined();
+    expect(store.read("ext_registered:a1:recipes")).toBeNull();
+  });
+
+  it("keeps the people extension's log with each person and turns a date into a task", async () => {
+    const { host, server, store } = await community("people");
+    const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("people", "people", name, data, path);
+    const ada = await act("save", { full_name: "Ada", birthday: "--12-10", rel_person: [""], rel_kind: [""], date_label: [""], date_value: [""] }, "new");
+    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"], date_label: [""], date_value: [""] }, "new");
+    await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, ada);
+    await act("log", { kind: "met", date: "2026-11-02" }, grace);
+
+    const page = await host.renderView("people", "people", ada);
+    expect(page).toContain("Looms");
+    expect(page.match(/data-action="forget"/g)).toHaveLength(1);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 20));
+    try {
+      await act("remind", { value: "0" }, ada);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([...store.tasks.values()].find((t) => t.title === "Ada's birthday")).toMatchObject({ due_on: "2027-12-10" });
+
+    expect(await act("delete", {}, `${ada}/delete`)).toBe("");
+    expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
+  });
+
+  it("cleans a view's HTML down to the forms and tables extensions build with", () => {
+    const html = sanitizeView(`
+      <form data-action="save" action="https://evil"><input name="full_name" value="x" onfocus="alert(1)"><input name="name"><button formaction="https://evil">Go</button></form>
+      <table><tr><td rowspan="2" colspan="3" style="background:url(https://evil)">a</td></tr></table>
+      <a href="https://evil" data-url="https://ok">x</a><img src="https://evil"><script>alert(1)</script><button data-go="x" data-other="y">y</button>`);
+    const el = document.createElement("div");
+    el.innerHTML = html;
+    expect(el.querySelector("form")!.getAttribute("data-action")).toBe("save");
+    expect(el.querySelector("form")!.hasAttribute("action")).toBe(false);
+    expect(el.querySelector("input")!.getAttribute("name")).toBe("full_name");
+    expect(el.querySelector("input")!.hasAttribute("onfocus")).toBe(false);
+    expect(el.querySelectorAll("input")[1].hasAttribute("name")).toBe(false);
+    expect(el.querySelector("form button")!.hasAttribute("formaction")).toBe(false);
+    expect(el.querySelector("td")!.getAttribute("rowspan")).toBe("2");
+    expect(el.querySelector("td")!.hasAttribute("style")).toBe(false);
+    expect(el.querySelector("a")!.hasAttribute("href")).toBe(false);
+    expect(el.querySelector("a")!.getAttribute("data-url")).toBe("https://ok");
+    expect(el.querySelector("img, script")).toBeNull();
+    expect(el.querySelector("[data-go]")!.hasAttribute("data-other")).toBe(false);
   });
 });
 

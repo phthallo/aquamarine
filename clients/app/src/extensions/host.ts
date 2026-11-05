@@ -9,7 +9,8 @@
 // The server binds an extension's token to one workspace, so enabling is per
 // workspace: `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
-// person granted).
+// person granted), `ext_registered:<account>:<id>` (the manifest version
+// whose collections and tools the server last took).
 import spec from "./spec.json";
 import { validateManifest, validateIndex, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
@@ -25,6 +26,11 @@ const SETTINGS_LIMIT = 64 * 1024;
 const CALL_TIMEOUT = 5000;
 // A command may read every note; a render must not hold a pane that long.
 const COMMAND_TIMEOUT = 120_000;
+// A view usually reads its records from the server before it answers.
+const VIEW_TIMEOUT = 20_000;
+const VIEW_ICONS = ["chef-hat", "users", "book", "heart", "star", "box"];
+// A path inside a view: empty, or segments of letters, digits, dashes and underscores.
+const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
 const FOLDER = ".aquamarine/extensions";
 const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
@@ -39,6 +45,9 @@ export interface Installed {
 
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
+export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
+// What a view's action may answer: a path in the same view to open.
+export interface ViewResult { go?: string }
 
 export interface ExtensionState {
   id: string;
@@ -63,6 +72,7 @@ interface Running {
   api: Api;
   widgets: Map<string, WidgetEntry>;
   commands: Map<string, CommandEntry>;
+  views: Map<string, ViewEntry>;
   seq: number;
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>;
   // Commands the person started that have not finished; workspace.open
@@ -280,6 +290,11 @@ export class ExtensionHost extends EventTarget {
     if (!ext) return;
     if (ext.source === "folder") throw new Error("Remove its folder from the extensions folder to uninstall it");
     await this.disable(id);
+    // The server keeps the records, so installing it again brings them back.
+    if (this.store.read(this.key("ext_registered", id))) {
+      try { await this.store.api.delete(`/extensions/${id}`); } catch { /* its MCP tools stay until it is uninstalled again */ }
+      this.store.write(this.key("ext_registered", id), null);
+    }
     this.installed.delete(id);
     this.errors.delete(id);
     this.store.write(`ext:${id}`, null);
@@ -301,6 +316,7 @@ export class ExtensionHost extends EventTarget {
   async enable(id: string) {
     const ext = this.installed.get(id);
     if (!ext) throw new Error("That extension is not installed");
+    if (this.store.read(this.key("ext_registered", id)) !== ext.manifest.version) await this.registerData(ext.manifest);
     if (!this.store.read(this.key("ext_token", id))) {
       const device = await this.store.api.post<{ id: string; token: string }>("/settings/devices", {
         name: `${ext.manifest.name} (extension)`, kind: "extension", extension_id: id, scopes: ext.manifest.scopes
@@ -361,9 +377,25 @@ export class ExtensionHost extends EventTarget {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
     });
-    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), seq: 0, pending: new Map(), commandsRunning: 0 };
+    const running: Running = { manifest, sandbox, api, widgets: new Map(), commands: new Map(), views: new Map(), seq: 0, pending: new Map(), commandsRunning: 0 };
     this.running.set(id, running);
     sandbox.onMessage((m) => this.receive(running, m));
+    if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
+      this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
+    }
+  }
+
+  // Tells the server the collections and tools the manifest declares, so
+  // it can store the extension's records and offer its MCP tools.
+  private async registerData(manifest: Manifest) {
+    const key = this.key("ext_registered", manifest.id);
+    if (!Object.keys(manifest.collections).length) {
+      // A version that no longer declares data takes its MCP tools away.
+      if (this.store.read(key)) { await this.store.api.delete(`/extensions/${manifest.id}`); this.store.write(key, null); }
+      return;
+    }
+    await this.store.api.put(`/extensions/${manifest.id}`, { name: manifest.name, version: manifest.version, collections: manifest.collections, tools: manifest.tools });
+    this.store.write(key, manifest.version);
   }
 
   private stop(id: string) {
@@ -416,6 +448,12 @@ export class ExtensionHost extends EventTarget {
         if (!KIND.test(kind)) throw new Error("widget kind must be lowercase letters, digits and dashes");
         if (ext.widgets.size >= 10) throw new Error("an extension may register at most 10 widgets");
         ext.widgets.set(kind, { extensionId: ext.manifest.id, kind, name });
+      } else if (what === "view") {
+        const id = str(d.id, "view id");
+        if (!KIND.test(id)) throw new Error("view id must be lowercase letters, digits and dashes");
+        if (ext.views.size >= 5) throw new Error("an extension may register at most 5 views");
+        const icon = VIEW_ICONS.includes(String(d.icon)) ? String(d.icon) : "box";
+        ext.views.set(id, { extensionId: ext.manifest.id, id, name, icon });
       } else if (what === "command") {
         const id = str(d.id, "command id");
         if (!KIND.test(id)) throw new Error("command id must be lowercase letters, digits and dashes");
@@ -488,6 +526,40 @@ export class ExtensionHost extends EventTarget {
     const shown = ext.manifest.scopes.includes("read:workspace") ? view : NO_VIEW;
     const html = await this.ask(ext, { t: "render", kind, ctx: { view: shown, note } });
     return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
+  }
+
+  // Views ----------------------------------------------------------------------
+
+  views(): ViewEntry[] {
+    return [...this.running.values()].flatMap((ext) => [...ext.views.values()]);
+  }
+
+  viewEntry(extensionId: string, viewId: string): ViewEntry | null {
+    return this.running.get(extensionId)?.views.get(viewId) || null;
+  }
+
+  // The view's HTML for `path`, the part of the route after the view.
+  async renderView(extensionId: string, viewId: string, path: string): Promise<string> {
+    const ext = this.running.get(extensionId);
+    if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
+    if (!VIEW_PATH.test(path)) throw new Error("That address is not one this tab knows");
+    const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path } }, VIEW_TIMEOUT);
+    return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
+  }
+
+  // Runs a view's action for something the person did, and answers the
+  // path to show next.
+  async viewAction(extensionId: string, viewId: string, name: string, data: Record<string, unknown>, path: string): Promise<string> {
+    const ext = this.running.get(extensionId);
+    if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
+    ext.commandsRunning++;
+    try {
+      const result = await this.ask(ext, { t: "action", view: viewId, name, data, ctx: { path } }, COMMAND_TIMEOUT) as ViewResult | null;
+      const go = result && typeof result.go === "string" ? result.go : path;
+      return VIEW_PATH.test(go) ? go : path;
+    } finally {
+      ext.commandsRunning--;
+    }
   }
 
   // API ------------------------------------------------------------------------
@@ -603,8 +675,28 @@ const HANDLERS: Record<string, Handler> = {
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     this.store.write(`ext_settings:${ext.manifest.id}`, json);
     return JSON.parse(json);
-  }
+  },
+  "records.list"(ext, [name, options]) {
+    const o = options == null ? {} : obj(options, "options");
+    const query: Record<string, string> = {};
+    if (typeof o.query === "string" && o.query) query.query = o.query;
+    if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
+    if (typeof o.limit === "number") query.limit = String(o.limit);
+    return ext.api.get(recordsPath(ext, name), query);
+  },
+  "records.get"(ext, [name, recordId]) { return ext.api.get(`${recordsPath(ext, name)}/${id(recordId)}`); },
+  "records.create"(ext, [name, data]) { return ext.api.post(recordsPath(ext, name), { data: obj(data, "data") }); },
+  "records.update"(ext, [name, recordId, data]) { return ext.api.patch(`${recordsPath(ext, name)}/${id(recordId)}`, { data: obj(data, "data") }); },
+  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); }
 };
+
+// Only the extension's own declared collections, so a name never reaches
+// another path.
+function recordsPath(ext: Running, name: unknown) {
+  const collection = str(name, "collection");
+  if (!Object.hasOwn(ext.manifest.collections, collection)) throw new Error(`${ext.manifest.name} declares no collection ${JSON.stringify(collection)}`);
+  return `/extensions/${ext.manifest.id}/records/${collection}`;
+}
 
 for (const name of Object.keys(METHOD_SCOPES)) {
   if (!(name in HANDLERS)) throw new Error(`spec.json names ${name} but the host has no handler for it`);

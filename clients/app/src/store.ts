@@ -95,6 +95,9 @@ export class Store extends EventTarget {
   error: string | null = null;
   syncing = false;
   syncedAt: Date | null = null;
+  // Counts extension record changes from the feed, so an open extension tab
+  // knows to render again.
+  extensionRecordsVersion = 0;
   // The last request failed to reach the server.
   offline = false;
   outbox: Entry[] = [];
@@ -435,6 +438,10 @@ export class Store extends EventTarget {
 
   apply(change: Change): boolean {
     const { type, record_id: id, record } = change;
+    if (type === "ExtensionRecord") {
+      this.extensionRecordsVersion++;
+      return false;
+    }
     const map = ({
       Task: this.tasks, Project: this.projects, Page: this.pages, Routine: this.routines, FocusSession: this.focusSessions, Notification: this.notifications
     } as Record<string, Map<string, any>>)[type];

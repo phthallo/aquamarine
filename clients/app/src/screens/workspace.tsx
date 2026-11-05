@@ -260,6 +260,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
+    if (head === "ext") return hostFor(store)?.viewEntry(id, tab.route.split("/")[2] || "")?.name || "Extension";
     if (head === "tasks") {
       const { tag, from, project_id } = tab.filter || {};
       if (tag) return `#${tag}`;

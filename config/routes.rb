@@ -86,6 +86,18 @@ Rails.application.routes.draw do
       get "search", to: "searches#show"
       get "report", to: "reports#show"
       post "ask", to: "asks#create"
+      constraints extension_id: /[a-z0-9][a-z0-9-]{1,63}/ do
+        get "extensions", to: "extensions#index"
+        put "extensions/:extension_id", to: "extensions#update"
+        delete "extensions/:extension_id", to: "extensions#destroy"
+        scope "extensions/:extension_id/records/:collection", controller: :extension_records do
+          get "/", action: :index
+          post "/", action: :create
+          get ":id", action: :show
+          patch ":id", action: :update
+          delete ":id", action: :destroy
+        end
+      end
       namespace :settings do
         resources :passkeys, only: %i[index create update destroy] do
           collection { post :options }

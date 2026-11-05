@@ -91,6 +91,27 @@ class McpTest < ActionDispatch::IntegrationTest
     assert_equal [ "aquamarine://notes/#{@page.id}" ], rpc(headers(%w[read:notes]), "resources/list")["result"]["resources"].map { _1["uri"] }
   end
 
+  test "a registered extension's declared tools are MCP tools behind the extensions scopes" do
+    manifest = JSON.parse(Rails.root.join("community/recipes/manifest.json").read)
+    @account.extension_installs.create!(extension_id: "recipes", name: manifest["name"], version: manifest["version"],
+      declaration: manifest.slice("collections", "tools"))
+
+    assert_equal %w[recipes_get recipes_list], rpc(headers(%w[read:extensions]), "tools/list")["result"]["tools"].map { _1["name"] }.grep(/recipes/).sort
+    assert_empty rpc(headers(%w[read:notes]), "tools/list")["result"]["tools"].map { _1["name"] }.grep(/recipes/)
+
+    recipe = { name: "Toast", steps: [ { instruction: "toast", ingredients: [ { amount: 2, unit: "slices", food: "bread" } ] } ] }
+    rpc(headers(%w[read:extensions]), "tools/call", { name: "recipes_import", arguments: recipe })
+    assert_response :forbidden
+
+    body = rpc(headers(%w[write:extensions]), "tools/call", { name: "recipes_import", arguments: recipe })
+    assert_equal false, body.dig("result", "isError"), body.dig("result", "content").to_s
+    assert_equal "Toast", @account.extension_records.sole.payload["name"]
+
+    body = rpc(headers(%w[write:extensions]), "tools/call", { name: "recipes_import", arguments: recipe.merge(servings: "two") })
+    assert body["error"] || body.dig("result", "isError"), "a recipe that breaks the schema is refused"
+    assert_equal 1, @account.extension_records.count
+  end
+
   test "a browser session does not sign in and GET is refused" do
     sign_in_as(@identity)
     post "/mcp", params: { jsonrpc: "2.0", id: 1, method: "ping" }.to_json, headers: { "Content-Type" => "application/json" }

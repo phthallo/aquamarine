@@ -23,6 +23,8 @@ class Account < ApplicationRecord
   has_many :webhooks, dependent: :destroy
   has_many :change_entries, class_name: "Change", dependent: :delete_all
   has_many :notifications, dependent: :destroy
+  has_many :extension_installs, dependent: :destroy
+  has_many :extension_records, dependent: :delete_all
 
   ONBOARDING_STEPS = %w[workday look first].freeze
 

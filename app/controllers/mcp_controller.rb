@@ -48,7 +48,7 @@ class McpController < ActionController::API
   end
 
   def require_scope
-    denial = McpWorkspace.denial(@message, Current.session)
+    denial = McpWorkspace.denial(@message, Current.session, Current.account)
     render json: denial, status: :forbidden if denial
   end
 end

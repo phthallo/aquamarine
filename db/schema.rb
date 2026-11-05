@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_04_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -77,6 +77,28 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.datetime "updated_at", null: false
     t.text "secondary_token"
     t.index ["account_id", "provider"], name: "index_connections_on_account_id_and_provider", unique: true
+  end
+
+  create_table "extension_installs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "extension_id", null: false
+    t.string "name", null: false
+    t.string "version", null: false
+    t.jsonb "declaration", default: {}, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "extension_id"], name: "index_extension_installs_on_account_id_and_extension_id", unique: true
+    t.index ["account_id"], name: "index_extension_installs_on_account_id"
+  end
+
+  create_table "extension_records", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "extension_id", null: false
+    t.string "collection", null: false
+    t.text "data", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "extension_id", "collection", "updated_at"], name: "index_extension_records_on_collection"
   end
 
   create_table "focus_sessions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -392,6 +414,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.index ["account_id"], name: "index_webhooks_on_account_id"
   end
 
+  add_foreign_key "extension_installs", "accounts"
+  add_foreign_key "extension_records", "accounts"
   add_foreign_key "invitations", "accounts"
   add_foreign_key "magic_links", "identities"
   add_foreign_key "memberships", "accounts"

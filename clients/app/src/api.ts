@@ -104,6 +104,7 @@ export class Api {
   get<T = any>(path: string, query?: Query) { return this.send<T>("GET", path, { query }); }
   post<T = any>(path: string, body: unknown = {}) { return this.send<T>("POST", path, { body }); }
   patch<T = any>(path: string, body: unknown) { return this.send<T>("PATCH", path, { body }); }
+  put<T = any>(path: string, body: unknown) { return this.send<T>("PUT", path, { body }); }
   delete<T = any>(path: string) { return this.send<T>("DELETE", path); }
 
   // Sign-in
