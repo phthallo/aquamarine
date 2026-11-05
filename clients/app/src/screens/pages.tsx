@@ -13,6 +13,7 @@ import { render, properties, setProperties, outline, linkTargets, wordCount } fr
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
+import { PublishButton } from "./publish";
 
 // Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
@@ -239,6 +240,7 @@ function PageEditor(props: PageViewProps) {
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
+              <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} /></Show>
               <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
               <button type="button" aria-label="Duplicate" title="Duplicate" onClick={duplicate}><Copy size={14} /></button>
               <Show when={p().archived_at} fallback={<button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive size={14} /></button>}>

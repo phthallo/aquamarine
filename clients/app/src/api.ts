@@ -2,7 +2,7 @@ import type {
   Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -176,6 +176,19 @@ export class Api {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
   }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
+  publication(pageId: string) { return this.get<Publication>(`/pages/${pageId}/publication`); }
+  publicationCheck(pageId: string) { return this.get<{ items: PublicationCheckItem[] }>(`/pages/${pageId}/publication/check`); }
+  // Snapshots the page as it is now. Links that will go grey need
+  // `confirm`, or the server answers 409.
+  publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
+    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm } });
+  }
+  // Changes settings and keeps the snapshot.
+  updatePublication(pageId: string, settings: PublicationSettings) { return this.patch<Publication>(`/pages/${pageId}/publication`, settings); }
+  // Published pages that link here need `confirmTakedown`, or 409.
+  unpublish(pageId: string, confirmTakedown = false) {
+    return this.send<Publication>("DELETE", `/pages/${pageId}/publication`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
   // Toggles the favorite flag.
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }
   duplicatePage(id: string) { return this.post<Page>(`/pages/${id}/duplicate`); }

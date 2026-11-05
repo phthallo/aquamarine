@@ -350,7 +350,10 @@ data if wrong comes first.
 4. Done. Password and expiry. `PATCH publication` changes settings
    without a new snapshot. The 429 is checked by hand against the dev
    server; the test environment's `:null_store` keeps `rate_limit` off.
-5. Publish panel in the app, "Changes not published" state.
+5. Done. Publish panel in the app, "Changes not published" state. The
+   slug field and domain select arrive with steps 7 and 8. Publishing
+   sends queued edits first and refuses while any are left, so the
+   snapshot never misses an edit made on this device.
 6. MCP tools and regenerated extension docs.
 7. Custom slugs and redirects.
 8. Custom domains, DNS verification, TLS ask endpoint.

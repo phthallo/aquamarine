@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { OnboardingStep } from "./types";
+import type { OnboardingStep, Publication, PublicationSettings } from "./types";
 import { setDateFormat } from "./format";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
@@ -897,6 +897,33 @@ export class Store extends EventTarget {
   // The public address of a published page.
   publicUrl(path: string) {
     return new URL(path, this.server || location.origin).toString();
+  }
+
+  // Publishing talks to the server directly: a snapshot taken from a
+  // queued, half-sent body would publish the wrong text. Queued edits go
+  // first so the snapshot has them.
+  async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
+    await this.flush();
+    if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
+    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm));
+  }
+
+  async updatePublication(pageId: string, settings: PublicationSettings) {
+    return this.keepPublication(pageId, await this.api.updatePublication(pageId, settings));
+  }
+
+  async unpublish(pageId: string, confirmTakedown = false) {
+    return this.keepPublication(pageId, await this.api.unpublish(pageId, confirmTakedown));
+  }
+
+  private keepPublication(pageId: string, publication: Publication) {
+    const known = this.pages.get(pageId);
+    if (known) {
+      const { path, live, stale, published_at } = publication;
+      this.pages.set(pageId, { ...known, publication: { path, live, stale, published_at } });
+      this.changed();
+    }
+    return publication;
   }
 
   async restorePage(id: string) {

@@ -180,6 +180,14 @@ export function fakeServer(options = {}) {
       }
       return json(page);
     }
+    // Publishing snapshots the body the server holds at that moment.
+    const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
+    if (publication && method === "PUT") {
+      const page = state.pages.find((p) => p.id === publication[1]);
+      page.publication = { path: "/p/home-abc123", live: true, stale: false, published_at: "2026-11-03T12:00:00Z" };
+      page.published_body = page.body;
+      return json({ id: "pub1", ...page.publication });
+    }
     if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
     if (path === "/pages" && method === "POST") {
       const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z" };

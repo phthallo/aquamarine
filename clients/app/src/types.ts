@@ -104,6 +104,38 @@ export interface PagePublication {
   published_at: string;
 }
 
+export const PUBLICATION_DISPLAY = ["author", "edited", "published", "outline", "counts", "properties", "badge"] as const;
+export type PublicationDisplay = Record<(typeof PUBLICATION_DISPLAY)[number], boolean>;
+
+export interface Publication extends PagePublication {
+  id: string;
+  slug: string;
+  author_name: string | null;
+  display: PublicationDisplay;
+  edited_at: string | null;
+  taken_down_at: string | null;
+  takedown_reason: string | null;
+  expires_at: string | null;
+  password: boolean;
+}
+
+// One link the pre-publish check found. `blocking` ones go grey for
+// visitors; the rest are information.
+export interface PublicationCheckItem {
+  kind: "link" | "embed" | "properties";
+  title: string;
+  reason: string;
+  blocking: boolean;
+}
+
+// Fields PUT and PATCH accept. An empty password removes it; an empty
+// expires_at clears it.
+export interface PublicationSettings {
+  display?: Partial<PublicationDisplay>;
+  password?: string;
+  expires_at?: string;
+}
+
 export interface Page {
   id: string;
   kind?: PageKind;

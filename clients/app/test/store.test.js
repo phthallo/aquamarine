@@ -420,6 +420,23 @@ describe("outbox", () => {
     expect(store.pages.get("p1").publication.live).toBe(false);
   });
 
+  it("publishes a page with the edits still queued on this device", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    await store.updatePage("p1", { body: "latest" });
+    await store.flush();
+    await expect(store.publish("p1", {}, false)).rejects.toThrow("Not published: this page has edits that haven't synced yet.");
+    expect(server.state.pages.find((p) => p.id === "p1").published_body).toBeUndefined();
+
+    server.state.down = false;
+    await store.updatePage("p1", { body: "newest" });
+    await store.publish("p1", {}, false);
+    expect(server.state.pages.find((p) => p.id === "p1").published_body).toBe("newest");
+    expect(store.pages.get("p1").publication.live).toBe(true);
+  });
+
   it("keeps a note edited elsewhere as a conflict copy when this device's edit flushes", async () => {
     const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();
