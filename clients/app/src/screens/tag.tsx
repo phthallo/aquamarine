@@ -34,7 +34,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     props.store.setTagColor(next.name, next.color);
   });
 
-  const openEvent =(event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
+  const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
 
   return (
     <>
