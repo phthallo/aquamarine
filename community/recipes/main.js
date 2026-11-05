@@ -6,10 +6,13 @@ const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "t
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
 const GLYPHS = { "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4 };
 
-// Per-recipe servings the person picked, and the list search. Neither is
-// worth saving: they reset when the app restarts.
+// Per-recipe servings the person picked, the list search, and the edit form
+// while steps are added, moved or removed. None is worth saving: they reset
+// when the app restarts.
 const servingsFor = new Map();
+const drafts = new Map();
 let search = "";
+let problem = "";
 
 function escape(text) {
   return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -39,12 +42,10 @@ function minutesText(m) {
   return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
 }
 
-// The table layout. A step with no ingredients and nothing feeding it is a
-// note above the table. Every other step takes the earlier steps it names in
-// `uses` (the step before it when unset); a step feeds at most one later
-// step, the first that names it. Columns: ingredients at 0, a step one right
-// of the furthest thing it combines.
-function layout(steps) {
+// What each step takes in: the steps it names in `uses`, or the last step
+// before it that is not a note. A note is a step with no ingredients and
+// nothing feeding it, such as preheating the oven.
+function inputsOf(steps) {
   const inputs = [];
   const note = [];
   let previous = -1;
@@ -54,6 +55,14 @@ function layout(steps) {
     inputs[i] = named;
     if (!note[i]) previous = i;
   });
+  return { inputs, note };
+}
+
+// The table layout. Every step that is not a note takes its inputs; a step
+// feeds at most one later step, the first that names it. Columns:
+// ingredients at 0, a step one right of the furthest thing it combines.
+function layout(steps) {
+  const { inputs, note } = inputsOf(steps);
   const parent = [];
   inputs.forEach((list, i) => list.forEach((j) => { if (parent[j] == null) parent[j] = i; }));
   const children = steps.map((_, i) => inputs[i].filter((j) => parent[j] === i));
@@ -79,44 +88,56 @@ function layout(steps) {
   };
 }
 
+function stepText(step) {
+  return `${escape(step.instruction)}${step.minutes ? ` <span class="muted">${minutesText(step.minutes)}</span>` : ""}`;
+}
+
 function tableView(recipe, scale) {
   const steps = recipe.steps || [];
   const { notes, width, rows } = layout(steps);
-  const head = notes.map((i) => `<tr class="recipe-note"><td colspan="${width}">${escape(steps[i].instruction)}${steps[i].minutes ? ` <span class="muted">${minutesText(steps[i].minutes)}</span>` : ""}</td></tr>`).join("");
+  const head = notes.map((i) => `<tr class="recipe-note"><td colspan="${width}">${stepText(steps[i])}</td></tr>`).join("");
   const body = rows.map((cells) => `<tr>${cells.map((c) => {
     const span = `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ""}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ""}`;
     if (c.blank) return `<td${span}></td>`;
     if (c.ingredient) return `<td class="recipe-ingredient"${span}>${ingredientText(c.ingredient, scale)}</td>`;
-    const step = steps[c.step];
-    return `<td class="recipe-step"${span}>${escape(step.instruction)}${step.minutes ? ` <span class="muted">${minutesText(step.minutes)}</span>` : ""}</td>`;
+    return `<td class="recipe-step"${span}>${stepText(steps[c.step])}</td>`;
   }).join("")}</tr>`).join("");
-  return `<table class="recipe-table">${head}${body}</table>`;
+  return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>`;
 }
 
+// Ticking an ingredient or step is only a mark while cooking: it lives in the
+// page and clears on the next redraw.
 function stepsView(recipe, scale) {
   const steps = recipe.steps || [];
   const all = steps.flatMap((s) => s.ingredients || []);
-  const list = all.length ? `<section class="section"><h2>Ingredients</h2><ul class="ext-list">${all.map((i) => `<li>${ingredientText(i, scale)}</li>`).join("")}</ul></section>` : "";
-  const method = `<section class="section"><h2>Steps</h2><ol class="recipe-steps">${steps.map((step) => {
+  const list = all.length
+    ? `<section class="recipe-ingredients"><h2>Ingredients</h2><ul class="recipe-checks">${all.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul></section>`
+    : "";
+  const method = `<section class="recipe-method"><h2>Method</h2><ol class="recipe-steps">${steps.map((step) => {
     const ings = (step.ingredients || []).map((i) => `<li>${ingredientText(i, scale)}</li>`).join("");
-    return `<li><p>${escape(step.instruction)}${step.minutes ? ` <span class="muted">${minutesText(step.minutes)}</span>` : ""}</p>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
+    return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
   }).join("")}</ol></section>`;
-  return list + method;
+  return `<div class="recipe-body">${list}${method}</div>`;
 }
 
 function listPage(recipes) {
   const items = recipes.map((r) => {
     const d = r.data;
     const time = minutesText((d.prep_minutes || 0) + (d.cook_minutes || 0));
-    const meta = [time, (d.keywords || []).slice(0, 4).join(", ")].filter(Boolean).map(escape).join(" · ");
-    return `<li><button type="button" data-go="${escape(r.id)}"><strong>${escape(d.name)}</strong>${meta ? `<span class="muted">${meta}</span>` : ""}</button></li>`;
+    const keywords = (d.keywords || []).slice(0, 3);
+    return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
+      `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
+      `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
+      `<span class="ext-aside">${escape(time)}</span></button></li>`;
   }).join("");
   const empty = search
-    ? `<p class="empty">No recipe matches “${escape(search)}”.</p>`
-    : `<p class="empty">No recipes yet. Add one here, or ask an MCP client such as Claude to import a recipe from a web page.</p>`;
-  return `<header><h1>Recipes</h1><div class="actions"><button class="btn small" data-go="new">New recipe</button></div></header>` +
-    `<form class="ext-search" data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search recipes" aria-label="Search recipes"><button class="btn">Search</button></form>` +
-    (items ? `<ul class="ext-rows">${items}</ul>` : empty);
+    ? `<div class="ext-empty"><p>No recipe matches “${escape(search)}”.</p><button type="button" class="btn" data-action="search" data-value="">Show all recipes</button></div>`
+    : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn-primary" data-go="new">Write a recipe</button></div>`;
+  const searchForm = recipes.length || search
+    ? `<form class="ext-search" data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search recipes" aria-label="Search recipes">${search ? `<button type="button" class="btn" data-action="search" data-value="">Clear</button>` : ""}</form>`
+    : "";
+  return `<header><h1>Recipes</h1><div class="actions"><button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
+    searchForm + (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
 
 function recipePage(record) {
@@ -125,45 +146,44 @@ function recipePage(record) {
   const servings = servingsFor.get(record.id) || base;
   const scale = base ? servings / base : 1;
   const view = d.view === "table" ? "table" : "steps";
+  const total = (d.prep_minutes || 0) + (d.cook_minutes || 0);
   const facts = [
-    d.prep_minutes ? `Prep ${minutesText(d.prep_minutes)}` : "",
-    d.cook_minutes ? `Cook ${minutesText(d.cook_minutes)}` : ""
-  ].filter(Boolean).map((t) => `<span>${escape(t)}</span>`).join("");
+    ["Prep", minutesText(d.prep_minutes)],
+    ["Cook", minutesText(d.cook_minutes)],
+    ...(d.prep_minutes && d.cook_minutes ? [["Total", minutesText(total)]] : [])
+  ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${escape(v)}</dd></div>`).join("");
+  const step = servings >= 2 ? 1 : 0.5;
   const scaler = base
-    ? `<label class="ext-inline">Makes <input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings"> ${escape(d.servings_unit || "servings")}</label>`
+    ? `<div class="recipe-scaler"><dt>Makes</dt><dd>` +
+        `<button type="button" class="btn small" data-action="servings" data-value="${Math.max(0.5, servings - step)}" aria-label="Fewer"${servings <= 0.5 ? " disabled" : ""}>−</button>` +
+        `<input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings">` +
+        `<button type="button" class="btn small" data-action="servings" data-value="${servings + step}" aria-label="More">+</button>` +
+        `<span>${escape(d.servings_unit || "servings")}</span>` +
+        `${servings !== base ? `<button type="button" class="ext-link" data-action="servings" data-value="${escape(base)}">Reset</button>` : ""}` +
+      `</dd></div>`
     : "";
-  const source = /^https?:\/\//.test(d.source_url || "") ? `<button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button>` : "";
-  return `<header><h1>${escape(d.name)}</h1><div class="actions">` +
+  const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
+  return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
+    `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
+    ((d.keywords || []).length ? `<ul class="ext-chips">${d.keywords.map((k) => `<li>${escape(k)}</li>`).join("")}</ul>` : "") +
+    `<div class="recipe-bar">${facts || scaler ? `<dl class="recipe-facts">${facts}${scaler}</dl>` : ""}` +
       `<div class="ext-toggle" role="group" aria-label="Layout">` +
         `<button data-action="view" data-value="steps" aria-pressed="${view === "steps"}">Steps</button>` +
         `<button data-action="view" data-value="table" aria-pressed="${view === "table"}">Table</button>` +
       `</div>` +
-      `<button class="btn small" data-go="${escape(record.id)}/edit">Edit</button>` +
-    `</div></header>` +
-    (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
-    `<div class="ext-facts">${facts}${scaler}${source}</div>` +
-    ((d.keywords || []).length ? `<ul class="ext-chips">${d.keywords.map((k) => `<li>${escape(k)}</li>`).join("")}</ul>` : "") +
+    `</div>` +
+    source +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<p class="ext-foot"><button type="button" class="ext-link" data-go="">All recipes</button><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
+    `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
 }
 
 function hostname(url) {
-  try { return new URL(url).hostname; } catch { return url; }
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
-// The edit form's step text: one block per step, separated by a blank line.
-// "- 2 cup flour, sifted" is an ingredient, "uses: 1, 3" names earlier steps
-// by number, "minutes: 10" is the time, any other line is the instruction.
-function stepsToText(steps) {
-  return (steps || []).map((step) => {
-    const lines = [step.instruction];
-    if (step.minutes) lines.push(`minutes: ${step.minutes}`);
-    if (Array.isArray(step.uses)) lines.push(`uses: ${step.uses.map((j) => j + 1).join(", ") || "none"}`);
-    for (const i of step.ingredients || []) {
-      lines.push(`- ${[i.amount == null ? "" : amountText(i.amount), i.unit, i.food].filter(Boolean).join(" ")}${i.note ? `, ${i.note}` : ""}`);
-    }
-    return lines.join("\n");
-  }).join("\n\n");
+function ingredientLine(i) {
+  return `${[i.amount == null ? "" : amountText(i.amount), i.unit, i.food].filter(Boolean).join(" ")}${i.note ? `, ${i.note}` : ""}`;
 }
 
 function parseAmount(tokens) {
@@ -184,8 +204,9 @@ function parseAmount(tokens) {
   return total == null ? null : Math.round(total * 1000) / 1000;
 }
 
+// "2 cups flour, sifted": amount, unit, food, then a note after the comma.
 function parseIngredient(line) {
-  const [main, ...rest] = line.split(",");
+  const [main, ...rest] = line.replace(/^[-*•]\s+/, "").split(",");
   const tokens = main.trim().split(/\s+/).filter(Boolean);
   const amount = parseAmount(tokens);
   const unit = tokens.length > 1 && UNITS.has(tokens[0].toLowerCase().replace(/\.$/, "")) ? tokens.shift() : "";
@@ -197,52 +218,116 @@ function parseIngredient(line) {
   return out;
 }
 
-function textToSteps(text) {
-  return String(text || "").split(/\n\s*\n/).map((block) => {
-    const step = { instruction: "" };
-    const words = [];
-    for (const raw of block.split("\n")) {
-      const line = raw.trim();
-      if (!line) continue;
-      if (/^[-*•]\s+/.test(line)) (step.ingredients ||= []).push(parseIngredient(line.replace(/^[-*•]\s+/, "")));
-      else if (/^uses:/i.test(line)) step.uses = line.slice(5).split(/[,\s]+/).filter(Boolean).map((n) => Number(n) - 1).filter((n) => Number.isInteger(n) && n >= 0);
-      else if (/^minutes:/i.test(line)) { const m = parseInt(line.slice(8), 10); if (m >= 0) step.minutes = m; }
-      else words.push(line);
-    }
-    step.instruction = words.join(" ");
-    return step;
-  }).filter((step) => step.instruction || step.ingredients);
+function shortText(text, n = 40) {
+  const s = String(text || "").trim();
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s || "Untitled step";
 }
 
-function editPage(record) {
-  const d = record ? record.data : {};
+// In the form every step after the first lists the earlier steps it takes,
+// ticked from what it takes now, so the default never has to be explained.
+function stepFieldset(step, i, steps, inputs) {
+  const earlier = steps.slice(0, i).map((s, j) =>
+    `<label class="recipe-use"><input type="checkbox" name="step_uses_${i}[]" value="${j}"${inputs[i].includes(j) ? " checked" : ""}><span>${j + 1}. ${escape(shortText(s.instruction))}</span></label>`).join("");
+  const button = (op, label, aria, extra = "") => `<button class="ext-link${extra}" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}">${label}</button>`;
+  return `<li class="recipe-edit-step">` +
+    `<div class="recipe-edit-head"><h3>Step ${i + 1}</h3><span class="recipe-edit-tools">` +
+      (i > 0 ? button("up", "Move up", "Move up") : "") +
+      (i < steps.length - 1 ? button("down", "Move down", "Move down") : "") +
+      button("remove", "Remove", "Remove", " danger") +
+    `</span></div>` +
+    `<input type="hidden" name="step_index[]" value="${i}">` +
+    `<div class="ext-row">` +
+      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="Cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
+      `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
+    `</div>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
+  `</li>`;
+}
+
+function editPage(record, draft) {
+  const d = draft || (record ? record.data : {});
+  const steps = d.steps && d.steps.length ? d.steps : [{ instruction: "" }];
+  const { inputs } = inputsOf(steps);
   const field = (name, label, value, type = "text", extra = "") =>
     `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
-  return `<header><h1>${record ? `Edit ${escape(d.name)}` : "New recipe"}</h1></header>` +
-    `<form class="ext-form" data-action="save">` +
-      field("recipe_name", "Name", d.name, "text", " required maxlength=\"200\"") +
+  const cancel = record ? escape(record.id) : "";
+  return `<form class="ext-form" data-action="save" novalidate>` +
+    // The first submit button is the one Enter presses, so Save comes first.
+    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1><div class="actions"><button type="button" class="btn small" data-go="${cancel}">Cancel</button><button class="btn-primary small" name="op" value="save">Save</button></div></header>` +
+    (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
+    `<section class="ext-form-section">` +
+      field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
       `<label class="ext-field"><span>Description</span><textarea name="description" rows="2" maxlength="2000">${escape(d.description || "")}</textarea></label>` +
       `<div class="ext-row">` +
-        field("servings", "Servings", d.servings, "number", " min=\"0\" step=\"any\"") +
-        field("servings_unit", "Serving is a", d.servings_unit, "text", " placeholder=\"servings\" maxlength=\"40\"") +
-        field("prep_minutes", "Prep minutes", d.prep_minutes, "number", " min=\"0\" step=\"1\"") +
-        field("cook_minutes", "Cook minutes", d.cook_minutes, "number", " min=\"0\" step=\"1\"") +
+        field("servings", "Makes", d.servings, "number", " min=\"0\" step=\"any\"") +
+        field("servings_unit", "Of", d.servings_unit, "text", " placeholder=\"servings\" maxlength=\"40\"") +
+        field("prep_minutes", "Prep, minutes", d.prep_minutes, "number", " min=\"0\" step=\"1\"") +
+        field("cook_minutes", "Cook, minutes", d.cook_minutes, "number", " min=\"0\" step=\"1\"") +
       `</div>` +
-      field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
-      field("keywords", "Keywords", (d.keywords || []).join(", "), "text", " placeholder=\"baking, quick bread\"") +
-      `<label class="ext-field"><span>Steps</span><textarea name="steps" rows="16" class="mono" required placeholder="Cream together&#10;- 1/2 cup butter, softened&#10;- 1 cup sugar&#10;&#10;Beat in&#10;- 2 eggs">${escape(stepsToText(d.steps))}</textarea>` +
-        `<small class="muted">One step per paragraph. Start ingredient lines with “- ”. A step takes the one before it; “uses: 1, 2” combines earlier steps by number instead, and “uses: none” starts fresh.</small></label>` +
-      `<div class="form-actions"><button class="btn-primary">Save</button><button type="button" class="btn" data-go="${record ? escape(record.id) : ""}">Cancel</button></div>` +
-    `</form>`;
+      `<div class="ext-row">` +
+        field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
+        field("keywords", "Keywords", (d.keywords || []).join(", "), "text", " placeholder=\"baking\"") +
+      `</div>` +
+    `</section>` +
+    `<section class="ext-form-section"><h2>Steps</h2>` +
+      `<ol class="recipe-edit-steps">${steps.map((s, i) => stepFieldset(s, i, steps, inputs)).join("")}</ol>` +
+      `<div><button class="btn small" name="op" value="add">Add a step</button></div>` +
+    `</section>` +
+    `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
+  `</form>`;
 }
 
 function deletePage(record) {
-  return `<header><h1>Delete ${escape(record.data.name)}?</h1></header>` +
+  return `<button type="button" class="ext-back" data-go="${escape(record.id)}">${escape(record.data.name)}</button>` +
+    `<header><h1>Delete ${escape(record.data.name)}?</h1></header>` +
     `<p>The recipe is removed from every device.</p>` +
     `<div class="form-actions"><button class="btn-danger" data-action="delete">Delete recipe</button><button class="btn" data-go="${escape(record.id)}">Keep it</button></div>`;
 }
 
-function formToRecipe(f) {
+// The steps as the form has them, each with every step it takes listed in
+// `uses`. The first step has no checkboxes, so it takes nothing.
+function formSteps(f) {
+  const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
+  const instructions = list(f.step_instruction);
+  const minutes = list(f.step_minutes);
+  const ingredients = list(f.step_ingredients);
+  return list(f.step_index).map((_, i) => {
+    const step = { instruction: String(instructions[i] || "").trim() };
+    const m = parseInt(minutes[i], 10);
+    if (m >= 0) step.minutes = m;
+    const ings = String(ingredients[i] || "").split("\n").map((l) => l.trim()).filter(Boolean).map(parseIngredient);
+    if (ings.length) step.ingredients = ings;
+    step.uses = list(f[`step_uses_${i}`]).map(Number).filter((j) => Number.isInteger(j) && j >= 0 && j < i);
+    return step;
+  });
+}
+
+// Moves the step at `from` to `to`, renumbering every `uses` so each step
+// keeps the inputs it had, minus any that would now come after it.
+function moveStep(steps, from, to) {
+  const order = steps.map((_, i) => i);
+  const [moved] = order.splice(from, 1);
+  if (to != null) order.splice(to, 0, moved);
+  const where = new Map(order.map((old, i) => [old, i]));
+  return order.map((old, i) => ({ ...steps[old], uses: (steps[old].uses || []).filter((j) => where.has(j)).map((j) => where.get(j)).filter((j) => j < i).sort((a, b) => a - b) }));
+}
+
+// Drops each `uses` that says only what the step would take anyway, so a
+// recipe edited here reads like one an MCP client imported.
+function compactUses(steps) {
+  const out = steps.map((s) => ({ ...s }));
+  out.forEach((step, i) => {
+    const uses = step.uses;
+    delete step.uses;
+    const implied = inputsOf(out.slice(0, i + 1)).inputs[i];
+    const same = uses.length === implied.length && uses.every((j, k) => j === implied[k]);
+    if (!same) step.uses = uses;
+  });
+  return out;
+}
+
+function formToDraft(f) {
   const num = (v) => (v === "" || v == null ? null : Number(v));
   const int = (v) => (v === "" || v == null ? null : Math.round(Number(v)));
   return {
@@ -255,7 +340,7 @@ function formToRecipe(f) {
     cook_minutes: int(f.cook_minutes),
     source_url: String(f.source_url || "").trim() || null,
     keywords: String(f.keywords || "").split(",").map((k) => k.trim()).filter(Boolean),
-    steps: textToSteps(f.steps)
+    steps: formSteps(f)
   };
 }
 
@@ -267,28 +352,51 @@ aquamarine.views.register({
   icon: "chef-hat",
   async render({ path }) {
     const [id, sub] = path.split("/");
-    if (!id) return listPage(await aquamarine.records.list(COLLECTION, search ? { query: search } : {}));
-    if (id === "new") return editPage(null);
-    const record = await aquamarine.records.get(COLLECTION, id);
-    if (sub === "edit") return editPage(record);
-    if (sub === "delete") return deletePage(record);
-    return recipePage(record);
+    if (!(id === "new" || sub === "edit")) drafts.clear();
+    try {
+      if (!id) return listPage(await aquamarine.records.list(COLLECTION, search ? { query: search } : {}));
+      if (id === "new") return editPage(null, drafts.get(path));
+      const record = await aquamarine.records.get(COLLECTION, id);
+      if (sub === "edit") return editPage(record, drafts.get(path));
+      if (sub === "delete") return deletePage(record);
+      return recipePage(record);
+    } finally {
+      problem = "";
+    }
   },
   async action(name, data, { path }) {
     const [id] = path.split("/");
-    if (name === "search") { search = String(data.query || "").trim(); return; }
+    if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") { await aquamarine.records.delete(COLLECTION, id); return { go: "" }; }
     if (name === "save") {
-      const recipe = formToRecipe(data);
-      if (id === "new") {
-        const created = await aquamarine.records.create(COLLECTION, withoutNulls(recipe));
-        return { go: created.id };
-      }
+      const draft = formToDraft(data);
+      const [op, index] = String(data.op || "save").split(":");
+      const at = Number(index);
+      if (op === "add") draft.steps.push({ instruction: "", uses: draft.steps.length ? [draft.steps.length - 1] : [] });
+      if (op === "remove") draft.steps = moveStep(draft.steps, at, null);
+      if (op === "up" && at > 0) draft.steps = moveStep(draft.steps, at, at - 1);
+      if (op === "down" && at < draft.steps.length - 1) draft.steps = moveStep(draft.steps, at, at + 1);
+      if (op !== "save") { drafts.set(path, draft); return; }
+      const steps = draft.steps.filter((s) => s.instruction || s.ingredients);
+      if (!draft.name) problem = "Give the recipe a name.";
+      else if (steps.some((s) => !s.instruction)) problem = "Every step needs an instruction.";
+      else if (!steps.length) problem = "Add at least one step.";
+      if (problem) { drafts.set(path, draft); return; }
+      drafts.delete(path);
+      const recipe = { ...draft, steps: compactUses(moveEmpty(draft.steps)) };
+      if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe))).id };
       await aquamarine.records.update(COLLECTION, id, recipe);
       servingsFor.delete(id);
       return { go: id };
     }
   }
 });
+
+// Removes blank steps, renumbering `uses` as moveStep does.
+function moveEmpty(steps) {
+  let out = steps;
+  for (let i = out.length - 1; i >= 0; i--) if (!out[i].instruction && !out[i].ingredients) out = moveStep(out, i, null);
+  return out;
+}

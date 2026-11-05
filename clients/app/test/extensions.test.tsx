@@ -80,7 +80,7 @@ describe("install, enable, disable, uninstall", () => {
     const entries = await host.index();
     expect(entries.map((e) => e.id)).toEqual(["word-count", "recipes", "people"]);
     await host.install(entries[0]);
-    expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index" }]);
+    expect(host.states()).toMatchObject([{ id: "word-count", enabled: false, running: false, source: "index", official: true }]);
 
     await host.enable("word-count");
     const minted = server.state.requests.find((r: any) => r.path === "/settings/devices" && r.method === "POST")!;
@@ -145,6 +145,20 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     await settle();
     expect(host.states().map((s) => s.id)).toEqual(["two"]);
+  });
+
+  // An author name is free text, so only the server's own index makes an extension official.
+  it("marks an extension from a custom index as unofficial, also after a restart", async () => {
+    const { store, host } = await workspace();
+    host.setIndexUrl("https://mirror.test/extensions/index.json");
+    await host.install((await host.index()).find((e) => e.id === "people")!);
+    expect(host.states()[0]).toMatchObject({ id: "people", official: false });
+    expect(host.indexIsOfficial).toBe(false);
+
+    host.setIndexUrl("");
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    expect(again.states()[0]).toMatchObject({ id: "people", official: false });
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {
@@ -299,31 +313,28 @@ async function community(id: string) {
   return ctx;
 }
 
-const BANANA_BREAD = `Preheat oven to 350°F
-uses: none
+// The recipe form as a browser would submit it: one entry per step, and the
+// earlier steps each one combines as ticked boxes.
+const BANANA_BREAD = {
+  recipe_name: "Banana bread", servings: "1", servings_unit: "loaf",
+  step_index: ["0", "1", "2", "3", "4", "5", "6"],
+  step_instruction: ["Preheat oven to 350°F", "Cream together", "Beat in", "Sift together", "Stir in", "Fold in", "Bake"],
+  step_minutes: ["", "", "", "", "", "", "60"],
+  step_ingredients: ["", "1/2 cup butter, softened\n1 cup sugar", "2 eggs\n3 ripe bananas, mashed", "2 cup flour\n1 tsp baking soda\n1/4 tsp salt", "", "1/2 cup walnuts, chopped", ""],
+  step_uses_2: ["1"], step_uses_4: ["2", "3"], step_uses_5: ["4"], step_uses_6: ["5"]
+};
 
-Cream together
-- 1/2 cup butter, softened
-- 1 cup sugar
-
-Beat in
-- 2 eggs
-- 3 ripe bananas, mashed
-
-Sift together
-uses: none
-- 2 cup flour
-- 1 tsp baking soda
-- 1/4 tsp salt
-
-Stir in
-uses: 3, 4
-
-Fold in
-- 1/2 cup walnuts, chopped
-
-Bake
-minutes: 60`;
+// What submitting the view's form would send, as the view's submit handler builds it.
+function submitted(html: string, op: string) {
+  const el = document.createElement("div");
+  el.innerHTML = sanitizeView(html);
+  const out: Record<string, string | string[]> = { op };
+  for (const [key, value] of new FormData(el.querySelector("form")!)) {
+    if (key.endsWith("[]")) ((out[key.slice(0, -2)] ||= []) as string[]).push(String(value));
+    else out[key] = String(value);
+  }
+  return out;
+}
 
 describe("extension tabs", () => {
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
@@ -332,7 +343,11 @@ describe("extension tabs", () => {
     expect(server.state.extensions.recipes.tools.map((t: any) => t.name)).toEqual(["import", "list", "get", "update"]);
     expect(host.views()).toEqual([{ extensionId: "recipes", id: "recipes", name: "Recipes", icon: "chef-hat" }]);
 
-    const id = await host.viewAction("recipes", "recipes", "save", { recipe_name: "Banana bread", servings: "1", servings_unit: "loaf", steps: BANANA_BREAD }, "new");
+    // Moving "Cream together" above the preheat note goes through the redrawn
+    // form; "Beat in" must follow it to its new number for the table to match.
+    const edit = (data: Record<string, unknown>) => host.viewAction("recipes", "recipes", "save", data, "new");
+    await edit({ ...BANANA_BREAD, op: "up:1" });
+    const id = await edit(submitted(await host.renderView("recipes", "recipes", "new"), "save"));
     const saved = [...server.state.requests].reverse().find((r: any) => r.method === "POST" && r.path === "/extensions/recipes/records/recipes")!;
     expect(saved.headers.Authorization).toBe(`Bearer ${store.read("ext_token:a1:recipes")}`);
     expect(server.state.records[0]).toMatchObject({ id, data: { name: "Banana bread", servings: 1 } });
@@ -367,8 +382,8 @@ describe("extension tabs", () => {
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
     const { host, server, store } = await community("people");
     const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("people", "people", name, data, path);
-    const ada = await act("save", { full_name: "Ada", birthday: "--12-10", rel_person: [""], rel_kind: [""], date_label: [""], date_value: [""] }, "new");
-    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"], date_label: [""], date_value: [""] }, "new");
+    const ada = await act("save", { full_name: "Ada", birthday_month: ["12"], birthday_day: ["10"], birthday_year: [""] }, "new");
+    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"] }, "new");
     await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, ada);
     await act("log", { kind: "met", date: "2026-11-02" }, grace);
 

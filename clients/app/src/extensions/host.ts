@@ -41,6 +41,8 @@ export interface Installed {
   manifest: Manifest;
   code: string;
   source: Source;
+  // Installed from the server's own index rather than a custom index or the folder.
+  official: boolean;
 }
 
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
@@ -53,6 +55,7 @@ export interface ExtensionState {
   id: string;
   manifest: Manifest;
   source: Source;
+  official: boolean;
   enabled: boolean;
   running: boolean;
   error: string | null;
@@ -178,8 +181,10 @@ export class ExtensionHost extends EventTarget {
       const saved = this.store.read(`ext:${id}`);
       if (!saved) continue;
       try {
-        const { manifest, code } = JSON.parse(saved);
-        this.installed.set(id, { manifest: validateManifest(manifest), code: String(code), source: "index" });
+        const { manifest, code, official } = JSON.parse(saved);
+        // Installs saved before the flag existed count as official only while no custom index is set.
+        const fromServer = typeof official === "boolean" ? official : this.indexIsOfficial;
+        this.installed.set(id, { manifest: validateManifest(manifest), code: String(code), source: "index", official: fromServer });
       } catch (e) {
         this.errors.set(id, (e as Error).message);
       }
@@ -219,7 +224,7 @@ export class ExtensionHost extends EventTarget {
         const manifest = validateManifest(JSON.parse(await this.fs.readText(`${dir}/${entry.name}/manifest.json`)));
         const code = await this.fs.readText(`${dir}/${entry.name}/${manifest.main}`);
         if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
-        this.installed.set(manifest.id, { manifest, code, source: "folder" });
+        this.installed.set(manifest.id, { manifest, code, source: "folder", official: false });
       } catch (e) {
         this.errors.set(entry.name, `${entry.name}: ${(e as Error).message}`);
       }
@@ -241,7 +246,7 @@ export class ExtensionHost extends EventTarget {
   states(): ExtensionState[] {
     const enabled = this.list(this.enabledKey);
     return [...this.installed.values()]
-      .map(({ manifest, source }) => ({ id: manifest.id, manifest, source, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
+      .map(({ manifest, source, official }) => ({ id: manifest.id, manifest, source, official, enabled: enabled.includes(manifest.id), running: this.running.has(manifest.id), error: this.errors.get(manifest.id) || null }))
       .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
   }
 
@@ -254,6 +259,11 @@ export class ExtensionHost extends EventTarget {
 
   get indexUrl() {
     return this.store.read("ext_index_url") || `${this.store.server}/extensions/index.json`;
+  }
+
+  // The server's own index lists the extensions shipped with Aquamarine.
+  get indexIsOfficial() {
+    return !this.store.read("ext_index_url");
   }
 
   setIndexUrl(url: string) {
@@ -276,9 +286,10 @@ export class ExtensionHost extends EventTarget {
     if (current?.source === "folder") throw new Error(`${manifest.name} is already loaded from the extensions folder`);
     const code = await (await this.fetchOk(new URL(manifest.main, base).href)).text();
     if (code.length > CODE_LIMIT) throw new Error(`${manifest.main} is larger than ${CODE_LIMIT / 1024} KB`);
-    this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code }));
+    const official = this.indexIsOfficial;
+    this.store.write(`ext:${manifest.id}`, JSON.stringify({ manifest, code, official }));
     this.setList("ext_installed", [...new Set([...this.list("ext_installed"), manifest.id])]);
-    this.installed.set(manifest.id, { manifest, code, source: "index" });
+    this.installed.set(manifest.id, { manifest, code, source: "index", official });
     this.errors.delete(manifest.id);
     if (current && this.running.has(manifest.id)) { this.stop(manifest.id); this.start(manifest.id); }
     this.changed();
