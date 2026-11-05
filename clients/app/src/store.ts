@@ -125,6 +125,8 @@ export class Store extends EventTarget {
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _flushing: Promise<void> | null = null;
   private _refreshAgain = false;
+  // The snapshot as last written to storage.
+  private _snapshot: string | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
   // the change throws its results away instead of writing them into the
   // new workspace.
@@ -140,7 +142,10 @@ export class Store extends EventTarget {
   // Storage ----------------------------------------------------------------
 
   read(key: string) { return this.storage.getItem(key); }
-  write(key: string, value: unknown) { value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value)); }
+  write(key: string, value: unknown) {
+    value == null ? this.storage.removeItem(key) : this.storage.setItem(key, String(value));
+    if (key === "snapshot") this._snapshot = value == null ? null : String(value);
+  }
 
   get server() { return this.read("server"); }
   get token() { return this.read("token"); }
@@ -414,6 +419,8 @@ export class Store extends EventTarget {
     const generation = this._generation;
     this.syncing = true;
     try {
+      // A sync that sent and received nothing leaves the snapshot as it was.
+      let received = this.outbox.length > 0;
       if (this.outbox.length) await this.flush();
       if (this.stale(generation)) return;
       let touched = false;
@@ -423,6 +430,7 @@ export class Store extends EventTarget {
       while (more) {
         const feed = await this.api.changes(this.cursor);
         if (this.stale(generation)) return;
+        if (feed.changes.length) received = true;
         for (const change of feed.changes) {
           if (change.type === "Account" || change.type === "Tag") meChanged = true;
           else touched = this.apply(change) || touched;
@@ -443,7 +451,7 @@ export class Store extends EventTarget {
       this.error = null;
       this.offline = false;
       this.syncedAt = new Date();
-      this.snapshot();
+      if (received || me || today) this.snapshot();
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
@@ -1408,8 +1416,9 @@ export class Store extends EventTarget {
 
   // Persistence ------------------------------------------------------------
 
+  // Storage writes are synchronous, so an unchanged snapshot is not written again.
   snapshot() {
-    this.write("snapshot", JSON.stringify({
+    const text = JSON.stringify({
       me: this.me,
       today: this.today,
       tasks: [...this.tasks.values()],
@@ -1421,11 +1430,13 @@ export class Store extends EventTarget {
       calendars: [...this.calendars],
       outbox: this.outbox,
       adopted: [...this.adopted]
-    }));
+    });
+    if (text !== this._snapshot) this.write("snapshot", text);
   }
 
   restore() {
     const raw = this.read("snapshot");
+    this._snapshot = raw;
     if (!raw) return;
     try {
       const data = JSON.parse(raw);
