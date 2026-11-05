@@ -49,6 +49,8 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     page = as_account(@account) { @account.pages.create!(title: "Draft", body: "teh quick fox") }
     _, _, elsewhere = create_workspace("elsewhere@aquamarine.test")
     hidden = as_account(elsewhere) { elsewhere.tasks.create!(title: "Secret task") }
+    hidden_page = as_account(elsewhere) { elsewhere.pages.create!(title: "Secret page") }
+    picked = as_account(@account) { @account.pages.create!(title: "Launch plan") }
     thinking = { type: "thinking", thinking: "Fix the typo.", signature: "sig-abc" }
     replies = [
       anthropic([ thinking, { type: "tool_use", id: "tu_1", name: "notes_update", input: { id: page.id, body: "the quick fox" } } ], "tool_use"),
@@ -58,7 +60,7 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     stub_request(:post, ANTHROPIC).to_return { |request| sent << JSON.parse(request.body); replies.shift }
 
     post api_v1_ai_runs_path, headers: @headers, as: :json,
-      params: { prompt: "fix spelling", context: { selection: "teh quick fox", page_id: page.id, task_ids: [ hidden.id ] } }
+      params: { prompt: "fix spelling", context: { selection: "teh quick fox", page_id: page.id, task_ids: [ hidden.id ], page_ids: [ picked.id, hidden_page.id ] } }
     assert_response :created
 
     first, second = sent
@@ -66,6 +68,8 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     assert_includes question, "<selection>\nteh quick fox\n</selection>"
     assert_includes question, page.id
     assert_not_includes question, "Secret task"
+    assert_includes question, "Launch plan"
+    assert_not_includes question, "Secret page"
     assert_equal({ "type" => "thinking", "thinking" => "Fix the typo.", "signature" => "sig-abc" }, second["messages"][1]["content"][0])
     assert_equal "tool_result", second["messages"][2]["content"][0]["type"]
 

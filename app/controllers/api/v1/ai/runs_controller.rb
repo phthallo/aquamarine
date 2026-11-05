@@ -14,7 +14,7 @@ class Api::V1::Ai::RunsController < Api::V1::Ai::BaseController
     prompt = params[:prompt].to_s.strip
     return render(json: { error: "Ask something first." }, status: :unprocessable_entity) if prompt.blank?
 
-    context = params.fetch(:context, {}).permit(:selection, :page_id, :screen, task_ids: [], event_ids: []).to_h
+    context = params.fetch(:context, {}).permit(:selection, :page_id, :screen, task_ids: [], event_ids: [], page_ids: []).to_h
     run = ::Ai::Agent.new(user: Current.user, account: account, prompt: prompt, context: context).run!
     render json: run.as_json, status: run.status == "failed" ? :bad_gateway : :created
   end

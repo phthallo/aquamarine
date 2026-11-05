@@ -96,6 +96,8 @@ class Ai::Agent
     records["selected_tasks"] = tasks.map { serialize(_1) } if tasks.any?
     events = @account.calendar_events.where(id: Array(@context["event_ids"]).first(CONTEXT_RECORDS).map(&:to_s))
     records["selected_events"] = events.map { serialize(_1) } if events.any?
+    pages = @account.pages.active.where(id: Array(@context["page_ids"]).first(CONTEXT_RECORDS).map(&:to_s))
+    records["selected_pages"] = pages.map { serialize(_1) } if pages.any?
     records["screen"] = @context["screen"].to_s.first(40) if @context["screen"].present?
     records
   rescue ActiveRecord::StatementInvalid

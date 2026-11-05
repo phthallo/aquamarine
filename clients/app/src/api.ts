@@ -3,6 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep } from "./types";
+import type { AiAction, AiContext, AiProvider, AiRun, AiServer, AiSettings } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -289,4 +290,25 @@ export class Api {
   }
   syncConnection(provider: string) { return this.post(`/settings/connections/${provider}/sync`); }
   disconnect(provider: string) { return this.delete(`/settings/connections/${provider}`); }
+
+  // AI, per user
+  aiSettings() { return this.get<AiSettings>("/ai/settings"); }
+  updateAiSettings(attrs: { ai_enabled: boolean }) { return this.patch<AiSettings>("/ai/settings", attrs); }
+  createAiProvider(attrs: Partial<AiProvider> & { api_key?: string }) { return this.post<AiProvider>("/ai/providers", attrs); }
+  // A blank `api_key` keeps the saved one; `clear_key` removes it.
+  updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
+  deleteAiProvider(id: string) { return this.delete(`/ai/providers/${id}`); }
+  testAiProvider(id: string) { return this.post<{ ok: boolean; reply: string }>(`/ai/providers/${id}/test`); }
+  createAiServer(attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
+  updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
+  deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }
+  // Connects and lists the server's tools again.
+  refreshAiServer(id: string) { return this.post<AiServer>(`/ai/servers/${id}/refresh`); }
+  // The browser URL that starts the server's OAuth sign-in.
+  aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
+  // Runs the agent to the end; writes come back as proposed actions.
+  aiRun(prompt: string, context: AiContext) { return this.post<AiRun>("/ai/runs", { prompt, context }); }
+  applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
+  rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
+  undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
 }

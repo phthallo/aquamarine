@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { App } from "../src/app";
+import { settingsScreen } from "../src/screens/settings";
+import { openExternal } from "../src/platform.js";
+
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null }));
+
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+// The fake server plus the /ai routes, with every AI request recorded.
+function aiServer() {
+  const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
+  const ai: { method: string; path: string; body: any }[] = [];
+  const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
+  const settings = { ai_enabled: false, ready: false, providers: [], servers: [] as any[] };
+  const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
+    const url = String(input);
+    const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+    if (!path.startsWith("/ai/")) return server.fetch(url, init);
+    const method = init.method || "GET";
+    const body = init.body ? JSON.parse(init.body as string) : {};
+    ai.push({ method, path, body });
+    if (path === "/ai/settings" && method === "GET") return json(settings);
+    if (path === "/ai/settings") return json({ ...settings, ai_enabled: body.ai_enabled });
+    if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
+    if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
+    if (path === "/ai/runs") return json({ id: "r1", prompt: body.prompt, reply: "Renamed it.", status: "done", error: null, actions: [action] }, 201);
+    if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
+    return json({ error: "not found" }, 404);
+  };
+  return { server, ai, fetch };
+}
+
+afterEach(() => {
+  cleanup();
+  document.getElementById("note")?.remove();
+  location.hash = "";
+});
+
+describe("AI", () => {
+  it("opens only for a user who turned it on, and sends the selected text and records with the question", async () => {
+    location.hash = "#/inbox";
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    expect(document.querySelector(".ai-bar")).toBeNull();
+    expect(ai).toEqual([]);
+
+    store.setAiEnabled(true);
+    const row = document.querySelector<HTMLElement>('[data-ref="task:t1"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(row);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    fireEvent.keyDown(document, { key: "J", ctrlKey: true, shiftKey: true });
+    await wait();
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    expect(bar.querySelector(".ai-context")!.textContent).toBe("With selected text, 1 task");
+
+    const input = bar.querySelector("textarea")!;
+    fireEvent.input(input, { target: { value: "rename this to oat milk" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "inbox", selection: "Buy milk", task_ids: ["t1"] } } });
+    expect(bar.querySelector(".ai-reply")!.textContent).toBe("Renamed it.");
+
+    fireEvent.click([...bar.querySelectorAll("button")].find((b) => b.textContent === "Accept")!);
+    await wait();
+    expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
+    expect(bar.querySelector(".ai-actions li")!.textContent).toContain("Done");
+    store.stop();
+  });
+
+  it("turns AI on in settings and sends a new OAuth server to the browser to sign in", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    fireEvent.change(el.querySelector<HTMLInputElement>('[role=switch]')!, { target: { checked: true } });
+    await wait();
+    expect(store.aiEnabled).toBe(true);
+
+    const form = el.querySelector<HTMLFormElement>("form:has(#ai-server-name)")!;
+    fireEvent.input(form.querySelector("#ai-server-name")!, { target: { value: "Notion" } });
+    fireEvent.input(form.querySelector('[aria-label="Server URL"]')!, { target: { value: "https://mcp.notion.com/mcp" } });
+    fireEvent.submit(form);
+    await wait();
+    expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
+    expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
+    el.remove();
+    store.stop();
+  });
+});

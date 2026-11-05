@@ -83,6 +83,13 @@ export class Store extends EventTarget {
     this._me = { ...this._me, tag_colors: next };
     this.changed();
   }
+  // Per user, off until they turn it on; nothing calls a model while it is off.
+  get aiEnabled() { return !!this._me?.user?.ai_enabled; }
+  setAiEnabled(on: boolean) {
+    if (!this._me) return;
+    this._me = { ...this._me, user: { ...this._me.user, ai_enabled: on } };
+    this.changed();
+  }
   today: Today | null = null;
   tasks = new Map<string, Task>();
   projects = new Map<string, Project>();

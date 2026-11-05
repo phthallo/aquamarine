@@ -735,6 +735,19 @@ button.page-row:hover { background: var(--surface-2); }
 .palette li .glyph { width: 18px; display: inline-flex; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .palette li .kind { margin-left: auto; font-size: 12px; color: var(--ink-3); }
 .palette .none { padding: 14px 16px; color: var(--ink-3); font-size: 14px; }
+.ai-bar textarea { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; font-size: 16px; background: none; outline: none; color: var(--ink); border-radius: 0; resize: none; font: inherit; }
+.ai-bar .ai-context { display: flex; gap: 12px; padding: 6px 16px; font-size: 12px; }
+.ai-bar .ai-busy { margin-left: auto; }
+.ai-bar .ai-error { color: var(--danger); font-size: 13px; margin: 0; padding: 8px 16px; }
+.ai-bar .ai-result { padding: 4px 16px 14px; max-height: 55vh; overflow-y: auto; }
+.ai-bar .ai-reply { white-space: pre-wrap; font-size: 14px; line-height: 1.5; margin: 8px 0; }
+.ai-bar .ai-actions { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.ai-bar .ai-actions li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 14px; }
+.ai-bar .ai-actions li .summary { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.ai-bar .ai-actions li .row { display: flex; align-items: center; gap: 6px; }
+.ai-bar .ai-actions li[data-status="rejected"] .summary, .ai-bar .ai-actions li[data-status="undone"] .summary { color: var(--ink-3); text-decoration: line-through; }
+.ai-form select, .ai-form input { max-width: 100%; }
+.ai-tools { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: 13px; }
 
 /* Search and notifications open over the app from the sidebar header. */
 .search-pop { padding: 12px; max-height: 70vh; overflow-y: auto; }
