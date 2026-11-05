@@ -1,0 +1,50 @@
+import { createSignal, For, onMount, Show } from "solid-js";
+import type { Store } from "../../store";
+import type { AiConversation, AiRun } from "../../types";
+import { Button } from "~/ui/button";
+import { attempt } from "../../notify";
+import { fmtDate, fmtTime } from "../../format";
+import { confirm } from "../confirm";
+import { AiRunView } from "../ai_bar";
+import { Row } from "./row";
+
+// The user's past AI conversations, newest first; one opens to show every
+// message and what became of its changes.
+export function AiHistory(props: { store: Store }) {
+  const api = () => props.store.api;
+  const [list, setList] = createSignal<AiConversation[]>([]);
+  const [open, setOpen] = createSignal<string | null>(null);
+  const [runs, setRuns] = createSignal<AiRun[]>([]);
+  onMount(() => attempt(async () => setList(await api().aiConversations())));
+
+  async function toggle(c: AiConversation) {
+    if (open() === c.id) return setOpen(null);
+    if (await attempt(async () => setRuns(await api().aiConversation(c.id)))) setOpen(c.id);
+  }
+  async function remove(c: AiConversation) {
+    if (!(await confirm("Delete this conversation?", { body: "Changes you accepted stay.", action: "Delete", danger: true }))) return;
+    if (await attempt(() => api().deleteAiConversation(c.id))) setList(list().filter((x) => x.id !== c.id));
+  }
+  const when = (at: string) => `${fmtDate(new Date(at))} ${fmtTime(at, props.store.timeFormat)}`;
+
+  return (
+    <div class="group ai-history">
+      <h2>History</h2>
+      <Show when={list().length} fallback={<p class="muted">Questions you ask in the AI bar show up here.</p>}>
+        <For each={list()}>{(c) => (
+          <>
+            <Row label={c.prompt} hint={`${when(c.created_at)}${c.runs > 1 ? ` · ${c.runs} messages` : ""}`}>
+              <div class="row">
+                <Button size="sm" variant="outline" aria-expanded={open() === c.id} onClick={() => toggle(c)}>{open() === c.id ? "Hide" : "Show"}</Button>
+                <Button size="sm" variant="destructive" onClick={() => remove(c)}>Delete</Button>
+              </div>
+            </Row>
+            <Show when={open() === c.id}>
+              <div class="ai-history-thread"><For each={runs()}>{(run) => <AiRunView run={run} />}</For></div>
+            </Show>
+          </>
+        )}</For>
+      </Show>
+    </div>
+  );
+}

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_05_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_05_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -71,8 +71,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_120000) do
     t.string "error"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.uuid "conversation_id", null: false
+    t.jsonb "question"
     t.index ["account_id"], name: "index_ai_runs_on_account_id"
     t.index ["ai_provider_id"], name: "index_ai_runs_on_ai_provider_id"
+    t.index ["conversation_id", "created_at"], name: "index_ai_runs_on_conversation_id_and_created_at"
     t.index ["user_id"], name: "index_ai_runs_on_user_id"
   end
 
@@ -550,6 +553,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_120000) do
   add_foreign_key "ai_providers", "users"
   add_foreign_key "ai_runs", "accounts"
   add_foreign_key "ai_runs", "ai_providers", on_delete: :nullify
+  add_foreign_key "ai_runs", "ai_runs", column: "conversation_id", on_delete: :cascade
   add_foreign_key "ai_runs", "users"
   add_foreign_key "extension_installs", "accounts"
   add_foreign_key "extension_records", "accounts"

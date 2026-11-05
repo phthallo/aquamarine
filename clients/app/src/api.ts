@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiProvider, AiRun, AiServer, AiSettings } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -336,8 +336,14 @@ export class Api {
   // The browser URL that starts the server's OAuth sign-in.
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
   // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
-  aiRun(prompt: string, context: AiContext) { return this.post<AiRun>("/ai/runs", { prompt, context }); }
+  // A reply passes the conversation it belongs to; the server keeps that conversation's context.
+  aiRun(prompt: string, context: AiContext, conversationId?: string) {
+    return this.post<AiRun>("/ai/runs", conversationId ? { prompt, conversation_id: conversationId } : { prompt, context });
+  }
   aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
+  aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
+  aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
+  deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
   applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }

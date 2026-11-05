@@ -106,6 +106,18 @@ class McpWorkspace
     end
   end
 
+  def self.extension_input(install, tool)
+    schema = install.schema_for(tool["collection"])
+    case tool["action"]
+    when "list" then { properties: { query: { type: "string", description: "Text any field contains" },
+      filter: { type: "object", description: "Keep records whose fields contain these values; a list matches when it holds every item" },
+      limit: { type: "integer", minimum: 1, maximum: ExtensionRecord::LIST_LIMIT } } }
+    when "get", "delete" then { properties: { id: ID }, required: %w[id] }
+    when "create" then schema
+    when "update" then schema.except("required").merge("properties" => { "id" => ID }.merge(schema["properties"] || {}), "required" => %w[id])
+    end
+  end
+
   # The scopes a parsed JSON-RPC message needs from `session`, or nil when it
   # has them. A message the server will refuse anyway (unknown tool, unknown
   # URI) needs none.
@@ -232,21 +244,9 @@ class McpWorkspace
   def extension_tool_classes
     extension_tools.filter_map do |name, (install, tool)|
       next unless allowed?(self.class.extension_scope(tool))
-      MCP::Tool.define(name: name, description: "#{install.name}: #{tool['description']}", input_schema: extension_input(install, tool)) do |server_context:, **args|
+      MCP::Tool.define(name: name, description: "#{install.name}: #{tool['description']}", input_schema: self.class.extension_input(install, tool)) do |server_context:, **args|
         server_context[:workspace].run(name, args)
       end
-    end
-  end
-
-  def extension_input(install, tool)
-    schema = install.schema_for(tool["collection"])
-    case tool["action"]
-    when "list" then { properties: { query: { type: "string", description: "Text any field contains" },
-      filter: { type: "object", description: "Keep records whose fields contain these values; a list matches when it holds every item" },
-      limit: { type: "integer", minimum: 1, maximum: ExtensionRecord::LIST_LIMIT } } }
-    when "get", "delete" then { properties: { id: ID }, required: %w[id] }
-    when "create" then schema
-    when "update" then schema.except("required").merge("properties" => { "id" => ID }.merge(schema["properties"] || {}), "required" => %w[id])
     end
   end
 

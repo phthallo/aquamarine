@@ -6,6 +6,7 @@ import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { Row } from "./row";
+import { AiHistory } from "./ai_history";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
   ready: "Ready",
@@ -40,6 +41,7 @@ export function AiSettingsPanel(props: { store: Store }) {
         </div>
         <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled} onChange={setServers} replace={replaceServer} reload={load} />
+        <AiHistory store={props.store} />
       </>
     )}</Show>
   );
