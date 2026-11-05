@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { App } from "../src/app";
+
+let onReload = () => {};
+vi.mock("../src/platform", async (original) => ({
+  ...(await original<typeof import("../src/platform")>()),
+  reloadApp: () => onReload()
+}));
+
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const palette = () => document.querySelector<HTMLElement>(".palette");
+const rows = () => [...(palette()?.querySelectorAll("li") || [])].map((li) => li.textContent);
+
+function setPlatform(value: string) {
+  Object.defineProperty(navigator, "platform", { value, configurable: true });
+}
+
+async function boot(options: Record<string, unknown> = {}) {
+  const server = fakeServer(options);
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+  const view = render(() => <App store={store} />);
+  await store.refresh();
+  await wait();
+  return { server, store, ...view };
+}
+
+async function run(query: string) {
+  fireEvent.keyDown(document, { key: "k", altKey: true });
+  await wait();
+  const input = palette()!.querySelector("input")!;
+  fireEvent.input(input, { target: { value: query } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await wait();
+}
+
+async function openPage(id: string) {
+  location.hash = `#/page/${id}`;
+  await wait(50);
+}
+
+afterEach(() => {
+  cleanup();
+  document.getElementById("note")?.remove();
+  location.hash = "";
+  setPlatform("");
+  onReload = () => {};
+});
+
+describe("command palette", () => {
+  it.each([
+    ["Linux", "Linux x86_64", { altKey: true }, { metaKey: true, altKey: true }],
+    ["a Mac", "MacIntel", { metaKey: true }, { altKey: true }]
+  ])("opens on its shortcut on %s and not on the other chord", async (_name, platform, opens, ignored) => {
+    setPlatform(platform);
+    await boot();
+    fireEvent.keyDown(document, { key: "k", ...ignored });
+    await wait();
+    expect(palette()).toBeNull();
+    fireEvent.keyDown(document, { key: "k", ...opens });
+    await wait();
+    expect(palette()).not.toBeNull();
+  });
+
+  it("opens from the search button and gives focus back to it on Escape", async () => {
+    const { container } = await boot();
+    const search = container.querySelector<HTMLButtonElement>("button[aria-label='Search and commands']")!;
+    search.focus();
+    fireEvent.click(search);
+    await wait();
+    const input = palette()!.querySelector("input")!;
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    await wait();
+    expect(palette()).toBeNull();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("finds pages by scattered letters and hands the query to the full search", async () => {
+    await boot({ pages: [{ id: "p1", title: "Garden plans", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    await wait();
+    fireEvent.input(palette()!.querySelector("input")!, { target: { value: "grdpl" } });
+    expect(rows()[0]).toBe("Garden plansPage");
+    expect(rows().at(-1)).toContain("Search everything for “grdpl”");
+    (palette()!.querySelectorAll("li")[rows().length - 1] as HTMLElement).click();
+    await wait();
+    expect(location.hash).toBe("#/search/grdpl");
+    expect(document.querySelector<HTMLInputElement>(".search-box")!.value).toBe("grdpl");
+  });
+
+  it("lists page actions only on a page, and switches modes and opens publishing from there", async () => {
+    await boot({ pages: [{ id: "p1", title: "Home", body: "Hello", icon: null, updated_at: "2026-11-01T10:00:00Z" }] });
+    fireEvent.keyDown(document, { key: "k", altKey: true });
+    await wait();
+    fireEvent.input(palette()!.querySelector("input")!, { target: { value: "publish page" } });
+    expect(rows().filter((r) => r!.includes("This page"))).toEqual([]);
+    fireEvent.keyDown(palette()!.querySelector("input")!, { key: "Escape" });
+    await wait();
+
+    const reader = () => document.querySelector(".prose:not([contenteditable])");
+    await openPage("p1");
+    expect(reader()?.textContent?.trim()).toBe("Hello");
+    await run("edit mode");
+    expect(reader()).toBeNull();
+    expect(document.querySelector(".props-editor")).not.toBeNull();
+    await run("reader");
+    expect(reader()?.textContent?.trim()).toBe("Hello");
+
+    await run("publish page");
+    expect(document.querySelector(".publish-panel")?.textContent).toContain("Not published");
+  });
+
+  it("asks before archiving a published page and archives once confirmed", async () => {
+    const { store } = await boot({
+      pages: [{ id: "p1", title: "Home", body: "Hi", icon: null, updated_at: "2026-11-01T10:00:00Z", publication: { path: "/p/home", live: true, stale: false, published_at: "2026-11-02T10:00:00Z" } }]
+    });
+    await openPage("p1");
+    await run("archive page");
+    const dialog = document.querySelector<HTMLElement>(".confirm")!;
+    expect(dialog.textContent).toContain("Delete “Home” and unpublish it?");
+    expect(store.pages.get("p1")!.archived_at).toBeFalsy();
+    fireEvent.click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "Delete and unpublish")!);
+    await wait(50);
+    expect(store.pages.get("p1")!.archived_at).toBeTruthy();
+    expect(location.hash).toBe("#/pages");
+  });
+
+  it("reloads the app", async () => {
+    await boot();
+    let reloads = 0;
+    onReload = () => { reloads++; };
+    await run("reload app");
+    expect(reloads).toBe(1);
+  });
+});

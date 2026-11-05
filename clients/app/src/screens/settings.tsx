@@ -64,6 +64,10 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
   );
 }
 
+export async function confirmSignOut(store: Store) {
+  if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) store.signOut();
+}
+
 export function Settings(props: { store: Store }) {
   const store = useStore(props.store);
   const vault = () => store().vault;
@@ -76,9 +80,7 @@ export function Settings(props: { store: Store }) {
     const path = await vault().fs.pickFolder("Move the workspace to another folder");
     if (path) await attempt(() => vault().open(path));
   }
-  async function signOut() {
-    if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) props.store.signOut();
-  }
+  const signOut = () => confirmSignOut(props.store);
   async function deleteWorkspace() {
     const offline = (urls: string[]) =>
       `${urls.length === 1 ? "1 published page goes" : `${urls.length} published pages go`} offline for good: ${shortList(urls)}.`;

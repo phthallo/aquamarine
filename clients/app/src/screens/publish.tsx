@@ -40,12 +40,31 @@ const STATE_LABELS: Record<State, string> = {
   none: "Not published", live: "Published", stale: "Changes not published", expired: "Expired", down: "Taken down"
 };
 
+// Asks first when published pages link here, since those links go grey.
+export async function confirmUnpublish(store: Store, page: Page): Promise<{ confirmTakedown: boolean } | null> {
+  const linkers = publishedLinkers(store, page);
+  if (!linkers.length) return { confirmTakedown: false };
+  const names = shortList(linkers.map((p) => `“${p.title}”`));
+  const ok = await confirm(`Unpublish “${page.title || "Untitled"}”?`, {
+    body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
+  });
+  return ok ? { confirmTakedown: true } : null;
+}
+
+export function copyPublicLink(store: Store, page: Page) {
+  const link = page.publication && store.publicUrl(page.publication);
+  if (!link) return Promise.resolve(false);
+  return attempt(async () => { await navigator.clipboard.writeText(link); note("Link copied"); });
+}
+
 // The globe button in the page toolbar and the panel it opens. A dot on the
-// button means the page changed since it was last published.
-export function PublishButton(props: { store: Store; page: Page }) {
+// button means the page changed since it was last published. `register`
+// hands out a way to open the panel from elsewhere.
+export function PublishButton(props: { store: Store; page: Page; register?: (open: () => void) => void }) {
   const store = useStore(props.store);
   const page = () => store().pages.get(props.page.id) ?? props.page;
   const [open, setOpen] = createSignal(false);
+  props.register?.(() => setOpen(true));
   const live = () => page().publication?.live;
   return (
     <Popover open={open()} onOpenChange={setOpen} placement="bottom-end">
@@ -128,16 +147,10 @@ function PublishPanel(props: { store: Store; page: Page }) {
   }
 
   async function unpublish() {
-    const linkers = publishedLinkers(props.store, props.page);
-    if (linkers.length) {
-      const names = shortList(linkers.map((p) => `“${p.title}”`));
-      const ok = await confirm(`Unpublish “${props.page.title || "Untitled"}”?`, {
-        body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
-      });
-      if (!ok) return;
-    }
+    const options = await confirmUnpublish(props.store, props.page);
+    if (!options) return;
     setBusy(true);
-    if (await attempt(async () => mutate(await props.store.unpublish(pageId, linkers.length > 0)))) recheck();
+    if (await attempt(async () => mutate(await props.store.unpublish(pageId, options.confirmTakedown)))) recheck();
     setBusy(false);
   }
 
@@ -163,7 +176,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
         {(link) => (
           <div class="publish-url">
             <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
-            <Button size="sm" variant="outline" onClick={() => attempt(async () => { await navigator.clipboard.writeText(link()); note("Link copied"); })}>Copy</Button>
+            <Button size="sm" variant="outline" onClick={() => copyPublicLink(props.store, props.page)}>Copy</Button>
           </div>
         )}
       </Show>

@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, onMount, For, Show } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Pencil, Star } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Globe, Link, Pencil, Star } from "lucide-solid";
 import { RichEditor, SourceEditor } from "./page_editors";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -13,7 +13,8 @@ import { render, properties, setProperties, outline, linkTargets, wordCount } fr
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
-import { PublishButton } from "./publish";
+import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
+import type { Command } from "./palette";
 
 // Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
@@ -59,6 +60,7 @@ type Mode = (typeof MODES)[number];
 interface PageHandle {
   shortcut(e: KeyboardEvent): boolean;
   flush(): void;
+  commands(): Command[];
 }
 
 // Viewer and editor for one page. Edits save a moment after typing stops,
@@ -212,8 +214,40 @@ function PageEditor(props: PageViewProps) {
       .sort((a, b) => a.title.localeCompare(b.title));
   });
 
+  let openPublish: (() => void) | undefined;
+  async function unpublish(p: Page) {
+    const options = await confirmUnpublish(props.store, p);
+    if (options) await attempt(() => props.store.unpublish(p.id, options.confirmTakedown));
+  }
+
+  // The toolbar's actions, for the palette. Each shows only where its button does.
+  function commands(): Command[] {
+    const modes: Command[] = [
+      { label: "Read mode", glyph: BookOpen, aliases: ["reader", "view", "preview"], run: () => switchTo("read") },
+      { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
+      { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
+    ].filter((_, i) => MODES[i] !== mode());
+    const p = serverId() ? page() : undefined;
+    if (!p) return modes;
+    const live = !p.archived_at && p.publication?.live;
+    return [
+      ...modes,
+      ...(!p.archived_at ? [{ label: live ? "Publish settings" : "Publish page", glyph: Globe, aliases: ["share", "web"], run: () => openPublish?.() }] : []),
+      ...(live ? [
+        { label: "Copy public link", glyph: Link, aliases: ["share", "url"], run: () => copyPublicLink(props.store, p) },
+        { label: "Unpublish page", glyph: Globe, aliases: ["take down"], run: () => unpublish(p) }
+      ] : []),
+      { label: p.favorite ? "Remove from favorites" : "Add to favorites", glyph: Star, aliases: ["star", "favourite"], run: () => attempt(() => props.store.favoritePage(p.id)) },
+      { label: "Duplicate page", glyph: Copy, aliases: ["copy page"], run: duplicate },
+      p.archived_at
+        ? { label: "Restore page", glyph: ArchiveRestore, run: () => attempt(() => props.store.restorePage(p.id)) }
+        : { label: "Archive page", glyph: Archive, aliases: ["delete", "trash"], run: archive }
+    ];
+  }
+
   props.register?.({
     flush,
+    commands,
     shortcut(e) {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "e") {
@@ -229,7 +263,11 @@ function PageEditor(props: PageViewProps) {
       return false;
     }
   });
+  // Closing or reloading the window runs no cleanup, so an edit still on
+  // its timer goes to the outbox, which is kept on this device.
+  window.addEventListener("pagehide", flush);
   onCleanup(() => {
+    window.removeEventListener("pagehide", flush);
     disposed = true;
     flush();
     if (!saving) discardIfBlank();
@@ -255,7 +293,7 @@ function PageEditor(props: PageViewProps) {
         <Show when={serverId() ? page() : undefined}>
           {(p) => (
             <span class="page-actions">
-              <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} /></Show>
+              <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
               <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
               <button type="button" aria-label="Duplicate" title="Duplicate" onClick={duplicate}><Copy size={14} /></button>
               <Show when={p().archived_at} fallback={<button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive size={14} /></button>}>
@@ -374,5 +412,5 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
 export function pageScreen(store: Store, nav: Nav, id: string | null, initialTitle?: string, parentId?: string): Screen {
   let handle: PageHandle | undefined;
   const screen = mountScreen(() => <PageView store={store} nav={nav} id={id} initialTitle={initialTitle} parentId={parentId} register={(h) => (handle = h)} />, "doc");
-  return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false };
+  return { ...screen, shortcut: (e) => handle?.shortcut(e) ?? false, commands: () => handle?.commands() ?? [] };
 }

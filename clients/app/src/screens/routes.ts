@@ -36,6 +36,7 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "settings") return settingsScreen(store, id);
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
+  if (head === "search" && id) return searchScreen(store, nav, decodeURIComponent(id));
   if (head === "ext") return extensionViewScreen(store, nav, path);
   return (SCREENS[head] || todayScreen)(store, nav);
 }
