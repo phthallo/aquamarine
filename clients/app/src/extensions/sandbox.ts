@@ -9,6 +9,7 @@
 // The frame's script is relay.js. The app's own policy must allow it by
 // hash: app_controller.rb computes it, tauri.conf.json lists it.
 import guestSource from "./guest.js?raw";
+import uiSource from "./ui.js?raw";
 import relaySource from "./relay.js?raw";
 import { createGuest, runExtension } from "./guest.js";
 
@@ -26,7 +27,8 @@ export interface Sandbox extends Port {
 }
 
 export interface SandboxInit {
-  manifest: { id: string; name: string; version: string };
+  // `collections` maps each declared collection to its schema, for ui.form and ui.crud.
+  manifest: { id: string; name: string; version: string; collections: Record<string, Record<string, unknown>> };
   methods: string[];
   appVersion: string;
   apiVersion: number;
@@ -41,13 +43,17 @@ export const DENIED_GLOBALS = [
   "indexedDB", "caches", "BroadcastChannel", "WebTransport", "RTCPeerConnection"
 ];
 
+// The UI builders and the guest runtime as one classic script: the worker
+// has no module loader, so their imports and exports are removed.
+const RUNTIME = [uiSource, guestSource].map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
+
 // The whole worker script: the guest runtime, the lockdown, then the
 // extension's code as a separate classic script. Loading it with a
 // captured importScripts instead of eval needs no 'unsafe-eval', and its
 // declarations cannot hoist above the lockdown.
 export function workerSource(code: string, init: SandboxInit) {
   return [
-    guestSource.replace(/^export /gm, ""),
+    RUNTIME,
     "(() => {",
     "const load = self.importScripts.bind(self);",
     `const url = URL.createObjectURL(new Blob([${JSON.stringify(code)}], { type: "text/javascript" }));`,

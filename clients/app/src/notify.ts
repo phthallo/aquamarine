@@ -2,7 +2,8 @@
 
 let noteTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function note(text: string, kind = "") {
+// `action` adds a button, such as Undo; the line then stays up longer.
+export function note(text: string, kind = "", action?: { label: string; run: () => void }) {
   let el = document.getElementById("note");
   if (!el) {
     el = document.createElement("div");
@@ -10,11 +11,19 @@ export function note(text: string, kind = "") {
     el.setAttribute("role", "status");
     document.body.append(el);
   }
-  el.textContent = text;
-  el.className = `note ${kind}`;
-  el.hidden = false;
+  const shown = el;
+  shown.textContent = text;
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => { shown.hidden = true; action.run(); }, { once: true });
+    shown.append(button);
+  }
+  shown.className = `note ${kind}`;
+  shown.hidden = false;
   clearTimeout(noteTimer);
-  noteTimer = setTimeout(() => { el.hidden = true; }, kind === "error" || kind === "warning" ? 6000 : 2500);
+  noteTimer = setTimeout(() => { shown.hidden = true; }, action ? 8000 : kind === "error" || kind === "warning" ? 6000 : 2500);
 }
 
 // Runs an action and shows an API failure as a note. Resolves true on success.

@@ -44,14 +44,16 @@
 .docs-body { max-width: 720px; min-width: 0; font-size: 15px; }
 .docs-body h1 { font-size: 30px; letter-spacing: -0.02em; }
 .docs-body h2 { font-size: 20px; margin: 44px 0 12px; scroll-margin-top: 72px; }
+.docs-body h3 { font-size: 16px; margin: 28px 0 8px; scroll-margin-top: 72px; }
 .docs-body p { margin: 10px 0; }
 .docs-body pre { margin: 12px 0; font-size: 13px; line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .docs-lede { font-size: 17px; color: var(--ink-2); }
 .docs-list { list-style: disc; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+ol.docs-list { list-style: decimal; }
 .docs-table { overflow-x: auto; margin: 12px 0; }
 .docs-table td, .docs-table th { font-size: 14px; }
 .docs-table td:first-child { white-space: nowrap; }
-.docs-table td:first-child code { overflow-wrap: normal; }
+.docs-table td code { overflow-wrap: normal; }
 .docs-index { margin-top: 28px; }
 .docs-index dt { font-weight: 600; margin-top: 18px; }
 .docs-index dd { margin: 4px 0 0; color: var(--ink-2); }

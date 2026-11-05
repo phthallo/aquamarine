@@ -111,7 +111,8 @@ class McpWorkspace
     case tool["action"]
     when "list" then { properties: { query: { type: "string", description: "Text any field contains" },
       filter: { type: "object", description: "Keep records whose fields contain these values; a list matches when it holds every item" },
-      limit: { type: "integer", minimum: 1, maximum: ExtensionRecord::LIST_LIMIT } } }
+      limit: { type: "integer", minimum: 1, maximum: ExtensionRecord::LIST_LIMIT },
+      offset: { type: "integer", minimum: 0, description: "Matching records to skip, for the next page" } } }
     when "get", "delete" then { properties: { id: ID }, required: %w[id] }
     when "create" then schema
     when "update" then schema.except("required").merge("properties" => { "id" => ID }.merge(schema["properties"] || {}), "required" => %w[id])
@@ -254,7 +255,7 @@ class McpWorkspace
     records = install.records(tool["collection"])
     data = args.except(:id).deep_stringify_keys
     case tool["action"]
-    when "list" then ExtensionRecord.search(records, query: args[:query], filter: args[:filter], limit: args[:limit]).map { serialize(_1) }
+    when "list" then ExtensionRecord.search(records, query: args[:query], filter: args[:filter], limit: args[:limit], offset: args[:offset]).map { serialize(_1) }
     when "get" then serialize(records.find(args[:id]))
     when "create" then serialize(records.create!(payload: data))
     when "update"

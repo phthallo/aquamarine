@@ -1,0 +1,633 @@
+// The builders behind `aquamarine.ui`. They run in the sandbox next to the
+// extension's code and return HTML in the app's `ext-*` vocabulary; the
+// controls that need the page (pickers, charts, reordering, confirmation,
+// shortcuts) are marked with data attributes that the app's view fills in.
+// Plain JavaScript, concatenated into the worker before guest.js.
+
+// HTML an extension can nest without it being escaped again. Builders
+// return it, and `ui.html` passes it through; anything else is escaped.
+export class Html {
+  constructor(source) { this.source = String(source); }
+  toString() { return this.source; }
+}
+
+export function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// null, undefined and booleans render nothing, so `${done && "Done"}` works.
+function piece(value) {
+  if (value == null || typeof value === "boolean") return "";
+  if (value instanceof Html) return value.source;
+  if (Array.isArray(value)) return value.map(piece).join("");
+  return escapeHtml(value);
+}
+
+export function html(strings, ...values) {
+  if (!Array.isArray(strings)) throw new Error("ui.html is a tagged template: ui.html`<p>${text}</p>`");
+  let out = strings[0];
+  values.forEach((value, i) => { out += piece(value) + strings[i + 1]; });
+  return new Html(out);
+}
+
+const raw = (source) => new Html(source);
+const attr = (name, value) => (value == null || value === false ? "" : value === true ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`);
+
+// Actions named "<kind>:<id>:<what>" belong to a builder and never reach
+// the view's own `action`.
+const LIST = "list";
+const TABLE = "table";
+const CRUD = "crud";
+
+// records.list answers at most PAGE records, and a collection holds at most
+// MAX_RECORDS (ExtensionRecord::LIST_LIMIT and MAX_PER_COLLECTION).
+const PAGE = 500;
+const MAX_RECORDS = 5000;
+
+// Form fields carry this prefix so a property called `name` or `id` does
+// not collide with a form element's own properties, which the app's
+// cleaning would remove.
+const FIELD = "f.";
+
+const ID = /^[a-z0-9_-]+$/;
+function controlId(value, what) {
+  if (typeof value !== "string" || !ID.test(value)) throw new Error(`${what} id must be lowercase letters, digits, - and _`);
+  return value;
+}
+
+function strings(node, out = []) {
+  if (typeof node === "string") out.push(node);
+  else if (Array.isArray(node)) for (const v of node) strings(v, out);
+  else if (node && typeof node === "object") for (const v of Object.values(node)) strings(v, out);
+  return out;
+}
+
+const humanize = (key) => String(key).replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+const typeOf = (prop) => (Array.isArray(prop.type) ? prop.type.find((t) => t !== "null") : prop.type);
+const pad = (n) => String(n).padStart(2, "0");
+
+// Dates ------------------------------------------------------------------------
+
+// "2026-11-05" is a day in the person's timezone, not midnight UTC.
+function parseDate(value) {
+  if (value instanceof Date) return { date: value, dayOnly: false };
+  const s = String(value ?? "");
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (day) return { date: new Date(+day[1], +day[2] - 1, +day[3]), dayOnly: true };
+  const date = new Date(s);
+  return Number.isNaN(date.getTime()) ? null : { date, dayOnly: false };
+}
+
+function relative(date, dayOnly, now) {
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOf(date) - startOf(now)) / 86_400_000);
+  if (!dayOnly && days === 0) {
+    const minutes = Math.round((date.getTime() - now.getTime()) / 60_000);
+    if (Math.abs(minutes) < 60) return rtf.format(minutes, "minute");
+    return rtf.format(Math.round(minutes / 60), "hour");
+  }
+  if (Math.abs(days) < 7) return rtf.format(days, "day");
+  if (Math.abs(days) < 30) return rtf.format(Math.round(days / 7), "week");
+  if (Math.abs(days) < 365) return rtf.format(Math.round(days / 30), "month");
+  return rtf.format(Math.round(days / 365), "year");
+}
+
+function absolute(date, dayOnly, now) {
+  const options = { day: "numeric", month: "short" };
+  if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
+  if (!dayOnly) { options.hour = "numeric"; options.minute = "2-digit"; }
+  return date.toLocaleString(undefined, options);
+}
+
+export function formatDate(value, { relative: rel = false } = {}) {
+  const parsed = parseDate(value);
+  if (!parsed) return new Html("");
+  const { date, dayOnly } = parsed;
+  const now = new Date();
+  const iso = dayOnly ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : date.toISOString();
+  const full = date.toLocaleString(undefined, dayOnly ? { dateStyle: "full" } : { dateStyle: "full", timeStyle: "short" });
+  const shown = rel ? relative(date, dayOnly, now) : absolute(date, dayOnly, now);
+  return html`<time class="ext-time" datetime="${iso}" title="${full}">${shown}</time>`;
+}
+
+// Forms ------------------------------------------------------------------------
+
+function fieldKind(prop) {
+  if (!prop || typeof prop !== "object" || prop.readOnly) return null;
+  if (typeof prop["x-input"] === "string") return prop["x-input"];
+  if (prop.enum) return "select";
+  const type = typeOf(prop);
+  if (type === "boolean") return "checkbox";
+  if (type === "integer" || type === "number") return "number";
+  if (type === "array") {
+    const items = prop.items || {};
+    if (items.enum) return "checkboxes";
+    return !items.type || items.type === "string" ? "lines" : null;
+  }
+  if (type === "string" || type == null) {
+    if (prop.format === "date") return "date";
+    if (prop.format === "date-time") return "datetime";
+    if (prop.format === "email") return "email";
+    if (prop.format === "uri") return "url";
+    return (prop.maxLength || 0) > 200 ? "textarea" : "text";
+  }
+  return null;
+}
+
+function localDateTime(value) {
+  const parsed = parseDate(value);
+  if (!parsed) return "";
+  const d = parsed.date;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const optionLabel = (prop, value) => (prop["x-labels"] && prop["x-labels"][value]) || String(value);
+
+export function notePicker(name, value, { placeholder = "Find a page", required = false } = {}) {
+  return html`<input type="text" class="ext-picker" data-picker="note" name="${name}" value="${value || ""}" placeholder="${placeholder}"${raw(attr("required", required))}>`;
+}
+
+export function tagPicker(name, values, { placeholder = "Add a tag" } = {}) {
+  const list = Array.isArray(values) ? values : [];
+  return html`<input type="text" class="ext-picker" data-picker="tags" name="${name}" value="${list.join(", ")}" placeholder="${placeholder}">`;
+}
+
+function control(kind, name, prop, value, required) {
+  const req = raw(attr("required", required));
+  switch (kind) {
+    case "text": case "email": case "url":
+      return html`<input type="${kind}" name="${name}" value="${value ?? ""}"${raw(attr("maxlength", prop.maxLength) + attr("minlength", prop.minLength))}${req}>`;
+    case "textarea":
+      return html`<textarea name="${name}" rows="4"${raw(attr("maxlength", prop.maxLength))}${req}>${value ?? ""}</textarea>`;
+    case "number":
+      return html`<input type="number" name="${name}" value="${value ?? ""}" step="${typeOf(prop) === "integer" ? "1" : "any"}"${raw(attr("min", prop.minimum) + attr("max", prop.maximum))}${req}>`;
+    case "date":
+      return html`<input type="date" name="${name}" value="${value ?? ""}"${req}>`;
+    case "datetime":
+      return html`<input type="datetime-local" name="${name}" value="${localDateTime(value)}"${req}>`;
+    case "select":
+      return html`<select name="${name}"${req}>${required ? "" : html`<option value="">None</option>`}${prop.enum.map((v) => html`<option value="${v}"${raw(attr("selected", String(v) === String(value ?? "")))}>${optionLabel(prop, v)}</option>`)}</select>`;
+    case "lines":
+      return html`<textarea name="${name}" rows="4">${Array.isArray(value) ? value.join("\n") : ""}</textarea>`;
+    case "tags":
+      return tagPicker(name, value);
+    case "note":
+      return notePicker(name, value, { required });
+    default:
+      return null;
+  }
+}
+
+function field(key, prop, value, required, error) {
+  const kind = fieldKind(prop);
+  if (!kind) return "";
+  const name = FIELD + key;
+  const label = prop.title || humanize(key);
+  const hint = prop.description || (kind === "lines" ? "One per line" : "");
+  const problem = error ? html`<small class="ext-field-error" role="alert">${error}</small>` : "";
+  if (kind === "hidden") return html`<input type="hidden" name="${name}" value="${value ?? ""}">`;
+  if (kind === "checkbox") {
+    return html`<label class="ext-field ext-inline-field"><input type="checkbox" name="${name}" value="true"${raw(attr("checked", value === true))}><span>${label}</span>${problem}</label>`;
+  }
+  if (kind === "checkboxes") {
+    const chosen = Array.isArray(value) ? value.map(String) : [];
+    return html`<fieldset class="ext-fieldset"><legend>${label}</legend>${prop.items.enum.map((v) =>
+      html`<label class="ext-field ext-inline-field"><input type="checkbox" name="${name}[]" value="${v}"${raw(attr("checked", chosen.includes(String(v))))}><span>${optionLabel(prop.items, v)}</span></label>`)}${problem}</fieldset>`;
+  }
+  const input = control(kind, name, prop, value, required);
+  if (!input) return "";
+  return html`<label class="ext-field${error ? " invalid" : ""}"><span>${label}${required ? html` <abbr title="required">*</abbr>` : ""}</span>${input}${hint ? html`<small>${hint}</small>` : ""}${problem}</label>`;
+}
+
+function propertiesOf(schema, only) {
+  const props = (schema && schema.properties) || {};
+  const keys = Array.isArray(only) ? only.filter((k) => Object.hasOwn(props, k)) : Object.keys(props);
+  return keys.map((key) => [key, props[key]]).filter(([, prop]) => fieldKind(prop));
+}
+
+export function buildForm(schema, values = {}, opts = {}) {
+  const required = new Set((schema && schema.required) || []);
+  const errors = opts.errors || {};
+  const v = values || {};
+  const fields = propertiesOf(schema, opts.fields).map(([key, prop]) => field(key, prop, v[key], required.has(key), errors[key]));
+  const header = opts.title ? html`<header><h1>${opts.title}</h1></header>` : "";
+  const error = opts.error ? html`<div class="ext-error" role="alert">${opts.error}</div>` : "";
+  const cancel = opts.cancel != null ? html`<button type="button" class="btn" data-go="${opts.cancel}">Cancel</button>` : "";
+  return html`<form class="ext-form" data-action="${opts.action || "save"}"${raw(attr("data-confirm", opts.confirm))}>${header}${error}${fields}<div class="form-actions"><button type="submit" class="btn-primary">${opts.submit || "Save"}</button>${cancel}</div></form>`;
+}
+
+const listOf = (value) => (Array.isArray(value) ? value : value == null || value === "" ? [] : String(value).split(","));
+
+// Turns submitted fields back into data that matches the schema. An empty
+// field comes back as null, which records.update reads as "remove".
+export function readForm(schema, fields = {}, opts = {}) {
+  const required = new Set((schema && schema.required) || []);
+  const data = {};
+  const errors = {};
+  for (const [key, prop] of propertiesOf(schema, opts.fields)) {
+    const kind = fieldKind(prop);
+    const name = FIELD + key;
+    const value = fields[name];
+    let out = null;
+    if (kind === "checkbox") out = value === "true" || value === true;
+    else if (kind === "checkboxes" || kind === "tags") out = [...new Set(listOf(value).map((s) => String(s).trim()).filter(Boolean))];
+    else if (kind === "lines") out = String(value ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+    else if (value != null && String(value).trim() !== "") {
+      const text = String(value).trim();
+      if (kind === "number") {
+        out = Number(text);
+        if (!Number.isFinite(out)) { errors[key] = "Enter a number"; continue; }
+        if (typeOf(prop) === "integer" && !Number.isInteger(out)) { errors[key] = "Enter a whole number"; continue; }
+        if (prop.minimum != null && out < prop.minimum) { errors[key] = `At least ${prop.minimum}`; continue; }
+        if (prop.maximum != null && out > prop.maximum) { errors[key] = `At most ${prop.maximum}`; continue; }
+      } else if (kind === "datetime") {
+        const d = new Date(text);
+        if (Number.isNaN(d.getTime())) { errors[key] = "Enter a date and time"; continue; }
+        out = d.toISOString();
+      } else if (kind === "select" && !prop.enum.map(String).includes(text)) {
+        errors[key] = "Pick one of the options"; continue;
+      } else {
+        out = prop.enum && typeOf(prop) !== "string" ? prop.enum.find((e) => String(e) === text) : text;
+      }
+    }
+    const empty = out == null || (Array.isArray(out) && !out.length);
+    if (required.has(key) && empty && kind !== "checkbox") errors[key] = "Required";
+    data[key] = out;
+  }
+  return { data, errors, ok: Object.keys(errors).length === 0 };
+}
+
+const withoutNulls = (data) => Object.fromEntries(Object.entries(data).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
+
+// Small pieces ---------------------------------------------------------------
+
+export function stats(items) {
+  return html`<dl class="ext-stats">${(items || []).map((s) =>
+    html`<div class="ext-stat"><dt>${s.label}</dt><dd>${s.value}</dd>${s.hint ? html`<small>${s.hint}</small>` : ""}</div>`)}</dl>`;
+}
+
+export function progress(value, max = 100, { label = "", text } = {}) {
+  const top = Math.max(Number(max) || 0, 0);
+  const now = Math.min(Math.max(Number(value) || 0, 0), top);
+  return html`<div class="ext-progress">${label ? html`<span>${label}</span>` : ""}<progress value="${now}" max="${top || 1}"${raw(attr("aria-label", label || null))}></progress><span class="ext-progress-value">${text ?? `${now} / ${top}`}</span></div>`;
+}
+
+export function checklist(items, { action, label, checked, value }) {
+  if (typeof action !== "string") throw new Error("a checklist needs an action");
+  return html`<ul class="ext-checklist">${(items || []).map((item) =>
+    html`<li><label><input type="checkbox" data-action="${action}" data-value="${value ? value(item) : item.id}"${raw(attr("checked", !!checked(item)))}><span>${label(item)}</span></label></li>`)}</ul>`;
+}
+
+export function noteLink(id, title) {
+  return html`<button type="button" class="ext-note" data-note="${id}">${title || "Untitled"}</button>`;
+}
+
+export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
+  if (typeof action !== "string") throw new Error("a confirm button needs an action");
+  return html`<button type="button" class="${danger ? "btn-danger" : "btn"}${small ? " small" : ""}" data-action="${action}"${raw(attr("data-value", value) + attr("data-confirm", message || `${label}?`) + attr("data-confirm-body", body) + attr("data-confirm-label", confirm || label))}>${label}</button>`;
+}
+
+export function sortable(items, { action, value, label }) {
+  if (typeof action !== "string") throw new Error("a sortable list needs an action");
+  return html`<ol class="ext-sortable" data-reorder="${action}">${(items || []).map((item) =>
+    html`<li data-value="${value ? value(item) : item.id}"><span class="ext-grip" aria-hidden="true"></span><span class="ext-sortable-text">${label(item)}</span></li>`)}</ol>`;
+}
+
+const CHART_TYPES = ["bar", "line", "spark"];
+const CHART_POINTS = 120;
+
+export function chart({ type = "bar", data, label = "", format }) {
+  if (!CHART_TYPES.includes(type)) throw new Error(`a chart type is one of ${CHART_TYPES.join(", ")}`);
+  const points = (data || []).slice(0, CHART_POINTS).map((d, i) => (typeof d === "number" ? [String(i + 1), d] : [String(d.label ?? i + 1), Number(d.value)])).filter(([, v]) => Number.isFinite(v));
+  const show = (v) => (typeof format === "function" ? String(format(v)) : String(v));
+  // The table is what screen readers read and what shows if the app cannot draw.
+  const caption = label && type !== "spark" ? html`<figcaption>${label}</figcaption>` : "";
+  const rows = points.map(([l, v]) => html`<tr><th>${l}</th><td>${show(v)}</td></tr>`);
+  return html`<figure class="ext-chart" data-chart="${type}" data-points="${JSON.stringify(points.map(([l, v]) => [l, v, show(v)]))}"${raw(attr("aria-label", label || null))}>${caption}<table class="ext-sr"><tbody>${rows}</tbody></table></figure>`;
+}
+
+// Lists ------------------------------------------------------------------------
+
+// A search box, sort menu and filter menus for a list of records. The state
+// lives in the extension for as long as it runs, like any module variable.
+function createList(def) {
+  if (!def || typeof def !== "object") throw new Error("a list needs a definition");
+  const id = controlId(def.id, "a list");
+  const sorts = Array.isArray(def.sorts) ? def.sorts : [];
+  const filters = Array.isArray(def.filters) ? def.filters : [];
+  for (const s of sorts) if (!s || typeof s.id !== "string" || typeof s.key !== "function") throw new Error("a sort needs an id and a key function");
+  for (const f of filters) if (!f || typeof f.id !== "string" || typeof f.match !== "function") throw new Error("a filter needs an id and a match function");
+  const pageSize = Number.isInteger(def.pageSize) && def.pageSize > 0 ? def.pageSize : 0;
+  const text = typeof def.text === "function" ? def.text : (item) => strings(item && item.data);
+  const state = { search: "", sort: sorts[0] ? sorts[0].id : "", filters: {}, pages: 1 };
+  const action = (what) => `${LIST}:${id}:${what}`;
+
+  function act(what, data) {
+    const value = String(data.value ?? data.query ?? "").trim();
+    if (what === "more") { state.pages++; return; }
+    state.pages = 1;
+    if (what === "search") state.search = value;
+    else if (what === "sort" && sorts.some((s) => s.id === value)) state.sort = value;
+    else if (what === "clear") { state.search = ""; state.filters = {}; }
+    else if (what.startsWith("filter-")) {
+      const filterId = what.slice(7);
+      if (filters.some((f) => f.id === filterId)) {
+        if (value) state.filters[filterId] = value;
+        else delete state.filters[filterId];
+      }
+    }
+  }
+
+  function compare(sort) {
+    const dir = sort.desc ? -1 : 1;
+    return (a, b) => {
+      const x = sort.key(a);
+      const y = sort.key(b);
+      // Items without a value go last whichever way the sort runs.
+      if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+      if (y == null || y === "") return -1;
+      if (typeof x === "string" && typeof y === "string") return dir * x.localeCompare(y, undefined, { sensitivity: "base", numeric: true });
+      return dir * (x < y ? -1 : x > y ? 1 : 0);
+    };
+  }
+
+  function apply(items) {
+    const all = Array.isArray(items) ? items : [];
+    const needle = state.search.toLowerCase();
+    let out = all.filter((item) => filters.every((f) => !state.filters[f.id] || f.match(item, state.filters[f.id])));
+    if (needle) out = out.filter((item) => text(item).some((t) => String(t ?? "").toLowerCase().includes(needle)));
+    const sort = sorts.find((s) => s.id === state.sort);
+    if (sort) out = out.slice().sort(compare(sort));
+    const active = !!needle || Object.keys(state.filters).length > 0;
+    const total = out.length;
+    const shown = pageSize ? out.slice(0, state.pages * pageSize) : out;
+    const left = total - shown.length;
+    const more = left > 0 ? html`<button type="button" class="btn ext-more" data-action="${action("more")}">Show ${Math.min(left, pageSize)} more of ${left}</button>` : new Html("");
+    return { items: shown, total, active, toolbar: toolbar(all, active), more };
+  }
+
+  function toolbar(all, active) {
+    const placeholder = def.placeholder || "Search";
+    const select = (what, label, options, current) =>
+      html`<select data-action="${action(what)}" aria-label="${label}">${options.map((o) => html`<option value="${o.value}"${raw(attr("selected", String(o.value) === current))}>${o.label}</option>`)}</select>`;
+    const filterMenus = filters.map((f) => {
+      const options = typeof f.options === "function" ? f.options(all) : f.options || [];
+      if (!options.length && !state.filters[f.id]) return "";
+      const list = options.map((o) => (typeof o === "string" ? { value: o, label: o } : o));
+      return select(`filter-${f.id}`, f.label || f.id, [{ value: "", label: f.all || `Any ${String(f.label || f.id).toLowerCase()}` }, ...list], state.filters[f.id] || "");
+    });
+    const sortMenu = sorts.length > 1 ? select("sort", "Sort by", sorts.map((s) => ({ value: s.id, label: s.label || s.id })), state.sort) : "";
+    const clear = active ? html`<button type="button" class="btn small" data-action="${action("clear")}">Clear</button>` : "";
+    return html`<div class="ext-toolbar"><form class="ext-search" data-action="${action("search")}" role="search"><input type="search" name="query" value="${state.search}" placeholder="${placeholder}" aria-label="${placeholder}"></form>${filterMenus}${sortMenu}${clear}</div>`;
+  }
+
+  const api = Object.freeze({
+    apply,
+    get search() { return state.search; },
+    get sort() { return state.sort; },
+    filter(filterId) { return state.filters[filterId] || ""; },
+    clearAction: action("clear")
+  });
+  return { id, act, api };
+}
+
+// Tables -----------------------------------------------------------------------
+
+function createTable(id) {
+  const state = { sort: "", desc: false };
+  return {
+    act(what, data) {
+      if (what !== "sort") return;
+      const column = String(data.value ?? "");
+      if (state.sort === column) state.desc = !state.desc;
+      else { state.sort = column; state.desc = false; }
+    },
+    render(items, { columns, row, empty = "Nothing here yet." }) {
+      if (!Array.isArray(columns) || !columns.length) throw new Error("a table needs columns");
+      const value = (column, item) => (typeof column.value === "function" ? column.value(item) : item && item.data ? item.data[column.id] : undefined);
+      let rows = Array.isArray(items) ? items.slice() : [];
+      const sorted = columns.find((c) => c.id === state.sort);
+      if (id && sorted) {
+        const dir = state.desc ? -1 : 1;
+        rows.sort((a, b) => {
+          const x = value(sorted, a);
+          const y = value(sorted, b);
+          if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+          if (y == null || y === "") return -1;
+          if (typeof x === "string" && typeof y === "string") return dir * x.localeCompare(y, undefined, { sensitivity: "base", numeric: true });
+          return dir * (x < y ? -1 : x > y ? 1 : 0);
+        });
+      }
+      if (!rows.length) return html`<p class="ext-empty">${empty}</p>`;
+      const head = columns.map((c) => {
+        const sortable = id && c.sort !== false;
+        const aria = state.sort === c.id ? (state.desc ? "descending" : "ascending") : null;
+        const label = c.label ?? humanize(c.id);
+        return html`<th${raw(attr("aria-sort", aria) + attr("class", c.align === "end" ? "end" : null))}>${sortable ? html`<button type="button" data-action="${`${TABLE}:${id}:sort`}" data-value="${c.id}">${label}</button>` : label}</th>`;
+      });
+      const body = rows.map((item) => {
+        const go = typeof row === "function" ? row(item) : null;
+        const cells = columns.map((c, i) => {
+          const content = typeof c.html === "function" ? c.html(item) : value(c, item);
+          const inner = i === 0 && go != null ? html`<button type="button" class="ext-link" data-go="${go}">${content}</button>` : content;
+          return html`<td${raw(attr("class", c.align === "end" ? "end" : null))}>${inner}</td>`;
+        });
+        return html`<tr${raw(attr("data-go", go))}>${cells}</tr>`;
+      });
+      return html`<div class="ext-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+  };
+}
+
+// The UI namespace ------------------------------------------------------------
+
+// `call` reaches the host as any method does; `collections` maps each
+// collection the manifest declares to its schema; `registerView` is
+// aquamarine.views.register.
+export function createUi({ call, collections = {}, registerView }) {
+  const lists = new Map();
+  const tables = new Map();
+  const cruds = new Map();
+
+  const schemaOf = (ref) => {
+    if (typeof ref === "string") {
+      if (!Object.hasOwn(collections, ref)) throw new Error(`the manifest declares no collection ${JSON.stringify(ref)}`);
+      return collections[ref];
+    }
+    if (ref && typeof ref === "object") return ref;
+    throw new Error("pass a collection name or a JSON Schema");
+  };
+
+  // Runs a builder's action. Answers false when the name is not a builder's.
+  function act(name, data, ctx) {
+    const [kind, id, what] = String(name).split(":");
+    if (kind === LIST && lists.has(id)) return { handled: true, value: lists.get(id).act(what, data || {}) };
+    if (kind === TABLE && tables.has(id)) return { handled: true, value: tables.get(id).act(what, data || {}) };
+    if (kind === CRUD && cruds.has(id)) return { handled: true, value: cruds.get(id)(what, data || {}, ctx || {}) };
+    return { handled: false };
+  }
+
+  function list(def) {
+    const control = createList(def);
+    if (lists.has(control.id)) throw new Error(`a list called ${control.id} already exists`);
+    lists.set(control.id, control);
+    return control.api;
+  }
+
+  function table(items, opts = {}) {
+    const id = opts.id == null ? null : controlId(opts.id, "a table");
+    let control = id ? tables.get(id) : null;
+    if (!control) { control = createTable(id); if (id) tables.set(id, control); }
+    return control.render(items, opts);
+  }
+
+  function crud(def) {
+    if (!def || typeof def !== "object") throw new Error("ui.crud needs a definition");
+    const id = controlId(def.id, "a crud view");
+    const collection = def.collection;
+    const schema = schemaOf(collection);
+    if (typeof collection !== "string") throw new Error("ui.crud needs the name of a collection");
+    const one = def.singular || "item";
+    const title = typeof def.title === "function" ? def.title : (r) => r.data.name ?? r.data.title ?? "Untitled";
+    const subtitle = typeof def.subtitle === "function" ? def.subtitle : null;
+    const control = list({ id, placeholder: def.placeholder || `Search ${String(def.name).toLowerCase()}`, sorts: def.sorts, filters: def.filters, text: def.text, pageSize: def.pageSize ?? 50 });
+    const formFields = def.fields;
+    // What the person typed when a save failed, keyed by the form's path.
+    const drafts = new Map();
+    // Deleted records, so the toast's Undo can bring one back.
+    const deleted = new Map();
+    let deletedSeq = 0;
+    const own = (what) => `${CRUD}:${id}:${what}`;
+
+    const facts = (record) => {
+      const rows = propertiesOf(schema, formFields).map(([key, prop]) => {
+        const v = record.data[key];
+        if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "";
+        const kind = fieldKind(prop);
+        if (kind === "hidden") return "";
+        const shown = kind === "checkbox" ? (v ? "Yes" : "No")
+          : kind === "date" || kind === "datetime" ? formatDate(v)
+          : kind === "note" ? noteLink(v, "Open page")
+          : kind === "select" ? optionLabel(prop, v)
+          : kind === "checkboxes" ? v.map((x) => optionLabel(prop.items, x)).join(", ")
+          : Array.isArray(v) ? v.join(", ") : v;
+        return html`<dt>${prop.title || humanize(key)}</dt><dd>${shown}</dd>`;
+      });
+      return html`<dl class="ext-facts-list">${rows}</dl>`;
+    };
+
+    // Every record, a page at a time, so search and sorting see all of them.
+    async function allRecords() {
+      const out = [];
+      for (let offset = 0; offset < MAX_RECORDS; offset += PAGE) {
+        const page = await call("records.list", [collection, { limit: PAGE, offset }]);
+        out.push(...page);
+        if (page.length < PAGE) break;
+      }
+      return out;
+    }
+
+    async function renderList() {
+      const records = await allRecords();
+      const { items, total, active, toolbar, more } = control.apply(records);
+      const head = html`<header><h1>${def.name}</h1><div class="actions"><button type="button" class="btn-primary" data-go="new" data-key="n">New ${one}</button></div></header>`;
+      if (!records.length) {
+        return html`${head}<div class="ext-empty"><p>${def.empty || `No ${String(def.name).toLowerCase()} yet.`}</p><button type="button" class="btn" data-go="new">New ${one}</button></div>`;
+      }
+      if (!total) {
+        return html`${head}${toolbar}<div class="ext-empty"><p>Nothing matches.</p><button type="button" class="btn" data-action="${control.clearAction}">Show everything</button></div>`;
+      }
+      const body = Array.isArray(def.columns)
+        ? table(items, { id, columns: def.columns, row: (r) => r.id })
+        : html`<ul class="ext-rows">${items.map((r) => html`<li><button type="button" data-go="${r.id}"><strong>${title(r)}</strong>${subtitle ? html`<span class="muted">${subtitle(r)}</span>` : ""}</button></li>`)}</ul>`;
+      return html`${head}${toolbar}${active ? html`<p class="muted">${total} of ${records.length}</p>` : ""}${body}${more}`;
+    }
+
+    function renderForm(path, values, heading, cancel) {
+      const draft = drafts.get(path);
+      return buildForm(schema, draft ? draft.values : values, { action: own("save"), title: heading, cancel, errors: draft && draft.errors, error: draft && draft.error, fields: formFields });
+    }
+
+    async function renderRecord(recordId, sub) {
+      let record;
+      try {
+        record = await call("records.get", [collection, recordId]);
+      } catch {
+        return html`<button type="button" class="ext-back" data-go="">${def.name}</button><div class="ext-empty"><p>This ${one} is gone.</p></div>`;
+      }
+      if (sub === "edit") return renderForm(`${recordId}/edit`, record.data, `Edit ${one}`, recordId);
+      const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
+      const remove = confirmButton({ label: "Delete", action: own("delete"), value: recordId, message: `Delete this ${one}?`, danger: true });
+      return html`<button type="button" class="ext-back" data-go="" data-key="Escape">${def.name}</button><header><h1>${title(record)}</h1><div class="actions"><button type="button" class="btn" data-go="${recordId}/edit" data-key="e">Edit</button>${remove}</div></header>${body}`;
+    }
+
+    async function save(data, path) {
+      const [recordId, sub] = path.split("/");
+      const editing = sub === "edit";
+      const { data: values, errors, ok } = readForm(schema, data, { fields: formFields });
+      if (!ok) {
+        // What was typed into a field with an error, so the form shows it again.
+        const shown = { ...values };
+        for (const key of Object.keys(errors)) shown[key] = data[FIELD + key];
+        drafts.set(path, { values: shown, errors });
+        return;
+      }
+      try {
+        const payload = typeof def.beforeSave === "function" ? (await def.beforeSave(values)) || values : values;
+        const record = editing
+          ? await call("records.update", [collection, recordId, payload])
+          : await call("records.create", [collection, withoutNulls(payload)]);
+        drafts.delete(path);
+        return { go: record.id, toast: "Saved" };
+      } catch (e) {
+        drafts.set(path, { values, error: String((e && e.message) || e) });
+      }
+    }
+
+    cruds.set(id, async (what, data, ctx) => {
+      const path = String(ctx.path || "");
+      if (what === "save") return save(data, path);
+      if (what === "delete") {
+        const recordId = String(data.value || "");
+        const record = await call("records.get", [collection, recordId]);
+        await call("records.delete", [collection, recordId]);
+        const key = String(++deletedSeq);
+        deleted.set(key, record.data);
+        return { go: "", toast: { text: `Deleted ${one}`, undo: { action: own("restore"), value: key } } };
+      }
+      if (what === "restore") {
+        const saved = deleted.get(String(data.value || ""));
+        if (!saved) return;
+        deleted.delete(String(data.value));
+        const record = await call("records.create", [collection, saved]);
+        return { go: record.id, toast: "Restored" };
+      }
+    });
+
+    registerView({
+      id,
+      name: def.name,
+      icon: def.icon,
+      render({ path }) {
+        if (!path) return renderList();
+        if (path === "new") return renderForm("new", def.defaults || {}, `New ${one}`, "");
+        const [recordId, sub] = path.split("/");
+        return renderRecord(recordId, sub);
+      },
+      action(name, data, ctx) {
+        if (typeof def.action === "function") return def.action(name, data, ctx);
+      }
+    });
+  }
+
+  const form = (ref, values, opts) => buildForm(schemaOf(ref), values, opts);
+  const read = (ref, fields, opts) => readForm(schemaOf(ref), fields, opts);
+
+  const api = Object.freeze({
+    html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
+    confirm: confirmButton, date: formatDate, stats, progress, checklist,
+    note: noteLink, notePicker, tagPicker, sortable, chart
+  });
+  return { api, act };
+}

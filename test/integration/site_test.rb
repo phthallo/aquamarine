@@ -35,6 +35,26 @@ class SiteTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select "code", text: /AQUAMARINE_ENCRYPTION_PRIMARY_KEY/
 
+    get doc_path("extensions")
+    assert_response :success
+    assert_select "a[href=?]", doc_path("extension-api")
+    assert_select "a[href=?]", "/extensions/word-count/main.js"
+
+    get doc_path("extension-components")
+    assert_response :success
+    assert_select "h2#uicrud"
+    assert_select "a[href=?]", "#uiform"
+
+    get doc_path("extension-api")
+    assert_response :success
+    assert_select "h2#scopes"
+    assert_select "a[href=?]", "#{doc_path("extension-components")}#uicrud"
+    assert_select ".docs-table td code", text: "read:notes"
+
+    get doc_path("sharing-extensions")
+    assert_response :success
+    assert_select "a[href=?]", doc_path("extensions")
+
     get "/docs/nope"
     assert_response :not_found
   end

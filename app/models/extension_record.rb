@@ -17,12 +17,12 @@ class ExtensionRecord < ApplicationRecord
   # Records of one collection, newest first. `query` matches any text in the
   # record, case-insensitively; `filter` keeps records whose data contains
   # it, as Postgres's @> would (a list matches when it holds every item).
-  def self.search(scope, query: nil, filter: nil, limit: nil)
+  def self.search(scope, query: nil, filter: nil, limit: nil, offset: nil)
     needle = query.to_s.strip.downcase.presence
-    rows = scope.order(updated_at: :desc).limit(MAX_PER_COLLECTION).to_a
+    rows = scope.order(updated_at: :desc, id: :desc).limit(MAX_PER_COLLECTION).to_a
     rows = rows.select { contains?(_1.payload, filter) } if filter.present?
     rows = rows.select { |row| values(row.payload).any? { _1.downcase.include?(needle) } } if needle
-    rows.first((limit || LIST_LIMIT).to_i.clamp(1, LIST_LIMIT))
+    rows.drop(offset.to_i.clamp(0, MAX_PER_COLLECTION)).first((limit || LIST_LIMIT).to_i.clamp(1, LIST_LIMIT))
   end
 
   def self.values(node)
