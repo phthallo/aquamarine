@@ -131,7 +131,9 @@ Rails.application.routes.draw do
             post :sign_in
           end
         end
-        resources :runs, only: %i[index show create]
+        resources :runs, only: %i[index show create destroy] do
+          member { get :conversation }
+        end
         resources :actions, only: [] do
           member do
             post :apply

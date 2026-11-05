@@ -450,18 +450,26 @@ export interface AiAction {
 
 export interface AiRun {
   id: string;
+  conversation_id: string;
   prompt: string;
   reply: string | null;
   status: "running" | "done" | "failed";
   error: string | null;
+  // A question the model asked; the next message in the conversation answers it.
+  question: { text: string; options: string[] } | null;
   actions: AiAction[];
+  created_at: string;
 }
+
+// A past conversation as its first run, with how many runs it holds.
+export type AiConversation = Omit<AiRun, "actions"> & { runs: number };
 
 // What the user had open or selected when they opened the AI bar.
 export interface AiContext {
   selection?: string;
   page_id?: string;
   screen?: string;
+  extension_id?: string;
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];

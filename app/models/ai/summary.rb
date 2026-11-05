@@ -6,8 +6,9 @@ module Ai::Summary
 
   def for(tool, args, account)
     return "#{tool.server.name}: #{tool.remote_name.tr('_', ' ')}#{remote_hint(args)}" if tool.remote?
+    return extension(tool, args).first(300) if tool.extension
 
-    args = Ai::Toolbox.workspace_args(tool.name, args)
+    args = tool.sent_args(args).symbolize_keys
     case tool.name
     when "notes_create" then "Create page #{quoted(args[:title])}#{in_parent(account, args[:parent_id])}"
     when "notes_update" then "Edit page #{page(account, args[:id])}: #{fields(args)}"
@@ -50,6 +51,17 @@ module Ai::Summary
     Time.zone.parse(value.to_s)&.strftime("%a %-d %b %H:%M") || value.to_s
   rescue ArgumentError
     value.to_s
+  end
+
+  # Names the record by its own name or title: People: update “Ben Dixon”.
+  def extension(tool, args)
+    args = tool.sent_args(args)
+    if args["id"].present?
+      record = tool.extension.records(tool.extension_tool["collection"]).find_by(id: args["id"])
+      label = record && (record.payload["name"] || record.payload["title"])
+    end
+    label ||= args["name"] || args["title"] || args.values.find { _1.is_a?(String) && _1.present? }
+    "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')}#{" #{quoted(label)}" if label.present?}"
   end
 
   def remote_hint(args)

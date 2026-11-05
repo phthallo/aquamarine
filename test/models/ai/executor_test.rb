@@ -59,6 +59,20 @@ class Ai::ExecutorTest < ActiveSupport::TestCase
     assert_equal 0, @account.calendar_events.count
   end
 
+  test "editing and deleting an extension record, each undone, leaves it as it was under the same id" do
+    schema = { "type" => "object", "required" => %w[name], "properties" => { "name" => { "type" => "string" }, "phone" => { "type" => "string" } } }
+    install = @account.extension_installs.create!(extension_id: "people", name: "People", version: "1.0.0", declaration: {
+      "collections" => { "people" => { "schema" => schema } },
+      "tools" => %w[update delete].map { { "name" => _1, "collection" => "people", "action" => _1, "description" => _1 } }
+    })
+    person = as_account(@account) { install.records("people").create!(payload: { name: "Ben Dixon", phone: "+44 831923" }) }
+
+    round_trip("people_update", { "id" => person.id, "name" => "Ben Dickson" }) { assert_equal "Ben Dickson", person.reload.payload["name"] }
+    assert_equal({ "name" => "Ben Dixon", "phone" => "+44 831923" }, person.reload.payload)
+    round_trip("people_delete", { "id" => person.id }) { assert_not ExtensionRecord.exists?(person.id) }
+    assert_equal({ "name" => "Ben Dixon", "phone" => "+44 831923" }, ExtensionRecord.find(person.id).payload)
+  end
+
   test "undo is refused once someone edited the record after the change" do
     page = as_account(@account) { @account.pages.create!(title: "Draft", body: "one") }
     action = propose("notes_update", { "id" => page.id, "body" => "two" })

@@ -13,7 +13,7 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 // The fake server plus the /ai routes, with every AI request recorded.
-function aiServer(servers: any[] = []) {
+function aiServer(servers: any[] = [], done: Record<string, unknown> = {}) {
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
@@ -33,8 +33,8 @@ function aiServer(servers: any[] = []) {
       return json({ ...s, tools: s.tools.map((t: any) => ({ ...t, allowed: body.allowed_tools.includes(t.name) })) });
     }
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
-    if (path === "/ai/runs") return json({ id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, actions: [] }, 202);
-    if (path === "/ai/runs/r1") return json({ id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, actions: [action] });
+    if (path === "/ai/runs") return json({ id: "r1", conversation_id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, question: null, actions: [] }, 202);
+    if (path === "/ai/runs/r1") return json({ id: "r1", conversation_id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, question: null, actions: [action], ...done });
     if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
     return json({ error: "not found" }, 404);
   };
@@ -80,12 +80,36 @@ describe("AI", () => {
     expect(bar.querySelector(".ai-busy")).not.toBeNull();
     await wait(400);
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
-    expect(bar.querySelector(".ai-reply")!.textContent).toBe("Renamed it.");
+    expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
     fireEvent.click([...bar.querySelectorAll("button")].find((b) => b.textContent === "Accept")!);
     await wait();
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
     expect(bar.querySelector(".ai-actions li")!.textContent).toContain("Done");
+    store.stop();
+  });
+
+  it("answers the model's question with one click, in the same conversation, from an extension's screen", async () => {
+    location.hash = "#/ext/people/main";
+    const { ai, fetch } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    store.setAiEnabled(true);
+    await wait();
+
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+    await wait();
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    const input = bar.querySelector("textarea")!;
+    fireEvent.input(input, { target: { value: "add Ben Dixon" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await wait(400);
+    expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people" });
+
+    fireEvent.click([...bar.querySelectorAll(".ai-options button")].find((b) => b.textContent === "People")!);
+    await wait();
+    expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1" });
     store.stop();
   });
 

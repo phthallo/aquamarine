@@ -4,6 +4,7 @@ import type { AiAction, AiContext, AiRun } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
+import { render } from "../markdown";
 
 const SELECTION_LIMIT = 8000;
 const REFS_LIMIT = 20;
@@ -15,6 +16,7 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   const [head, id] = route.split("/");
   const context: AiContext = { screen: head };
   if (head === "page" && id) context.page_id = id;
+  if (head === "ext" && id) context.extension_id = id;
   if (!withSelection) return context;
 
   const selection = doc.getSelection();
@@ -49,42 +51,96 @@ function describe(context: AiContext) {
 
 const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone" };
 
-// The AI command bar. Every change the model wants comes back as a proposed
-// action the user accepts or skips; accepted workspace changes can be undone.
+// One message of a conversation: what the user asked, the reply, and the
+// changes it proposed. Without `onAct` the changes only show their status.
+export function AiRunView(props: { run: AiRun; onAct?: (action: AiAction, verb: "apply" | "reject" | "undo") => void }) {
+  return (
+    <div class="ai-run">
+      <p class="ai-prompt">{props.run.prompt}</p>
+      <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply())} />}</Show>
+      <Show when={props.run.status === "failed" && props.run.error}><p class="ai-error" role="alert">{props.run.error}</p></Show>
+      <Show when={props.run.actions.length}>
+        <ul class="ai-actions">
+          <For each={props.run.actions}>{(action) => (
+            <li data-status={action.status}>
+              <span class="summary">{action.summary}</span>
+              <Show when={Object.keys(action.arguments || {}).length}>
+                <details class="ai-args" open={action.remote && action.status === "proposed" && !!props.onAct}>
+                  <summary>{action.remote ? `Sent to ${action.server}` : "Details"}</summary>
+                  <dl>
+                    <For each={Object.entries(action.arguments)}>{([key, value]) => (
+                      <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
+                    )}</For>
+                  </dl>
+                </details>
+              </Show>
+              <Show when={action.error}><span class="hint">{action.error}</span></Show>
+              <span class="row">
+                <Show when={props.onAct && action.status === "proposed"}>
+                  <Button size="sm" onClick={() => props.onAct!(action, "apply")}>Accept</Button>
+                  <Button size="sm" variant="outline" onClick={() => props.onAct!(action, "reject")}>Skip</Button>
+                </Show>
+                <Show when={props.onAct && action.status === "applied" && action.undoable}>
+                  <Button size="sm" variant="outline" onClick={() => props.onAct!(action, "undo")}>Undo</Button>
+                </Show>
+                <Show when={STATUS[action.status] || (!props.onAct && "Not accepted")}><span class="muted">{STATUS[action.status] || "Not accepted"}</span></Show>
+              </span>
+            </li>
+          )}</For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+// The AI command bar, a conversation: each message after the first replies
+// to the one before, and a question the model asks shows its answers as
+// buttons. Every change the model wants comes back as a proposed action the
+// user accepts or skips; accepted workspace changes can be undone.
 export function AiBar(props: { store: Store; context: AiContext; onClose: () => void }) {
   const api = () => props.store.api;
   const [prompt, setPrompt] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const [run, setRun] = createSignal<AiRun | null>(null);
+  const [runs, setRuns] = createSignal<AiRun[]>([]);
   const [error, setError] = createSignal<string | null>(null);
+  let input!: HTMLTextAreaElement;
+  let thread: HTMLDivElement | undefined;
 
   let closed = false;
   onCleanup(() => { closed = true; });
 
-  async function ask() {
-    const text = prompt().trim();
+  const last = () => runs().at(-1);
+  const put = (run: AiRun) => setRuns((all) => all.some((r) => r.id === run.id) ? all.map((r) => (r.id === run.id ? run : r)) : [...all, run]);
+  const reveal = () => queueMicrotask(() => { if (thread) thread.scrollTop = thread.scrollHeight; });
+
+  async function send(text: string) {
+    text = text.trim();
     if (!text || busy()) return;
     setBusy(true);
     setError(null);
     try {
-      let current = await api().aiRun(text, props.context);
-      setRun(current);
+      let current = await api().aiRun(text, props.context, last()?.conversation_id);
+      put(current);
       setPrompt("");
+      reveal();
       // The run works in the background; check quickly once, then every second.
       for (let delay = 300; current.status === "running" && !closed; delay = 1000) {
         await new Promise((r) => setTimeout(r, delay));
         current = await api().aiRunStatus(current.id);
-        setRun(current);
+        put(current);
       }
-      if (current.status === "failed") setError(current.error || "The request failed.");
+      reveal();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      if (!closed) input.focus();
     }
   }
 
-  const replace = (action: AiAction) => setRun({ ...run()!, actions: run()!.actions.map((a) => (a.id === action.id ? action : a)) });
+  function replace(action: AiAction) {
+    setRuns((all) => all.map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === action.id ? action : a)) })));
+  }
   async function act(action: AiAction, verb: "apply" | "reject" | "undo") {
     const call = verb === "apply" ? api().applyAiAction : verb === "reject" ? api().rejectAiAction : api().undoAiAction;
     const ok = await attempt(async () => replace(await call.call(api(), action.id)));
@@ -98,12 +154,13 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
     }
     props.store.refresh();
   }
-  const bulk = () => run()?.actions.filter((a) => a.status === "proposed" && !a.remote) || [];
+  const bulk = () => last()?.actions.filter((a) => a.status === "proposed" && !a.remote) || [];
+  const question = () => (!busy() && last()?.status === "done" ? last()!.question : null);
 
   function keydown(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      ask();
+      send(prompt());
     }
   }
 
@@ -111,60 +168,35 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
     <Dialog open onOpenChange={(open) => { if (!open) props.onClose(); }}>
       <DialogContent class="ai-bar block max-w-[640px] gap-0 p-0 top-[12vh] translate-y-0 data-[expanded]:animate-none data-[closed]:animate-none" closeButton={false}>
         <DialogTitle class="sr-only">Ask AI</DialogTitle>
+        <Show when={runs().length}>
+          <div class="ai-result" ref={thread}>
+            <For each={runs()}>{(run) => <AiRunView run={run} onAct={act} />}</For>
+            <Show when={bulk().length > 1}>
+              <div class="form-actions"><Button size="sm" onClick={applyAll}>Accept all</Button></div>
+            </Show>
+            <Show when={question()?.options.length}>
+              <div class="ai-options" role="group" aria-label={question()!.text}>
+                <For each={question()!.options}>{(option) => <Button size="sm" variant="outline" onClick={() => send(option)}>{option}</Button>}</For>
+              </div>
+            </Show>
+          </div>
+        </Show>
         <textarea
           rows={2}
-          placeholder="Ask, or describe a change"
+          placeholder={runs().length ? (question() ? "Or type an answer" : "Reply") : "Ask, or describe a change"}
           aria-label="Ask AI"
           value={prompt()}
           disabled={busy()}
           onInput={(e) => setPrompt(e.currentTarget.value)}
           onKeyDown={keydown}
-          ref={(el) => queueMicrotask(() => el.focus())}
+          ref={(el) => { input = el; queueMicrotask(() => el.focus()); }}
         />
         <div class="ai-context muted">
           <Show when={describe(props.context)} fallback="No selection">{(text) => <>With {text()}</>}</Show>
+          <Show when={runs().length && !busy()}><button type="button" class="ai-new" onClick={() => { setRuns([]); setError(null); input.focus(); }}>New conversation</button></Show>
           <Show when={busy()}><span class="ai-busy">Working…</span></Show>
         </div>
         <Show when={error()}><p class="ai-error" role="alert">{error()}</p></Show>
-        <Show when={run()}>{(r) => (
-          <div class="ai-result">
-            <Show when={r().reply}><p class="ai-reply">{r().reply}</p></Show>
-            <Show when={r().status === "failed" && r().error}><p class="ai-error" role="alert">{r().error}</p></Show>
-            <Show when={r().actions.length}>
-              <ul class="ai-actions">
-                <For each={r().actions}>{(action) => (
-                  <li data-status={action.status}>
-                    <span class="summary">{action.summary}</span>
-                    <Show when={Object.keys(action.arguments || {}).length}>
-                      <details class="ai-args" open={action.remote && action.status === "proposed"}>
-                        <summary>{action.remote ? `Sent to ${action.server}` : "Details"}</summary>
-                        <dl>
-                          <For each={Object.entries(action.arguments)}>{([key, value]) => (
-                            <><dt>{key}</dt><dd>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd></>
-                          )}</For>
-                        </dl>
-                      </details>
-                    </Show>
-                    <Show when={action.error}><span class="hint">{action.error}</span></Show>
-                    <span class="row">
-                      <Show when={action.status === "proposed"}>
-                        <Button size="sm" onClick={() => act(action, "apply")}>Accept</Button>
-                        <Button size="sm" variant="outline" onClick={() => act(action, "reject")}>Skip</Button>
-                      </Show>
-                      <Show when={action.status === "applied" && action.undoable}>
-                        <Button size="sm" variant="outline" onClick={() => act(action, "undo")}>Undo</Button>
-                      </Show>
-                      <Show when={STATUS[action.status]}><span class="muted">{STATUS[action.status]}</span></Show>
-                    </span>
-                  </li>
-                )}</For>
-              </ul>
-              <Show when={bulk().length > 1}>
-                <div class="form-actions"><Button size="sm" onClick={applyAll}>Accept all</Button></div>
-              </Show>
-            </Show>
-          </div>
-        )}</Show>
       </DialogContent>
     </Dialog>
   );

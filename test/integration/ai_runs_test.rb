@@ -82,6 +82,40 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     assert_equal "the quick fox", page.reload.body
   end
 
+  test "on an extension's screen the model asks with options, the answer continues the conversation, and its extension write is proposed" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    manifest = JSON.parse(Rails.root.join("community/people/manifest.json").read)
+    @account.extension_installs.create!(extension_id: "people", name: "People", version: manifest["version"], declaration: manifest.slice("collections", "tools"))
+    replies = [
+      openai(tool_calls: [ call("a1", "ask_user", { question: "Where should Ben go?", options: [ "People", "Tasks" ] }) ]),
+      openai(tool_calls: [ call("c1", "people_add", { name: "Ben Dixon", email: "malted@maltedd.dev" }) ]),
+      openai(content: "Proposed adding Ben.")
+    ]
+    sent = []
+    stub_request(:post, OPENAI).to_return { |request| sent << JSON.parse(request.body); replies.shift }
+
+    asked = start_run(prompt: "add Ben Dixon", context: { screen: "ext", extension_id: "people" })
+    assert_equal({ "text" => "Where should Ben go?", "options" => [ "People", "Tasks" ] }, asked["question"])
+    assert_includes sent[0]["tools"].map { _1.dig("function", "name") }, "people_add"
+    assert_includes sent[0]["messages"][1]["content"], "\"open_extension\""
+
+    answered = start_run(prompt: "People", conversation_id: asked["id"])
+    assert_equal asked["conversation_id"], answered["conversation_id"]
+    assert_equal [ "user", "assistant", "tool" ], sent[1]["messages"].drop(1).map { _1["role"] }
+    assert_equal [ "a1", "The user answered: People" ], sent[1]["messages"].last.values_at("tool_call_id", "content")
+
+    action = answered["actions"].sole
+    assert_equal "People: add “Ben Dixon”", action["summary"]
+    post apply_api_v1_ai_action_path(action["id"]), headers: @headers
+    assert_equal [ "Ben Dixon" ], @account.extension_records.map { _1.payload["name"] }
+    post undo_api_v1_ai_action_path(action["id"]), headers: @headers
+    assert_equal "undone", json["status"]
+    assert_not @account.extension_records.exists?
+
+    get api_v1_ai_runs_path, headers: @headers
+    assert_equal [ [ asked["id"], 2 ] ], json.map { _1.values_at("id", "runs") }
+  end
+
   test "another member of the workspace cannot see, accept or undo a user's AI changes" do
     run = @user.ai_runs.create!(account: @account, prompt: "x", status: "done")
     action = run.ai_actions.create!(user: @user, account: @account, tool: "tasks_create", arguments: { title: "Mine" }, summary: "Create task")

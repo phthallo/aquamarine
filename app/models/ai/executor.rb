@@ -44,18 +44,18 @@ class Ai::Executor
 
   def apply_workspace
     name = @action.tool
-    raise Refused, "Unknown tool #{name}." unless McpWorkspace::AGENT_TOOLS.key?(name)
-    args = Ai::Toolbox.workspace_args(name, @action.arguments)
+    tool = Ai::Toolbox.new(@action.user, @account).workspace_tool(name) or raise Refused, "Unknown tool #{name}."
+    args = tool.sent_args(@action.arguments).symbolize_keys
     undo = response = nil
     Current.set(account: @account, user: @action.user) do
       # A savepoint, since with_lock already opened a transaction and a bare
       # Rollback in a nested block is ignored.
       ActiveRecord::Base.transaction(requires_new: true) do
-        before = snapshot(name, args)
+        before = tool.extension ? extension_snapshot(tool, args) : snapshot(name, args)
         started = Time.current.floor(6)
         response = McpWorkspace.new(@account, Session.new).run(name, args)
         raise ActiveRecord::Rollback if response.error?
-        undo = before || created(name, response.structured_content)
+        undo = before || created(tool.extension ? tool.extension_tool["action"] : name, response.structured_content)
         undo = undo.merge("spawned" => spawned_ids(undo, started)) if name == "tasks_complete"
         undo = undo.merge("stamp" => stamp(undo)) if undo
       end
@@ -104,6 +104,17 @@ class Ai::Executor
     end
   end
 
+  # An extension record's data before an update or delete. A deleted record
+  # comes back under its old id, so records that point at it still resolve.
+  def extension_snapshot(tool, args)
+    action = tool.extension_tool["action"]
+    return unless %w[update delete].include?(action)
+    record = tool.extension.records(tool.extension_tool["collection"]).find(args[:id])
+    snapshot = { "id" => record.id, "payload" => record.payload }
+    return snapshot.merge("kind" => "extension_record") if action == "update"
+    snapshot.merge("kind" => "recreate_extension_record", "extension_id" => record.extension_id, "collection" => record.collection)
+  end
+
   # The next occurrence a repeating task made when it was completed.
   def spawned_ids(undo, started)
     task = @account.tasks.find(undo["id"])
@@ -117,6 +128,7 @@ class Ai::Executor
     when "notes_create" then { "kind" => "archive_page", "id" => id }
     when "tasks_create" then { "kind" => "destroy_task", "id" => id }
     when "events_create" then { "kind" => "destroy_event", "id" => id }
+    when "create" then { "kind" => "destroy_extension_record", "id" => id }
     end
   end
 
@@ -129,6 +141,7 @@ class Ai::Executor
     when "page", "unarchive", "archive_page" then @account.pages
     when "task", "destroy_task" then @account.tasks
     when "event", "destroy_event" then @account.calendar_events
+    when "extension_record", "destroy_extension_record" then @account.extension_records
     end
     record = scope&.find_by(id: undo["id"]) or return
     records = [ record ]
@@ -152,6 +165,11 @@ class Ai::Executor
     when "event" then @account.calendar_events.find(undo["id"]).update!(undo["attrs"])
     when "destroy_event" then @account.calendar_events.find(undo["id"]).destroy!
     when "recreate_event" then recreate_event(undo)
+    when "extension_record" then @account.extension_records.find(undo["id"]).update!(payload: undo["payload"])
+    when "destroy_extension_record" then @account.extension_records.find(undo["id"]).destroy!
+    when "recreate_extension_record"
+      raise Refused, "This record was already put back." if @account.extension_records.exists?(id: undo["id"])
+      @account.extension_records.create!(undo.slice("id", "extension_id", "collection").merge("payload" => undo["payload"]))
     else raise Refused, "This change cannot be undone."
     end
   end
