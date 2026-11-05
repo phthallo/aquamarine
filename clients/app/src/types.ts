@@ -134,6 +134,7 @@ export interface PublicationSettings {
   display?: Partial<PublicationDisplay>;
   password?: string;
   expires_at?: string;
+  slug?: string;
 }
 
 export interface Page {

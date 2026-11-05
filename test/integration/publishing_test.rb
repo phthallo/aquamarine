@@ -309,6 +309,31 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "This page was removed."
   end
 
+  test "a custom slug must be free and valid, and the old address redirects to it" do
+    page = @account.pages.create!(title: "Notes", body: "x")
+    other = @account.pages.create!(title: "Other", body: "y")
+    publish(page)
+    publish(other)
+    old = slug(page)
+    rename = ->(value) { patch api_v1_page_publication_path(page), headers: @headers, params: { slug: value }, as: :json }
+
+    [ "No Spaces", "ab", "api", slug(other) ].each do |value|
+      rename.(value)
+      assert_response :unprocessable_entity, value
+      assert_equal old, slug(page), value
+    end
+
+    rename.("Field-Notes")
+    assert_response :success
+    assert_equal "/p/field-notes", json["path"]
+
+    get published_page_path(old)
+    assert_redirected_to "/p/field-notes"
+    assert_response :moved_permanently
+    get published_page_path("field-notes")
+    assert_response :success
+  end
+
   test "only pages can be published and publishing needs its own scope" do
     folder = @account.pages.create!(title: "Folder", kind: "folder")
     put api_v1_page_publication_path(folder), headers: @headers

@@ -75,7 +75,19 @@ function PublishPanel(props: { store: Store; page: Page }) {
   const [draft, setDraft] = createSignal<PublicationSettings>({});
   const display = (): PublicationDisplay => ({ ...DEFAULT_DISPLAY, ...full()?.display, ...draft().display });
   const [password, setPassword] = createSignal("");
+  const [slug, setSlug] = createSignal<string>();
+  const savedSlug = () => draft().slug ?? full()?.slug ?? "";
   const [busy, setBusy] = createSignal(false);
+
+  async function saveSlug() {
+    const wanted = slug()?.replace(/^-+|-+$/g, "");
+    if (wanted === undefined || wanted === savedSlug()) return setSlug(undefined);
+    if (wanted.length < 3) return note("Use at least 3 letters or numbers");
+    if (await change({ slug: wanted })) {
+      setSlug(undefined);
+      if (published()) note("Address changed. The old one redirects here.");
+    }
+  }
 
   async function change(settings: PublicationSettings) {
     if (!published()) {
@@ -189,6 +201,18 @@ function PublishPanel(props: { store: Store; page: Page }) {
 
       <fieldset>
         <legend>Access</legend>
+        <label for="publish-slug">Address</label>
+        <div class="publish-row publish-slug">
+          <span aria-hidden="true">/p/</span>
+          <input id="publish-slug" type="text" maxLength={80} spellcheck={false} autocapitalize="off"
+            placeholder="from the title" value={slug() ?? savedSlug()}
+            onInput={(e) => setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-"))}
+            onBlur={saveSlug}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); saveSlug(); }
+              if (e.key === "Escape" && slug() !== undefined) { e.preventDefault(); e.stopPropagation(); setSlug(undefined); }
+            }} />
+        </div>
         <label for="publish-password">Password</label>
         <div class="publish-row">
           <input id="publish-password" type="password" autocomplete="new-password" minLength={4}

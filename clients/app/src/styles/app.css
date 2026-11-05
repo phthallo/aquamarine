@@ -751,7 +751,7 @@ button.page-row:hover { background: var(--surface-2); }
 .publish-panel label.check input { flex-shrink: 0; margin: 0; }
 .publish-panel .publish-show { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .publish-panel label:not(.check) { font-size: 12px; color: var(--ink-2); }
-.publish-panel input[type="password"], .publish-panel select { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; }
+.publish-panel input:not([type="checkbox"]), .publish-panel select { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; }
 .publish-state { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
 .publish-state > * { white-space: nowrap; }
 .publish-state span { color: var(--ink-3); font-size: 12px; }
@@ -760,6 +760,8 @@ button.page-row:hover { background: var(--surface-2); }
 .publish-url { display: flex; align-items: center; gap: 8px; }
 .publish-url a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
 .publish-row { display: flex; gap: 6px; }
+.publish-slug { align-items: center; gap: 2px; font-family: var(--font-mono); font-size: 12px; }
+.publish-slug span { color: var(--ink-2); }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }

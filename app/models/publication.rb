@@ -86,11 +86,12 @@ class Publication < ApplicationRecord
     publication.take_snapshot(page)
     publication.display = DISPLAY_DEFAULTS.merge(publication.display.slice(*DISPLAY)).merge(clean_display(display))
     publication.assign_access(access)
+    custom = publication.assign_slug(access)
     # A republish puts back a page that had expired.
     publication.expires_at = nil if publication.expires_at&.past? && !access.to_h.key?("expires_at")
     publication.taken_down_at = publication.takedown_reason = nil
     transaction do
-      publication.claim_slug!
+      publication.claim_slug!(custom: custom)
       publication.save!
     end
     publication
@@ -165,8 +166,26 @@ class Publication < ApplicationRecord
   def update_settings!(display: nil, access: {})
     self.display = self.display.merge(Publication.clean_display(display))
     assign_access(access)
-    save!
+    custom = assign_slug(access)
+    transaction do
+      if custom
+        claim_slug!(custom: true)
+        # A page that is down holds its new slug for HOLD, like its old one.
+        release_slugs unless live?
+      end
+      save!
+    end
     self
+  end
+
+  # Takes `slug` from the settings when present. Returns whether it changed;
+  # the old slug then answers with a redirect while this page is live.
+  def assign_slug(settings)
+    wanted = settings.to_h.stringify_keys["slug"].to_s.strip.downcase
+    return false if wanted.empty? || wanted == slug
+    self.slug = wanted
+    validate!
+    true
   end
 
   # Brings back a publication its page's archive took down, if no one has
@@ -200,17 +219,21 @@ class Publication < ApplicationRecord
   end
 
   # A new publication gets a fresh slug; a taken-down one keeps its old slug
-  # while it is still held, and gets a fresh one if someone else took it.
-  def claim_slug!
+  # while it is still held, and gets a fresh one if someone else took it. A
+  # `custom` slug someone else holds is refused instead.
+  def claim_slug!(custom: false)
     self.slug = Publication.default_slug(title) if slug.blank?
     held = PublishedSlug.find_by(host: "", slug: slug)
     if held && held.publication_id != id && !held.claimable?
+      slug_taken! if custom
       self.slug = Publication.default_slug(title)
       held = nil
     end
     held&.destroy! if held && held.publication_id != id
     save! if new_record?
     PublishedSlug.find_or_initialize_by(host: "", slug: slug).update!(publication: self, released_at: nil)
+  rescue ActiveRecord::RecordNotUnique
+    slug_taken!
   end
 
   # What the public page renders: the snapshot with links resolved now.
@@ -315,6 +338,11 @@ class Publication < ApplicationRecord
 
   def body_fits
     errors.add(:body, "is #{body.bytesize / 1024} KB; the limit is #{MAX_BODY_BYTES / 1024} KB") if body.bytesize > MAX_BODY_BYTES
+  end
+
+  def slug_taken!
+    errors.add(:slug, "is already taken")
+    raise ActiveRecord::RecordInvalid, self
   end
 
   def release_slugs

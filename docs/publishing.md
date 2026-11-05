@@ -359,7 +359,9 @@ data if wrong comes first.
    sends queued edits first and refuses while any are left, so the
    snapshot never misses an edit made on this device.
 6. Done. MCP tools and regenerated extension docs.
-7. Custom slugs and redirects.
+7. Done. Custom slugs and redirects: `slug` on PUT/PATCH and
+   `notes_publish`; a slug someone else holds is refused (422) instead of
+   replaced; the Address field in the publish panel.
 8. Custom domains, DNS verification, TLS ask endpoint.
 9. Home page and theme selector.
 10. Docs pages.
