@@ -27,6 +27,22 @@ class AiProvidersTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a web search key never reaches the client and is dropped when the search kind changes" do
+    patch api_v1_ai_web_search_path, headers: @headers, params: { kind: "brave", api_key: KEY }
+    assert_response :success
+    assert_equal "…1234", json["key_hint"]
+    get api_v1_ai_settings_path, headers: @headers
+    assert_not_includes response.body, KEY
+    assert_equal "brave", json.dig("web_search", "kind")
+
+    patch api_v1_ai_web_search_path, headers: @headers, params: { kind: "searxng", base_url: "https://searx.example.com" }
+    assert_response :success
+    assert_nil @user.reload.web_search_provider.api_key, "the Brave key is not sent to SearXNG"
+
+    delete api_v1_ai_web_search_path, headers: @headers
+    assert_nil @user.reload.web_search_provider
+  end
+
   test "another member of the same workspace cannot see or change a user's providers" do
     provider = @user.ai_providers.create!(name: "Mine", kind: "openai", model: "gpt-5", api_key: KEY)
     other_identity, other_user, = create_workspace("other@aquamarine.test")

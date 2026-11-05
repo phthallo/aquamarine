@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -328,6 +328,9 @@ export class Api {
   updateAiProvider(id: string, attrs: Partial<AiProvider> & { api_key?: string; clear_key?: boolean }) { return this.patch<AiProvider>(`/ai/providers/${id}`, attrs); }
   deleteAiProvider(id: string) { return this.delete(`/ai/providers/${id}`); }
   testAiProvider(id: string) { return this.post<{ ok: boolean; reply: string }>(`/ai/providers/${id}/test`); }
+  saveAiWebSearch(attrs: { kind: AiWebSearch["kind"]; base_url: string | null; api_key?: string }) { return this.patch<AiWebSearch>("/ai/web_search", attrs); }
+  deleteAiWebSearch() { return this.delete("/ai/web_search"); }
+  testAiWebSearch() { return this.post<{ ok: boolean; count: number }>("/ai/web_search/test"); }
   createAiServer(attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string }) { return this.post<AiServer>("/ai/servers", attrs); }
   updateAiServer(id: string, attrs: Partial<AiServer> & { header_value?: string; oauth_client_secret?: string; allowed_tools?: string[] }) { return this.patch<AiServer>(`/ai/servers/${id}`, attrs); }
   deleteAiServer(id: string) { return this.delete(`/ai/servers/${id}`); }

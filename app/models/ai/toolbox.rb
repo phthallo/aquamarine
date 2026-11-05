@@ -1,5 +1,6 @@
 # The tools one user's AI can call in one workspace: every McpWorkspace tool,
-# the tools of the workspace's extensions, ask_user, and the cached tools of
+# the tools of the workspace's extensions, ask_user, web_search when the user
+# set up a search API, and the cached tools of
 # each enabled, signed-in third-party server. A workspace or extension tool
 # that writes, and every remote tool the user has not allowed to run without
 # asking, is proposed to the user instead of run.
@@ -20,6 +21,15 @@ class Ai::Toolbox
       },
       required: %w[question]
     }
+  }.as_json.freeze
+  WEB_SEARCH = "web_search".freeze
+  WEB_SEARCH_SCHEMA = {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "What to search for" },
+      count: { type: "integer", minimum: 1, maximum: WebSearchProvider::MAX_RESULTS, description: "How many results, 5 if left out" }
+    },
+    required: %w[query]
   }.as_json.freeze
 
   Tool = Struct.new(:name, :description, :input_schema, :write, :server, :remote_name, :extension, :extension_tool, keyword_init: true) do
@@ -45,7 +55,7 @@ class Ai::Toolbox
   end
 
   def tools
-    @tools ||= workspace_tools + remote_tools
+    @tools ||= workspace_tools + search_tools + remote_tools
   end
 
   def definitions
@@ -66,12 +76,14 @@ class Ai::Toolbox
     text, error = if tool.remote?
       (@sessions ||= {})[tool.server.id] ||= Ai::RemoteSession.new(tool.server)
       @sessions[tool.server.id].call(tool.remote_name, tool.sent_args(input))
+    elsif tool.name == WEB_SEARCH
+      web_search(tool.sent_args(input))
     else
       response = workspace.run(tool.name, tool.sent_args(input).symbolize_keys)
       [ response.content.map { _1[:text] }.join("\n"), response.error? ]
     end
     [ text.to_s.first(RESULT_LIMIT), error ]
-  rescue Ai::RemoteSession::Error => e
+  rescue Ai::RemoteSession::Error, WebSearchProvider::Error => e
     [ e.message, true ]
   end
 
@@ -87,7 +99,7 @@ class Ai::Toolbox
         Tool.new(name: name, description: tool[:description], write: tool[:scope].is_a?(String) && tool[:scope].start_with?("write:"),
           input_schema: { type: "object", properties: tool[:properties], required: tool[:required] || [] }.as_json)
       end
-      taken = tools.map(&:name).to_set << ASK
+      taken = tools.map(&:name).to_set << ASK << WEB_SEARCH
       McpWorkspace.extension_tools(@account).each do |name, (install, tool)|
         next unless taken.add?(name)
         tools << Tool.new(name: name, description: "[#{install.name} extension] #{tool['description']}".first(1_000),
@@ -98,8 +110,25 @@ class Ai::Toolbox
     end
   end
 
+  # The user's web search API, when they set one up. Searching only reads,
+  # so it runs without asking.
+  def search_tools
+    return [] unless @user.web_search_provider
+    [ Tool.new(name: WEB_SEARCH, write: false, input_schema: WEB_SEARCH_SCHEMA,
+        description: "Search the web. Answers each result's title, URL and an excerpt. Use it for facts outside the workspace " \
+                     "or newer than your training, and cite the URLs you used.") ]
+  end
+
+  def web_search(args)
+    query = args["query"].to_s.strip
+    return [ "Give a query to search for.", true ] if query.empty?
+    results = @user.web_search_provider.search(query, count: args["count"] || 5)
+    return [ "No results for #{query}.", false ] if results.empty?
+    [ results.each_with_index.map { |r, i| "#{i + 1}. #{r.title}\n#{r.url}\n#{r.snippet}".strip }.join("\n\n"), false ]
+  end
+
   def remote_tools
-    taken = workspace_tools.map(&:name).to_set << ASK
+    taken = workspace_tools.map(&:name).to_set << ASK << WEB_SEARCH
     @user.remote_mcp_servers.enabled.ordered.select(&:authorized?).flat_map do |server|
       server.tool_list.filter_map do |tool|
         name = "#{server.slug}__#{tool['name']}".gsub(/[^A-Za-z0-9_-]/, "_").first(NAME_LIMIT)

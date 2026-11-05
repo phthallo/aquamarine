@@ -48,6 +48,24 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     assert_not @account.tasks.exists?(title: "Book flights")
   end
 
+  test "a user's web search API is offered as a tool that runs without asking" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    @user.create_web_search_provider!(kind: "brave", api_key: "brave-key", base_url: "https://search.example.com/res/v1")
+    search = stub_request(:get, "https://search.example.com/res/v1/web/search?q=rails%208%20release&count=5")
+      .with(headers: { "X-Subscription-Token" => "brave-key" })
+      .to_return(body: { web: { results: [ { title: "Rails 8", url: "https://rubyonrails.org/8", description: "Released" } ] } }.to_json)
+    stub_request(:post, OPENAI).to_return(openai(tool_calls: [ call("c1", "web_search", { query: "rails 8 release" }) ]), openai(content: "Done."))
+
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "when was rails 8 released" }, as: :json
+    perform_enqueued_jobs
+
+    assert_requested search
+    assert_requested(:post, OPENAI, times: 1) { |req| JSON.parse(req.body)["tools"].any? { _1.dig("function", "name") == "web_search" } && !JSON.parse(req.body)["messages"].any? { _1["role"] == "tool" } }
+    assert_requested(:post, OPENAI, times: 1) { |req| JSON.parse(req.body)["messages"].any? { _1["role"] == "tool" && _1["content"].include?("https://rubyonrails.org/8") } }
+    get api_v1_ai_run_path(json["id"]), headers: @headers
+    assert_empty json["actions"]
+  end
+
   test "an Anthropic run sends the selection, keeps assistant turns unchanged, and proposes the rewrite" do
     @user.ai_providers.create!(name: "Claude", kind: "anthropic", model: "claude-opus-5-5", api_key: "sk-ant-x", selected: true)
     page = as_account(@account) { @account.pages.create!(title: "Draft", body: "teh quick fox") }

@@ -1,6 +1,6 @@
 import { createSignal, onMount, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import type { AiProvider, AiServer, AiSettings } from "../../types";
+import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
@@ -40,6 +40,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           </Row>
         </div>
         <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />
+        <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled} onChange={setServers} replace={replaceServer} reload={load} />
         <AiHistory store={props.store} />
       </>
@@ -101,6 +102,68 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
         <input type="url" placeholder={kind() === "anthropic" ? "https://api.anthropic.com (default)" : "https://api.openai.com/v1 (default)"} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
         <input type="password" autocomplete="off" placeholder="API key" aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
         <div class="form-actions"><Button size="sm" type="submit">Add model</Button></div>
+      </form>
+    </div>
+  );
+}
+
+const SEARCH_KINDS: Record<AiWebSearch["kind"], { label: string; url: string }> = {
+  brave: { label: "Brave Search", url: "https://api.search.brave.com/res/v1 (default)" },
+  tavily: { label: "Tavily", url: "https://api.tavily.com (default)" },
+  exa: { label: "Exa", url: "https://api.exa.ai (default)" },
+  serper: { label: "Serper (Google)", url: "https://google.serper.dev (default)" },
+  searxng: { label: "SearXNG", url: "https://searx.example.com" }
+};
+
+function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: boolean; onChange: (s: AiWebSearch | null) => void }) {
+  const api = () => props.store.api;
+  const [kind, setKind] = createSignal<AiWebSearch["kind"]>(props.search?.kind ?? "brave");
+  const [baseUrl, setBaseUrl] = createSignal(props.search?.base_url ?? "");
+  const [key, setKey] = createSignal("");
+  const keyHint = () => props.search?.key_hint?.replace("…", "");
+  const keepsKey = () => props.search?.key_set && props.search.kind === kind();
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    const attrs = { kind: kind(), base_url: baseUrl().trim() || null, api_key: key().trim() || undefined };
+    if (await attempt(async () => props.onChange(await api().saveAiWebSearch(attrs)))) setKey("");
+  }
+  async function test() {
+    let count = 0;
+    if (await attempt(async () => { count = (await api().testAiWebSearch()).count; })) note(`Web search answered with ${count} result${count === 1 ? "" : "s"}`);
+  }
+  async function remove() {
+    if (!(await confirm("Remove web search?", { body: "The AI can no longer search the web.", action: "Remove", danger: true }))) return;
+    if (await attempt(() => api().deleteAiWebSearch())) {
+      props.onChange(null);
+      setBaseUrl(""); setKey("");
+    }
+  }
+  const hint = (s: AiWebSearch) => [s.endpoint, s.key_set ? `key ending ${keyHint()}` : "no key"].join(" · ");
+
+  return (
+    <div class="group">
+      <h2>Web search</h2>
+      <Show when={props.search}>{(s) => (
+        <Row label={SEARCH_KINDS[s().kind].label} hint={hint(s())}>
+          <div class="row">
+            <Button size="sm" variant="outline" disabled={!props.enabled} onClick={test}>Test</Button>
+            <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
+          </div>
+        </Row>
+      )}</Show>
+      <form class="row block ai-form" onSubmit={save}>
+        <div>
+          <label for="ai-search-kind">{props.search ? "Change web search" : "Add web search"}</label>
+          <div class="hint">Gives the AI a web_search tool, for models whose provider has no search built in. Any API in the same format works with its base URL.</div>
+        </div>
+        <select id="ai-search-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiWebSearch["kind"])}>
+          <For each={Object.entries(SEARCH_KINDS)}>{([value, k]) => <option value={value}>{k.label}</option>}</For>
+        </select>
+        <input type="url" required={kind() === "searxng"} placeholder={SEARCH_KINDS[kind()].url} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
+        <input type="password" autocomplete="off" required={kind() !== "searxng" && !keepsKey()} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)}
+          placeholder={keepsKey() ? `API key (blank keeps key ending ${keyHint()})` : kind() === "searxng" ? "API key (optional)" : "API key"} />
+        <div class="form-actions"><Button size="sm" type="submit">{props.search ? "Save changes" : "Add web search"}</Button></div>
       </form>
     </div>
   );

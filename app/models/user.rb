@@ -4,6 +4,7 @@ class User < ApplicationRecord
   has_many :accounts, through: :memberships
   has_many :ai_providers, dependent: :destroy
   has_many :remote_mcp_servers, dependent: :destroy
+  has_one :web_search_provider, dependent: :destroy
   has_many :ai_runs, dependent: :destroy
 
   def ai_provider

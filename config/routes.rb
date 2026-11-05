@@ -125,6 +125,9 @@ Rails.application.routes.draw do
         resources :providers, only: %i[index create update destroy] do
           member { post :test }
         end
+        resource :web_search, only: %i[update destroy] do
+          post :test
+        end
         resources :servers, only: %i[index create update destroy] do
           member do
             post :refresh

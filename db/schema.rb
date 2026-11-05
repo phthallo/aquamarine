@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_05_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_05_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -533,6 +533,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_140000) do
     t.index ["identity_id"], name: "index_users_on_identity_id", unique: true
   end
 
+  create_table "web_search_providers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.string "kind", null: false
+    t.string "base_url"
+    t.text "api_key"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_web_search_providers_on_user_id", unique: true
+  end
+
   create_table "webhooks", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.string "url", null: false
@@ -573,4 +583,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_140000) do
   add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"
+  add_foreign_key "web_search_providers", "users"
 end

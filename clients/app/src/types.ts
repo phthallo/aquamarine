@@ -428,11 +428,21 @@ export interface AiServer {
   tools_refreshed_at: string | null;
 }
 
+// The search API behind the AI's web_search tool. The key never comes back.
+export interface AiWebSearch {
+  kind: "brave" | "tavily" | "exa" | "serper" | "searxng";
+  base_url: string | null;
+  endpoint: string | null;
+  key_set: boolean;
+  key_hint: string | null;
+}
+
 export interface AiSettings {
   ai_enabled: boolean;
   ready: boolean;
   providers: AiProvider[];
   servers: AiServer[];
+  web_search: AiWebSearch | null;
 }
 
 export interface AiAction {
