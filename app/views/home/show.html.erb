@@ -1,65 +1,219 @@
-<% content_for :description, "Markdown notes, tasks, a calendar and routines in one self-hosted workspace." %>
+<% content_for :description, "Free, MIT-licensed Markdown notes, tasks and calendar that you host yourself." %>
+<% content_for :head do %>
+  <%= stylesheet_link_tag "scrollcraft" %>
+  <%= javascript_include_tag "scrollcraft", "home", defer: true, nonce: true %>
+<% end %>
+<% main_label = Current.identity ? "Open app" : "Sign in" %>
+<% main_path = Current.identity ? accounts_path : new_session_path %>
+<% chapters = [ %w[write Write], %w[plan Plan], %w[files Sync], %w[build Build], %w[ask AI], %w[own Self-host] ] %>
+
+<nav class="home-folio" aria-label="Chapters">
+  <ol>
+    <% chapters.each_with_index do |(id, name), i| %>
+      <li><a href="#<%= id %>" data-folio="<%= id %>"><span><%= i + 1 %></span><%= name %></a></li>
+    <% end %>
+  </ol>
+</nav>
+
 <main class="site-main home">
-  <section class="home-hero">
-    <h1>Notes, tasks and your day in one workspace.</h1>
-    <p class="home-lede">Markdown pages with wikilinks, a task inbox you plan onto a calendar, and routines. Your notes stay plain files you can open in Obsidian, and the whole thing runs on your own server.</p>
-    <div class="home-cta">
-      <% if Current.identity %>
-        <%= link_to "Open app", accounts_path, class: "btn-primary" %>
-      <% else %>
-        <%= link_to "Sign in", new_session_path, class: "btn-primary" %>
-      <% end %>
-      <%= link_to "Read the docs", docs_path, class: "btn" %>
+  <section class="home-title" aria-labelledby="home-title-h">
+    <div class="home-title-back" data-sc-parallax="-1.2" aria-hidden="true">
+      <span># Garden plan</span>
+      <span>- [ ] Order seeds 📅 2026-11-06</span>
+      <span>See [[Seed order]] #garden</span>
+    </div>
+    <div class="home-wrap home-title-text">
+      <h1 id="home-title-h">Plan everything, then <mark>get it done</mark></h1>
+      <p class="home-lead">Open source notes, tasks, calendar and routines in Markdown on your own server. Your AI plans with you, then uses MCP servers like GitHub or Linear to do the work.</p>
+      <div class="home-buttons">
+        <%= link_to main_path, class: "home-btn home-btn-primary" do %><%= main_label %><svg class="home-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h8M4.5 2.5 8 6l-3.5 3.5"/></svg><% end %>
+        <%= link_to "Docs", docs_path, class: "home-btn" %>
+      </div>
+    </div>
+    <div class="home-title-front" data-sc-parallax="1.1" aria-hidden="true">
+      <span class="home-chip"><i></i>Write the report <b>45 min</b><b>#work</b><b>Tomorrow</b></span>
     </div>
   </section>
 
-  <% shot_alt = "The Aquamarine web app with a page open: headings, a checklist, a table and its backlinks" %>
-  <figure class="home-shot">
-    <%= image_tag "home/app-light.png", alt: shot_alt, class: "home-shot-light", width: 1440, height: 820 %>
-    <%= image_tag "home/app-dark.png", alt: shot_alt, class: "home-shot-dark", width: 1440, height: 820 %>
-  </figure>
-
-  <section class="home-feature">
-    <h2>Notes and wikilinks</h2>
-    <div>
-      <p>Pages are Markdown. Link them with <code>[[double brackets]]</code>, tag them with <code>#tags</code>, and see which pages link back. Folders and sections keep the tree in order, templates fill in <code>{{date}}</code> when copied, and every day gets its own daily note.</p>
+  <section class="home-ch" id="write" aria-labelledby="write-h">
+    <div class="home-wrap home-spread">
+      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
+        <h2 id="write-h">Notes that link to each other</h2>
+        <p>Backlinks, embeds and tables come built in. Publish any page to a public link.</p>
+      </div>
+      <div data-sc-in><%= render "home/app_page" %></div>
     </div>
   </section>
 
-  <section class="home-feature">
-    <h2>Tasks and calendar</h2>
-    <div>
-      <p>Type <code>Write the report 45m !! #work tomorrow</code> and the duration, priority, tag and date are read from the text. Plan tasks onto the week calendar yourself, or let Autoplan fill the free time in your work hours.</p>
-      <p>Routines walk you through a morning or evening list and learn how long each step takes. Focus sessions time the task in front of you. Slack, Google Calendar and Todoist connect from Settings.</p>
+  <section class="home-ch home-ch-alt" id="plan" aria-labelledby="plan-h">
+    <div class="home-wrap home-spread home-spread-flip">
+      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
+        <h2 id="plan-h">Type one line, get a scheduled task</h2>
+        <p>Quick add picks out the date, time, duration, priority and tags. Autoplan then fills your free work hours.</p>
+      </div>
+      <div class="home-qa" data-sc-in data-capture>
+        <label for="home-qa-input">Try a task</label>
+        <input id="home-qa-input" type="text" value="Write the report 45m !! #work tomorrow" autocomplete="off" spellcheck="false" data-capture-input>
+        <dl class="home-qa-out" aria-live="polite" data-capture-out>
+          <div><dt>Title</dt><dd>Write the report</dd></div>
+          <div><dt>Due</dt><dd>Tomorrow</dd></div>
+          <div><dt>Duration</dt><dd>45 min</dd></div>
+          <div><dt>Priority</dt><dd>Medium</dd></div>
+          <div><dt>Tags</dt><dd>#work</dd></div>
+        </dl>
+        <p class="home-qa-try">
+          <button type="button" data-capture-example>Call Mum every sunday 7pm</button>
+          <button type="button" data-capture-example>Dentist friday 3pm @ High Street</button>
+        </p>
+      </div>
+    </div>
+    <div class="home-wrap home-pair" data-sc-in data-sc-stagger="80">
+      <%= render "home/app_plan" %>
     </div>
   </section>
 
-  <section class="home-feature">
-    <h2>Local Markdown folder</h2>
-    <div>
-      <p>The desktop app keeps each workspace in a folder of Markdown files: pages at their paths, tasks in Obsidian Tasks format. Edit a file in another editor and the change syncs back. The app keeps working offline and catches up when the server is reachable again.</p>
+  <section class="home-files" id="files" aria-labelledby="files-h" data-sc-act="pin" data-sc-span="2.6">
+    <div data-sc-stage class="home-files-stage">
+      <div class="home-wrap home-files-grid">
+        <div class="home-files-text">
+          <h2 id="files-h">Desktop, browser and phone always in sync</h2>
+          <p>Works offline on desktop. Every page is also a .md file that Obsidian or any editor can open.</p>
+          <p class="home-files-hint" data-sc-cue="0.62 1 0.08 0">Tick a box on either side.</p>
+        </div>
+        <figure class="home-sheet" data-sheet>
+          <figcaption class="home-sheet-path"><%= logo_tag(size: 14) %>Garden/Garden plan.md</figcaption>
+          <div class="home-sheet-body">
+            <div class="home-sheet-rendered">
+              <p class="r-h">Garden plan</p>
+              <p class="r-p">Seeds from <a href="#files" tabindex="-1">Seed order</a>.</p>
+              <ul class="r-list">
+                <li><label><input type="checkbox" data-task="0" checked> Measure the beds</label></li>
+                <li><label><input type="checkbox" data-task="1"> Order seeds</label></li>
+                <li><label><input type="checkbox" data-task="2"> Build the trellis</label></li>
+              </ul>
+              <p class="r-p"><span class="r-tag">#garden</span></p>
+            </div>
+            <div class="home-sheet-source" aria-hidden="true">
+              <p class="r-h"><b>#</b> Garden plan</p>
+              <p class="r-p">Seeds from <b>[[</b>Seed order<b>]]</b>.</p>
+              <ul class="r-list">
+                <li><button type="button" tabindex="-1" data-task="0">- [x]</button> Measure the beds</li>
+                <li><button type="button" tabindex="-1" data-task="1">- [ ]</button> Order seeds</li>
+                <li><button type="button" tabindex="-1" data-task="2">- [ ]</button> Build the trellis</li>
+              </ul>
+              <p class="r-p"><b>#garden</b></p>
+            </div>
+            <span class="home-sheet-seam" aria-hidden="true"></span>
+          </div>
+          <ul class="home-sheet-sync" aria-label="Synced to">
+            <li>Desktop app</li>
+            <li>Browser</li>
+            <li>Phone</li>
+          </ul>
+        </figure>
+      </div>
     </div>
   </section>
 
-  <section class="home-feature">
-    <h2>Publishing</h2>
-    <div>
-      <p>Publish a page as a read-only copy at a public link. Choose what it shows, add a password or an expiry, and serve it from your own domain. Links to pages you have not published show as plain text, so nothing private leaks through.</p>
+  <section class="home-ch" id="build" aria-labelledby="build-h">
+    <div class="home-wrap">
+      <h2 id="build-h" data-sc-in>Extensions, MCP and an open REST API</h2>
+      <div class="home-build">
+        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+          <div class="home-build-text">
+            <h3>Add features with one JavaScript file</h3>
+            <p>Write a <code>manifest.json</code> and one script for commands, sidebar tabs and widgets. Extensions are sandboxed and you review their scopes first.</p>
+          </div>
+          <%= render "home/build_ext" %>
+        </div>
+        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+          <div class="home-build-text">
+            <h3>Let Claude run your plans</h3>
+            <p>Point Claude or any MCP client at <code>/mcp</code> to read and write notes, tasks and routines. Tokens only get the scopes you pick, and your extensions' data becomes tools too. <%= link_to "MCP docs", doc_path("mcp") %></p>
+          </div>
+          <%= render "home/build_mcp" %>
+        </div>
+        <div class="home-build-row" data-sc-in data-sc-stagger="60">
+          <div class="home-build-text">
+            <h3>An open REST API for every feature</h3>
+            <p>Every endpoint takes and returns JSON. Make a token in Settings and start scripting. <%= link_to "API docs", doc_path("api") %></p>
+          </div>
+          <%= render "home/build_api" %>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section class="home-feature">
-    <h2>API and MCP</h2>
-    <div>
-      <p>Everything the app does goes through a JSON API. Tokens can be limited to scopes such as <code>read:notes</code>. An MCP endpoint lets assistants read and write notes and tasks under the same scopes. See the <%= link_to "API", doc_path("api") %> and <%= link_to "MCP", doc_path("mcp") %> docs.</p>
+  <section class="home-ch home-ch-alt" id="ask" aria-labelledby="ask-h">
+    <div class="home-wrap home-spread">
+      <div class="home-spread-text" data-sc-in data-sc-stagger="60">
+        <h2 id="ask-h">Your AI model, plus any MCP server</h2>
+        <p>Use Anthropic or an OpenAI-compatible model like Ollama, locally if you like. It proposes changes and you accept or skip each one.</p>
+        <p>Connect MCP servers such as GitHub or Linear, sign in with OAuth and choose which tools run without asking.</p>
+      </div>
+      <div class="home-ai-stack" data-sc-in data-sc-stagger="80">
+      <figure class="home-ai" aria-label="The AI bar: it asks about an invalid date, then proposes adding a person, with Accept and Skip buttons">
+        <div class="home-ai-log">
+          <p class="home-ai-me">add Priya Shah, birthday 31 April, priya.shah@fastmail.com</p>
+          <p>Before I add Priya: <b>31 April</b> isn't a real date.</p>
+          <hr>
+          <p class="home-ai-me">30 April</p>
+          <p>Proposed adding <b>Priya Shah</b> to People:</p>
+          <ul>
+            <li>birthday 04-30</li>
+            <li>email <span class="home-ai-link">priya.shah@fastmail.com</span></li>
+          </ul>
+          <div class="home-ai-card">
+            <p>People: add “Priya Shah”</p>
+            <small>▸ Details</small>
+            <span class="home-ai-actions" aria-hidden="true"><b>Accept</b><b>Skip</b></span>
+          </div>
+        </div>
+        <p class="home-ai-reply" aria-hidden="true">Reply</p>
+        <p class="home-ai-foot" aria-hidden="true"><span>No selection</span><span>New conversation</span></p>
+      </figure>
+      <figure class="home-ai home-mcp" aria-label="AI settings listing three connected MCP servers">
+        <p class="home-mcp-h">MCP servers</p>
+        <ul>
+          <li><span>GitHub<small>api.githubcopilot.com/mcp</small></span><b>Ready</b></li>
+          <li><span>Linear<small>mcp.linear.app/mcp</small></span><b>Ready</b></li>
+          <li><span>Home Assistant<small>home.sam.dev/mcp_server/sse</small></span><b class="is-warn">Needs sign-in</b></li>
+        </ul>
+      </figure>
+      </div>
     </div>
   </section>
 
-  <section class="home-feature">
-    <h2>Self-hosting</h2>
-    <div>
-      <p>One Rails app and Postgres, shipped as a Docker image. Sign in with GitHub, an emailed code or a passkey. Clients for the web, Linux, macOS and Windows, plus a browser extension for Firefox and Chrome.</p>
-      <p>No feature depends on a language model. Ask, which answers questions from your pages, stays off until a workspace adds its own API key.</p>
+  <section class="home-ch" id="own" aria-labelledby="own-h">
+    <div class="home-wrap home-spread">
+      <h2 id="own-h" data-sc-in>Open source, MIT, one Docker image</h2>
+      <dl class="home-facts" data-sc-in data-sc-stagger="50">
+        <div><dt>License</dt><dd>MIT</dd></div>
+        <div><dt>Runs on</dt><dd><%= image_tag "home/icons/docker.svg", alt: "", width: 22, height: 16 %>Docker and <%= image_tag "home/icons/postgres.svg", alt: "", width: 16, height: 16 %>Postgres</dd></div>
+        <div><dt>Sign in</dt><dd>GitHub, email code or passkey</dd></div>
+        <div><dt>Apps</dt><dd>Web, offline desktop app, browser extension</dd></div>
+        <div><dt>Connects to</dt><dd><%= image_tag "home/icons/slack.svg", alt: "", width: 16, height: 16 %>Slack, <%= image_tag "home/icons/google-calendar.svg", alt: "", width: 15, height: 16 %>Google Calendar and <%= image_tag "home/icons/todoist.svg", alt: "", width: 16, height: 16 %>Todoist</dd></div>
+      </dl>
     </div>
   </section>
 </main>
+
+<footer class="home-colophon" aria-labelledby="close-h">
+  <div class="home-wrap">
+    <h2 id="close-h">Start with Aquamarine today</h2>
+    <div class="home-bars">
+      <%= link_to main_path, class: "home-bar home-bar-primary" do %><%= main_label %><svg class="home-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h8M4.5 2.5 8 6l-3.5 3.5"/></svg><% end %>
+      <%= link_to doc_path("self-hosting"), class: "home-bar" do %>Host your own<svg class="home-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h8M4.5 2.5 8 6l-3.5 3.5"/></svg><% end %>
+    </div>
+    <div class="home-foot">
+      <%= link_to root_path, class: "site-wordmark" do %><%= logo_tag %>Aquamarine<% end %>
+      <nav aria-label="Docs">
+        <%= link_to "Docs", docs_path %>
+        <%= link_to "API", doc_path("api") %>
+        <%= link_to "MCP", doc_path("mcp") %>
+        <%= link_to "Publishing", doc_path("publishing") %>
+      </nav>
+      <p>Product names and logos are trademarks of their owners.</p>
+    </div>
+  </div>
+</footer>

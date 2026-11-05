@@ -1,0 +1,50 @@
+<%# Copies of the app's Today and Tasks views, drawn with theme tokens. %>
+<figure class="home-app home-app-pane" aria-label="The Today view: a task summary, the next task and the day's schedule">
+  <div class="home-app-page">
+    <p class="home-app-h1">Today <small>Thu 5 Nov</small></p>
+    <div class="home-app-card">
+      <p class="home-app-label">Task summary</p>
+      <p class="home-app-big">1 <small>of 4 done</small></p>
+      <span class="home-app-bar"><i style="width: 25%"></i></span>
+      <div class="home-app-stats">
+        <p><b>3</b>Left today</p>
+        <p class="is-warn"><b>1</b>Overdue</p>
+        <p><b>6</b>Inbox</p>
+        <p><b>1 h 15 min</b>Planned</p>
+      </div>
+    </div>
+    <div class="home-app-card home-app-next">
+      <p class="home-app-label">Next up</p>
+      <p class="home-app-row"><span>Write the release notes</span><small>09:30</small></p>
+    </div>
+    <div class="home-app-card">
+      <p class="home-app-label">Schedule</p>
+      <ul class="home-app-sched">
+        <li><small>09:30</small><i></i>Write the release notes <span class="home-app-tag">Work</span></li>
+        <li><small>10:00</small><b></b>Team standup</li>
+        <li><small>11:00</small><i></i>Review pull requests <span class="home-app-tag">Work</span></li>
+        <li><small>12:30</small><b></b>Lunch with Priya</li>
+      </ul>
+    </div>
+  </div>
+</figure>
+<figure class="home-app home-app-pane" aria-label="The Tasks view: overdue, today and undated tasks with durations and tags">
+  <div class="home-app-page">
+    <p class="home-app-h1">Tasks <span class="home-app-btns" aria-hidden="true"><span>New task</span><span>Autoplan</span></span></p>
+    <p class="home-app-label">Overdue <span>1</span></p>
+    <ul class="home-app-tasks">
+      <li><i></i><span>Renew the car insurance<small><em class="is-warn">3 Nov</em> 20 min <span class="home-app-tag">Home</span></small></span></li>
+    </ul>
+    <p class="home-app-label">Today <span>3</span></p>
+    <ul class="home-app-tasks">
+      <li><i></i><span>Call the dentist<small>Today 10 min <span class="home-app-tag">Home</span></small></span></li>
+      <li><i></i><span>Write the release notes<small>Today 09:30 45 min <span class="home-app-tag">Work</span> <span class="home-app-tag">#writing</span></small></span></li>
+      <li><i></i><span>Review pull requests<small>Today 11:00 30 min <span class="home-app-tag">Work</span></small></span></li>
+    </ul>
+    <p class="home-app-label">No date <span>2</span></p>
+    <ul class="home-app-tasks">
+      <li><i></i><span>Draft the Q1 plan<small>1 h 30 min <span class="home-app-tag">Work</span></small></span></li>
+      <li><i></i><span>Order new desk lamp<small>15 min <span class="home-app-tag">Home</span></small></span></li>
+    </ul>
+  </div>
+</figure>

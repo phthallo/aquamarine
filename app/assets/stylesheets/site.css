@@ -6,35 +6,32 @@
 
 .site-header { border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 10; }
 .site-bar { max-width: 1120px; margin: 0 auto; padding: 10px 24px; display: flex; align-items: center; gap: 20px; }
-.site-wordmark { font-weight: 600; font-size: 16px; color: var(--ink); }
+.site-wordmark { font-weight: 600; font-size: 16px; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
 .site-wordmark:hover { text-decoration: none; }
 .site-nav { display: flex; gap: 16px; }
 .site-nav a { color: var(--ink-2); }
 .site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--ink); text-decoration: none; }
 .site-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.site select.site-theme { width: 9.5rem; min-height: 28px; padding: 0 6px; font-size: 13px; }
+
+/* Theme picker (built by clients/app/src/site.ts) */
+.theme-picker { display: flex; gap: 4px; }
+.dropdown { position: relative; }
+.dropdown[hidden] { display: none; }
+.dropdown-trigger { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px 0 10px; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; white-space: nowrap; transition: background-color 120ms var(--ease-out); }
+.dropdown-trigger:hover, .dropdown-trigger[aria-expanded="true"] { background: var(--surface); }
+.dropdown-trigger svg { flex: none; color: var(--ink-2); transition: transform 150ms var(--ease-out); }
+.dropdown-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.dropdown-list { position: absolute; top: calc(100% + 4px); right: 0; z-index: 20; min-width: max(100%, 9rem); max-height: min(60vh, 360px); overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); transform-origin: top right; animation: dropdown-in 120ms var(--ease-out); scrollbar-width: thin; }
+.dropdown-list:focus { outline: none; }
+.dropdown-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 5px 8px; border-radius: var(--radius); font-size: 13px; color: var(--ink); white-space: nowrap; cursor: pointer; }
+.dropdown-list li[data-active] { background: var(--surface-2); }
+.dropdown-list li svg { flex: none; color: var(--accent); visibility: hidden; }
+.dropdown-list li[aria-selected="true"] { font-weight: 500; }
+.dropdown-list li[aria-selected="true"] svg { visibility: visible; }
+@keyframes dropdown-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@media (prefers-reduced-motion: reduce) { .dropdown-list { animation: none; } }
 
 .site-main { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
-
-/* Home */
-.home-hero { max-width: 680px; padding: 88px 0 48px; }
-.home-hero h1 { font-size: 40px; line-height: 1.12; letter-spacing: -0.02em; }
-.home-lede { margin-top: 20px; font-size: 18px; color: var(--ink-2); max-width: 60ch; }
-.home-cta { margin-top: 28px; display: flex; gap: 10px; flex-wrap: wrap; }
-
-.home-shot { margin: 0 0 72px; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
-.home-shot img { display: block; width: 100%; height: auto; }
-.home-shot-dark { display: none !important; }
-[data-theme="dark"] .home-shot-light { display: none !important; }
-[data-theme="dark"] .home-shot-dark { display: block !important; }
-@media (prefers-color-scheme: dark) {
-  [data-theme="system"] .home-shot-light { display: none !important; }
-  [data-theme="system"] .home-shot-dark { display: block !important; }
-}
-
-.home-feature { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; padding: 36px 0; border-top: 1px solid var(--line); }
-.home-feature h2 { font-size: 18px; }
-.home-feature div { max-width: 62ch; display: flex; flex-direction: column; gap: 12px; font-size: 16px; color: var(--ink-2); }
 
 /* Docs */
 .docs { max-width: 1120px; margin: 0 auto; padding: 40px 24px 96px; display: grid; grid-template-columns: 180px minmax(0, 1fr) 200px; gap: 48px; align-items: start; }
@@ -76,18 +73,12 @@
   .docs-body h1 { font-size: 26px; }
 
   .site-bar { padding: 10px 16px; gap: 12px; }
-  .site select.site-theme { width: 7.5rem; }
   .site-main { padding: 0 16px 64px; }
-  .home-hero { padding: 48px 0 32px; }
-  .home-hero h1 { font-size: 30px; }
-  .home-lede { font-size: 16px; }
-  .home-shot { margin-bottom: 40px; }
-  .home-feature { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 28px 0; }
 }
 
-/* Below this the wordmark, nav, theme select and sign-in button no longer fit
+/* Below this the wordmark, nav, theme picker and sign-in button no longer fit
    on one line. A wrapped header is too tall to stay sticky. */
-@media (max-width: 380px) {
+@media (max-width: 520px) {
   .site-header { position: static; }
   .site-bar { flex-wrap: wrap; row-gap: 8px; }
 }

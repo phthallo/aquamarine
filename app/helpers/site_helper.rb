@@ -12,6 +12,18 @@ module SiteHelper
     tags.map { _1.gsub(%r{(src|href)="\./}, '\1="/client/') }.join("\n").html_safe
   end
 
+  # The app icon, coloured by the theme through the .logo classes. Same
+  # shapes as public/icon.svg and clients/app/src/logo.ts.
+  def logo_tag(size: 20)
+    tag.svg(class: "logo", viewBox: "0 0 512 512", width: size, height: size, "aria-hidden": "true") do
+      safe_join([
+        tag.rect(class: "logo-tile", width: 512, height: 512, rx: 112),
+        tag.path(class: "logo-wave", d: "M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"),
+        tag.path(class: "logo-wave back", d: "M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36")
+      ])
+    end
+  end
+
   # Applies the theme saved by site.ts before the page paints.
   def saved_theme_script
     javascript_tag(nonce: true) do

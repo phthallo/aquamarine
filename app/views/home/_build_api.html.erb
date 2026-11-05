@@ -1,0 +1,14 @@
+<%# Every client of the REST API, then a request a script can make. %>
+<figure class="home-api" aria-label="The web app, desktop app, browser extension and your own scripts all use the same API">
+  <ul class="home-api-clients" aria-hidden="true">
+    <li>Web app</li>
+    <li>Desktop app</li>
+    <li>Browser extension</li>
+    <li class="is-you">Your script</li>
+  </ul>
+  <p class="home-api-hub" aria-hidden="true"><code>/api/v1</code></p>
+  <pre class="home-code"><code><b>POST</b> /api/v1/tasks
+{ "title": "Weekly review", "due_on": "2026-11-06" }
+
+<b>201</b> { "id": "9b1e…", "status": "planned", … }</code></pre>
+</figure>

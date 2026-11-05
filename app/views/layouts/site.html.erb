@@ -10,18 +10,17 @@
     <%= saved_theme_script %>
     <%= stylesheet_link_tag :app %>
     <%= site_script_tags %>
+    <%= yield :head %>
   </head>
   <body class="site">
     <header class="site-header">
       <div class="site-bar">
-        <%= link_to "Aquamarine", root_path, class: "site-wordmark" %>
+        <%= link_to root_path, class: "site-wordmark" do %><%= logo_tag %>Aquamarine<% end %>
         <nav class="site-nav" aria-label="Site">
           <%= link_to "Docs", docs_path, "aria-current": (controller_name == "docs" ? "page" : nil) %>
         </nav>
         <div class="site-actions">
-          <select data-theme-select aria-label="Theme" class="site-theme">
-            <option value="system">System</option>
-          </select>
+          <div class="theme-picker" data-theme-picker></div>
           <% if Current.identity %>
             <%= link_to "Open app", accounts_path, class: "btn-primary small" %>
           <% else %>
