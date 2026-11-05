@@ -36,6 +36,8 @@ class RoutineTest < ActiveSupport::TestCase
   test "prediction is the median of recent runs so one slow morning is ignored" do
     [ 400, 420, 3000, 410, 430 ].each_with_index { |s, i| record_run([ s, 900, 300 ], days_ago: 5 - i) }
     assert_equal 420, @shower.predicted_seconds
+    preloaded = Routine.with_predictions(Routine.where(id: @routine.id)).first.steps
+    assert_equal [ 420, 900, 300 ], preloaded.map(&:predicted_seconds)
   end
 
   test "start now runs the first step immediately" do

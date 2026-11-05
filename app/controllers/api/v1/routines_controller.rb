@@ -4,7 +4,7 @@ class Api::V1::RoutinesController < Api::V1::BaseController
   # Active routines; `archived=1` lists the archived ones with them.
   def index
     scope = params[:archived].present? ? account.routines : account.routines.active
-    render json: scope.ordered.includes(:steps).map { serialize(_1) }
+    render json: Routine.with_predictions(scope.ordered).map { serialize(_1) }
   end
 
   def show
