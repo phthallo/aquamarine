@@ -37,7 +37,7 @@ class Api::V1::PublicationsController < Api::V1::BaseController
   end
 
   def access_params
-    params.permit(:password, :expires_at, :slug)
+    params.permit(:password, :expires_at, :slug, :domain_id)
   end
 
   def set_page

@@ -76,6 +76,8 @@ function PublishPanel(props: { store: Store; page: Page }) {
   const display = (): PublicationDisplay => ({ ...DEFAULT_DISPLAY, ...full()?.display, ...draft().display });
   const [password, setPassword] = createSignal("");
   const [slug, setSlug] = createSignal<string>();
+  const [domains] = createResource(async () => (await props.store.api.publishingDomains()).filter((d) => d.status === "verified"));
+  const domainId = () => draft().domain_id ?? full()?.domain_id ?? "";
   const savedSlug = () => draft().slug ?? full()?.slug ?? "";
   const [busy, setBusy] = createSignal(false);
 
@@ -147,7 +149,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     }
   }
 
-  const url = () => props.page.publication && props.store.publicUrl(props.page.publication.path);
+  const url = () => props.page.publication && props.store.publicUrl(props.page.publication);
 
   return (
     <div class="publish-panel">
@@ -201,9 +203,19 @@ function PublishPanel(props: { store: Store; page: Page }) {
 
       <fieldset>
         <legend>Access</legend>
+        <Show when={domains()?.length}>
+          <label for="publish-domain">Domain</label>
+          <select id="publish-domain" onChange={async (e) => {
+            const value = e.currentTarget.value;
+            if (await change({ domain_id: value }) && published()) note("Moved. The old address redirects here.");
+          }}>
+            <option value="" selected={!domainId()}>Main address</option>
+            <For each={domains()}>{(d) => <option value={d.id} selected={d.id === domainId()}>{d.host}</option>}</For>
+          </select>
+        </Show>
         <label for="publish-slug">Address</label>
         <div class="publish-row publish-slug">
-          <span aria-hidden="true">/p/</span>
+          <span aria-hidden="true">{domainId() ? "/" : "/p/"}</span>
           <input id="publish-slug" type="text" maxLength={80} spellcheck={false} autocapitalize="off"
             placeholder="from the title" value={slug() ?? savedSlug()}
             onInput={(e) => setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-"))}

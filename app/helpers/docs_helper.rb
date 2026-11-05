@@ -2,7 +2,7 @@ module DocsHelper
   SECTION_TITLES = {
     "servers" => "Server", "sessions" => "Sign-in", "onboardings" => "Onboarding", "profiles" => "Profile", "accounts" => "Workspaces",
     "me" => "Me", "changes" => "Change feed", "todays" => "Today", "searches" => "Search", "reports" => "Week report",
-    "asks" => "Ask", "captures" => "Capture", "parses" => "Parse", "publications" => "Publishing"
+    "asks" => "Ask", "captures" => "Capture", "parses" => "Parse", "publications" => "Publishing", "publishing_domains" => "Custom domains"
   }.freeze
 
   # A heading with an id; second-level ones also go in the page outline.

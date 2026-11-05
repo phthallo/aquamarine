@@ -49,6 +49,7 @@ module ApiScope
     "projects" => { read: %w[read:projects], write: %w[write:projects] },
     "pages" => { read: %w[read:notes], write: %w[write:notes] },
     "publications" => { read: %w[read:notes], write: %w[publish:notes] },
+    "publishing_domains" => { read: %w[read:notes], write: %w[publish:notes] },
     "asks" => { write: %w[read:notes] },
     "routines" => { read: %w[read:routines], write: %w[write:routines] },
     "routine_runs" => { read: %w[read:routines], write: %w[write:routines] },

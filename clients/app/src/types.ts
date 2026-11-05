@@ -99,6 +99,8 @@ export type PageKind = "page" | "folder" | "section";
 
 export interface PagePublication {
   path: string;
+  // A custom domain's host; absent on the main address.
+  domain?: string | null;
   live: boolean;
   stale: boolean;
   published_at: string;
@@ -117,6 +119,7 @@ export interface Publication extends PagePublication {
   takedown_reason: string | null;
   expires_at: string | null;
   password: boolean;
+  domain_id: string | null;
 }
 
 // One link the pre-publish check found. `blocking` ones go grey for
@@ -135,6 +138,18 @@ export interface PublicationSettings {
   password?: string;
   expires_at?: string;
   slug?: string;
+  domain_id?: string;
+}
+
+export interface PublishingDomain {
+  id: string;
+  host: string;
+  status: "pending" | "verified" | "failed";
+  failure: string | null;
+  checked_at: string | null;
+  verified_at: string | null;
+  records: { type: string; name: string; value: string }[];
+  publications: { title: string; path: string; live: boolean }[];
 }
 
 export interface Page {

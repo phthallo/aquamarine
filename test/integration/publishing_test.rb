@@ -334,6 +334,91 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "a custom domain is verified by its TXT record and checks stop after a week" do
+    post api_v1_publishing_domains_path, headers: @headers, params: { host: "Notes.Example.org." }, as: :json
+    assert_response :created
+    domain = PublishingDomain.find(json["id"])
+    assert_equal "notes.example.org", domain.host
+    assert_enqueued_with(job: CheckPublishingDomainJob)
+
+    check = ->(found) { dns(found) { post check_api_v1_publishing_domain_path(domain), headers: @headers } }
+    check.([])
+    assert_equal [ "pending", "No TXT record found at _aquamarine.notes.example.org." ], json.values_at("status", "failure")
+    check.([ "aquamarine-verify=old" ])
+    assert_equal "failed", json["status"]
+    assert_includes json["failure"], "aquamarine-verify=old"
+    check.([ domain.token ])
+    assert_equal "verified", json["status"]
+
+    _, _, rival = create_workspace("rival@aquamarine.test")
+    squatter = rival.publishing_domains.create!(host: "notes.example.org")
+    dns([ squatter.token ]) { assert_not squatter.check! }
+    assert_equal "failed", squatter.reload.status
+
+    late = @account.publishing_domains.create!(host: "late.example.org", created_at: 8.days.ago)
+    dns([]) { assert_not late.check! }
+    assert_equal "failed", late.reload.status
+  end
+
+  test "a page on a verified domain is served there and its old address redirects" do
+    page = @account.pages.create!(title: "Garden", body: "x")
+    index = @account.pages.create!(title: "Index", body: "See [[Garden]].")
+    publish(page)
+    publish(index)
+    domain = @account.publishing_domains.create!(host: "notes.example.org")
+    move = -> { patch api_v1_page_publication_path(page), headers: @headers, params: { domain_id: domain.id }, as: :json }
+
+    move.()
+    assert_response :not_found, "an unverified domain cannot be chosen"
+    domain.update!(status: "verified")
+    move.()
+    assert_response :success
+    address = slug(page)
+    assert_equal "/#{address}", json["path"]
+
+    get published_page_path(address)
+    assert_redirected_to "https://notes.example.org/#{address}"
+    assert_response :moved_permanently
+
+    host! "notes.example.org"
+    get "/#{address}"
+    assert_response :success
+    assert_equal "Garden", view["title"]
+    get "/"
+    assert_select "a[href=?]", "/#{address}", text: "Garden"
+    get "/#{slug(index)}"
+    assert_response :not_found, "the main address's pages are not on the domain"
+    get "/api/v1/server"
+    assert_response :not_found
+
+    host! "www.example.com"
+    get "/p/#{slug(index)}"
+    assert_includes view["body"], "(https://notes.example.org/#{address})"
+    get "/domains/tls_allowed", params: { domain: "notes.example.org" }
+    assert_response :ok
+    get "/domains/tls_allowed", params: { domain: "other.example.org" }
+    assert_response :not_found
+  end
+
+  test "removing a domain needs confirming and moves its pages to the main address" do
+    domain = @account.publishing_domains.create!(host: "notes.example.org", status: "verified")
+    page = @account.pages.create!(title: "Garden", body: "x")
+    put api_v1_page_publication_path(page), headers: @headers, params: { domain_id: domain.id }, as: :json
+    address = slug(page)
+
+    delete api_v1_publishing_domain_path(domain), headers: @headers
+    assert_response :conflict
+    assert_equal [ "https://notes.example.org/#{address}" ], json["publications"].map { _1["url"] }
+    assert PublishingDomain.exists?(domain.id)
+
+    delete api_v1_publishing_domain_path(domain), headers: @headers, params: { confirm: true }, as: :json
+    assert_response :success
+    assert_equal [ "/p/#{address}" ], json["moved"].map { _1["path"] }
+    assert_not PublishingDomain.exists?(domain.id)
+    get published_page_path(address)
+    assert_response :success
+  end
+
   test "only pages can be published and publishing needs its own scope" do
     folder = @account.pages.create!(title: "Folder", kind: "folder")
     put api_v1_page_publication_path(folder), headers: @headers
@@ -352,6 +437,15 @@ class PublishingTest < ActionDispatch::IntegrationTest
   def publish(page, headers: @headers, display: nil, confirm: nil)
     put api_v1_page_publication_path(page), headers: headers, params: { display: display, confirm: confirm }.compact, as: :json
     assert_response :success
+  end
+
+  # The TXT records the DNS lookup finds inside the block.
+  def dns(found)
+    real = PublishingDomain.method(:txt_records)
+    PublishingDomain.define_singleton_method(:txt_records) { |_name| found }
+    yield
+  ensure
+    PublishingDomain.define_singleton_method(:txt_records, real)
   end
 
   def slug(page)

@@ -26,11 +26,12 @@ class Publication < ApplicationRecord
   class ConfirmationNeeded < StandardError
     attr_reader :details
 
-    def initialize(publications)
+    def initialize(publications, action: "takes")
       publications = Array(publications)
-      @details = { publications: publications.map { { title: _1.title, path: _1.path } },
-                   linked_from: Publication.linking_to(publications).map { { title: _1.title, path: _1.path } } }
-      super("This takes #{publications.size == 1 ? "a published page" : "#{publications.size} published pages"} offline.")
+      @details = { publications: publications.map { { title: _1.title, path: _1.path, url: _1.url } },
+                   linked_from: Publication.linking_to(publications).map { { title: _1.title, path: _1.path, url: _1.url } } }
+      pages = publications.size == 1 ? "a published page" : "#{publications.size} published pages"
+      super(action == "moves" ? "This moves #{pages} to the main address." : "This takes #{pages} offline.")
     end
   end
 
@@ -53,6 +54,7 @@ class Publication < ApplicationRecord
 
   belongs_to :page, optional: true
   belongs_to :author_user, class_name: "User", optional: true
+  belongs_to :domain, class_name: "PublishingDomain", optional: true, inverse_of: :publications
   has_many :published_slugs, dependent: :nullify
 
   has_secure_password validations: false
@@ -86,7 +88,7 @@ class Publication < ApplicationRecord
     publication.take_snapshot(page)
     publication.display = DISPLAY_DEFAULTS.merge(publication.display.slice(*DISPLAY)).merge(clean_display(display))
     publication.assign_access(access)
-    custom = publication.assign_slug(access)
+    custom = publication.assign_slug(access) | publication.assign_domain(access)
     # A republish puts back a page that had expired.
     publication.expires_at = nil if publication.expires_at&.past? && !access.to_h.key?("expires_at")
     publication.taken_down_at = publication.takedown_reason = nil
@@ -142,8 +144,38 @@ class Publication < ApplicationRecord
     page.present? && (page.display_title != title || Publication.strip_comments(page.body) != body)
   end
 
+  # "" is the app's own host.
+  def host
+    domain&.host || ""
+  end
+
+  # The address on its own host.
   def path
-    "/p/#{slug}"
+    domain ? "/#{slug}" : "/p/#{slug}"
+  end
+
+  def url
+    domain ? "https://#{domain.host}#{path}" : "#{Aquamarine.origin}#{path}"
+  end
+
+  # Takes `domain_id` from the settings when present ("" is the main
+  # address). Returns whether it changed.
+  def assign_domain(settings)
+    settings = settings.to_h.stringify_keys
+    return false unless settings.key?("domain_id")
+    wanted = settings["domain_id"].presence && account.publishing_domains.verified.find(settings["domain_id"])
+    return false if wanted == domain
+    self.domain = wanted
+    true
+  end
+
+  # Used when the domain is removed: the main address, keeping the slug
+  # unless another page has it there.
+  def move_to_main_host!
+    self.domain = nil
+    claim_slug!
+    release_slugs unless live?
+    save!
   end
 
   def takedown!(reason)
@@ -166,7 +198,7 @@ class Publication < ApplicationRecord
   def update_settings!(display: nil, access: {})
     self.display = self.display.merge(Publication.clean_display(display))
     assign_access(access)
-    custom = assign_slug(access)
+    custom = assign_slug(access) | assign_domain(access)
     transaction do
       if custom
         claim_slug!(custom: true)
@@ -192,7 +224,7 @@ class Publication < ApplicationRecord
   # claimed the slug since. Returns whether it is live again.
   def revive!
     return false unless takedown_reason == "archived"
-    held = PublishedSlug.find_by(host: "", slug: slug)
+    held = PublishedSlug.find_by(host: host, slug: slug)
     return false unless held&.publication_id == id
     transaction do
       update!(taken_down_at: nil, takedown_reason: nil)
@@ -223,7 +255,7 @@ class Publication < ApplicationRecord
   # `custom` slug someone else holds is refused instead.
   def claim_slug!(custom: false)
     self.slug = Publication.default_slug(title) if slug.blank?
-    held = PublishedSlug.find_by(host: "", slug: slug)
+    held = PublishedSlug.find_by(host: host, slug: slug)
     if held && held.publication_id != id && !held.claimable?
       slug_taken! if custom
       self.slug = Publication.default_slug(title)
@@ -231,18 +263,20 @@ class Publication < ApplicationRecord
     end
     held&.destroy! if held && held.publication_id != id
     save! if new_record?
-    PublishedSlug.find_or_initialize_by(host: "", slug: slug).update!(publication: self, released_at: nil)
+    PublishedSlug.find_or_initialize_by(host: host, slug: slug).update!(publication: self, released_at: nil)
   rescue ActiveRecord::RecordNotUnique
     slug_taken!
   end
 
   # What the public page renders: the snapshot with links resolved now.
   def view
-    live_slugs = Publication.live.where(page_id: linked_page_ids).pluck(:page_id, :slug).to_h
+    # Links to pages on another host need the whole URL.
+    hrefs = Publication.live.where(page_id: linked_page_ids).includes(:domain)
+      .to_h { [ _1.page_id, _1.domain_id == domain_id ? _1.path : _1.url ] }
     source = body.sub(Page::FRONTMATTER, "")
     {
       title: title,
-      body: view_body(source, live_slugs),
+      body: view_body(source, hrefs),
       look: look,
       display: display,
       author: display["author"] ? author_name : nil,
@@ -299,7 +333,7 @@ class Publication < ApplicationRecord
       "tokens" => account.preference(:theme_tokens), "css" => account.preference(:custom_css).to_s }
   end
 
-  def view_body(source, live_slugs)
+  def view_body(source, hrefs)
     source.gsub(Regexp.union(CODE, LINK)) do |match|
       next match if match.match?(/\A[`~]/)
       embed, target, label = match.match(LINK).captures
@@ -308,8 +342,8 @@ class Publication < ApplicationRecord
       page_id = link_targets[target.downcase]
       if embed.present? && page_id.nil? && target.match?(FILE)
         %(<span class="embed-off">#{target.match?(/\.(png|jpe?g|gif|webp|svg|avif)\z/i) ? "Image" : "File"} not available</span>)
-      elsif (slug = live_slugs[page_id])
-        "[#{text.gsub(/[\[\]\\]/) { "\\#{_1}" }}](/p/#{slug})"
+      elsif (href = hrefs[page_id])
+        "[#{text.gsub(/[\[\]\\]/) { "\\#{_1}" }}](#{href})"
       elsif embed.present?
         %(<span class="embed-off">Embedded page not shared</span>)
       else

@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { OnboardingStep, Publication, PublicationSettings } from "./types";
+import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { setDateFormat } from "./format";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
@@ -895,8 +895,8 @@ export class Store extends EventTarget {
   }
 
   // The public address of a published page.
-  publicUrl(path: string) {
-    return new URL(path, this.server || location.origin).toString();
+  publicUrl(publication: PagePublication) {
+    return publication.domain ? `https://${publication.domain}${publication.path}` : new URL(publication.path, this.server || location.origin).toString();
   }
 
   // Publishing talks to the server directly: a snapshot taken from a
@@ -919,8 +919,8 @@ export class Store extends EventTarget {
   private keepPublication(pageId: string, publication: Publication) {
     const known = this.pages.get(pageId);
     if (known) {
-      const { path, live, stale, published_at } = publication;
-      this.pages.set(pageId, { ...known, publication: { path, live, stale, published_at } });
+      const { path, domain, live, stale, published_at } = publication;
+      this.pages.set(pageId, { ...known, publication: { path, domain, live, stale, published_at } });
       this.changed();
     }
     return publication;

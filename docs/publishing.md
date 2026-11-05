@@ -362,7 +362,17 @@ data if wrong comes first.
 7. Done. Custom slugs and redirects: `slug` on PUT/PATCH and
    `notes_publish`; a slug someone else holds is refused (422) instead of
    replaced; the Address field in the publish panel.
-8. Custom domains, DNS verification, TLS ask endpoint.
+8. Done in the repo; TLS needs the proxy (blocker below). Custom domains
+   live under Settings → Workspace → Custom domains. Anyone can add a host
+   while it is pending; only one workspace can verify it (partial unique
+   index). A verified domain stays verified. Pages move to a domain with
+   `domain_id` (panel: Domain select); the old main address 301s to the
+   domain. Links between hosts are absolute. Removing a domain deletes its
+   slug rows so the host's next owner starts clean. Production allows
+   verified hosts through `host_authorization`'s exclude. **Not verifiable
+   here:** the proxy's `on_demand_tls` config that calls
+   `/domains/tls_allowed`; until it is deployed, custom domains serve
+   only over HTTP or not at all.
 9. Home page and theme selector.
 10. Docs pages.
 

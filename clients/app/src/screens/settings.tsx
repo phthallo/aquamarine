@@ -19,6 +19,7 @@ import { Tags } from "./settings/tags";
 import { Connections } from "./settings/connections";
 import { Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
+import { Domains } from "./settings/domains";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
@@ -78,7 +79,7 @@ export function Settings(props: { store: Store }) {
   async function deleteWorkspace() {
     const live = [...store().pages.values()].filter((p) => p.publication?.live);
     const body = live.length
-      ? `${live.length === 1 ? "1 published page goes" : `${live.length} published pages go`} offline for good: ${live.map((p) => store().publicUrl(p.publication!.path)).join(", ")}.`
+      ? `${live.length === 1 ? "1 published page goes" : `${live.length} published pages go`} offline for good: ${live.map((p) => store().publicUrl(p.publication!)).join(", ")}.`
       : undefined;
     const ok = await confirm(`Delete the workspace "${store().workspaceName}" and everything in it for every member?`, { body, action: "Delete workspace", danger: true });
     if (ok) await attempt(() => props.store.deleteWorkspace());
@@ -145,6 +146,7 @@ export function Settings(props: { store: Store }) {
                 <Tags store={props.store} />
               </div>
               <Members store={props.store} />
+              <Domains store={props.store} />
               <div class="group">
                 <h2>Sync</h2>
                 <Row label="Server"><span class="muted">{store().server}</span></Row>

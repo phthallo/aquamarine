@@ -16,7 +16,7 @@ export async function confirmArchive(store: Store, page: Page): Promise<{ confir
   if (!page.publication?.live) return { confirmTakedown: false };
   const linkers = publishedLinkers(store, page).map((p) => `“${p.title}”`);
   const lines = [
-    `${store.publicUrl(page.publication.path)} stops working.`,
+    `${store.publicUrl(page.publication)} stops working.`,
     linkers.length ? `Links to it from ${linkers.join(", ")} turn grey.` : "",
     "Restoring it from Archived puts it back online."
   ];

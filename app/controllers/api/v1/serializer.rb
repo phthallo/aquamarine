@@ -14,8 +14,13 @@ module Api::V1::Serializer
         .merge(tags: record.tags.map(&:name), links: record.wikilink_titles, category: props["category"].to_s.presence, date: props["date"].to_s.presence,
           publication: record.publication && publication_summary(record.publication))
     when Publication
-      publication_summary(record).merge(record.slice(:id, :slug, :author_name, :display, :edited_at, :taken_down_at, :takedown_reason, :expires_at))
+      publication_summary(record).merge(record.slice(:id, :slug, :author_name, :display, :edited_at, :taken_down_at, :takedown_reason, :expires_at, :domain_id))
         .merge(password: record.password_digest.present?)
+    when PublishingDomain
+      record.slice(:id, :host, :status, :failure, :checked_at, :verified_at, :created_at)
+        .merge(records: [ { type: "CNAME", name: record.host, value: Aquamarine.host },
+                          { type: "TXT", name: record.record_name, value: record.token } ],
+               publications: record.publications.map { { title: _1.title, path: _1.path, live: _1.live? } })
     when CalendarEvent
       record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
         .merge(tags: record.tags.map(&:name))
@@ -55,6 +60,6 @@ module Api::V1::Serializer
 
   # `stale` means the page changed since the snapshot was taken.
   def publication_summary(publication)
-    { path: publication.path, live: publication.live?, stale: publication.stale?, published_at: publication.published_at }
+    { path: publication.path, domain: publication.domain&.host, live: publication.live?, stale: publication.stale?, published_at: publication.published_at }
   end
 end

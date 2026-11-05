@@ -2,7 +2,7 @@ import type {
   Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 
 export class ApiError extends Error {
   status: number;
@@ -188,6 +188,12 @@ export class Api {
   // Published pages that link here need `confirmTakedown`, or 409.
   unpublish(pageId: string, confirmTakedown = false) {
     return this.send<Publication>("DELETE", `/pages/${pageId}/publication`, { body: confirmTakedown ? { confirm_takedown: true } : undefined });
+  }
+  publishingDomains() { return this.get<PublishingDomain[]>("/publishing_domains"); }
+  addPublishingDomain(host: string) { return this.post<PublishingDomain>("/publishing_domains", { host }); }
+  checkPublishingDomain(id: string) { return this.post<PublishingDomain>(`/publishing_domains/${id}/check`); }
+  removePublishingDomain(id: string, confirm = false) {
+    return this.send<{ moved: { title: string; path: string; url: string }[] }>("DELETE", `/publishing_domains/${id}`, { body: confirm ? { confirm: true } : undefined });
   }
   // Toggles the favorite flag.
   favoritePage(id: string) { return this.post<Page>(`/pages/${id}/favorite`); }

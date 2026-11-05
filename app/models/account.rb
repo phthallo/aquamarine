@@ -24,6 +24,8 @@ class Account < ApplicationRecord
   has_many :change_entries, class_name: "Change", dependent: :delete_all
   has_many :notifications, dependent: :destroy
   has_many :publications, dependent: :destroy
+  # After publications, so their slugs are released before the domain goes.
+  has_many :publishing_domains, dependent: :destroy
 
   ONBOARDING_STEPS = %w[workday look first].freeze
 

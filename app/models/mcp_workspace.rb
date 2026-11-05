@@ -22,7 +22,8 @@ class McpWorkspace
                properties: Publication::DISPLAY.index_with { { type: "boolean" } } },
     password: { type: "string", description: "4 to 72 characters; an empty string removes it" },
     expires_at: { type: "string", description: "ISO 8601 time; an empty string clears it" },
-    slug: { type: "string", description: "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" }
+    slug: { type: "string", description: "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" },
+    domain_id: { type: "string", description: "A verified custom domain's id; an empty string is the main address" }
   }.freeze
 
   TOOLS = {
@@ -121,7 +122,7 @@ class McpWorkspace
       page = @account.pages.find(args[:id])
       { publication: page.publication && serialize(page.publication), check: Publication.check(page) }
     when "notes_publish"
-      access = args.slice(:password, :expires_at, :slug)
+      access = args.slice(:password, :expires_at, :slug, :domain_id)
       serialize(Publication.publish_checked!(@account.pages.find(args[:id]), by: Current.user, confirm: args[:confirm], display: args[:display], access: access))
     when "notes_unpublish"
       publication = @account.pages.find(args[:id]).publication or raise ActiveRecord::RecordNotFound

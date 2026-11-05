@@ -1,6 +1,16 @@
 Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
+  # A verified custom domain answers only with its published pages.
+  constraints(PublishingDomain) do
+    get "/", to: "published_pages#index", as: nil
+    get ":slug", to: "published_pages#show", as: nil
+    post ":slug", to: "published_pages#unlock", as: nil
+    match "*path", to: "published_pages#missing", via: :all, as: nil
+  end
+  # Asked by the TLS proxy before it gets a certificate for a host.
+  get "domains/tls_allowed", to: "publishing_domains#tls_allowed"
+
   # Before the ":account_id" scope, which would take "mcp", "p" or "docs" as a workspace.
   get "p/:slug", to: "published_pages#show", as: :published_page
   post "p/:slug", to: "published_pages#unlock"
@@ -72,6 +82,9 @@ Rails.application.routes.draw do
         resource :publication, only: %i[show update destroy] do
           get :check
         end
+      end
+      resources :publishing_domains, only: %i[index show create destroy] do
+        member { post :check }
       end
       resources :captures, only: :create
       resource :parse, only: :create

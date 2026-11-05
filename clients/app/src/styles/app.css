@@ -762,6 +762,16 @@ button.page-row:hover { background: var(--surface-2); }
 .publish-row { display: flex; gap: 6px; }
 .publish-slug { align-items: center; gap: 2px; font-family: var(--font-mono); font-size: 12px; }
 .publish-slug span { color: var(--ink-2); }
+
+/* Custom domains (settings) */
+.domain-status { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.domain-status[data-status="verified"] { color: var(--ok); }
+.domain-status[data-status="failed"] { color: var(--danger); }
+.dns-records { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.dns-records th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
+.dns-records th:first-child { width: 56px; }
+.dns-records td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.dns-records code { overflow-wrap: anywhere; user-select: all; }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }

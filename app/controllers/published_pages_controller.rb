@@ -22,7 +22,7 @@ class PublishedPagesController < ActionController::Base
 
   UNLOCKED_FOR = 30.days
 
-  before_action :find_publication
+  before_action :find_publication, only: %i[show unlock]
   rate_limit to: 10, within: 5.minutes, only: :unlock, by: -> { "#{request.remote_ip}:#{@publication.id}" },
     with: -> { password_form(:too_many_requests, "Too many tries. Try again in a few minutes.") }
 
@@ -33,6 +33,18 @@ class PublishedPagesController < ActionController::Base
     response.headers["X-Robots-Tag"] = "noindex" if @publication.protected? || @publication.expires_at
     view = @publication.view
     render html: shell(view, head: meta_tags(view), content: noscript(view)).html_safe, layout: false
+  end
+
+  # `/` on a custom domain: the pages published on it.
+  def index
+    domain = PublishingDomain.verified.find_by!(host: request.host)
+    @publications = domain.publications.live.where(password_digest: nil).order(published_at: :desc)
+    @title = domain.host
+    response.headers["X-Robots-Tag"] = "noindex" if @publications.empty?
+  end
+
+  def missing
+    status_page(:not_found, "There’s no page at this address.")
   end
 
   def unlock
@@ -47,12 +59,17 @@ class PublishedPagesController < ActionController::Base
   private
 
   def find_publication
-    held = PublishedSlug.find_by(host: "", slug: params[:slug].to_s.downcase)
+    host = PublishingDomain.matches?(request) ? request.host : ""
+    held = PublishedSlug.find_by(host: host, slug: params[:slug].to_s.downcase)
     @publication = held&.publication
     return status_page(:not_found, "There’s no page at this address.") unless held
     return status_page(:gone, "This page was removed.") if @publication.nil? || @publication.takedown_reason == "archived"
     return status_page(:gone, "This page is no longer shared.") unless @publication.live?
-    redirect_to(@publication.path, status: :moved_permanently) if @publication.slug != params[:slug]
+    if @publication.host != host
+      redirect_to(@publication.url, status: :moved_permanently, allow_other_host: true)
+    elsif @publication.slug != params[:slug]
+      redirect_to(@publication.path, status: :moved_permanently)
+    end
   end
 
   def unlocked?
