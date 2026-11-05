@@ -13,7 +13,11 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
-const cycleMode = (screen: { shortcut?: (e: KeyboardEvent) => boolean }) => screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+// The editors load lazily, so a switch into edit or source mode waits for one.
+const cycleMode = async (screen: { el: Element; shortcut?: (e: KeyboardEvent) => boolean }) => {
+  screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+  await vi.waitFor(() => expect(screen.el.querySelector(".rich-host > *, .source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+};
 // The source editor's text, and typing that replaces it.
 const source = (el: Element) => EditorView.findFromDOM(q(el, ".source-host .cm-editor"))!;
 const typeSource = (el: Element, text: string) => {
@@ -34,8 +38,8 @@ async function open(pages: Record<string, unknown>[], id: string | null, title?:
 describe("page", () => {
   it("writes tags, category and date into the frontmatter and reads them back from typed frontmatter", async () => {
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body: "# Trip\n", updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    cycleMode(screen);
-    cycleMode(screen);
+    await cycleMode(screen);
+    await cycleMode(screen);
     type(q(el, "#page-tags"), "travel, #2026,");
     type(q(el, "#page-category"), "Planning");
     type(q(el, "#page-date"), "2026-11-20");
@@ -54,10 +58,10 @@ describe("page", () => {
   it("passes a page through edit mode into source mode unchanged and unsaved", async () => {
     const body = "---\ntags: [x]\n---\n# Plan\nline one\nline two\n\n> [!note] Tip\n> body\n\n| a | b |\n|---|---|\n\n+ item\n\n[[Packing|packing list]] ==hl==\n";
     const { server, screen, el } = await open([{ id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" }], "p1");
-    cycleMode(screen);
+    await cycleMode(screen);
     expect(el.querySelector(".rich h1")?.textContent).toBe("Plan");
     expect(el.querySelector(".rich .wikilink")?.textContent).toBe("packing list");
-    cycleMode(screen);
+    await cycleMode(screen);
     expect(source(el).state.doc.toString()).toBe(body);
     screen.dispose!();
     await wait(20);
@@ -81,7 +85,7 @@ describe("page", () => {
   it("creates a new page once and moves the route to it", async () => {
     const { server, store, screen, el } = await open([], null, "Notes");
     expect(q(el, ".title-input").value).toBe("Notes");
-    cycleMode(screen);
+    await cycleMode(screen);
     typeSource(el, "first");
     await wait(900);
     typeSource(el, "first and second");

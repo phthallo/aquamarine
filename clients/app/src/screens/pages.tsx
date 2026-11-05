@@ -1,6 +1,5 @@
-import { createSignal, createEffect, createMemo, on, onCleanup, onMount, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
 import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Pencil, Star } from "lucide-solid";
-import { RichEditor, SourceEditor } from "./page_editors";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -14,6 +13,10 @@ import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields"
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { PublishButton } from "./publish";
+
+// The editors carry CodeMirror and ProseMirror, which most screens never use.
+const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
+const SourceEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.SourceEditor })));
 
 // Pages in their folders and sections, with the archived ones below.
 export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" | "daily" | "openTab"> }) {
@@ -171,9 +174,18 @@ function PageEditor(props: PageViewProps) {
     if (state() === "Editing") save();
   }
 
+  // The first editor mounts after its chunk loads, so a focus asked for
+  // before then waits for the editor's ref.
+  let focusPending = false;
+  function focusWhenReady() {
+    if (!focusPending || !focusEditor) return;
+    focusPending = false;
+    focusEditor();
+  }
   function switchTo(next: Mode) {
     setMode(next);
-    if (next !== "read") queueMicrotask(() => focusEditor?.());
+    focusPending = next !== "read";
+    queueMicrotask(focusWhenReady);
   }
   const edit = () => switchTo("edit");
 
@@ -282,7 +294,7 @@ function PageEditor(props: PageViewProps) {
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
           onOpen={(link) => (link.wiki != null ? openWiki(link.wiki) : link.href && openExternal(link.href))}
-          ref={(focus) => (focusEditor = focus)}
+          ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
         />
       </Show>
       <footer class="doc-status">
@@ -321,12 +333,14 @@ function Editor(props: { store: Store; source: boolean; body: string; onBody: (b
         <CategoryField store={props.store} prefix="page" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
         <DateField prefix="page" value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
       </div>
-      <Show
-        when={props.source}
-        fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => store().pageByTitle(t) != null} onOpen={props.onOpen} ref={props.ref} />}
-      >
-        <SourceEditor body={props.body} onBody={typed} ref={props.ref} />
-      </Show>
+      <Suspense>
+        <Show
+          when={props.source}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => store().pageByTitle(t) != null} onOpen={props.onOpen} ref={props.ref} />}
+        >
+          <SourceEditor body={props.body} onBody={typed} ref={props.ref} />
+        </Show>
+      </Suspense>
     </>
   );
 }
