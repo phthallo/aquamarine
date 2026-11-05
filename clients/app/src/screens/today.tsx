@@ -127,7 +127,7 @@ function DashboardCard(props: CardProps & {
   const widgetProps = (): WidgetProps => ({
     store: props.store, nav: props.nav, config: props.card,
     view: () => ({ route: "today", pageId: null }),
-    tools: { openTab: (path, extra) => props.nav.openTab(path, extra), save: props.onSave }
+    tools: { save: props.onSave }
   });
 
   return (
@@ -190,8 +190,8 @@ function SummaryCard(props: CardProps) {
         <span style={{ width: `${percent()}%` }} />
       </div>
       <div class="counts">
-        <Stat n={stats().left} label="Left today" onClick={() => props.nav.openTab("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
-        <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.openTab("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
+        <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
+        <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
         <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.go("inbox")} />
         <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
       </div>

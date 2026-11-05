@@ -194,6 +194,67 @@ describe("app", () => {
     store.stop();
   });
 
+  it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
+    const server = fakeServer({ preferences: { double_click_ms: 150 } });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const tabs = () => [...container.querySelectorAll(".tab-list [role=tab]")].map((t) => `${t.getAttribute("aria-selected") === "true" ? "*" : ""}${t.textContent}`);
+    const tab = (name: string) => [...container.querySelectorAll<HTMLElement>(".tab-list [role=tab]")].find((t) => t.textContent === name)!;
+    const link = (route: string) => container.querySelector<HTMLElement>(`.side nav a[href="#/${route}"]`)!;
+    const click = (el: HTMLElement, detail: number) => fireEvent.click(el, { detail, button: 0 });
+    const settle = () => wait(200);
+
+    click(link("inbox"), 1);
+    await wait();
+    expect(tabs()).toEqual(["*Today"]);
+    await settle();
+    expect(tabs()).toEqual(["*Inbox"]);
+
+    click(link("calendar"), 1);
+    // The second press would otherwise select the link's text.
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2, button: 0 });
+    link("calendar").dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
+    click(link("calendar"), 2);
+    await settle();
+    expect(tabs()).toEqual(["Inbox", "*Calendar"]);
+
+    // A second click after the wait ran is not a double click.
+    click(link("routines"), 1);
+    await settle();
+    click(link("routines"), 2);
+    await settle();
+    expect(tabs()).toEqual(["Inbox", "*Routines"]);
+
+    // Switching tabs during the wait opens the link in the tab it was clicked from.
+    click(link("pages"), 1);
+    click(tab("Inbox"), 1);
+    await settle();
+    expect(tabs()).toEqual(["*Inbox", "Pages"]);
+
+    // Enter on a focused link is a click with detail 0 and opens at once.
+    click(link("today"), 0);
+    await wait();
+    expect(tabs()).toEqual(["*Today", "Pages"]);
+
+    // A button that opens a filtered list retargets the current tab too.
+    const left = button(container, "0Left today");
+    click(left, 1);
+    await settle();
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[1]).toBe("Pages");
+    expect(location.hash).toBe("#/tasks/list");
+
+    await store.updatePreferences({ double_click_new_tab: false });
+    click(link("inbox"), 1);
+    click(link("inbox"), 2);
+    await wait();
+    expect(tabs()).toEqual(["*Inbox", "Pages"]);
+    store.stop();
+  });
+
   it("asks for a workspace when the account has none", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", signin_github: "true" }), { fetch: server.fetch });

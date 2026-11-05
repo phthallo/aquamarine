@@ -49,6 +49,8 @@ export interface Workspace {
   setTabFilter(filter: unknown): void;
   setTabRoute(path: string): void;
   openTab(path: string, extra?: Record<string, unknown>): void;
+  // Points the active tab at another route and filter.
+  showInTab(path: string, extra?: Record<string, unknown>): void;
   closeActive(): void;
   update(): void;
   shortcut(e: KeyboardEvent): boolean;
@@ -555,6 +557,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       setTick((n) => n + 1);
     },
     openTab: tools.openTab,
+    showInTab(path, extra = {}) {
+      layout.tabs[layout.active] = { route: path, ...extra };
+      changed();
+      onTabChange();
+    },
     closeActive: () => closeTab(layout.active),
     update() {
       const fromServer = normalizeLayout(store.preferences.layout);

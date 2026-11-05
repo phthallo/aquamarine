@@ -135,7 +135,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
               <section class="section">
                 <h2>Projects</h2>
                 <For each={r().projects}>{(p) => (
-                  <button type="button" class="page-row" onClick={() => props.nav.openTab("tasks/list", { filter: { project_id: p.id } })} {...draggable({ type: "project", project_id: p.id }, p.name)}>
+                  <button type="button" class="page-row" onClick={() => props.nav.open("tasks/list", { filter: { project_id: p.id } })} {...draggable({ type: "project", project_id: p.id }, p.name)}>
                     <span class="icon"><span class="dot" style={p.color ? { background: p.color } : undefined} /></span>
                     <span class="title">{p.name}</span>
                   </button>

@@ -36,6 +36,8 @@ module Account::Preferences
     "routine_halfway_cue" => true,
     "sync_interval_minutes" => 15,
     "sidebar_sections" => %w[inbox today tasks calendar projects pages routines report],
+    "double_click_new_tab" => true,
+    "double_click_ms" => 300,
     "custom_css" => "",
     "ai_enabled" => false,
     "ai_model" => "claude-opus-5-5",
@@ -46,8 +48,8 @@ module Account::Preferences
     "themes" => {}
   }.freeze
 
-  BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled].freeze
-  INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes].freeze
+  BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled double_click_new_tab].freeze
+  INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes double_click_ms].freeze
   LISTS = %w[work_days sidebar_sections].freeze
   # Hash preferences the clients edit in place: the global task filter
   # (string fields read by the shared task views), and the pane layout, the
@@ -71,6 +73,7 @@ module Account::Preferences
     validates :focus_minutes, :default_task_minutes, numericality: { in: 5..240 }
     validates :break_minutes, numericality: { in: 0..60 }
     validates :sync_interval_minutes, numericality: { in: 5..120 }
+    validates :double_click_ms, numericality: { in: 150..800 }
     validates :custom_css, length: { maximum: 20_000 }
     validates :ai_model, format: { with: /\A[\w.-]+\z/ }, length: { maximum: 80 }
     validate { errors.add(:layout, "is too large") if layout.to_json.bytesize > 50_000 }

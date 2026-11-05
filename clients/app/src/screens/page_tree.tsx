@@ -5,6 +5,7 @@ import { isNote, type Store } from "../store";
 import type { Page } from "../types";
 import type { Nav } from "./shell";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { doubleClickOpensTab } from "../click_open";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { tagChipClass } from "../views/task_views";
@@ -189,7 +190,7 @@ export function PageTree(props: TreeProps) {
           </Show>
         </Show>
         <ContextMenuSeparator />
-        <ContextMenuItem onSelect={() => setRenaming(p.page.id)}><Pencil size={14} />Rename</ContextMenuItem>
+        <ContextMenuItem onSelect={() => setRenaming(p.page.id)}><Pencil size={14} />Rename<kbd class="ml-auto text-xs opacity-60">F2</kbd></ContextMenuItem>
         <Show when={p.page.kind !== "section"}>
           <ContextMenuItem onSelect={() => changeIcon(p.page)}><Smile size={14} />{p.page.icon ? "Change icon" : "Add icon"}</ContextMenuItem>
         </Show>
@@ -225,7 +226,8 @@ export function PageTree(props: TreeProps) {
           style={{ "--depth": p.depth }}
           href={`#/page/${p.page.id}`}
           aria-current={props.active === p.page.id ? "page" : undefined}
-          onDblClick={(e: MouseEvent) => { e.preventDefault(); setRenaming(p.page.id); }}
+          onDblClick={(e: MouseEvent) => { e.preventDefault(); if (!doubleClickOpensTab(props.store.preferences)) setRenaming(p.page.id); }}
+          onKeyDown={(e: KeyboardEvent) => { if (e.key === "F2" && e.target === e.currentTarget) { e.preventDefault(); setRenaming(p.page.id); } }}
           {...draggable({ type: "page", page_id: p.page.id }, p.page.title)}
         >
         <span class="glyph">{p.page.icon || <FileText size={14} />}</span>
@@ -260,7 +262,7 @@ export function PageTree(props: TreeProps) {
           aria-expanded={isOpen(p.page)}
           ref={(el) => target(el, () => p.page)}
           onClick={() => renaming() !== p.page.id && toggle(p.page)}
-          onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) toggle(p.page); }}
+          onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(p.page); else if (e.key === "F2") { e.preventDefault(); setRenaming(p.page.id); } }}
           onDblClick={() => setRenaming(p.page.id)}
           {...draggable({ type: "folder", page_id: p.page.id }, p.page.title)}
         >
@@ -307,7 +309,7 @@ export function PageTree(props: TreeProps) {
             aria-expanded={isOpen(section)}
             ref={(el) => target(el, () => section)}
             onClick={() => renaming() !== section.id && toggle(section)}
-            onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) toggle(section); }}
+            onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === "Enter") toggle(section); else if (e.key === "F2") { e.preventDefault(); setRenaming(section.id); } }}
             onDblClick={() => setRenaming(section.id)}
           >
             <ChevronRight size={12} class="chevron" />

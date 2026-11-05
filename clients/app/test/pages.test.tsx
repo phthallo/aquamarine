@@ -134,6 +134,29 @@ describe("pages tree", () => {
     screen.dispose!();
   });
 
+  it("renames a page with F2, and with a double click only when double-click opens a tab is off", async () => {
+    const server = fakeServer({ pages: tree });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pagesScreen(store, nav);
+    document.body.append(screen.el);
+    await wait(20);
+    const row = () => q<HTMLElement>(screen.el, ".tree-row.note");
+    const editing = () => screen.el.querySelector(".page-tree input");
+
+    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(editing()).toBeNull();
+    row().dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    expect(editing()).not.toBeNull();
+    editing()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(editing()).toBeNull();
+
+    await store.updatePreferences({ double_click_new_tab: false });
+    row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    expect(editing()).not.toBeNull();
+    screen.dispose!();
+  });
+
   it("keeps sections at the top level and moves a folder's pages up when it is archived", async () => {
     const server = fakeServer({ pages: tree });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });

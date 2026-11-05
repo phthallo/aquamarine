@@ -18,7 +18,7 @@ export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose",
 
 // Active projects in their order, with the archived ones below. Rows drag
 // to reorder; a click opens the editor.
-export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
+export function Projects(props: { store: Store; nav: Pick<Nav, "open"> }) {
   const store = useStore(props.store);
   const [name, setName] = createSignal("");
   const [color, setColor] = createSignal("blue");
@@ -93,7 +93,7 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
             <span class="name">{p.name}</span>
             <Show when={p.keyword}>{(keyword) => <span class={tagChipClass(store().tagColors[keyword()])}>{keyword()}</span>}</Show>
             <span class="count">{openCount(p)} open</span>
-            <Button size="sm" variant="ghost" onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.openTab("tasks/list", { filter: { project_id: p.id } }); }}>Tasks</Button>
+            <Button size="sm" variant="ghost" onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.open("tasks/list", { filter: { project_id: p.id } }); }}>Tasks</Button>
           </div>
         )}</For>
       </div>
