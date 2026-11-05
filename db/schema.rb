@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_04_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -23,6 +23,57 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.datetime "updated_at", null: false
     t.string "ai_api_key"
     t.string "onboarding_step"
+  end
+
+  create_table "ai_actions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "ai_run_id", null: false
+    t.uuid "user_id", null: false
+    t.uuid "account_id", null: false
+    t.uuid "remote_mcp_server_id"
+    t.string "tool", null: false
+    t.jsonb "arguments", default: {}, null: false
+    t.string "summary", null: false
+    t.string "status", default: "proposed", null: false
+    t.jsonb "result"
+    t.jsonb "undo"
+    t.string "error"
+    t.datetime "applied_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_ai_actions_on_account_id"
+    t.index ["ai_run_id"], name: "index_ai_actions_on_ai_run_id"
+    t.index ["remote_mcp_server_id"], name: "index_ai_actions_on_remote_mcp_server_id"
+    t.index ["user_id"], name: "index_ai_actions_on_user_id"
+  end
+
+  create_table "ai_providers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.string "name", null: false
+    t.string "kind", null: false
+    t.string "base_url"
+    t.string "model", null: false
+    t.text "api_key"
+    t.boolean "selected", default: false, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_ai_providers_on_user_id"
+  end
+
+  create_table "ai_runs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.uuid "account_id", null: false
+    t.uuid "ai_provider_id"
+    t.text "prompt", null: false
+    t.jsonb "context", default: {}, null: false
+    t.jsonb "transcript", default: [], null: false
+    t.text "reply"
+    t.string "status", default: "running", null: false
+    t.string "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_ai_runs_on_account_id"
+    t.index ["ai_provider_id"], name: "index_ai_runs_on_ai_provider_id"
+    t.index ["user_id"], name: "index_ai_runs_on_user_id"
   end
 
   create_table "calendar_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -225,6 +276,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.index ["account_id", "position"], name: "index_projects_on_account_id_and_position"
   end
 
+  create_table "remote_mcp_servers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "user_id", null: false
+    t.string "name", null: false
+    t.string "url", null: false
+    t.boolean "enabled", default: true, null: false
+    t.string "auth_kind", default: "none", null: false
+    t.string "header_name"
+    t.text "header_value"
+    t.string "oauth_client_id"
+    t.text "oauth_client_secret"
+    t.text "oauth_client_information"
+    t.text "oauth_tokens"
+    t.text "oauth_pending"
+    t.jsonb "tools", default: [], null: false
+    t.datetime "tools_refreshed_at"
+    t.string "last_error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id"], name: "index_remote_mcp_servers_on_user_id"
+  end
+
   create_table "routine_runs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.uuid "routine_id", null: false
@@ -376,6 +448,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.string "timezone", default: "UTC", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.boolean "ai_enabled", default: false, null: false
     t.index ["identity_id"], name: "index_users_on_identity_id", unique: true
   end
 
@@ -392,12 +465,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_04_170000) do
     t.index ["account_id"], name: "index_webhooks_on_account_id"
   end
 
+  add_foreign_key "ai_actions", "accounts"
+  add_foreign_key "ai_actions", "ai_runs", on_delete: :cascade
+  add_foreign_key "ai_actions", "remote_mcp_servers", on_delete: :nullify
+  add_foreign_key "ai_actions", "users"
+  add_foreign_key "ai_providers", "users"
+  add_foreign_key "ai_runs", "accounts"
+  add_foreign_key "ai_runs", "ai_providers", on_delete: :nullify
+  add_foreign_key "ai_runs", "users"
   add_foreign_key "invitations", "accounts"
   add_foreign_key "magic_links", "identities"
   add_foreign_key "memberships", "accounts"
   add_foreign_key "memberships", "users"
   add_foreign_key "passkeys", "identities"
   add_foreign_key "pending_sign_ins", "sessions", on_delete: :nullify
+  add_foreign_key "remote_mcp_servers", "users"
   add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"

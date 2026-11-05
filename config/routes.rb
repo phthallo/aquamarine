@@ -86,6 +86,12 @@ Rails.application.routes.draw do
       get "search", to: "searches#show"
       get "report", to: "reports#show"
       post "ask", to: "asks#create"
+      namespace :ai do
+        resource :settings, only: %i[show update]
+        resources :providers, only: %i[index create update destroy] do
+          member { post :test }
+        end
+      end
       namespace :settings do
         resources :passkeys, only: %i[index create update destroy] do
           collection { post :options }

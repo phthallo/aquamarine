@@ -21,9 +21,22 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # A user's own AI providers, keys and MCP servers are reachable only with a
+  # full token, whatever scopes a token holds.
+  test "a token with every scope is refused on the AI routes" do
+    headers = scoped_headers(*ApiScope::ALL)
+    routes = api_routes.select { |_, _, controller| controller.start_with?("api/v1/ai/") }
+    assert routes.any?
+    routes.each do |verb, path, controller|
+      process(verb, path, headers: headers)
+      assert_response :forbidden, "#{verb.upcase} #{path} (#{controller})"
+    end
+  end
+
   test "a token with every scope is refused on no API route" do
     headers = scoped_headers(*ApiScope::ALL)
     api_routes.each do |verb, path, controller|
+      next if controller.start_with?("api/v1/ai/")
       process(verb, path, headers: headers)
       refused = response.status == 401 || (response.status == 403 && json["error"].match?(/scope|token/))
       assert_not refused, "#{verb.upcase} #{path} (#{controller}): #{response.body}"
