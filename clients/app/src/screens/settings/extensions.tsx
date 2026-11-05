@@ -1,4 +1,5 @@
 import { createResource, createSignal, For, Show } from "solid-js";
+import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
@@ -20,6 +21,11 @@ const LABELS: Record<string, string> = {
 export function scopeLabel(scope: string) {
   const [verb, family] = scope.split(":");
   return LABELS[scope] || `${verb === "write" ? "Change" : "Read"} ${family}`;
+}
+
+// Marks an extension that ships with Aquamarine, from the server's own index.
+function Verified() {
+  return <span class="verified" title="Official extension from Aquamarine"><BadgeCheck size={15} aria-hidden="true" /><span class="sr-only">Official</span></span>;
 }
 
 export function Extensions(props: { store: Store }) {
@@ -54,7 +60,7 @@ export function Extensions(props: { store: Store }) {
       <h2>Extensions</h2>
       <For each={states()} fallback={<Row label="None installed" hint="Install one from the list below, or unpack one into the extensions folder."><span /></Row>}>{(state) => (
         <Row
-          label={`${state.manifest.name} ${state.manifest.version}`}
+          label={<>{state.manifest.name} {state.manifest.version}<Show when={state.official}> <Verified /></Show></>}
           hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
         >
           <div class="row">
@@ -77,7 +83,7 @@ export function Extensions(props: { store: Store }) {
           <div class="ext-index">
             <For each={available()}>{(entry) => (
               <div class="row ext-entry">
-                <div><strong>{entry.name}</strong><div class="hint">{[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}</div></div>
+                <div><strong>{entry.name}</strong><Show when={host()?.indexIsOfficial}> <Verified /></Show><div class="hint">{[entry.description, entry.author && `by ${entry.author}`].filter(Boolean).join(" · ")}</div></div>
                 <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.install(entry))}>Install</Button>
               </div>
             )}</For>
