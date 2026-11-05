@@ -161,7 +161,7 @@ describe("app", () => {
     fireEvent.click(container.querySelector(".side .workspace")!);
     await wait();
     const menu = document.querySelector("[role=dialog]");
-    expect(menu?.textContent).toContain("Personal ✓");
+    expect(menu?.querySelector("button[aria-current=true]")?.textContent).toContain("Personal");
     fireEvent.click(button(menu as HTMLElement, "Close"));
     // Kobalte unmounts the dialog after its exit animation, which jsdom never runs.
     const end = new Event("animationend");
