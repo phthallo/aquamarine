@@ -24,7 +24,6 @@ export default defineConfig({
   // carries the script tags of the home and docs pages.
   build: {
     target: ["es2022", "safari16"],
-    minify: false,
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
