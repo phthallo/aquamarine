@@ -1,4 +1,6 @@
 require "active_support/core_ext/integer/time"
+# Environment files run before initializers, so the SMTP check below needs it now.
+require_relative "../../lib/aquamarine"
 
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
