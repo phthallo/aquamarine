@@ -6,7 +6,8 @@
   --surface: #f4f4f2;
   --surface-2: #e9e9e6;
   --line: #d9d9d5;
-  --line-strong: #b8b8b2;
+  /* Input and checkbox edges: at least 3:1 on every surface. */
+  --line-strong: #80807a;
   --ink: #1c1c1a;
   --ink-2: #5c5c57;
   --ink-3: #6f6f69;
@@ -41,7 +42,7 @@
   --surface: #242320;
   --surface-2: #2e2d29;
   --line: #3a3934;
-  --line-strong: #55534c;
+  --line-strong: #7a786f;
   --ink: #ecebe6;
   --ink-2: #b3b1a8;
   --ink-3: #94928a;
@@ -62,7 +63,7 @@
     --surface: #242320;
     --surface-2: #2e2d29;
     --line: #3a3934;
-    --line-strong: #55534c;
+    --line-strong: #7a786f;
     --ink: #ecebe6;
     --ink-2: #b3b1a8;
     --ink-3: #94928a;

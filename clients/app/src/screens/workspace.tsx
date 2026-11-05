@@ -295,17 +295,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <div class="tabs" ref={(head) => listTarget(head, ".tab", acceptsTab, dropOnTabs)}>
         <div class="tab-list" role="tablist">
           <For each={(tick(), layout.tabs)}>{(tab, i) => (
-            <button
-              class="tab"
-              role="tab"
-              aria-selected={(tick(), i() === layout.active) ? "true" : "false"}
-              onClick={() => activate(i())}
-              onAuxClick={(e) => { if (e.button === 1) closeTab(i()); }}
-              {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
-            >
-              <span class="label">{(tick(), s(), tabName(tab))}</span>
-              <span class="close" role="button" aria-label="Close tab" onClick={(e) => { e.stopPropagation(); closeTab(i()); }}>×</span>
-            </button>
+            <div class="tab-item" role="presentation">
+              <button
+                class="tab"
+                role="tab"
+                aria-selected={(tick(), i() === layout.active) ? "true" : "false"}
+                onClick={() => activate(i())}
+                onAuxClick={(e) => { if (e.button === 1) closeTab(i()); }}
+                onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); } }}
+                {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
+              >
+                <span class="label">{(tick(), s(), tabName(tab))}</span>
+              </button>
+              <button type="button" class="close" aria-label={`Close ${(tick(), s(), tabName(tab))}`} onClick={() => closeTab(i())}>×</button>
+            </div>
           )}</For>
         </div>
         <button class="icon-btn" aria-label="New tab" title="New tab (Ctrl T)" onClick={() => tools.openTab(store.pref("start_page") || "today")}>+</button>
@@ -377,8 +380,14 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           <div
             class={`divider ${node.dir === "row" ? "v" : "h"}`}
             role="separator"
+            tabIndex={0}
+            aria-label="Resize panes"
             aria-orientation={node.dir === "row" ? "vertical" : "horizontal"}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={share(node, i - 1)}
             onPointerDown={(e) => startResize(e, node, i - 1, i)}
+            onKeyDown={(e) => resizeByKey(e, node, i - 1)}
           />
         );
       }
@@ -398,21 +407,26 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} data-kind={widget.kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
-            <For each={leaf.widgets}>{(w, index) => (
-              <button
-                class="wtab"
-                role="tab"
-                aria-selected={index() === leaf.active ? "true" : "false"}
-                title="Drag to move. Shift+arrows dock it to an edge of the screen."
-                ref={(b) => tabEls.set(w, b)}
-                onClick={() => { if (leaf.active !== index()) { leaf.active = index(); changed({ structure: true }); } }}
-                onKeyDown={(e) => widgetKeys(e, leaf, index())}
-                {...draggable({ type: "widget", leaf, index: index() }, () => widgetTitle(store, w))}
-              >
-                <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
-                <span class="close" role="button" aria-label="Remove" title="Remove" onClick={(e) => { e.stopPropagation(); removeWidget(layout, leaf, index()); changed({ structure: true }); }}>×</span>
-              </button>
-            )}</For>
+            <For each={leaf.widgets}>{(w, index) => {
+              const remove = () => { removeWidget(layout, leaf, index()); changed({ structure: true }); };
+              return (
+                <div class="wtab-item" role="presentation">
+                  <button
+                    class="wtab"
+                    role="tab"
+                    aria-selected={index() === leaf.active ? "true" : "false"}
+                    title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it."
+                    ref={(b) => tabEls.set(w, b)}
+                    onClick={() => { if (leaf.active !== index()) { leaf.active = index(); changed({ structure: true }); } }}
+                    onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
+                    {...draggable({ type: "widget", leaf, index: index() }, () => widgetTitle(store, w))}
+                  >
+                    <span class="title">{(tick(), s(), widgetTitle(store, w))}</span>
+                  </button>
+                  <button type="button" class="close" aria-label={`Remove ${(tick(), s(), widgetTitle(store, w))}`} title="Remove" onClick={remove}>×</button>
+                </div>
+              );
+            }}</For>
           </div>
         </header>
         <div class="leaf-body" ref={(body) => dropBody(leaf, body)}>
@@ -467,6 +481,24 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     divider.addEventListener("pointermove", move);
     divider.addEventListener("pointerup", up);
     divider.addEventListener("pointercancel", up);
+  }
+
+  function share(split: SplitNode, a: number) {
+    const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
+    return Math.round((split.sizes[a] / total) * 100);
+  }
+
+  function resizeByKey(e: KeyboardEvent, split: SplitNode, a: number) {
+    const row = split.dir === "row";
+    const step = ({ [row ? "ArrowLeft" : "ArrowUp"]: -0.05, [row ? "ArrowRight" : "ArrowDown"]: 0.05 } as Record<string, number>)[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const total = split.sizes.reduce((x, y) => x + y, 0) || 1;
+    resizeSplit(layout, split, a, step * total);
+    const divider = e.currentTarget as HTMLElement;
+    divider.parentElement!.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
+    divider.setAttribute("aria-valuenow", String(share(split, a)));
+    save();
   }
 
   const dispose = mount(() => {

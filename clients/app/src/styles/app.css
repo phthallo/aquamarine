@@ -112,22 +112,23 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace .tabs .spacer { flex: 1; }
 .workspace .tabs .icon-btn { min-width: 24px; min-height: 24px; }
 .tab, .wtab, .widget-tile, .side nav a { touch-action: none; }
-.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 6px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out); }
+.tab-item, .wtab-item { position: relative; display: inline-flex; min-width: 0; }
+.tab { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; padding: 5px 32px 5px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; white-space: nowrap; transition: color 120ms var(--ease-out), background-color 120ms var(--ease-out); }
 .tab .label { overflow: hidden; text-overflow: ellipsis; }
-.tab .close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--ink-3); visibility: hidden; }
-.tab:hover .close, .tab[aria-selected="true"] .close { visibility: visible; }
-.tab .close:hover { background: var(--line); color: var(--ink); }
+.tab-item .close, .wtab-item .close { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
+.tab-item .close { right: 4px; }
+.wtab-item .close { right: 0; }
+.tab-item:hover .close, .tab-item:focus-within .close, .tab[aria-selected="true"] + .close { visibility: visible; }
+.tab-item .close:hover, .wtab-item .close:hover { background: var(--line); color: var(--ink); }
 .tab:hover { color: var(--ink); }
 .tab[aria-selected="true"] { background: var(--bg); border-color: var(--line); color: var(--ink); }
 
 /* A widget leaf: its widgets as tabs in the header, the active one below. */
 .leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
 .leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
-.wtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 2px 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; border-bottom: 2px solid transparent; }
+.wtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 26px 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; border-bottom: 2px solid transparent; }
 .wtab .title { overflow: hidden; text-overflow: ellipsis; }
-.wtab .close { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 4px; color: var(--ink-3); font-weight: 400; visibility: hidden; }
-.wtab:hover .close, .leaf-head:focus-within .close { visibility: visible; }
-.wtab .close:hover { background: var(--line); color: var(--ink); }
+.wtab-item:hover .close, .leaf-head:focus-within .close { visibility: visible; }
 .leaf.many .wtab { color: var(--ink-3); }
 .leaf.many .wtab:hover, .leaf.many .wtab[aria-selected="true"] { color: var(--ink); }
 .leaf.many .wtab[aria-selected="true"] { border-bottom-color: var(--accent); }
@@ -187,7 +188,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .divider { background: transparent; position: relative; z-index: 1; transition: background-color 120ms var(--ease-out); }
 .divider.v { width: 5px; margin: 0 -2px; cursor: col-resize; }
 .divider.h { height: 5px; margin: -2px 0; cursor: row-resize; }
-.divider:hover, .divider.dragging { background: var(--accent); opacity: 0.5; }
+.divider:hover, .divider.dragging, .divider:focus-visible { background: var(--accent); opacity: 0.5; }
 
 /* Drag and drop of the layout. While something is dragged, the pane under
    the pointer previews the drop: half the pane for a split on that edge,
@@ -426,6 +427,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .task .time { width: 58px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .task .check-btn { flex-shrink: 0; }
 .task .body { flex: 1; min-width: 0; }
+/* A task's title is the button that opens it; the row's click handler does the opening. */
+.open-task { width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .task .title { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
@@ -862,8 +865,8 @@ button.page-row:hover { background: var(--surface-2); }
 .task-editor .subtasks li.done span { color: var(--ink-3); text-decoration: line-through; }
 .task-editor .subtasks li button { margin-left: auto; }
 
-/* Notes */
-.note {
+/* The status toast from notify.ts. Keyed on its id: page tree rows also carry `.note`. */
+#note {
   position: fixed;
   left: 50%;
   bottom: 24px;
@@ -879,8 +882,8 @@ button.page-row:hover { background: var(--surface-2); }
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
   @starting-style { opacity: 0; transform: translate(-50%, 8px); }
 }
-.note.error { background: var(--danger); color: var(--danger-ink); }
-.note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
+#note.error { background: var(--danger); color: var(--danger-ink); }
+#note[hidden] { display: none; opacity: 0; transform: translate(-50%, 8px); }
 
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
 .muted { color: var(--ink-3); }

@@ -212,6 +212,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
           aria-expanded={open() && items().length > 0}
           aria-controls={`${props.id}-list`}
           aria-autocomplete="list"
+          aria-activedescendant={open() && items().length > 0 ? `${props.id}-opt-${active()}` : undefined}
           onInput={(e) => onInput(e.currentTarget.value)}
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
@@ -221,7 +222,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
       <Show when={open() && items().length > 0}>
         <ul id={`${props.id}-list`} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           <For each={items()}>{(item, i) => (
-            <li role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
+            <li id={`${props.id}-opt-${i()}`} role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
               <Show when={item.add} fallback={<span class={props.chipClass?.(item.value)}>{item.value}</span>}>Add “{item.value}”</Show>
             </li>
           )}</For>

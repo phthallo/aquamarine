@@ -219,7 +219,7 @@ function NextCard(props: CardProps) {
     <Show when={props.day.next_task} fallback={<div class="empty">Nothing left for today</div>}>
       {(next) => (
         <div class="next-up" onClick={() => props.nav.task(next().id)} {...draggable(() => ({ type: "task", task_id: next().id }), () => next().title)}>
-          <div class="title">{next().title}</div>
+          <button type="button" class="title open-task">{next().title}</button>
           <Show when={next().scheduled_at}><span class="muted" style={{ "margin-left": "auto" }}>{fmtTime(next().scheduled_at, store().timeFormat)}</span></Show>
         </div>
       )}

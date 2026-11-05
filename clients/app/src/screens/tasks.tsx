@@ -77,7 +77,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
       <Show when={props.showTime}><span class="time">{fmtTime(live().scheduled_at, store().timeFormat)}</span></Show>
       <button class={done() ? "check-btn on" : "check-btn"} aria-label={done() ? "Reopen" : "Done"} onClick={toggle}>{done() ? "✓" : ""}</button>
       <div class="body">
-        <div class="title">{live().title}</div>
+        <button type="button" class="title open-task">{live().title}</button>
         <Show when={meta().length}>
           <div class="meta">
             <For each={meta()}>{(m, i) => (
