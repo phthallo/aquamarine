@@ -57,6 +57,22 @@ class ApiOnboardingTest < ActionDispatch::IntegrationTest
     assert_equal true, json.dig("account", "onboarded")
   end
 
+  test "the step reached is kept so another device resumes there" do
+    get api_v1_onboarding_path, headers: @headers
+    assert_equal "workday", json["step"]
+
+    patch api_v1_onboarding_path, headers: @headers, as: :json, params: { step: "workday", preferences: { time_format: "12h" }, at: "look" }
+    assert_equal "look", json["step"]
+    patch api_v1_onboarding_path, headers: @headers, as: :json, params: { at: "first" }
+    assert_equal false, json["done"], "moving to the last step does not finish onboarding"
+
+    get api_v1_onboarding_path, headers: @headers
+    assert_equal "first", json["step"]
+
+    patch api_v1_onboarding_path, headers: @headers, as: :json, params: { at: "elsewhere" }
+    assert_response :unprocessable_entity
+  end
+
   test "skipping onboarding marks the workspace onboarded with nothing added" do
     patch api_v1_onboarding_path, headers: @headers, as: :json, params: { step: "first", projects: [], starter: false }
     assert_response :success

@@ -24,7 +24,16 @@ class Account < ApplicationRecord
   has_many :change_entries, class_name: "Change", dependent: :delete_all
   has_many :notifications, dependent: :destroy
 
+  ONBOARDING_STEPS = %w[workday look first].freeze
+
   validates :name, presence: true, length: { maximum: 100 }
+  # The onboarding step last reached, so another device resumes there.
+  validates :onboarding_step, inclusion: { in: ONBOARDING_STEPS }, allow_nil: true
+
+  # Clients refetch /me when they see this in the change log, so a theme or
+  # onboarding change made on one device reaches the others.
+  after_update_commit -> { change_entries.create!(record_type: "Account", record_id: id, action: "updated") },
+    if: -> { saved_change_to_name? || saved_change_to_preferences? || saved_change_to_onboarded_at? }
 
   def member?(user)
     users.exists?(user.id)

@@ -68,7 +68,7 @@ export function Settings(props: { store: Store }) {
     return v.error ? v.error : v.busy ? "Writing" : v.mirroredAt ? `Mirrored ${fmtRelative(v.mirroredAt.toISOString())}` : "Not mirrored yet";
   };
   async function chooseVault() {
-    const path = await vault().fs.pickFolder();
+    const path = await vault().fs.pickFolder("Move the workspace to another folder");
     if (path) await attempt(() => vault().open(path));
   }
   async function signOut() {
@@ -122,6 +122,18 @@ export function Settings(props: { store: Store }) {
                     <Button size="sm" variant="outline" onClick={() => newWorkspace(props.store)}>New workspace</Button>
                   </div>
                 </Row>
+                <Show when={vault()?.enabled}>
+                  <Row label="Folder" hint={vaultStatus()}>
+                    <div class="row">
+                      <span class="folder-path" title={vault().path}>{vault().displayPath(vault().path)}</span>
+                      <Button size="sm" variant="outline" onClick={() => attempt(() => vault().fs.openFolder(vault().path))}>Open</Button>
+                      <Button size="sm" variant="outline" onClick={chooseVault}>Change</Button>
+                      <Show when={vault().error}>
+                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Retry</Button>
+                      </Show>
+                    </div>
+                  </Row>
+                </Show>
               </div>
               <div class="group">
                 <h2>Tags</h2>
@@ -138,27 +150,6 @@ export function Settings(props: { store: Store }) {
                   </div>
                 </Row>
               </div>
-              <Show when={vault()?.available}>
-                <div class="group">
-                  <h2>Local vault</h2>
-                  <Show
-                    when={vault().enabled}
-                    fallback={
-                      <Row label="Folder" hint="Markdown files that open as an Obsidian vault. Edits there sync back.">
-                        <Button size="sm" variant="outline" onClick={chooseVault}>Choose folder</Button>
-                      </Row>
-                    }
-                  >
-                    <Row label="Folder" hint={vaultStatus()}>
-                      <div class="row">
-                        <span class="muted">{vault().path}</span>
-                        <Button size="sm" variant="outline" onClick={() => vault().run()} disabled={vault().busy}>Mirror now</Button>
-                        <Button size="sm" variant="outline" onClick={() => vault().close()}>Stop</Button>
-                      </div>
-                    </Row>
-                  </Show>
-                </div>
-              </Show>
               <div class="group">
                 <h2>Danger</h2>
                 <Row label="Delete this workspace" hint="Only the owner can. Tasks, pages and members go with it.">

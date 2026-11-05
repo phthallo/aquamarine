@@ -130,7 +130,7 @@ export function SignIn(props: { store: Store }) {
     try {
       const start = await props.store.githubWebStart();
       setPending({ kind: "web", start });
-      openExternal(start.url);
+      attempt(() => openExternal(start.url));
       schedulePoll(WEB_POLL);
     } catch (e) {
       setError((e as Error).message);
@@ -142,7 +142,7 @@ export function SignIn(props: { store: Store }) {
       const device = (await props.store.githubDeviceCode()) as DeviceCode;
       setPending({ kind: "device", device });
       interval = (Number(device.interval) || 5) * 1000 + 1000;
-      openExternal(device.verification_uri);
+      attempt(() => openExternal(device.verification_uri));
       schedulePoll(interval);
     } catch (e) {
       setError((e as Error).message);
@@ -247,7 +247,7 @@ export function SignIn(props: { store: Store }) {
                     <p>Finish signing in with GitHub in your browser.</p>
                     {spinner("Waiting for the browser")}
                     <div class="row">
-                      <Button variant="outline" onClick={() => openExternal(start().url)}>Open the browser again</Button>
+                      <Button variant="outline" onClick={() => attempt(() => openExternal(start().url))}>Open the browser again</Button>
                       <Button variant="ghost" size="sm" onClick={() => startGithub("device")}>Use a code instead</Button>
                       {store().emailSignIn ? backButton() : changeServer()}
                     </div>
@@ -261,7 +261,7 @@ export function SignIn(props: { store: Store }) {
                     <div class="code">{device().user_code}</div>
                     {spinner("Waiting for GitHub")}
                     <div class="row">
-                      <Button variant="outline" onClick={() => openExternal(device().verification_uri)}>Open GitHub</Button>
+                      <Button variant="outline" onClick={() => attempt(() => openExternal(device().verification_uri))}>Open GitHub</Button>
                       {store().emailSignIn ? backButton() : changeServer()}
                     </div>
                   </>
@@ -310,7 +310,6 @@ export function Profile(props: { store: Store }) {
   return (
     <Gate>
       <h1>What should we call you?</h1>
-      <div class="brand">This makes your account and first workspace</div>
       <TextField class="field" value={name()} onChange={setName}>
         <TextFieldLabel>Name</TextFieldLabel>
         <TextFieldInput type="text" autocomplete="name" ref={focusOnMount} onKeyDown={onEnter(save)} />

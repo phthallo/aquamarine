@@ -88,10 +88,39 @@ describe("vault", () => {
     const hotels = [...store.pages.values()].find((p) => p.title === "Hotels");
     expect(hotels.parent_id).toBe("p1");
     expect(hotels.body).toBe("# Hotels\n");
-    // A second run changes nothing: the files match what was written.
+    // This run moves the new note's index entry to its server id; after it
+    // nothing changes, and no file is rewritten, since each write would wake
+    // the folder watcher.
+    await vault.run();
+    expect(fs.files.get("/v/Trip/Hotels.md")).toBe("# Hotels\n");
     const writes = server.state.requests.length;
+    const written = [];
+    const writeText = fs.writeText;
+    fs.writeText = async (p, t) => { written.push(p); await writeText(p, t); };
     await vault.run();
     expect(server.state.requests.length - writes).toBe(0);
+    expect(written).toEqual([]);
+  });
+
+  it("takes edits to the task lists in the folder instead of overwriting them", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.set("/v/Tasks/Inbox.md", "# Today\n- [x] Buy oat milk #home ⏫ 📅 2026-11-04\n- [ ] Book dentist 🔼\n");
+    fs.files.set("/v/Tasks/Done.md", "");
+    await vault.run();
+    expect(vault.error).toBeNull();
+
+    expect(store.tasks.get("t1")).toMatchObject({ title: "Buy oat milk", status: "done" });
+    expect(store.tasks.has("t2")).toBe(false);
+    const dentist = [...store.tasks.values()].find((t) => t.title === "Book dentist");
+    expect(dentist).toMatchObject({ status: "inbox", priority: 2 });
+    // The heading stays; the done task moves to Done.md.
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("# Today\n- [ ] Book dentist 🔼\n");
+    expect(fs.files.get("/v/Tasks/Done.md")).toMatch(/^- \[x\] Buy oat milk #home ⏫ 📅 2026-11-04 ✅ /);
+
+    const count = store.tasks.size;
+    await vault.run();
+    expect(store.tasks.size).toBe(count);
   });
 
   it("removes the file of a page that is gone", async () => {
@@ -100,6 +129,51 @@ describe("vault", () => {
     store.pages.delete("p3");
     await vault.run();
     expect(fs.files.has("/v/A-B test-.md")).toBe(false);
+  });
+
+  it("adopts a folder that already has notes without overwriting or moving them", async () => {
+    const { store, fs, vault } = await setup();
+    const before = {
+      "/v/Trip.md": "My own trip notes\n",
+      "/v/Notes/Ideas.md": "- a\n",
+      "/v/Tasks/Inbox.md": "# Inbox\n- [ ] Water plants #home 📅 2026-11-09\n- [x] Old thing ✅ 2026-10-01\n",
+      "/v/Old.md": "from another app\n"
+    };
+    for (const [path, text] of Object.entries(before)) fs.files.set(path, text);
+    // An index another workspace wrote: its pages are not this one's.
+    fs.files.set("/v/.aquamarine/index.json", JSON.stringify({ account: "other", pages: { gone: { path: "Old.md", hash: "x" } } }));
+    await vault.run();
+    expect(vault.error).toBeNull();
+
+    for (const path of ["/v/Trip.md", "/v/Notes/Ideas.md", "/v/Old.md"]) expect(fs.files.get(path)).toBe(before[path]);
+    expect(fs.files.get("/v/Trip (2).md")).toBe(pageMarkdown(pages[0]));
+    const titles = [...store.pages.values()].map((p) => p.title);
+    expect(titles.filter((t) => t === "Trip")).toHaveLength(2);
+    expect(titles).toEqual(expect.arrayContaining(["Ideas", "Old"]));
+
+    expect(fs.files.get("/v/.aquamarine/adopted/Tasks/Inbox.md")).toBe(before["/v/Tasks/Inbox.md"]);
+    const water = [...store.tasks.values()].filter((t) => t.title === "Water plants");
+    expect(water).toHaveLength(1);
+    expect(water[0]).toMatchObject({ status: "inbox", tags: ["home"], due_on: "2026-11-09" });
+    expect([...store.tasks.values()].find((t) => t.title === "Old thing")?.status).toBe("done");
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toContain("- [ ] Water plants #home 📅 2026-11-09");
+
+    // A second run imports nothing twice.
+    const count = store.tasks.size + store.pages.size;
+    await vault.run();
+    expect(store.tasks.size + store.pages.size).toBe(count);
+  });
+
+  it("gives each workspace its own folder", async () => {
+    const { store, vault } = await setup();
+    store.accounts = [{ id: "a1", name: "Personal" }, { id: "a2", name: "Work" }];
+    expect(vault.path).toBe("/v");
+    store.chooseWorkspace("a2");
+    vault.follow();
+    expect(vault.path).toBeNull();
+    expect(vault.needsFolder).toBe(true);
+    await expect(vault.open("/v/")).rejects.toThrow("belongs to Personal");
+    store.stop();
   });
 
   it("keeps a note made in the folder while offline under the id the server gives it", async () => {

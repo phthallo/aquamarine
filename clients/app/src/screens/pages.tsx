@@ -1,4 +1,4 @@
-import { createSignal, createMemo, onCleanup, onMount, For, Show } from "solid-js";
+import { createEffect, createSignal, createMemo, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Pencil, Star } from "lucide-solid";
 import { RichEditor, SourceEditor } from "./page_editors";
 import { mountScreen, useStore } from "../solid";
@@ -102,6 +102,13 @@ function PageEditor(props: { store: Store; nav: PageNav; id: string | null; init
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
   let dirty = false;
+
+  // A body changed elsewhere (the workspace folder, another device) replaces
+  // the one shown, unless there is an unsaved local edit.
+  createEffect(on(() => page()?.body, (latest) => {
+    if (latest == null || latest === body() || state() === "Editing" || saving) return;
+    setBody(latest);
+  }, { defer: true }));
 
   onMount(async () => {
     if (loading()) {
@@ -323,7 +330,7 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />
       </Show>
       <Show when={heads().length > 1}>
-        <nav class="outline">
+        <nav class="page-outline">
           <For each={heads()}>{(h, i) => <a href="#" class={`l${h.level}`} onClick={(e) => { e.preventDefault(); jump(i()); }}>{h.text}</a>}</For>
         </nav>
       </Show>

@@ -98,6 +98,22 @@ describe("app", () => {
     store.stop();
   });
 
+  it("resumes onboarding at the step another device reached", async () => {
+    const server = fakeServer({ onboarded: false });
+    server.state.onboardingStep = "look";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    expect(container.querySelector("h1")?.textContent).toBe("Look");
+    fireEvent.click(button(container, "Next"));
+    await wait();
+    expect(container.querySelector("h1")?.textContent).toBe("First projects");
+    expect(server.state.onboardingStep).toBe("first");
+    expect(store.needsOnboarding).toBe(true);
+    store.stop();
+  });
+
   it("walks a new workspace through onboarding before the shell", async () => {
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
@@ -105,11 +121,15 @@ describe("app", () => {
     await store.refresh();
     await wait();
     expect(container.textContent).toContain("Your workday");
+    fireEvent.click(button(container, "12-hour"));
+    expect(button(container, "12-hour").getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(button(container, "Next"));
     await wait();
-    expect(server.state.requests.find((r) => r.path === "/onboarding" && r.method === "PATCH")?.body.step).toBe("workday");
-    expect(container.textContent).toContain("Changes apply as you pick them");
+    const workday = server.state.requests.find((r) => r.path === "/onboarding" && r.method === "PATCH")?.body;
+    expect(workday.step).toBe("workday");
+    expect(workday.preferences.time_format).toBe("12h");
+    expect(container.querySelector("h1")?.textContent).toBe("Look");
 
     fireEvent.click(button(container, "Dark"));
     await wait();

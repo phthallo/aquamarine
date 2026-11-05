@@ -22,7 +22,7 @@ module ApiScope
 
   # Which family a synced record type belongs to, for the change feed.
   RECORD_FAMILIES = {
-    "Page" => "notes", "Project" => "projects", "Task" => "tasks", "CalendarEvent" => "calendar", "FocusSession" => "focus",
+    "Account" => "workspace", "Page" => "notes", "Project" => "projects", "Task" => "tasks", "CalendarEvent" => "calendar", "FocusSession" => "focus",
     "Routine" => "routines", "RoutineStep" => "routines", "RoutineRun" => "routines", "Tag" => "tags", "Notification" => "notifications"
   }.freeze
 

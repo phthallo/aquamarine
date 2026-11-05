@@ -89,6 +89,21 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_nil deleted["record"]
   end
 
+  test "a preference or onboarding change shows in the change feed without the account's fields" do
+    get api_v1_changes_path, headers: @headers, params: { since: 0 }
+    cursor = json["cursor"]
+
+    patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "dark" } }, as: :json
+    assert_response :success
+    patch api_v1_me_path, headers: @headers, params: { preferences: { theme: "dark" } }, as: :json
+
+    get api_v1_changes_path, headers: @headers, params: { since: cursor }
+    account_changes = json["changes"].select { _1["type"] == "Account" }
+    assert_equal 1, account_changes.size, "an unchanged write adds no entry"
+    assert_equal @account.id, account_changes.first["record_id"]
+    assert_nil account_changes.first["record"]
+  end
+
   test "invalid writes return the error" do
     post api_v1_tasks_path, headers: @headers, params: { title: "" }
     assert_response :unprocessable_entity

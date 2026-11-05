@@ -1,6 +1,7 @@
-# Onboarding for native clients, the same steps as OnboardingsController:
-# workday and look preferences, then the first projects and optional starter
-# content, which marks the workspace onboarded.
+# Onboarding for the client, desktop and web alike: workday and look
+# preferences, then the first projects and optional starter content, which
+# marks the workspace onboarded. `at` records the step the person is on, so
+# onboarding started on one device resumes there on another.
 class Api::V1::OnboardingsController < Api::V1::BaseController
   WORKDAY = %w[timezone work_start work_end time_format week_start].freeze
   LOOK = %w[theme accent font].freeze
@@ -10,14 +11,16 @@ class Api::V1::OnboardingsController < Api::V1::BaseController
   end
 
   def update
+    account.onboarding_step = params[:at] if params.key?(:at)
     case params[:step]
     when "workday"
       account.update!(preference_params.permit(*WORKDAY, work_days: []))
     when "look"
       account.update!(preference_params.permit(*LOOK))
-    else
+    when "first"
       finish unless account.onboarded?
     end
+    account.save! if account.changed?
     render json: payload
   end
 
@@ -39,6 +42,7 @@ class Api::V1::OnboardingsController < Api::V1::BaseController
   def payload
     {
       done: account.onboarded?,
+      step: account.onboarding_step || "workday",
       preferences: (WORKDAY + %w[work_days] + LOOK).index_with { account.preference(_1) },
       projects: account.projects.order(:position).pluck(:name)
     }
