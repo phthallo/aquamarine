@@ -118,6 +118,16 @@ settings/devices#index: "Every session of the signed-in identity: devices, exten
 settings/devices#create: "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks."
 settings/devices#destroy: "Signs a session out. The session making the request uses `DELETE /session` instead."
 
+extensions#index: "The extensions registered in the workspace, with the collections and tools each declares."
+extensions#update: "Registers an extension from `name`, `version`, `collections` and `tools`, or replaces its registration. The app sends this when the extension is enabled."
+extensions#destroy: "Removes an extension's registration. Its records are kept, so registering it again brings them back."
+
+extension_records#index: "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. Needs `read:extensions`, unless the token is the extension's own."
+extension_records#show: "One record."
+extension_records#create: "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
+extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
+extension_records#destroy: "Deletes a record."
+
 settings/webhooks#index: "The workspace's webhooks."
 settings/webhooks#create: "Creates a webhook from `url`, `enabled` and `events`. The signing secret is in this response only."
 settings/webhooks#update: "Changes a webhook's `url`, `enabled` or `events`."

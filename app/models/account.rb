@@ -26,6 +26,8 @@ class Account < ApplicationRecord
   has_many :publications, dependent: :destroy
   # After publications, so their slugs are released before the domain goes.
   has_many :publishing_domains, dependent: :destroy
+  has_many :extension_installs, dependent: :destroy
+  has_many :extension_records, dependent: :delete_all
 
   ONBOARDING_STEPS = %w[workday look first].freeze
 

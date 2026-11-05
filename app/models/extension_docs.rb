@@ -48,6 +48,35 @@ module ExtensionDocs
       | --- | --- | --- |
       #{data["registrations"].map { |r| "| `aquamarine.#{r["name"]}` | `#{r["args"]}` | #{r["description"]} |" }.join("\n")}
 
+      ## Extension records
+
+      A manifest's `collections` name the records an extension keeps, each with
+      a JSON Schema every record must match; its `tools` turn actions on them
+      into MCP tools. The app registers both with the server when the extension
+      is enabled. Records are stored encrypted, scoped to the workspace.
+
+      | Request | Answers |
+      | --- | --- |
+      | `GET /api/v1/extensions` | The registered extensions, with their collections and MCP tool names |
+      | `PUT /api/v1/extensions/<id>` | Registers `{ name, version, collections, tools }`; needs `write:settings` |
+      | `DELETE /api/v1/extensions/<id>` | Removes the registration and its tools; the records stay |
+      | `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text, `filter` (a JSON object) keeps records that contain it, `limit` up to #{ExtensionRecord::LIST_LIMIT} |
+      | `POST /api/v1/extensions/<id>/records/<collection>` | Creates a record from `{ data }` |
+      | `GET /api/v1/extensions/<id>/records/<collection>/<record id>` | One record |
+      | `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it |
+      | `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record |
+
+      A record answers `{ id, extension_id, collection, data, created_at, updated_at }`.
+      An extension's own token reaches its own records without a scope and no
+      one else's; any other token needs `read:extensions` or `write:extensions`.
+      A collection holds at most #{ExtensionRecord::MAX_PER_COLLECTION} records of at most #{ExtensionRecord::MAX_BYTES / 1024} KB each.
+
+      Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
+      become underscores), shown to tokens with `read:extensions` for `list`
+      and `get` and `write:extensions` for the rest. `list` takes `query`,
+      `filter` and `limit`; `get` and `delete` take `id`; `create` takes the
+      collection's schema; `update` takes `id` and any of the schema's fields.
+
       ## MCP server
 
       `POST /mcp` on the Rails app is a streamable HTTP MCP endpoint: one JSON-RPC

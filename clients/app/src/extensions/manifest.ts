@@ -15,7 +15,12 @@ export interface Manifest {
   author: string;
   scopes: string[];
   main: string;
+  // Declared data, registered with the server, which checks it in full.
+  collections: Record<string, { description?: string; schema: Record<string, unknown> }>;
+  tools: { name: string; collection: string; action: string; description: string }[];
 }
+
+const NAME = /^[a-z][a-z0-9_]{0,30}$/;
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const ID = /^[a-z0-9][a-z0-9-]{1,63}$/;
@@ -56,7 +61,18 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   }
   const main = text("main", 100, false) || "main.js";
   if (!/^[\w.-]+\.js$/.test(main)) throw new Error('manifest.json "main" must be a .js file in the extension folder');
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main };
+  const collections = (m.collections ?? {}) as Manifest["collections"];
+  if (!collections || typeof collections !== "object" || Array.isArray(collections)) throw new Error('manifest.json "collections" must be an object');
+  for (const [key, value] of Object.entries(collections)) {
+    if (!NAME.test(key)) throw new Error(`manifest.json collection "${key}" must be lowercase letters, digits and underscores`);
+    if (!value || typeof value.schema !== "object") throw new Error(`manifest.json collection "${key}" needs a schema`);
+  }
+  const tools = (m.tools ?? []) as Manifest["tools"];
+  if (!Array.isArray(tools)) throw new Error('manifest.json "tools" must be a list');
+  for (const tool of tools) {
+    if (!tool || !NAME.test(String(tool.name)) || !Object.hasOwn(collections, String(tool.collection))) throw new Error(`manifest.json tool ${JSON.stringify(tool?.name)} must name a declared collection`);
+  }
+  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools };
 }
 
 export interface IndexEntry {

@@ -14,7 +14,8 @@ module ApiScope
     "focus" => "focus sessions",
     "notifications" => "notifications",
     "workspace" => "the workspace's name, members' names, preferences, today, the week report and the change feed",
-    "settings" => "preferences, devices, passkeys, webhooks, members, invitations and connections"
+    "settings" => "preferences, devices, passkeys, webhooks, members, invitations and connections",
+    "extensions" => "the records every extension stores, such as recipes and people"
   }.freeze
 
   # Publishing makes a page public, so `write:notes` alone does not allow it.
@@ -26,7 +27,8 @@ module ApiScope
   # Which family a synced record type belongs to, for the change feed.
   RECORD_FAMILIES = {
     "Account" => "workspace", "Page" => "notes", "Project" => "projects", "Task" => "tasks", "CalendarEvent" => "calendar", "FocusSession" => "focus",
-    "Routine" => "routines", "RoutineStep" => "routines", "RoutineRun" => "routines", "Tag" => "tags", "Notification" => "notifications"
+    "Routine" => "routines", "RoutineStep" => "routines", "RoutineRun" => "routines", "Tag" => "tags", "Notification" => "notifications",
+    "ExtensionRecord" => "extensions"
   }.freeze
 
   ANY_READ = Object.new.freeze
@@ -68,7 +70,11 @@ module ApiScope
     "settings/imports" => { write: %w[write:notes] },
     "settings/asks" => { read: %w[read:settings], write: %w[write:settings] },
     "settings/tags" => { read: %w[read:tags], write: %w[write:tags] },
-    "settings/connections" => { read: %w[read:settings], write: %w[write:settings] }
+    "settings/connections" => { read: %w[read:settings], write: %w[write:settings] },
+    "extensions" => { read: %w[read:settings], write: %w[write:settings] },
+    # An extension's own token reaches its own records without a scope; the
+    # controller checks that before this rule.
+    "extension_records" => { read: %w[read:extensions], write: %w[write:extensions] }
   }.freeze
 
   module_function

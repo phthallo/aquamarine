@@ -32,6 +32,8 @@ scoped REST tokens.
 | `write:workspace` | Change the workspace's name, members' names, preferences, today, the week report and the change feed |
 | `read:settings` | Read preferences, devices, passkeys, webhooks, members, invitations and connections |
 | `write:settings` | Change preferences, devices, passkeys, webhooks, members, invitations and connections |
+| `read:extensions` | Read the records every extension stores, such as recipes and people |
+| `write:extensions` | Change the records every extension stores, such as recipes and people |
 | `publish:notes` | Publish and unpublish pages |
 
 A token made before scopes existed, or minted without a list, holds every
@@ -96,13 +98,53 @@ in order. Records have the shape the REST API answers.
 | `settings.get()` | none | object | The extension's own saved settings on this device. |
 | `settings.set(values)` | none | object | Replaces the extension's saved settings on this device. |
 
+### `aquamarine.records`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `records.list(collection, { query, filter, limit })` | none | Record[] | The extension's own records in a collection its manifest declares, newest first. `query` matches any text; `filter` keeps records whose data contains it. |
+| `records.get(collection, id)` | none | Record | One of the extension's records. |
+| `records.create(collection, data)` | none | Record | Stores a record; the server checks `data` against the collection's schema. |
+| `records.update(collection, id, data)` | none | Record | Merges `data` into the record; a field set to null is removed. |
+| `records.delete(collection, id)` | none |  | Deletes one of the extension's records. |
+
 ### Registrations
 
 | Call | Arguments | Description |
 | --- | --- | --- |
 | `aquamarine.widgets.register` | `{ kind, name, render }` | Adds a widget to the tray. `render({ view, note })` returns HTML; it runs again when the workspace or the active tab changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command="<id>"` run that command when clicked. |
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command to the palette (Ctrl+K), shown as "<extension name>: <name>". |
+| `aquamarine.views.register` | `{ id, name, icon, render, action }` | Adds a tab to the sidebar. `render({ path })` returns HTML for the view; `path` is what follows the view in the route `ext/<extension>/<view>/<path>`. Views may use forms and tables; the app cleans the HTML as it does a widget's, removing `href` (use `data-url` for a web page, opened in the browser), styles and any form field named `name` or `id` after a form property. A field named `x[]` arrives as a list. An element with `data-go="<path>"` opens that path; a form with `data-action="<name>"` calls `action(name, fields, { path })` on submit, and a button, select or input with it calls `action(name, { value }, { path })` on click or change, where `value` is its `data-value` or its value. `action` may return `{ go: path }`. The view renders again after an action and when the extension's records change. `icon` is one of chef-hat, users, book, heart, star, box. |
 | `aquamarine.events.on` | `name, handler` | Listens for `change` (the synced records changed) or `view` (the active tab changed; the handler gets `{ route, pageId }`; needs `read:workspace`). Returns a function that stops listening. |
+
+## Extension records
+
+A manifest's `collections` name the records an extension keeps, each with
+a JSON Schema every record must match; its `tools` turn actions on them
+into MCP tools. The app registers both with the server when the extension
+is enabled. Records are stored encrypted, scoped to the workspace.
+
+| Request | Answers |
+| --- | --- |
+| `GET /api/v1/extensions` | The registered extensions, with their collections and MCP tool names |
+| `PUT /api/v1/extensions/<id>` | Registers `{ name, version, collections, tools }`; needs `write:settings` |
+| `DELETE /api/v1/extensions/<id>` | Removes the registration and its tools; the records stay |
+| `GET /api/v1/extensions/<id>/records/<collection>` | Records, newest first; `query` matches any text, `filter` (a JSON object) keeps records that contain it, `limit` up to 500 |
+| `POST /api/v1/extensions/<id>/records/<collection>` | Creates a record from `{ data }` |
+| `GET /api/v1/extensions/<id>/records/<collection>/<record id>` | One record |
+| `PATCH /api/v1/extensions/<id>/records/<collection>/<record id>` | Merges `{ data }` into the record; a `null` field removes it |
+| `DELETE /api/v1/extensions/<id>/records/<collection>/<record id>` | Deletes the record |
+
+A record answers `{ id, extension_id, collection, data, created_at, updated_at }`.
+An extension's own token reaches its own records without a scope and no
+one else's; any other token needs `read:extensions` or `write:extensions`.
+A collection holds at most 5000 records of at most 256 KB each.
+
+Each declared tool becomes the MCP tool `<id>_<name>` (dashes in the id
+become underscores), shown to tokens with `read:extensions` for `list`
+and `get` and `write:extensions` for the rest. `list` takes `query`,
+`filter` and `limit`; `get` and `delete` take `id`; `create` takes the
+collection's schema; `update` takes `id` and any of the schema's fields.
 
 ## MCP server
 

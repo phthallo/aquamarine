@@ -889,3 +889,79 @@ button.page-row:hover { background: var(--surface-2); }
 .form-actions { display: flex; gap: 8px; margin-top: 12px; }
 .muted { color: var(--ink-3); }
 .kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--ink-3); }
+
+/* Extension tabs. Extensions bring no CSS of their own, so these classes are the vocabulary they build with. */
+.ext-view-body[aria-busy="true"] { cursor: progress; }
+.ext-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger); font-size: 14px; }
+.ext-html > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+.ext-html > header h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
+.ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--ok-bg); color: var(--ok); font-size: 14px; }
+.ext-lede { color: var(--ink-2); margin: 0 0 12px; max-width: 65ch; }
+.ext-search { display: flex; gap: 6px; margin-bottom: 8px; }
+.ext-search input { flex: 1; }
+
+.ext-rows { list-style: none; margin: 0; padding: 0; }
+.ext-rows > li { border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
+.ext-rows > li > button[data-go] { flex: 1; display: flex; align-items: baseline; gap: 12px; min-height: 40px; padding: 8px; margin: 0 -8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.ext-rows > li > button[data-go]:hover { background: var(--surface); }
+.ext-rows > li > button[data-go] strong { font-weight: 500; }
+.ext-rows .muted { font-size: 13px; }
+.ext-rows.static > li { justify-content: space-between; padding: 8px 0; }
+.ext-rows.static > li > span { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.ext-rows.static strong { font-weight: 500; }
+
+.ext-list { margin: 0; padding-left: 20px; line-height: 1.7; list-style: disc; }
+.ext-chips { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.ext-chips > li { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 13px; color: var(--ink-2); }
+.ext-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 12px; color: var(--ink-2); font-size: 14px; }
+.ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 8px; font-size: 14px; }
+.ext-facts-list dt { color: var(--ink-3); }
+.ext-facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.ext-inline { display: inline-flex; align-items: center; gap: 6px; }
+.ext-inline input[type="number"] { width: 72px; min-height: 28px; }
+.ext-pre { white-space: pre-wrap; margin: 0; max-width: 65ch; }
+
+.ext-link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-underline-offset: 2px; }
+.ext-link:hover { text-decoration: underline; }
+.ext-link.danger { color: var(--danger); }
+.ext-foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 40px; font-size: 14px; }
+
+.ext-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.ext-toggle button { border: 0; background: none; font: inherit; font-size: 13px; min-height: 28px; padding: 0 10px; color: var(--ink-2); cursor: pointer; }
+.ext-toggle button + button { border-left: 1px solid var(--line); }
+.ext-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 500; }
+
+.ext-form { display: flex; flex-direction: column; gap: 14px; }
+.ext-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.ext-row > .ext-field { flex: 1 1 140px; }
+.ext-field small { font-size: 12px; }
+.ext-field .mono { font-family: var(--font-mono); font-size: 13px; }
+.ext-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.ext-fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.ext-fieldset legend { font-size: 13px; font-weight: 600; color: var(--ink-2); padding: 0 4px; }
+.ext-log { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px; }
+.ext-log textarea { min-height: 56px; }
+.ext-log-list { list-style: none; margin: 0; padding: 0; }
+.ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 14px; }
+.ext-log-list > li > .muted { font-size: 13px; }
+.ext-log-list > li > p { grid-column: 1; margin: 0; white-space: pre-wrap; }
+.ext-log-list > li > button { grid-column: 2; grid-row: 1; font-size: 13px; }
+
+.recipe-steps { padding-left: 22px; margin: 0; list-style: decimal; }
+.recipe-steps > li { margin-bottom: 14px; }
+.recipe-steps > li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.recipe-steps p { margin: 0 0 6px; }
+.recipe-steps .ext-chips { margin: 0; }
+/* Each step cell spans the rows it combines, so every cell needs its own border. */
+.recipe-table { margin-top: 16px; border: 1px solid var(--line-strong); font-size: 14px; }
+.recipe-table td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: middle; }
+.recipe-table .recipe-ingredient { background: var(--bg); min-width: 12em; }
+.recipe-table .recipe-step { background: var(--surface); font-weight: 500; text-align: center; min-width: 7em; }
+.recipe-table .recipe-step .muted { display: block; font-weight: 400; font-size: 12px; }
+.recipe-table .recipe-note td { background: var(--surface-2); font-weight: 500; }
+@media (max-width: 640px) {
+  .recipe-table { font-size: 12px; }
+  .recipe-table td { padding: 4px 6px; }
+  .recipe-table .recipe-step, .recipe-table .recipe-ingredient { min-width: 0; }
+}

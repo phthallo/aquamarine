@@ -35,6 +35,41 @@ A folder with two files:
   enabling it, and the token the extension gets has exactly these scopes.
   Methods outside them fail with a scope error.
 
+## Storing data and adding MCP tools
+
+An extension that keeps its own data declares `collections`: each has a
+JSON Schema that every record must match. `tools` then turns actions on a
+collection into MCP tools, so a client such as Claude can read and write
+that data. No extension code runs on the server; the server stores the
+records (encrypted at rest), validates them against the schema and answers
+the tools itself. See [community/recipes](recipes/manifest.json) for a
+full example.
+
+```json
+{
+  "collections": {
+    "recipes": { "description": "One recipe.", "schema": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } } }
+  },
+  "tools": [
+    { "name": "import", "collection": "recipes", "action": "create", "description": "Save a recipe read from a web page." }
+  ]
+}
+```
+
+- At most 5 collections and 20 tools. Collection and tool names are
+  lowercase letters, digits and underscores. A schema is at most 32 KB, its
+  root is `"type": "object"`, and `$ref` may only point inside it (`#/...`).
+- `action` is one of `list`, `get`, `create`, `update` or `delete`. The MCP
+  tool is named `<id>_<name>` with dashes in the id turned into underscores,
+  such as `recipes_import`, and must not clash with another tool.
+- The tool's `description` is what the MCP client reads to decide how to
+  fill the record, so spell out the format you want there.
+- In the app, the extension reads and writes its records with
+  `aquamarine.records.*` and its own token; it needs no scope for that.
+  It shows them in a tab with `aquamarine.views.register`.
+- Uninstalling an extension removes its tools but keeps its records, so
+  installing it again brings them back.
+
 ## Adding it to the index
 
 1. Put the folder next to this file, named after its `id`.

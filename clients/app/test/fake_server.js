@@ -20,6 +20,9 @@ export function fakeServer(options = {}) {
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
     passkeys: options.passkeys || [],
+    // Registered extension declarations by id, and their records.
+    extensions: /** @type {Record<string, any>} */ ({}),
+    records: /** @type {{ id: string, extension_id: string, collection: string, data: any }[]} */ (options.records || []),
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
@@ -374,7 +377,52 @@ export function fakeServer(options = {}) {
         return json(null, 204);
       }
     }
+    const extension = path.match(/^\/extensions\/([^/]+)$/);
+    if (extension && method === "PUT") {
+      state.extensions[extension[1]] = body;
+      return json({ extension_id: extension[1], ...body });
+    }
+    if (extension && method === "DELETE") {
+      delete state.extensions[extension[1]];
+      return json(null, 204);
+    }
+    const records = path.match(/^\/extensions\/([^/]+)\/records\/([^/]+)(?:\/([^/]+))?$/);
+    if (records) {
+      const [, extensionId, collection, recordId] = records;
+      if (!state.extensions[extensionId]?.collections?.[collection]) return json({ error: "Not found" }, 404);
+      const mine = state.records.filter((r) => r.extension_id === extensionId && r.collection === collection);
+      if (!recordId && method === "GET") {
+        const filter = u.searchParams.get("filter");
+        const query = (u.searchParams.get("query") || "").toLowerCase();
+        return json(mine
+          .filter((r) => !filter || contains(r.data, JSON.parse(filter)))
+          .filter((r) => !query || JSON.stringify(Object.values(r.data)).toLowerCase().includes(query)));
+      }
+      if (!recordId && method === "POST") {
+        const record = { id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data };
+        state.records.push(record);
+        return json(record, 201);
+      }
+      const record = mine.find((r) => r.id === recordId);
+      if (!record) return json({ error: "Not found" }, 404);
+      if (method === "GET") return json(record);
+      if (method === "PATCH") {
+        record.data = Object.fromEntries(Object.entries({ ...record.data, ...body.data }).filter(([, v]) => v !== null));
+        return json(record);
+      }
+      if (method === "DELETE") {
+        state.records = state.records.filter((r) => r !== record);
+        return json(null, 204);
+      }
+    }
     return json({ error: `No route ${method} ${path}` }, 404);
+  }
+
+  // The server's record filter: a list matches when it holds every item.
+  function contains(value, wanted) {
+    if (Array.isArray(wanted)) return Array.isArray(value) && wanted.every((w) => value.some((v) => contains(v, w)));
+    if (wanted && typeof wanted === "object") return !!value && typeof value === "object" && Object.entries(wanted).every(([k, w]) => k in value && contains(value[k], w));
+    return value === wanted;
   }
 
   // A routine as the server answers it: `steps_attributes` applied to the

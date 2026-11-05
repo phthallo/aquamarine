@@ -71,15 +71,29 @@ class McpWorkspace
       description: "One #{family.singularize} as JSON, the same shape the REST API answers.")
   end.freeze
 
+  # The scope an extension tool needs: reading for list and get, writing
+  # for the rest.
+  def self.extension_scope(tool)
+    ExtensionInstall::READ_ACTIONS.include?(tool["action"]) ? "read:extensions" : "write:extensions"
+  end
+
+  # Extension tools of the workspace by MCP name: [install, tool].
+  def self.extension_tools(account)
+    account.extension_installs.order(:extension_id).each_with_object({}) do |install, tools|
+      install.tools.each { |tool| tools[install.tool_name(tool)] = [ install, tool ] }
+    end
+  end
+
   # The scopes a parsed JSON-RPC message needs from `session`, or nil when it
   # has them. A message the server will refuse anyway (unknown tool, unknown
   # URI) needs none.
-  def self.denial(message, session)
+  def self.denial(message, session, account)
     return if session.full?
     params = message[:params].is_a?(Hash) ? message[:params] : {}
     case message[:method]
     when "tools/call"
-      scope = TOOLS.dig(params[:name].to_s, :scope) or return
+      name = params[:name].to_s
+      scope = TOOLS.dig(name, :scope) || extension_tools(account)[name]&.then { extension_scope(_1.last) } or return
       if scope.equal?(ApiScope::ANY_READ)
         { error: "a read scope is required", scopes: ApiScope::READ } unless session.allows_any?(ApiScope::READ)
       elsif !session.allows?(scope)
@@ -98,8 +112,8 @@ class McpWorkspace
 
   def server
     server = MCP::Server.new(name: "aquamarine", title: @account.name, version: "1",
-      instructions: "Notes, tasks and routines of the Aquamarine workspace \"#{@account.name}\". Dates are in #{@account.timezone}.",
-      tools: TOOL_CLASSES.select { |name, _| allowed?(TOOLS[name][:scope]) }.values,
+      instructions: "Notes, tasks, routines and extension records of the Aquamarine workspace \"#{@account.name}\". Dates are in #{@account.timezone}.",
+      tools: TOOL_CLASSES.select { |name, _| allowed?(TOOLS[name][:scope]) }.values + extension_tool_classes,
       resource_templates: TEMPLATES.select { |t| allowed?(RESOURCES[t.name_value]) }, server_context: { workspace: self })
     server.resources_list_handler { |_params| list_resources }
     server.resources_read_handler { |params| read_resource(params[:uri].to_s) }
@@ -107,6 +121,10 @@ class McpWorkspace
   end
 
   def run(name, args)
+    if (install, tool = extension_tools[name])
+      return answer(run_extension(install, tool, args))
+    end
+
     result = case name
     when "notes_list"
       scope = @account.pages.active.includes(:tags)
@@ -166,6 +184,48 @@ class McpWorkspace
   end
 
   private
+
+  def extension_tools
+    @extension_tools ||= self.class.extension_tools(@account)
+  end
+
+  def extension_tool_classes
+    extension_tools.filter_map do |name, (install, tool)|
+      next unless allowed?(self.class.extension_scope(tool))
+      MCP::Tool.define(name: name, description: "#{install.name}: #{tool['description']}", input_schema: extension_input(install, tool)) do |server_context:, **args|
+        server_context[:workspace].run(name, args)
+      end
+    end
+  end
+
+  def extension_input(install, tool)
+    schema = install.schema_for(tool["collection"])
+    case tool["action"]
+    when "list" then { properties: { query: { type: "string", description: "Text any field contains" },
+      filter: { type: "object", description: "Keep records whose fields contain these values; a list matches when it holds every item" },
+      limit: { type: "integer", minimum: 1, maximum: ExtensionRecord::LIST_LIMIT } } }
+    when "get", "delete" then { properties: { id: ID }, required: %w[id] }
+    when "create" then schema
+    when "update" then schema.except("required").merge("properties" => { "id" => ID }.merge(schema["properties"] || {}), "required" => %w[id])
+    end
+  end
+
+  def run_extension(install, tool, args)
+    records = install.records(tool["collection"])
+    data = args.except(:id).deep_stringify_keys
+    case tool["action"]
+    when "list" then ExtensionRecord.search(records, query: args[:query], filter: args[:filter], limit: args[:limit]).map { serialize(_1) }
+    when "get" then serialize(records.find(args[:id]))
+    when "create" then serialize(records.create!(payload: data))
+    when "update"
+      record = records.find(args[:id])
+      record.update!(payload: record.payload.merge(data).compact)
+      serialize(record)
+    when "delete"
+      records.find(args[:id]).destroy!
+      { deleted: args[:id] }
+    end
+  end
 
   def allowed?(scope)
     scope.equal?(ApiScope::ANY_READ) ? @session.allows_any?(ApiScope::READ) : @session.allows?(scope)

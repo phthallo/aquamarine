@@ -5,5 +5,19 @@
     "description": "A widget with the word, character and reading-time count of the open note.",
     "author": "Aquamarine",
     "url": "word-count/"
+  },
+  {
+    "id": "recipes",
+    "name": "Recipes",
+    "description": "A Recipes tab with steps, scaling by servings and a table view. MCP clients can import recipes from the web.",
+    "author": "Aquamarine",
+    "url": "recipes/"
+  },
+  {
+    "id": "people",
+    "name": "People",
+    "description": "A People tab for birthdays, how you met, who knows whom and when you last talked.",
+    "author": "Aquamarine",
+    "url": "people/"
   }
 ]

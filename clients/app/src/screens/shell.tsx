@@ -2,6 +2,7 @@ import { createSignal, createEffect, createMemo, on, onCleanup, For, Show, type 
 import { Dynamic } from "solid-js/web";
 import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, type LucideProps } from "lucide-solid";
 import { hostFor } from "../extensions/host";
+import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page, Routine, Task } from "../types";
@@ -285,6 +286,15 @@ export function Shell(props: { store: Store }) {
               <Show when={badge(key)}><span class="count">{badge(key)}</span></Show>
             </a>
           )}</For>
+          <For each={(store(), hostFor(s)?.views() || [])}>{(v) => {
+            const to = viewRoute(v.extensionId, v.id);
+            const active = () => (to === route() || route().startsWith(`${to}/`) ? "page" : undefined);
+            return (
+              <a href={`#/${to}`} aria-current={active()} title="Drag into a pane" {...draggable({ type: "route", route: to }, v.name)}>
+                <Glyph of={VIEW_ICONS[v.icon] || Puzzle} />{v.name}
+              </a>
+            );
+          }}</For>
         </nav>
         <div class="tree-head">
           Pages
@@ -364,6 +374,7 @@ function Palette(props: { store: Store; nav: Nav; onClose: () => void; openSearc
     { label: "New page", kind: "Do", glyph: Plus, run: () => props.nav.newPage() },
     { label: "Daily note", kind: "Do", glyph: Sun, run: () => props.nav.daily() },
     { label: "Sync now", kind: "Do", glyph: RefreshCw, run: () => s.refresh() },
+    ...(hostFor(s)?.views() || []).map((v) => ({ label: v.name, kind: "Go", glyph: VIEW_ICONS[v.icon] || Puzzle, run: () => props.nav.go(viewRoute(v.extensionId, v.id)) })),
     ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
     ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),
     ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => props.nav.routine(r.id) })),

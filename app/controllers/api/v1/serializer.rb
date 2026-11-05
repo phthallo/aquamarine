@@ -54,6 +54,8 @@ module Api::V1::Serializer
       record.slice(:id, :role, :user_id, :created_at)
         .merge(name: record.user.name, email_address: record.user.identity.email_address, you: record.user_id == Current.user&.id)
     when Invitation then record.slice(:id, :email_address, :created_at)
+    when ExtensionRecord then record.slice(:id, :extension_id, :collection, :created_at, :updated_at).merge(data: record.payload)
+    when ExtensionInstall then record.slice(:extension_id, :name, :version, :updated_at).merge(collections: record.collections.keys, tools: record.tool_names)
     else record.respond_to?(:attributes) ? record.attributes : record
     end
   end

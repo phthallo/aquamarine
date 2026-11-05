@@ -13,6 +13,7 @@ import { searchScreen } from "./search";
 import { reportScreen } from "./report";
 import { viewsScreen } from "./views";
 import { tagScreen } from "./tag";
+import { extensionViewScreen } from "../extensions/view";
 
 export const ROUTE_NAMES: Record<string, string> = {
   today: "Today", inbox: "Inbox", tasks: "Tasks", calendar: "Calendar", projects: "Projects", routines: "Routines", pages: "Pages", settings: "Settings",
@@ -35,5 +36,6 @@ export function screenFor(store: Store, nav: Nav, path: string): Screen {
   if (head === "settings") return settingsScreen(store, id);
   if (head === "page" && id && id !== "new") return pageScreen(store, nav, id);
   if (head === "tag" && id) return tagScreen(store, nav, decodeURIComponent(id));
+  if (head === "ext") return extensionViewScreen(store, nav, path);
   return (SCREENS[head] || todayScreen)(store, nav);
 }
