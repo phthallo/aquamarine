@@ -59,7 +59,7 @@ function badgeHidden() {
 }
 
 function badge() {
-  const close = el("button", { type: "button", class: "published-badge-close", "aria-label": "Hide" }, "×");
+  const close = el("button", { type: "button", class: "published-badge-close", "aria-label": "Hide badge" }, "×");
   const box = el("div", { class: "published-badge" }, el("a", { href: "/" }, "Written with Aquamarine"), close);
   close.addEventListener("click", () => {
     box.remove();
@@ -102,7 +102,7 @@ function mount(view: View, root: HTMLElement) {
       el("span", {}, plural(c.words, "word")), el("span", {}, plural(c.characters, "character")), el("span", {}, plural(c.backlinks, "backlink"))));
   }
 
-  const layout = el("div", { class: toc.length ? "published has-toc" : "published" });
+  const layout = el("main", { class: toc.length ? "published has-toc" : "published" });
   if (toc.length) {
     const nav = el("nav", { class: "published-toc", "aria-label": "Contents" }, el("p", {}, "Contents"));
     for (const h of toc) nav.append(el("a", { href: `#${h.id}`, class: `level-${h.level}` }, h.text));

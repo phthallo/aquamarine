@@ -43,17 +43,19 @@
 </ul>
 
 <%= doc_heading "Custom domains" %>
-<p>Add a domain under Settings → Publishing. The panel shows two DNS records to create at your DNS provider:</p>
+<p>Add a domain under Settings → Workspace → Custom domains. Settings shows two DNS records to create at your DNS provider:</p>
 <div class="docs-table">
   <table>
     <thead><tr><th>Type</th><th>Name</th><th>Value</th></tr></thead>
     <tbody>
       <tr><td><code>CNAME</code></td><td><code>notes.example.com</code></td><td><code><%= request.host %></code></td></tr>
-      <tr><td><code>TXT</code></td><td><code>_aquamarine.notes.example.com</code></td><td>The token the panel shows</td></tr>
+      <tr><td><code>TXT</code></td><td><code>_aquamarine.notes.example.com</code></td><td>The token Settings shows</td></tr>
     </tbody>
   </table>
 </div>
-<p>For a domain without subdomain, use an <code>A</code> record pointing at the server's address instead of the <code>CNAME</code>. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. The panel shows Pending, Verified or what was found instead, and "Check now" checks again at once.</p>
+<p>For a domain without subdomain, use an <code>A</code> record pointing at the server's address instead of the <code>CNAME</code>. The domain is checked when it is added, then every 10 minutes for a day, then hourly for a week. Settings shows "Waiting for DNS", "Verified" or "Failed" with what was found, and "Check now" checks again at once. Only one workspace can verify a domain.</p>
+<p>Once verified, pick the domain in a page's Publish panel. The page moves to <code>https://&lt;domain&gt;/&lt;slug&gt;</code> and its old address redirects there with a <code>301</code>. The domain's root lists its published pages that have no password.</p>
+<p>Removing a domain asks first and names the pages on it. They move back to <code>/p/&lt;slug&gt;</code>; links shared with the domain address stop working.</p>
 <p>On a verified domain, <code>/&lt;slug&gt;</code> serves that domain's pages and <code>/</code> lists them. Removing a domain moves its pages back to the default domain under the same slugs, or a suffixed slug when one is taken.</p>
 
 <%= doc_heading "TLS for custom domains" %>

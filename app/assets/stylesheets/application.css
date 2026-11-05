@@ -86,10 +86,13 @@
 [data-accent="violet"] { --accent: #6243c9; --accent-soft: #ebe5fa; }
 [data-accent="gray"] { --accent: #4e4e49; --accent-soft: #e7e7e4; }
 
-[data-theme="dark"][data-accent="blue"], [data-theme="system"][data-accent="blue"] { --accent-dark: #7f9ff0; }
-[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+/* Link text. The stock accents are dark enough for white button text, so on
+   dark backgrounds links use a lighter mix to keep 4.5:1. Theme tokens that
+   set their own accent also set --link to it (theme.ts). */
+:root { --link: var(--accent); }
+[data-theme="dark"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); --link: color-mix(in srgb, var(--accent) 50%, #fff); --focus: var(--link); }
 @media (prefers-color-scheme: dark) {
-  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); }
+  [data-theme="system"] { --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--bg)); --link: color-mix(in srgb, var(--accent) 50%, #fff); --focus: var(--link); }
 }
 
 [data-font="serif"] { --font: var(--font-serif); }
@@ -137,7 +140,7 @@ h1 { font-size: 22px; font-weight: 600; }
 h2 { font-size: 16px; font-weight: 600; }
 h3 { font-size: 14px; font-weight: 600; }
 p { margin: 0; text-wrap: pretty; }
-a { color: var(--accent); text-decoration: none; }
+a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 img { max-width: 100%; }
@@ -223,6 +226,7 @@ details[open] > summary::before { content: "▾ "; }
 .public { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
 .public .card { width: 100%; max-width: 400px; }
 .public .wordmark { font-weight: 600; font-size: 18px; margin-bottom: 20px; display: block; color: var(--ink); }
+.public h1 + p { margin-top: 8px; }
 .published-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .published-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .published-list a { min-width: 0; overflow-wrap: anywhere; }
@@ -274,7 +278,7 @@ details[open] > summary::before { content: "▾ "; }
 .btn.small, .btn-primary.small, .btn-danger.small, .btn-quiet.small { min-height: 28px; padding: 0 8px; font-size: 13px; }
 .btn.big, .btn-primary.big, .btn-danger.big, .btn-quiet.big { min-height: 52px; padding: 0 22px; font-size: 17px; }
 .btn[disabled], .btn-primary[disabled] { opacity: 0.5; cursor: default; }
-button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+button.link { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }
 button.link:hover { text-decoration: underline; }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: var(--radius); display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color 120ms var(--ease-out), transform 120ms var(--ease-out); }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink); }

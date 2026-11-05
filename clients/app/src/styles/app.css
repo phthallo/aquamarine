@@ -587,7 +587,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .rich-host, .doc .source-host { min-height: 60vh; display: flex; flex-direction: column; }
 .doc .rich { flex: 1; outline: none; color: var(--ink); max-width: none; }
 .doc .rich[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
-.doc .rich .wikilink { color: var(--accent); background: var(--accent-soft); padding: 0 3px; border-radius: 3px; }
+.doc .rich .wikilink { color: var(--link); background: var(--accent-soft); padding: 0 3px; border-radius: 3px; }
 .doc .rich a { color: var(--accent); }
 .doc .rich li.todo { display: flex; gap: 8px; align-items: baseline; list-style: none; margin-left: -22px; }
 .doc .rich li.todo > div { flex: 1; min-width: 0; }
@@ -613,7 +613,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .format-menu .link-form { display: flex; align-items: center; gap: 4px; }
 .format-menu .link-form input { width: 260px; height: 28px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; outline: none; padding: 0 6px; }
 .doc .prose { font-size: 16px; line-height: 1.65; }
-.doc .prose a.wikilink { color: var(--accent); text-decoration: none; border-bottom: 1px solid var(--accent-soft); cursor: pointer; }
+.doc .prose a.wikilink { color: var(--link); text-decoration: none; border-bottom: 1px solid var(--accent-soft); cursor: pointer; }
 .doc .prose a.wikilink.missing { color: var(--ink-3); border-bottom-style: dashed; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: 2px; }
 .doc .prose .callout { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; background: var(--surface-2); }
@@ -706,6 +706,7 @@ button.page-row:hover { background: var(--surface-2); }
 .settings .row .row { border: 0; padding: 0; min-height: 0; justify-content: flex-end; }
 .settings .row label { font-size: 14px; }
 .settings .row .hint { font-size: 12px; color: var(--ink-3); }
+.settings .row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .settings .row select { min-width: 140px; }
 .segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .segment button { border: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
@@ -758,7 +759,7 @@ button.page-row:hover { background: var(--surface-2); }
 .publish-state[data-state="live"] strong { color: var(--ok); }
 .publish-state[data-state="stale"] strong, .publish-state[data-state="expired"] strong { color: var(--warn); }
 .publish-url { display: flex; align-items: center; gap: 8px; }
-.publish-url a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.publish-url a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--link); }
 .publish-row { display: flex; gap: 6px; }
 .publish-slug { align-items: center; gap: 2px; font-family: var(--font-mono); font-size: 12px; }
 .publish-slug span { color: var(--ink-2); }
@@ -774,6 +775,7 @@ button.page-row:hover { background: var(--surface-2); }
 .dns-records code { overflow-wrap: anywhere; user-select: all; }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
+.publish-check .publish-check-note { margin: 6px 0 0; color: var(--ink-2); }
 .publish-check ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .publish-check li { display: flex; justify-content: space-between; gap: 8px; }
 .publish-check li .title { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }

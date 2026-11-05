@@ -9,7 +9,7 @@ import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { confirm } from "./confirm";
-import { publishedLinkers } from "./takedown";
+import { publishedLinkers, shortList } from "./takedown";
 
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
   author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
@@ -130,7 +130,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
   async function unpublish() {
     const linkers = publishedLinkers(props.store, props.page);
     if (linkers.length) {
-      const names = linkers.map((p) => `“${p.title}”`).join(", ");
+      const names = shortList(linkers.map((p) => `“${p.title}”`));
       const ok = await confirm(`Unpublish “${props.page.title || "Untitled"}”?`, {
         body: `Links to it from ${names} turn grey. Publishing again puts it back at the same address.`, action: "Unpublish", danger: true
       });
@@ -162,7 +162,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
       <Show when={published() && url()}>
         {(link) => (
           <div class="publish-url">
-            <a href={link()} target="_blank" rel="noopener">{link().replace(/^https?:\/\//, "")}</a>
+            <a href={link()} target="_blank" rel="noopener" title={link()}>{link().replace(/^https?:\/\//, "")}</a>
             <Button size="sm" variant="outline" onClick={() => attempt(async () => { await navigator.clipboard.writeText(link()); note("Link copied"); })}>Copy</Button>
           </div>
         )}
@@ -170,7 +170,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
 
       <Show when={state() !== "live" && (check() || []).length}>
         <div class="publish-check" role="status">
-          <p>{blocking().length ? "These won't work for readers and will show as grey text:" : "Check before publishing:"}</p>
+          <p>Check before publishing:</p>
           <ul>
             <For each={check()}>{(item: PublicationCheckItem) => (
               <li data-blocking={item.blocking}>
@@ -179,6 +179,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
               </li>
             )}</For>
           </ul>
+          <Show when={blocking().length}><p class="publish-check-note">Readers see links and embeds that won't work as grey text.</p></Show>
         </div>
       </Show>
 

@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { confirm } from "../confirm";
+import { shortList } from "../takedown";
 import { Row } from "./row";
 
 const STATUS = { pending: "Waiting for DNS", verified: "Verified", failed: "Failed" } as const;
@@ -38,7 +39,7 @@ export function Domains(props: { store: Store }) {
   async function remove(d: PublishingDomain) {
     const live = d.publications.filter((p) => p.live);
     const body = live.length
-      ? `${live.map((p) => `https://${d.host}${p.path}`).join(", ")} ${live.length === 1 ? "moves" : "move"} to the main address. Links shared with the old address stop working.`
+      ? `${shortList(live.map((p) => `https://${d.host}${p.path}`))} ${live.length === 1 ? "moves" : "move"} to the main address. Links shared with the old address stop working.`
       : "No published pages use it.";
     if (!(await confirm(`Remove ${d.host}?`, { body, action: "Remove domain", danger: true }))) return;
     if (await attempt(async () => {

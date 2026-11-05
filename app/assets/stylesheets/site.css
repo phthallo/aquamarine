@@ -43,7 +43,7 @@
 .docs-nav a, .docs-outline a { color: var(--ink-2); padding: 3px 0; }
 .docs-nav a:hover, .docs-outline a:hover { color: var(--ink); text-decoration: none; }
 .docs-nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
-.docs-outline p { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
+.docs-outline p { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
 .docs-body { max-width: 720px; min-width: 0; font-size: 15px; }
 .docs-body h1 { font-size: 30px; letter-spacing: -0.02em; }
 .docs-body h2 { font-size: 20px; margin: 44px 0 12px; scroll-margin-top: 72px; }
@@ -83,4 +83,11 @@
   .home-lede { font-size: 16px; }
   .home-shot { margin-bottom: 40px; }
   .home-feature { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 28px 0; }
+}
+
+/* Below this the wordmark, nav, theme select and sign-in button no longer fit
+   on one line. A wrapped header is too tall to stay sticky. */
+@media (max-width: 380px) {
+  .site-header { position: static; }
+  .site-bar { flex-wrap: wrap; row-gap: 8px; }
 }

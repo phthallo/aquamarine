@@ -97,6 +97,7 @@ export function declarations(tokens: Tokens): string {
   const lines = Object.entries(tokens).map(([key, value]) => `--${key}: ${value};`);
   if (tokens.accent) {
     lines.push(`--focus: ${tokens.accent};`);
+    lines.push(`--link: ${tokens.accent};`);
     lines.push(`--accent-soft: color-mix(in srgb, ${tokens.accent} 18%, var(--bg));`);
   }
   if (tokens.line) lines.push(`--line-strong: color-mix(in srgb, ${tokens.line} 60%, var(--ink));`);
