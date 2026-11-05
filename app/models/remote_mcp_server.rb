@@ -76,7 +76,7 @@ class RemoteMcpServer < ApplicationRecord
       redirect_uri: self.class.callback_url,
       redirect_handler: ->(_url) { },
       storage: OauthStorage.new(self),
-      http_client_customizer: ->(faraday) { faraday.use(OutboundUrl::Guard) }
+      http_client_customizer: ->(faraday) { OutboundUrl.faraday(faraday) }
     )
   end
 

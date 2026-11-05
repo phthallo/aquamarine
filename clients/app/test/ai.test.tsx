@@ -29,7 +29,8 @@ function aiServer() {
     if (path === "/ai/settings") return json({ ...settings, ai_enabled: body.ai_enabled });
     if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
     if (path === "/ai/servers/s1/sign_in") return json({ url: "https://s/integrations/mcp/start?token=abc" });
-    if (path === "/ai/runs") return json({ id: "r1", prompt: body.prompt, reply: "Renamed it.", status: "done", error: null, actions: [action] }, 201);
+    if (path === "/ai/runs") return json({ id: "r1", prompt: body.prompt, reply: null, status: "running", error: null, actions: [] }, 202);
+    if (path === "/ai/runs/r1") return json({ id: "r1", prompt: "", reply: "Renamed it.", status: "done", error: null, actions: [action] });
     if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
     return json({ error: "not found" }, 404);
   };
@@ -72,6 +73,9 @@ describe("AI", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await wait();
     expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "inbox", selection: "Buy milk", task_ids: ["t1"] } } });
+    expect(bar.querySelector(".ai-busy")).not.toBeNull();
+    await wait(400);
+    expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent).toBe("Renamed it.");
 
     fireEvent.click([...bar.querySelectorAll("button")].find((b) => b.textContent === "Accept")!);

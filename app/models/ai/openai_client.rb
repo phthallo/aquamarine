@@ -54,7 +54,7 @@ class Ai::OpenaiClient
     headers = { "Content-Type" => "application/json" }
     headers["Authorization"] = "Bearer #{@provider.api_key}" if @provider.api_key.present?
     Faraday.new(url: "#{@provider.endpoint}/", headers: headers) do |f|
-      f.use OutboundUrl::Guard
+      OutboundUrl.faraday(f)
       f.options.timeout = 120
       f.options.open_timeout = 10
     end

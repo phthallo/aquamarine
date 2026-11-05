@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onCleanup, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction, AiContext, AiRun } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
@@ -58,14 +58,25 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
   const [run, setRun] = createSignal<AiRun | null>(null);
   const [error, setError] = createSignal<string | null>(null);
 
+  let closed = false;
+  onCleanup(() => { closed = true; });
+
   async function ask() {
     const text = prompt().trim();
     if (!text || busy()) return;
     setBusy(true);
     setError(null);
     try {
-      setRun(await api().aiRun(text, props.context));
+      let current = await api().aiRun(text, props.context);
+      setRun(current);
       setPrompt("");
+      // The run works in the background; check quickly once, then every second.
+      for (let delay = 300; current.status === "running" && !closed; delay = 1000) {
+        await new Promise((r) => setTimeout(r, delay));
+        current = await api().aiRunStatus(current.id);
+        setRun(current);
+      }
+      if (current.status === "failed") setError(current.error || "The request failed.");
     } catch (e) {
       setError((e as Error).message);
     } finally {

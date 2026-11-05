@@ -57,7 +57,9 @@ class AiServersTest < ActionDispatch::IntegrationTest
       openai(content: "Done.")
     )
     post api_v1_ai_runs_path, headers: @headers, params: { prompt: "tell the team when we launch" }, as: :json
-    assert_response :created
+    assert_response :accepted
+    perform_enqueued_jobs
+    get api_v1_ai_run_path(json["id"]), headers: @headers
     assert_requested(:post, OPENAI, at_least_times: 1) { |req| req.body.include?("Found: launch is Friday (launch)") }
     assert_empty fake.sent
 

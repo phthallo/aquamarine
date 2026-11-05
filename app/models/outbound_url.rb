@@ -37,6 +37,26 @@ module OutboundUrl
     message = problem(url) and raise Refused, "The URL #{message}."
   end
 
+  # Resolves the connection's host once, refuses it when any address is
+  # private, and makes Net::HTTP connect to the checked address, so the name
+  # cannot resolve somewhere else between the check and the connection (DNS
+  # rebinding). TLS still verifies the certificate against the host name.
+  def pin!(http)
+    return http if private_hosts_allowed? || http.proxy?
+    addresses = Resolv.getaddresses(http.address)
+    raise Refused, "The URL has a host that does not resolve." if addresses.empty?
+    raise Refused, "The URL points at a private or local address." if addresses.any? { blocked?(_1) }
+    http.ipaddr = addresses.first
+    http
+  end
+
+  # Sets up a Faraday connection to a user's URL: every request is checked
+  # and connects to the address that passed the check.
+  def faraday(connection)
+    connection.use Guard
+    connection.adapter(:net_http) { |http| pin!(http) }
+  end
+
   def blocked?(address)
     ip = IPAddr.new(address)
     ip = ip.native if ip.ipv4_mapped?

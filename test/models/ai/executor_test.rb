@@ -71,6 +71,55 @@ class Ai::ExecutorTest < ActiveSupport::TestCase
     assert_equal "applied", action.reload.status
   end
 
+  test "a tag-only edit after the change also refuses undo" do
+    task = as_account(@account) { @account.tasks.create!(title: "Call", tag_names: "home") }
+    action = propose("tasks_update", { "id" => task.id, "title" => "Call mum" })
+    Ai::Executor.new(action).apply!
+    as_account(@account) { task.reload.update!(tag_names: "family") }
+    assert_raises(Ai::Executor::Refused) { Ai::Executor.new(action).undo! }
+    assert_equal "family", task.reload.tag_names
+  end
+
+  test "moving a page out of an archived folder refuses undoing the archive" do
+    folder, page, other = as_account(@account) do
+      folder = @account.pages.create!(title: "Folder", kind: "folder")
+      [ folder, @account.pages.create!(title: "Inside", parent_id: folder.id), @account.pages.create!(title: "Other", kind: "folder") ]
+    end
+    action = propose("notes_archive", { "id" => folder.id })
+    Ai::Executor.new(action).apply!
+    travel 1.minute do
+      as_account(@account) { page.reload.update!(parent_id: other.id) }
+    end
+    assert_raises(Ai::Executor::Refused) { Ai::Executor.new(action).undo! }
+    assert_equal other.id, page.reload.parent_id
+  end
+
+  test "undoing a repeating task's completion removes the occurrence it made" do
+    task = as_account(@account) { @account.tasks.create!(title: "Water plants", recurrence: "weekly", due_on: Date.new(2026, 11, 3)) }
+    round_trip("tasks_complete", { "id" => task.id }) { assert_equal 2, @account.tasks.count }
+    assert_equal [ task.id ], @account.tasks.pluck(:id)
+    assert_equal "inbox", task.reload.status
+  end
+
+  test "undoing the delete of a synced event links it back to the provider's copy" do
+    connection, event = as_account(@account) do
+      connection = @account.connections.create!(provider: "google_calendar", access_token: "t")
+      starts = Time.zone.parse("2026-11-10 09:00")
+      event = @account.calendar_events.create!(title: "Dentist", starts_at: starts, ends_at: starts + 1.hour, source: "google")
+      connection.sync_links.create!(record: event, external_id: "g-1")
+      [ connection, event ]
+    end
+    action = propose("events_delete", { "id" => event.id })
+    Ai::Executor.new(action).apply!
+    perform_enqueued_jobs(only: Integrations::PushJob)
+    assert_not SyncLink.exists?(external_id: "g-1")
+
+    Ai::Executor.new(action).undo!
+    restored = @account.calendar_events.sole
+    assert_equal "Dentist", restored.title
+    assert_equal restored, connection.sync_links.find_by!(external_id: "g-1").record
+  end
+
   test "a change that fails is marked failed and writes nothing" do
     action = propose("tasks_update", { "id" => SecureRandom.uuid, "title" => "Nope" })
     Ai::Executor.new(action).apply!

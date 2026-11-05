@@ -6,23 +6,37 @@ class Ai::Agent
   MAX_TURNS = 10
   SELECTION_LIMIT = 20_000
   CONTEXT_RECORDS = 20
+  CONTEXT_KEYS = %w[selection page_id screen task_ids event_ids page_ids].freeze
 
-  def initialize(user:, account:, prompt:, context: {})
-    @user = user
-    @account = account
-    @prompt = prompt.to_s
-    @context = context.to_h.deep_stringify_keys
+  # Saves the run and hands it to a job, so the request returns at once and
+  # the client polls the run.
+  def self.start(user:, account:, prompt:, context: {})
+    context = context.to_h.deep_stringify_keys.slice(*CONTEXT_KEYS)
+    context["selection"] = context["selection"].to_s.first(SELECTION_LIMIT) if context.key?("selection")
+    run = AiRun.create!(user: user, account: account, ai_provider: user.ai_provider, prompt: prompt.to_s, context: context)
+    Ai::RunJob.perform_later(run)
+    run
+  end
+
+  def initialize(run)
+    @run = run
+    @user = run.user
+    @account = run.account
+    @prompt = run.prompt
+    @context = run.context.to_h
   end
 
   def run!
-    provider = @user.ai_provider
-    run = AiRun.create!(user: @user, account: @account, ai_provider: provider, prompt: @prompt, context: @context.slice("page_id", "task_ids", "event_ids", "screen"))
+    run = @run
+    return run unless run.status == "running" && run.transcript.blank?
+    raise Ai::ProviderError, "AI is turned off in Settings > AI." unless @user.ai_enabled
+    provider = run.ai_provider or raise Ai::ProviderError, "The AI provider for this request was removed."
     toolbox = Ai::Toolbox.new(@user, @account)
     client = provider.client
     transcript = [ client.user_message(user_text) ]
     reply = nil
 
-    Current.set(account: @account) do
+    Current.set(account: @account, user: @user) do
       MAX_TURNS.times do
         turn = client.turn(system: system_prompt, transcript: transcript, tools: toolbox.definitions)
         transcript << turn.message
@@ -39,16 +53,24 @@ class Ai::Agent
     run.update!(transcript: transcript, status: "done", reply: reply.presence || "I stopped after #{MAX_TURNS} steps without finishing. Try a narrower request.")
     run
   rescue Ai::ProviderError => e
-    run&.update!(transcript: transcript || [], status: "failed", error: e.message)
-    run || raise
+    fail!(transcript, e.message)
   rescue StandardError => e
-    raise unless run
     Rails.error.report(e, handled: true)
-    run.update!(transcript: transcript || [], status: "failed", error: "The model's answer could not be read.")
-    run
+    fail!(transcript, "The model's answer could not be read.")
   end
 
   private
+
+  # Marks the run failed. When the transcript itself cannot be saved, the
+  # status is still written so the run never stays "running".
+  def fail!(transcript, message)
+    @run.update!(transcript: transcript || [], status: "failed", error: message)
+    @run
+  rescue StandardError => e
+    Rails.error.report(e, handled: true)
+    @run.update_columns(status: "failed", error: message.to_s.first(255), updated_at: Time.current)
+    @run
+  end
 
   def handle(run, toolbox, call)
     tool = toolbox.find(call[:name].to_s)

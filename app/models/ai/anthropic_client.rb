@@ -36,17 +36,44 @@ class Ai::AnthropicClient
     raise Ai::ProviderError, "#{@provider.name} is rate limiting requests. Try again in a minute."
   rescue Anthropic::Errors::APIStatusError => e
     raise Ai::ProviderError, "#{@provider.name} returned an error (#{e.status})."
-  rescue Anthropic::Errors::APIConnectionError, Anthropic::Errors::APITimeoutError
+  rescue Anthropic::Errors::APIConnectionError, Anthropic::Errors::APITimeoutError => e
+    refused = refusal(e) and raise Ai::ProviderError, refused.message
     raise Ai::ProviderError, "Could not reach #{@provider.name}."
   rescue OutboundUrl::Refused => e
     raise Ai::ProviderError, e.message
   end
 
+  # Checks each attempt's URL and refuses any redirect, which the SDK would
+  # otherwise follow to an address that was never checked.
+  NO_REDIRECTS = lambda do |request, nxt|
+    OutboundUrl.check!(request.url.to_s)
+    nxt.call(request).tap do |response|
+      raise OutboundUrl::Refused, "The endpoint answered with a redirect, which is not followed." if (300..399).cover?(response.status)
+    end
+  end
+
+  # The SDK's connection pool, with each connection pinned to the address
+  # OutboundUrl checked.
+  class PinnedRequester < Anthropic::Internal::Transport::PooledNetRequester
+    def self.connect(**) = OutboundUrl.pin!(super)
+  end
+
   private
 
+  def refusal(error)
+    error = error.cause until error.nil? || error.is_a?(OutboundUrl::Refused)
+    error
+  end
+
   def client
-    # An empty string, not nil, so the SDK never falls back to the
-    # deployment's ANTHROPIC_API_KEY for a user who saved no key.
-    @client ||= Anthropic::Client.new(api_key: @provider.api_key.to_s, base_url: @provider.endpoint, max_retries: 1, timeout: 120)
+    @client ||= begin
+      # An empty string, not nil, so the SDK never falls back to the
+      # deployment's ANTHROPIC_API_KEY for a user who saved no key.
+      client = Anthropic::Client.new(api_key: @provider.api_key.to_s, base_url: @provider.endpoint, max_retries: 1, timeout: 120, middleware: [ NO_REDIRECTS ])
+      # Anthropic::Client takes no requester option; the base client reads
+      # this ivar for every request.
+      client.instance_variable_set(:@requester, PinnedRequester.new)
+      client
+    end
   end
 end

@@ -306,8 +306,9 @@ export class Api {
   refreshAiServer(id: string) { return this.post<AiServer>(`/ai/servers/${id}/refresh`); }
   // The browser URL that starts the server's OAuth sign-in.
   aiServerSignIn(id: string) { return this.post<{ url: string }>(`/ai/servers/${id}/sign_in`); }
-  // Runs the agent to the end; writes come back as proposed actions.
+  // Starts the agent; the run comes back "running" and is polled with aiRunStatus.
   aiRun(prompt: string, context: AiContext) { return this.post<AiRun>("/ai/runs", { prompt, context }); }
+  aiRunStatus(id: string) { return this.get<AiRun>(`/ai/runs/${id}`); }
   applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }

@@ -5,7 +5,8 @@ class Ai::Executor
   class Refused < StandardError; end
 
   PAGE_ATTRS = %w[title body parent_id position].freeze
-  TASK_ATTRS = %w[title notes priority due_on scheduled_at duration_minutes project_id page_id parent_id status completed_at board_column].freeze
+  TASK_ATTRS = %w[title notes priority due_on scheduled_at duration_minutes project_id page_id parent_id status completed_at paused_at board_column].freeze
+  LINK_ATTRS = %w[connection_id external_id external_version pushed_at pulled_at].freeze
   EVENT_ATTRS = %w[title starts_at ends_at all_day location meeting_url source task_id].freeze
 
   def initialize(action)
@@ -24,8 +25,10 @@ class Ai::Executor
   def undo!
     @action.with_lock do
       raise Refused, "This change cannot be undone." unless @action.undoable?
-      if @action.undo.key?("stamp") && stamp(@action.undo) != @action.undo["stamp"]
-        raise Refused, "This was edited after the change, so undo would lose that edit."
+      if @action.undo["stamp"]
+        current = stamp(@action.undo)
+        raise ActiveRecord::RecordNotFound unless current
+        raise Refused, "This was edited after the change, so undo would lose that edit." if current != @action.undo["stamp"]
       end
       Current.set(account: @account) { ActiveRecord::Base.transaction(requires_new: true) { revert(@action.undo) } }
       @action.update!(status: "undone")
@@ -49,9 +52,11 @@ class Ai::Executor
       # Rollback in a nested block is ignored.
       ActiveRecord::Base.transaction(requires_new: true) do
         before = snapshot(name, args)
+        started = Time.current.floor(6)
         response = McpWorkspace.new(@account, Session.new).run(name, args)
         raise ActiveRecord::Rollback if response.error?
         undo = before || created(name, response.structured_content)
+        undo = undo.merge("spawned" => spawned_ids(undo, started)) if name == "tasks_complete"
         undo = undo.merge("stamp" => stamp(undo)) if undo
       end
     end
@@ -94,8 +99,16 @@ class Ai::Executor
       { "kind" => "event", "id" => event.id, "attrs" => event.attributes.slice(*EVENT_ATTRS).merge("tag_names" => event.tag_names) }
     when "events_delete"
       event = @account.calendar_events.find(args[:id])
-      { "kind" => "recreate_event", "attrs" => event.attributes.slice(*EVENT_ATTRS).merge("tag_names" => event.tag_names) }
+      { "kind" => "recreate_event", "attrs" => event.attributes.slice(*EVENT_ATTRS).merge("tag_names" => event.tag_names),
+        "links" => event.sync_links.map { _1.attributes.slice(*LINK_ATTRS) } }
     end
+  end
+
+  # The next occurrence a repeating task made when it was completed.
+  def spawned_ids(undo, started)
+    task = @account.tasks.find(undo["id"])
+    return [] if task.recurrence.blank?
+    @account.tasks.where(recurrence: task.recurrence, title: task.title, created_at: started..).where.not(id: task.id).pluck(:id)
   end
 
   def created(name, result)
@@ -107,15 +120,21 @@ class Ai::Executor
     end
   end
 
-  # When the record the change touched was last written, to tell at undo
-  # whether anyone edited it since. A deleted event has no record to check.
+  # A digest of every record undo would write, taken right after the change,
+  # so undo can tell whether anyone edited them since. Tags are included on
+  # their own because a tag edit leaves updated_at alone. Nil when the record
+  # is gone; a deleted event has no record and no stamp.
   def stamp(undo)
     scope = case undo["kind"]
     when "page", "unarchive", "archive_page" then @account.pages
     when "task", "destroy_task" then @account.tasks
     when "event", "destroy_event" then @account.calendar_events
     end
-    scope&.find_by(id: undo["id"])&.updated_at&.iso8601(6)
+    record = scope&.find_by(id: undo["id"]) or return
+    records = [ record ]
+    records += @account.pages.where(id: undo["children"]).order(:id).to_a if undo["kind"] == "unarchive"
+    records += @account.tasks.where(id: undo["spawned"]).order(:id).to_a if undo["spawned"].present?
+    Digest::SHA256.hexdigest(records.map { |r| [ r.id, r.updated_at.iso8601(6), r.try(:parent_id), r.try(:tag_names) ] }.to_json)
   end
 
   def revert(undo)
@@ -126,12 +145,26 @@ class Ai::Executor
       page.restore!
       @account.pages.where(id: undo["children"]).find_each { _1.update!(parent_id: page.id) }
     when "archive_page" then @account.pages.find(undo["id"]).archive!
-    when "task" then @account.tasks.find(undo["id"]).update!(undo["attrs"])
+    when "task"
+      @account.tasks.find(undo["id"]).update!(undo["attrs"])
+      @account.tasks.where(id: undo["spawned"]).destroy_all if undo["spawned"].present?
     when "destroy_task" then @account.tasks.find(undo["id"]).destroy!
     when "event" then @account.calendar_events.find(undo["id"]).update!(undo["attrs"])
     when "destroy_event" then @account.calendar_events.find(undo["id"]).destroy!
-    when "recreate_event" then @account.calendar_events.create!(undo["attrs"])
+    when "recreate_event" then recreate_event(undo)
     else raise Refused, "This change cannot be undone."
+    end
+  end
+
+  # Puts a deleted event back and re-points its sync links at it, so the next
+  # pull updates it instead of importing a second copy. A link a pull already
+  # re-attached to a new copy means the event is back, and undo stops there.
+  def recreate_event(undo)
+    event = @account.calendar_events.create!(undo["attrs"])
+    Array(undo["links"]).each do |attrs|
+      link = @account.sync_links.find_or_initialize_by(connection_id: attrs["connection_id"], external_id: attrs["external_id"])
+      raise Refused, "Sync already brought this event back." if link.persisted? && link.record.present?
+      link.update!(attrs.merge("record" => event))
     end
   end
 end

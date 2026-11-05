@@ -20,7 +20,11 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     )
 
     post api_v1_ai_runs_path, headers: @headers, params: { prompt: "plan my trip" }, as: :json
-    assert_response :created
+    assert_response :accepted
+    assert_equal "running", json["status"]
+    assert_not_requested :post, OPENAI
+    perform_enqueued_jobs
+    get api_v1_ai_run_path(json["id"]), headers: @headers
     assert_equal "I proposed two changes.", json["reply"]
     assert_requested(:post, OPENAI, at_least_times: 1) { |req| JSON.parse(req.body)["messages"].any? { _1["role"] == "tool" && _1["content"].include?("Write report") } }
 
@@ -59,9 +63,7 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     sent = []
     stub_request(:post, ANTHROPIC).to_return { |request| sent << JSON.parse(request.body); replies.shift }
 
-    post api_v1_ai_runs_path, headers: @headers, as: :json,
-      params: { prompt: "fix spelling", context: { selection: "teh quick fox", page_id: page.id, task_ids: [ hidden.id ], page_ids: [ picked.id, hidden_page.id ] } }
-    assert_response :created
+    start_run(prompt: "fix spelling", context: { selection: "teh quick fox", page_id: page.id, task_ids: [ hidden.id ], page_ids: [ picked.id, hidden_page.id ] })
 
     first, second = sent
     question = first["messages"][0]["content"]
@@ -108,14 +110,46 @@ class AiRunsTest < ActionDispatch::IntegrationTest
 
   test "an endpoint that answers something other than a chat completion fails the run instead of leaving it running" do
     @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
-    stub_request(:post, "https://llm.example.com/v1/chat/completions").to_return(json_response([ "not", "a", "completion" ]))
+    stub_request(:post, OPENAI).to_return(json_response([ "not", "a", "completion" ]))
+    assert_equal "failed", start_run(prompt: "hello")["status"]
+  end
 
-    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "hello" }, as: :json
-    assert_response :bad_gateway
-    assert_equal "failed", @user.ai_runs.sole.status
+  test "a reply whose transcript cannot be saved still fails the run" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    stub_request(:post, OPENAI).to_return(openai(content: "bad \u0000 byte"))
+    assert_equal "failed", start_run(prompt: "hello")["status"]
+  end
+
+  test "an Anthropic endpoint that redirects is not followed" do
+    @user.ai_providers.create!(name: "Proxy", kind: "anthropic", base_url: "https://proxy.example.com", model: "claude-opus-5-5", api_key: "k", selected: true)
+    stub_request(:post, "https://proxy.example.com/v1/messages").to_return(status: 307, headers: { "Location" => "https://inside.example.com/v1/messages" })
+    stub_request(:post, "https://inside.example.com/v1/messages").to_return(anthropic([ { type: "text", text: "hi" } ], "end_turn"))
+
+    run = start_run(prompt: "hello")
+    assert_equal "failed", run["status"]
+    assert_match(/redirect/, run["error"])
+    assert_not_requested :post, "https://inside.example.com/v1/messages"
+  end
+
+  test "a run whose job never finished is failed once it is stale" do
+    run = @user.ai_runs.create!(account: @account, prompt: "x", status: "running")
+    travel AiRun::STALE_AFTER + 1.minute do
+      get api_v1_ai_run_path(run), headers: @headers
+    end
+    assert_equal "failed", json["status"]
   end
 
   private
+
+  # Starts a run, lets its job finish, and answers the run as the client
+  # sees it when it polls.
+  def start_run(params)
+    post api_v1_ai_runs_path, headers: @headers, params: params, as: :json
+    assert_response :accepted
+    perform_enqueued_jobs
+    get api_v1_ai_run_path(json["id"]), headers: @headers
+    json
+  end
 
   def call(id, name, args)
     { id: id, type: "function", function: { name: name, arguments: args.to_json } }

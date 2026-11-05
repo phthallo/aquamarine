@@ -12,6 +12,16 @@ class AiRun < ApplicationRecord
   validates :prompt, presence: true, length: { maximum: 8_000 }
   validates :status, inclusion: { in: STATUSES }
 
+  # A run still "running" this long after it started lost its job (a worker
+  # restart, say); it is failed so the client stops waiting on it.
+  STALE_AFTER = 15.minutes
+
+  def expire_if_stale!
+    return self unless status == "running" && created_at < STALE_AFTER.ago
+    update!(status: "failed", error: "The request took too long and was stopped.")
+    self
+  end
+
   def as_json(*)
     { id: id, prompt: prompt, reply: reply, status: status, error: error, actions: ai_actions.map(&:as_json), created_at: created_at }
   end

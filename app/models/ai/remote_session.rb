@@ -1,5 +1,5 @@
 # One conversation with a user's third-party MCP server: connect, list tools,
-# call a tool. Every request goes through OutboundUrl::Guard, and an OAuth
+# call a tool. Every request goes through OutboundUrl.faraday, and an OAuth
 # server that needs the user to sign in again raises NeedsSignIn instead of
 # starting a sign-in nobody is there to finish.
 class Ai::RemoteSession
@@ -46,7 +46,7 @@ class Ai::RemoteSession
       headers = @server.auth_kind == "header" ? { @server.header_name => @server.header_value } : {}
       oauth = @server.auth_kind == "oauth" ? @server.oauth_provider : nil
       transport = MCP::Client::HTTP.new(url: @server.url, headers: headers, oauth: oauth) do |faraday|
-        faraday.use(OutboundUrl::Guard)
+        OutboundUrl.faraday(faraday)
         faraday.options.timeout = TIMEOUT
         faraday.options.open_timeout = 10
       end

@@ -110,6 +110,21 @@ class AiProvidersTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a host that resolves to a private address after it was checked is never connected to" do
+    @user.update!(ai_enabled: true)
+    openai = @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "x")
+    claude = @user.ai_providers.create!(name: "Claude", kind: "anthropic", base_url: "https://proxy.example.com", model: "x", api_key: "k")
+    stub_request(:any, /example\.com/)
+
+    with_env("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS" => "false") do
+      [ openai, claude ].each do |provider|
+        rebinding("93.184.216.34", "169.254.169.254") { post test_api_v1_ai_provider_path(provider), headers: @headers }
+        assert_match(/private or local/, json["error"], provider.kind)
+      end
+    end
+    assert_not_requested :any, /example\.com/
+  end
+
   test "the AI setting is the user's own, not the workspace's" do
     other_identity, other_user, = create_workspace("member@aquamarine.test")
     @account.add_member(other_user)
@@ -122,6 +137,16 @@ class AiProvidersTest < ActionDispatch::IntegrationTest
   end
 
   private
+
+  # DNS that answers `first` once and `later` from then on.
+  def rebinding(first, later)
+    original = Resolv.method(:getaddresses)
+    answers = [ first ]
+    Resolv.define_singleton_method(:getaddresses) { |_host| [ answers.shift || later ] }
+    yield
+  ensure
+    Resolv.define_singleton_method(:getaddresses, original)
+  end
 
   def with_env(values)
     saved = values.keys.index_with { ENV[_1] }

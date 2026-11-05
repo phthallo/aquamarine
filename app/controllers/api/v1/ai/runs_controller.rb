@@ -6,7 +6,7 @@ class Api::V1::Ai::RunsController < Api::V1::Ai::BaseController
   end
 
   def show
-    render json: runs.find(params[:id]).as_json
+    render json: runs.find(params[:id]).expire_if_stale!.as_json
   end
 
   def create
@@ -15,8 +15,8 @@ class Api::V1::Ai::RunsController < Api::V1::Ai::BaseController
     return render(json: { error: "Ask something first." }, status: :unprocessable_entity) if prompt.blank?
 
     context = params.fetch(:context, {}).permit(:selection, :page_id, :screen, task_ids: [], event_ids: [], page_ids: []).to_h
-    run = ::Ai::Agent.new(user: Current.user, account: account, prompt: prompt, context: context).run!
-    render json: run.as_json, status: run.status == "failed" ? :bad_gateway : :created
+    run = ::Ai::Agent.start(user: Current.user, account: account, prompt: prompt, context: context)
+    render json: run.as_json, status: :accepted
   end
 
   private

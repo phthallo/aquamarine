@@ -8,7 +8,7 @@ Updated 2026-11-04.
   by workspace (`X-Aquamarine-Account` header, or `/:account_id/app` on the
   web), UUID keys, every record scoped to a workspace. Rails renders only
   the sign-in, profile and workspace pages and the mails; no Hotwire,
-  importmap or Action Cable. 211 tests, 1824 assertions, green. RuboCop
+  importmap or Action Cable. 219 tests, 1851 assertions, green. RuboCop
   clean; Brakeman reports two older warnings (`permit!` in the passkeys
   controller, a redirect in the GitHub integration).
 - Client: one SolidJS and TypeScript app in `clients/app` (Kobalte and
@@ -49,12 +49,15 @@ Updated 2026-11-04.
   own remote MCP servers (streamable HTTP, static header or MCP OAuth 2.1
   with dynamic registration). Ctrl/Cmd+J opens the AI bar; Ctrl/Cmd+Shift+J
   also sends the selected text and the tasks, events and pages under the
-  selection. The server runs the agent over the workspace MCP tools (now
-  with event create/edit/move/delete and page move/archive) plus the
-  user's server tools. Every write, and every remote tool not marked
-  read-only, comes back as a proposed action to accept or skip; accepted
-  workspace changes can be undone. Outbound URLs are checked against
-  private ranges in production. Tests stub the model APIs, an MCP server
+  selection. Each request runs as a background job (the `ai` queue) that
+  the bar polls. The agent uses the workspace MCP tools, plus AI-only event
+  create/edit/move/delete and page move/archive that `/mcp` does not
+  expose, plus the user's server tools. Every write, and every remote tool
+  not marked read-only, comes back as a proposed action to accept or skip;
+  accepted workspace changes can be undone unless the records were edited
+  since. Outbound URLs are checked against private ranges in production,
+  each connection goes to the address that was checked, and redirects from
+  a model endpoint are refused. Tests stub the model APIs, an MCP server
   and an OAuth server.
 - Integrations: Slack, Google Calendar and Todoist with per-workspace connect,
   disconnect and settings, pull and push, inbound webhooks with signature
@@ -267,19 +270,15 @@ Out of scope (reason):
   has not been launched here. Running the app against a server is the
   owner's test. Extensions in the desktop app (a worker started from a
   sandboxed iframe under the Tauri CSP in WebKitGTK) are untested here.
-- AI residuals: runs are synchronous in the request (no streaming, no job,
-  so long runs hold a Puma thread); a proposed create has no id yet, so one
-  run cannot chain edits onto it; undo is refused once the record was edited
-  since, but a tag-only edit does not count and undo restores the old tags
-  over it, and undoing a folder archive moves its pages back without that
-  check; remote "read-only" is the server's own claim, and those tools run
+- AI residuals: replies are not streamed (the bar polls until the run
+  ends, and a run still going after 15 minutes is marked failed); a
+  proposed create has no id yet, so one run cannot chain edits onto it;
+  remote "read-only" is the server's own claim, and those tools run
   without asking, so injected text can send data out through them; the
-  Anthropic SDK follows redirects past the private-address check, and DNS
-  is resolved again after the check (rebinding); undoing a completed
-  recurring task leaves the next occurrence, and undoing a deleted synced
-  event loses its sync link; there is no run history screen; the workspace
-  Ask page still uses its own workspace key. Local models work only when
-  the server can reach them.
+  Anthropic client pins its address by replacing the SDK's internal
+  requester, which an SDK upgrade could break; there is no run history
+  screen; the workspace Ask page still uses its own workspace key. Local
+  models work only when the server can reach them.
 - Android: not covered since the Flutter app was removed. Tauri 2 can
   target Android from the same code once the Android toolchain is set up.
 - Live round trips with Slack, Google and Todoist need provider app
