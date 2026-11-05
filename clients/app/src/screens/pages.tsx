@@ -307,8 +307,7 @@ function PageEditor(props: PageViewProps) {
             <span class="page-actions">
               <Show when={!p().archived_at}><PublishButton store={props.store} page={p()} register={(open) => (openPublish = open)} /></Show>
               <button type="button" aria-pressed={!!p().favorite} title={p().favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => attempt(() => props.store.favoritePage(p().id))}><Star size={14} fill={p().favorite ? "currentColor" : "none"} /></button>
-              <button type="button" aria-label="Duplicate" title="Duplicate" onClick={duplicate}><Copy size={14} /></button>
-              <Show when={p().archived_at} fallback={<button type="button" aria-label="Archive" title="Archive" onClick={archive}><Archive size={14} /></button>}>
+              <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
             </span>
