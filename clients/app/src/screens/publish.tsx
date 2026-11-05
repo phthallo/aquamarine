@@ -13,7 +13,7 @@ import { publishedLinkers, shortList } from "./takedown";
 
 const SHOW_LABELS: Record<keyof PublicationDisplay, string> = {
   author: "Author", edited: "Edited date", published: "Publish date", outline: "Contents",
-  counts: "Word count", properties: "Properties", badge: "Badge"
+  counts: "Word count", properties: "Properties", badge: "“Written with Aquamarine” badge"
 };
 
 const DEFAULT_DISPLAY = Object.fromEntries(PUBLICATION_DISPLAY.map((k) => [k, k !== "properties"])) as PublicationDisplay;
@@ -196,19 +196,10 @@ function PublishPanel(props: { store: Store; page: Page }) {
         </div>
       </Show>
 
-      <div class="publish-actions">
-        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading} onClick={publish}>
-          {state() === "live" ? "Republish" : blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
-        </Button>
-        <Show when={published()}>
-          <Button size="sm" variant="outline" disabled={busy()} onClick={unpublish}>Unpublish</Button>
-        </Show>
-      </div>
-
       <fieldset class="publish-show">
-        <legend>Show</legend>
+        <legend>Show on page</legend>
         <For each={PUBLICATION_DISPLAY}>{(key) => (
-          <label class="check">
+          <label class="check" classList={{ wide: key === "badge" }}>
             <input type="checkbox" checked={display()[key]} onChange={(e) => change({ display: { [key]: e.currentTarget.checked } })} />
             {SHOW_LABELS[key]}
           </label>
@@ -260,6 +251,15 @@ function PublishPanel(props: { store: Store; page: Page }) {
           <For each={EXPIRY}>{([days, label]) => <option value={days} selected={!expiresAt() && days === ""}>{label}</option>}</For>
         </select>
       </fieldset>
+
+      <div class="publish-actions">
+        <Show when={published()}>
+          <Button size="sm" variant="ghost" disabled={busy()} onClick={unpublish}>Unpublish</Button>
+        </Show>
+        <Button size="sm" variant={state() === "live" ? "outline" : "default"} disabled={busy() || check.loading} onClick={publish}>
+          {state() === "live" ? "Republish" : blocking().length ? "Publish anyway" : state() === "none" ? "Publish" : "Republish"}
+        </Button>
+      </div>
     </div>
   );
 }
