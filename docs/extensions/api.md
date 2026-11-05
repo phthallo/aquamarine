@@ -32,6 +32,7 @@ scoped REST tokens.
 | `write:workspace` | Change the workspace's name, members' names, preferences, today, the week report and the change feed |
 | `read:settings` | Read preferences, devices, passkeys, webhooks, members, invitations and connections |
 | `write:settings` | Change preferences, devices, passkeys, webhooks, members, invitations and connections |
+| `publish:notes` | Publish and unpublish pages |
 
 A token made before scopes existed, or minted without a list, holds every
 scope. Mint a scoped token with `POST /api/v1/settings/devices`

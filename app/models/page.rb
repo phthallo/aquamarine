@@ -19,6 +19,7 @@ class Page < ApplicationRecord
   has_many :linked_pages, through: :outgoing_links, source: :target_page
   has_many :backlinks, through: :incoming_links, source: :source_page
   has_many :tasks, dependent: :nullify
+  has_one :publication
 
   validates :title, length: { maximum: 200 }
   validates :icon, length: { maximum: 8 }

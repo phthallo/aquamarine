@@ -1,0 +1,196 @@
+# A page published as a read-only snapshot at /p/:slug. Edits to the page
+# stay private until it is published again. Visitors never get the stored
+# body: `view` rewrites every wikilink against the publications that are
+# live at that moment, so a private page's title never leaves the server.
+class Publication < ApplicationRecord
+  include AccountScoped
+
+  HOLD = 30.days
+  MAX_BODY_BYTES = 1.megabyte
+  DISPLAY = %w[author edited published outline counts badge properties].freeze
+  DISPLAY_DEFAULTS = DISPLAY.index_with { |key| key != "properties" }.freeze
+  LOOK_KEYS = %w[theme accent font density].freeze
+  SLUG = /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
+  # Paths the app answers itself, refused so `/p/` can be dropped later.
+  RESERVED = %w[p docs api mcp session profile accounts integrations up client assets].freeze
+
+  LINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/
+  # Code is matched first so links and comments inside it are kept as typed.
+  # An unclosed comment runs to the end, as in Obsidian.
+  CODE = /^(?<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^\k<fence>[^\n]*$|\z)|(?<tick>`+)(?:(?!\k<tick>).)+?\k<tick>/m
+  COMMENT = /%%.*?(?:%%|\z)|<!--.*?(?:-->|\z)/m
+  FILE = /\.(?!md\z)[a-z0-9]{1,5}\z/i
+
+  belongs_to :page, optional: true
+  belongs_to :author_user, class_name: "User", optional: true
+  has_many :published_slugs, dependent: :nullify
+
+  validates :slug, presence: true, length: { in: 3..80 }, format: { with: SLUG }, exclusion: { in: RESERVED }
+  validates :author_name, presence: true
+  validate :body_fits
+
+  scope :live, -> { where(taken_down_at: nil).where("expires_at IS NULL OR expires_at > ?", Time.current) }
+
+  # Runs before the slugs are unlinked, so a deleted workspace's URLs stay
+  # held for the hold period.
+  before_destroy :release_slugs, prepend: true
+  after_commit :announce_page_change, on: %i[create update]
+
+  # Publishes `page`, or republishes it with the slug, settings and author it
+  # already has. Raises ActiveRecord::RecordInvalid when the page cannot be
+  # published.
+  def self.publish!(page, by:, display: nil)
+    publication = page.publication || page.build_publication(account: page.account, author_user: by, author_name: by.name)
+    publication.check_publishable(page)
+    publication.take_snapshot(page)
+    publication.display = DISPLAY_DEFAULTS.merge(publication.display.slice(*DISPLAY)).merge(clean_display(display))
+    publication.taken_down_at = publication.takedown_reason = nil
+    transaction do
+      publication.claim_slug!
+      publication.save!
+    end
+    publication
+  end
+
+  def self.clean_display(raw)
+    return {} unless raw.respond_to?(:to_h)
+    raw.to_h.stringify_keys.slice(*DISPLAY).transform_values { ActiveModel::Type::Boolean.new.cast(_1) == true }
+  end
+
+  # Drops Obsidian and HTML comments outside code.
+  def self.strip_comments(text)
+    text.gsub(Regexp.union(CODE, COMMENT)) { |match| match.match?(/\A[`~]/) ? match : "" }
+  end
+
+  def self.default_slug(title)
+    base = title.to_s.parameterize[0, 60].delete_suffix("-").presence || "untitled"
+    "#{base}-#{SecureRandom.alphanumeric(6).downcase}"
+  end
+
+  def live?
+    taken_down_at.nil? && (expires_at.nil? || expires_at.future?)
+  end
+
+  def stale?
+    page.present? && (page.display_title != title || Publication.strip_comments(page.body) != body)
+  end
+
+  def path
+    "/p/#{slug}"
+  end
+
+  def takedown!(reason)
+    transaction do
+      update!(taken_down_at: Time.current, takedown_reason: reason)
+      release_slugs
+    end
+  end
+
+  def check_publishable(page)
+    errors.add(:base, "Only pages can be published.") if page.container?
+    errors.add(:base, "Restore the page from the trash before publishing it.") if page.archived?
+    errors.add(:base, "A conflict copy cannot be published.") if page.title.end_with?("(conflict copy)")
+    raise ActiveRecord::RecordInvalid, self if errors.any?
+  end
+
+  def take_snapshot(page)
+    self.title = page.display_title
+    self.body = Publication.strip_comments(page.body)
+    self.link_targets = resolve_links(page.account)
+    self.linked_page_ids = link_targets.values.compact.uniq
+    self.look = theme_of(page.account)
+    self.edited_at = page.updated_at
+    self.published_at = Time.current
+  end
+
+  # A new publication gets a fresh slug; a taken-down one keeps its old slug
+  # while it is still held, and gets a fresh one if someone else took it.
+  def claim_slug!
+    self.slug = Publication.default_slug(title) if slug.blank?
+    held = PublishedSlug.find_by(host: "", slug: slug)
+    if held && held.publication_id != id && !held.claimable?
+      self.slug = Publication.default_slug(title)
+      held = nil
+    end
+    held&.destroy! if held && held.publication_id != id
+    save! if new_record?
+    PublishedSlug.find_or_initialize_by(host: "", slug: slug).update!(publication: self, released_at: nil)
+  end
+
+  # What the public page renders: the snapshot with links resolved now.
+  def view
+    live_slugs = Publication.live.where(page_id: linked_page_ids).pluck(:page_id, :slug).to_h
+    source = body.sub(Page::FRONTMATTER, "")
+    {
+      title: title,
+      body: view_body(source, live_slugs),
+      look: look,
+      display: display,
+      author: display["author"] ? author_name : nil,
+      edited_at: display["edited"] ? edited_at : nil,
+      published_at: display["published"] ? published_at : nil,
+      properties: display["properties"] ? properties : nil,
+      counts: display["counts"] ? counts(source) : nil
+    }
+  end
+
+  private
+
+  def resolve_links(account)
+    body.scan(LINK).each_with_object({}) do |(_embed, title, _label), targets|
+      key = title.strip.downcase
+      next if targets.key?(key)
+      targets[key] = account.pages.notes.by_title_or_alias(title.strip).order(Arel.sql("archived_at IS NOT NULL")).pick(:id)
+    end
+  end
+
+  def theme_of(account)
+    { "look" => LOOK_KEYS.index_with { account.preference(_1) },
+      "tokens" => account.preference(:theme_tokens), "css" => account.preference(:custom_css).to_s }
+  end
+
+  def view_body(source, live_slugs)
+    source.gsub(Regexp.union(CODE, LINK)) do |match|
+      next match if match.match?(/\A[`~]/)
+      embed, target, label = match.match(LINK).captures
+      target = target.strip
+      text = label.to_s.strip.presence || target
+      page_id = link_targets[target.downcase]
+      if embed.present? && page_id.nil? && target.match?(FILE)
+        %(<span class="embed-off">#{target.match?(/\.(png|jpe?g|gif|webp|svg|avif)\z/i) ? "Image" : "File"} not available</span>)
+      elsif (slug = live_slugs[page_id])
+        "[#{text.gsub(/[\[\]\\]/) { "\\#{_1}" }}](/p/#{slug})"
+      elsif embed.present?
+        %(<span class="embed-off">Embedded page not shared</span>)
+      else
+        %(<span class="link-off">#{ERB::Util.html_escape(text)}</span>)
+      end
+    end
+  end
+
+  def properties
+    match = body.match(Page::FRONTMATTER) or return {}
+    data = YAML.safe_load(match[1], permitted_classes: Page::PROPERTY_CLASSES)
+    data.is_a?(Hash) ? data.transform_values { _1.is_a?(Array) ? _1.map(&:to_s) : _1.to_s } : {}
+  rescue Psych::Exception
+    {}
+  end
+
+  def counts(source)
+    words = source.gsub(LINK) { ($3.to_s.strip.presence || $2).strip }.split(/\s+/).count(&:present?)
+    backlinks = page_id ? Publication.live.where.not(id: id).where("? = ANY(linked_page_ids)", page_id).count : 0
+    { words: words, characters: source.length, backlinks: backlinks }
+  end
+
+  def body_fits
+    errors.add(:body, "is #{body.bytesize / 1024} KB; the limit is #{MAX_BODY_BYTES / 1024} KB") if body.bytesize > MAX_BODY_BYTES
+  end
+
+  def release_slugs
+    published_slugs.where(released_at: nil).update_all(released_at: Time.current)
+  end
+
+  def announce_page_change
+    page&.announce_change
+  end
+end

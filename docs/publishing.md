@@ -150,8 +150,8 @@ header. A dot on it means unpublished changes. It opens a popover with:
 
 Republishing keeps the slug, domain, toggles, password and expiry. It
 replaces `title`, `body`, `link_targets`, `look`, `edited_at` and
-`published_at`. It keeps the original author. "Credited author" in the
-panel picks from current members and copies the name.
+`published_at`. The credited author is always the member who first
+published the page and is never changed by a republish.
 
 ## Pre-publish check
 
@@ -340,7 +340,7 @@ automatically.
 Each step is one commit with its own tests. The step that leaks private
 data if wrong comes first.
 
-1. `publications`, `published_slugs`, snapshot on publish, view-body
+1. Done. `publications`, `published_slugs`, snapshot on publish, view-body
    transformation, `/p/:slug` rendering, REST publish and unpublish,
    `publish:notes` scope.
 2. Link resolution at view time, pre-publish check, backlinks count.
@@ -369,12 +369,12 @@ data if wrong comes first.
 - Then ui-skills, friendly-ui, break-ui, no-ai-ui, terse-ui-copy and
   accessibility-review over those screens.
 
-## Open questions
+## Decisions
 
-1. Is it right that archiving a published page takes it down, with
-   restore bringing it back (rather than keeping it up until someone
-   explicitly unpublishes it)?
-2. Should "Credited author" be selectable, or always be the first
-   publisher?
-3. Is a separate `PUBLISH_HOST` wanted from day one, or is `/p/` on the
-   main host fine to start?
+Approved 2026-11-04.
+
+1. Archiving a published page takes it down; restoring it brings the
+   publication back.
+2. The credited author is the member who first published the page.
+3. Published pages are served under `/p/` on the main host; `PUBLISH_HOST`
+   is not built for now.

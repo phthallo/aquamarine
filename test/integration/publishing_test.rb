@@ -1,0 +1,167 @@
+require "test_helper"
+
+class PublishingTest < ActionDispatch::IntegrationTest
+  setup do
+    @identity, @user, @account = create_workspace("pub@aquamarine.test", name: "Robin")
+    @headers = device_headers(@identity, @account)
+    @shell = Tempfile.new([ "published", ".html" ])
+    @shell.write(%(<!doctype html><html><head><script type="module" src="./assets/published.js"></script></head><body><div id="published"></div></body></html>))
+    @shell.flush
+    @saved_shell = PublishedPagesController::SHELL
+    PublishedPagesController.send(:remove_const, :SHELL)
+    PublishedPagesController.const_set(:SHELL, Pathname.new(@shell.path))
+  end
+
+  teardown do
+    PublishedPagesController.send(:remove_const, :SHELL)
+    PublishedPagesController.const_set(:SHELL, @saved_shell)
+    @shell.close!
+  end
+
+  test "a published page is a snapshot until it is published again" do
+    page = @account.pages.create!(title: "Start here", body: "First version")
+    publish(page)
+    path = json["path"]
+
+    put api_v1_page_path(page), headers: @headers, params: { body: "Second version" }
+    get path
+    assert_includes view["body"], "First version"
+    get api_v1_page_path(page), headers: @headers
+    assert json.dig("publication", "stale")
+
+    publish(page)
+    assert_equal path, json["path"], "republishing keeps the address"
+    get path
+    assert_includes view["body"], "Second version"
+    assert_includes response.body, %(src="/client/assets/published.js")
+  end
+
+  test "private page titles never reach the visitor and links follow what is live now" do
+    secret = @account.pages.create!(title: "Secret plan", body: "private")
+    open = @account.pages.create!(title: "Open notes", body: "public")
+    page = @account.pages.create!(title: "Index", body: <<~MD)
+      See [[Secret plan|the plan]] and [[Open notes]].
+
+      ![[Secret plan]]
+
+      ![[photo.png]]
+    MD
+    publish(open)
+    open_path = json["path"]
+    publish(page)
+    get json["path"]
+
+    assert_includes view["body"], "[Open notes](#{open_path})"
+    assert_includes view["body"], %(<span class="link-off">the plan</span>)
+    assert_includes view["body"], "Embedded page not shared"
+    assert_includes view["body"], "Image not available"
+    assert_not_includes response.body, "Secret plan"
+    assert_not_includes response.body, secret.id
+
+    delete api_v1_page_publication_path(open), headers: @headers
+    get published_page_path(slug(page))
+    assert_includes view["body"], %(<span class="link-off">Open notes</span>), "an unpublished target goes grey without a republish"
+  end
+
+  test "comments are left out of the snapshot and code is kept as typed" do
+    page = @account.pages.create!(title: "Notes", body: <<~MD)
+      Kept %%hidden one%% text <!-- hidden two -->
+      Inline `%%code%%` stays.
+
+      ```
+      %%fenced%% stays
+      ```
+
+      Tail %%hidden three
+      to the end
+    MD
+    publish(page)
+    get json["path"]
+
+    %w[hidden\ one hidden\ two hidden\ three to\ the\ end].each { assert_not_includes response.body, _1 }
+    [ "`%%code%%`", "%%fenced%% stays", "Kept", "Tail" ].each { assert_includes view["body"], _1 }
+  end
+
+  test "counts, author and toggles" do
+    other = @account.pages.create!(title: "Other", body: "[[Notes]]")
+    private_linker = @account.pages.create!(title: "Private", body: "[[Notes]]")
+    page = @account.pages.create!(title: "Notes", body: "one two three")
+    publish(page)
+    publish(other)
+    get published_page_path(slug(page))
+    assert_equal({ "words" => 3, "characters" => 13, "backlinks" => 1 }, view["counts"], "#{private_linker.title} is not counted")
+    assert_equal "Robin", view["author"]
+
+    publish(page, display: { author: false, counts: false, properties: true })
+    get published_page_path(slug(page))
+    assert_nil view["author"]
+    assert_nil view["counts"]
+    assert view["display"]["outline"]
+  end
+
+  test "the first publisher stays credited after leaving the workspace" do
+    other_identity, other_user, = create_workspace("sam@aquamarine.test", name: "Sam")
+    membership = @account.add_member(other_user, role: :member)
+    page = @account.pages.create!(title: "Shared", body: "hi")
+    publish(page, headers: device_headers(other_identity, @account))
+    membership.destroy!
+
+    publish(page)
+    get published_page_path(slug(page))
+    assert_equal "Sam", view["author"]
+  end
+
+  test "unpublished, removed, unknown and differently cased addresses" do
+    page = @account.pages.create!(title: "Gone soon", body: "x")
+    publish(page)
+    address = slug(page)
+
+    get published_page_path(address.upcase)
+    assert_redirected_to "/p/#{address}"
+    assert_response :moved_permanently
+
+    delete api_v1_page_publication_path(page), headers: @headers
+    get published_page_path(address)
+    assert_response :gone
+    assert_includes response.body, "no longer shared"
+
+    publish(page)
+    assert_equal "/p/#{address}", json["path"], "a held slug comes back on republish"
+
+    get published_page_path("nothing-here")
+    assert_response :not_found
+
+    @account.destroy!
+    get published_page_path(address)
+    assert_response :gone
+    assert_includes response.body, "This page was removed."
+  end
+
+  test "only pages can be published and publishing needs its own scope" do
+    folder = @account.pages.create!(title: "Folder", kind: "folder")
+    put api_v1_page_publication_path(folder), headers: @headers
+    assert_response :unprocessable_entity
+
+    page = @account.pages.create!(title: "Page", body: "x")
+    writer = @identity.sessions.create!(kind: "device", name: "Writer", scopes: %w[read:notes write:notes]).token
+    scoped = { "Authorization" => "Bearer #{writer}", "X-Aquamarine-Account" => @account.id }
+    put api_v1_page_publication_path(page), headers: scoped
+    assert_response :forbidden
+    assert_equal [ "publish:notes" ], json["scopes"]
+  end
+
+  private
+
+  def publish(page, headers: @headers, display: nil)
+    put api_v1_page_publication_path(page), headers: headers, params: { display: display }.compact, as: :json
+    assert_response :success
+  end
+
+  def slug(page)
+    page.reload.publication.slug
+  end
+
+  def view
+    JSON.parse(response.body[%r{<script type="application/json" id="publication">(.*?)</script>}m, 1])
+  end
+end

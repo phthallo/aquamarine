@@ -11,7 +11,11 @@ module Api::V1::Serializer
     when Page
       props = record.properties
       record.slice(:id, :kind, :title, :icon, :body, :parent_id, :position, :template, :favorite, :archived_at, :updated_at)
-        .merge(tags: record.tags.map(&:name), links: record.wikilink_titles, category: props["category"].to_s.presence, date: props["date"].to_s.presence)
+        .merge(tags: record.tags.map(&:name), links: record.wikilink_titles, category: props["category"].to_s.presence, date: props["date"].to_s.presence,
+          publication: record.publication && publication_summary(record.publication))
+    when Publication
+      publication_summary(record).merge(record.slice(:id, :slug, :author_name, :display, :edited_at, :taken_down_at, :takedown_reason, :expires_at))
+        .merge(password: record.password_digest.present?)
     when CalendarEvent
       record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
         .merge(tags: record.tags.map(&:name))
@@ -47,5 +51,10 @@ module Api::V1::Serializer
     when Invitation then record.slice(:id, :email_address, :created_at)
     else record.respond_to?(:attributes) ? record.attributes : record
     end
+  end
+
+  # `stale` means the page changed since the snapshot was taken.
+  def publication_summary(publication)
+    { path: publication.path, live: publication.live?, stale: publication.stale?, published_at: publication.published_at }
   end
 end

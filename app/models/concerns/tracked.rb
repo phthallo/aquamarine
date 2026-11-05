@@ -9,6 +9,12 @@ module Tracked
     after_destroy_commit { record_change("deleted") }
   end
 
+  # Tells clients to fetch the record again when something they show about
+  # it changed without the record itself being saved.
+  def announce_change
+    record_change("updated")
+  end
+
   private
 
   def record_change(action)

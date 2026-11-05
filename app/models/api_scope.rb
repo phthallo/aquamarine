@@ -17,7 +17,10 @@ module ApiScope
     "settings" => "preferences, devices, passkeys, webhooks, members, invitations and connections"
   }.freeze
 
-  ALL = FAMILIES.keys.flat_map { |family| [ "read:#{family}", "write:#{family}" ] }.freeze
+  # Publishing makes a page public, so `write:notes` alone does not allow it.
+  EXTRA = { "publish:notes" => "Publish and unpublish pages" }.freeze
+
+  ALL = (FAMILIES.keys.flat_map { |family| [ "read:#{family}", "write:#{family}" ] } + EXTRA.keys).freeze
   READ = ALL.grep(/\Aread:/).freeze
 
   # Which family a synced record type belongs to, for the change feed.
@@ -45,6 +48,7 @@ module ApiScope
     "parses" => { write: %w[read:tasks] },
     "projects" => { read: %w[read:projects], write: %w[write:projects] },
     "pages" => { read: %w[read:notes], write: %w[write:notes] },
+    "publications" => { read: %w[read:notes], write: %w[publish:notes] },
     "asks" => { write: %w[read:notes] },
     "routines" => { read: %w[read:routines], write: %w[write:routines] },
     "routine_runs" => { read: %w[read:routines], write: %w[write:routines] },

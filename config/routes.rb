@@ -1,7 +1,8 @@
 Rails.application.routes.draw do
   get "up" => "rails/health#show", as: :rails_health_check
 
-  # Before the ":account_id" scope, which would take "mcp" as a workspace.
+  # Before the ":account_id" scope, which would take "mcp" or "p" as a workspace.
+  get "p/:slug", to: "published_pages#show", as: :published_page
   post "mcp", to: "mcp#create"
   match "mcp", to: "mcp#unsupported", via: %i[get delete]
 
@@ -65,6 +66,7 @@ Rails.application.routes.draw do
       get "pages/daily", to: "pages#daily", as: :daily_page
       resources :pages, only: %i[index show create update] do
         member { post :archive; post :restore; post :favorite; post :duplicate }
+        resource :publication, only: %i[show update destroy]
       end
       resources :captures, only: :create
       resource :parse, only: :create
