@@ -2,9 +2,9 @@
 
 This guide builds a small extension, a reading list, one piece at a time:
 a widget, a command, a tab with a form, and records that MCP clients can
-add to. The full method and scope lists are in [api.md](api.md); the
-manifest rules and how to get into the community index are in
-[community/CONTRIBUTING.md](../../community/CONTRIBUTING.md).
+add to. The full method and scope lists are in the
+[API reference](api.md); the manifest rules and how to get into the
+community index are in [Sharing extensions](../../community/CONTRIBUTING.md).
 
 ## What you need
 
@@ -267,5 +267,5 @@ they see the new request.
   edit and delete paths, forms, toggles and MCP tools.
 - [people](../../community/people/main.js): a second records-backed view.
 
-When it works, follow [community/CONTRIBUTING.md](../../community/CONTRIBUTING.md)
+When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
 to add it to the index.

@@ -4,7 +4,7 @@ The community index is `index.json` in this folder. Every Aquamarine
 server serves its copy at `/extensions/index.json`, and the app can point
 at any other copy from Settings → Extensions → Change index.
 
-New to extensions? Start with [docs/extensions/guide.md](../docs/extensions/guide.md),
+New to extensions? Start with [Writing extensions](../docs/extensions/guide.md),
 which builds one step by step.
 
 ## What an extension is
@@ -15,7 +15,7 @@ A folder with two files:
 - The entry script named by `main` (default `main.js`). It runs in a
   sandbox with one binding, `aquamarine`, and nothing else: no `fetch`, no
   DOM, no storage. Everything it does goes through the API in
-  [docs/extensions/api.md](../docs/extensions/api.md).
+  [API reference](../docs/extensions/api.md).
 
 ```json
 {
@@ -45,7 +45,7 @@ JSON Schema that every record must match. `tools` then turns actions on a
 collection into MCP tools, so a client such as Claude can read and write
 that data. No extension code runs on the server; the server stores the
 records (encrypted at rest), validates them against the schema and answers
-the tools itself. See [community/recipes](recipes/manifest.json) for a
+the tools itself. See the [recipes manifest](recipes/manifest.json) for a
 full example.
 
 ```json
