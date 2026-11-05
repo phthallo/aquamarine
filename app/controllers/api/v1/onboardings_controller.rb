@@ -4,7 +4,7 @@
 # onboarding started on one device resumes there on another.
 class Api::V1::OnboardingsController < Api::V1::BaseController
   WORKDAY = %w[timezone work_start work_end time_format week_start].freeze
-  LOOK = %w[theme accent font].freeze
+  LOOK = %w[theme font theme_tokens].freeze
 
   def show
     render json: payload
@@ -16,7 +16,7 @@ class Api::V1::OnboardingsController < Api::V1::BaseController
     when "workday"
       account.update!(preference_params.permit(*WORKDAY, work_days: []))
     when "look"
-      account.update!(preference_params.permit(*LOOK))
+      account.update!(preference_params.permit(:theme, :font, theme_tokens: {}))
     when "first"
       finish unless account.onboarded?
     end

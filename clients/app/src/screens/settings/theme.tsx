@@ -14,7 +14,7 @@ import {
 
 const families = presetFamilies();
 
-function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
+export function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
   const t = () => props.preset.tokens;
   return (
     <button

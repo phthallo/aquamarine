@@ -7,6 +7,8 @@ import { attempt } from "../notify";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference_control";
 import { fileName } from "../vault";
+import { PRESETS, activeScheme, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
+import { PresetButton } from "./settings/theme";
 
 // First run of a new workspace, the same three steps as the web: workday,
 // look, first projects. Look changes save as they are made so the theme
@@ -50,7 +52,8 @@ export function WorkspaceFolder(props: { store: Store }) {
   );
 }
 const WORKDAY_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["work_start", "work_end", "work_days", "timezone", "time_format", "week_start"]);
-const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["theme", "accent", "font"]);
+const LOOK_FIELDS = fieldsFor(PREFERENCE_GROUPS as { fields: PreferenceField[] }[], ["font"]);
+const MODE: PreferenceField = { key: "theme", label: "Mode", type: "segment", options: [["light", "Light"], ["dark", "Dark"]] };
 const PLACEHOLDERS = ["Work", "Home", "Side project"];
 
 export function Onboarding(props: { store: Store }) {
@@ -89,9 +92,16 @@ export function Onboarding(props: { store: Store }) {
     if (await run(() => props.store.onboardingStep("workday", { preferences: prefs, at: "look" }))) setStep("look");
   }
 
-  function saveLook(key: string, value: unknown) {
-    attempt(() => props.store.onboardingStep("look", { preferences: { [key]: value } }));
+  function saveLook(preferences: Record<string, unknown>) {
+    attempt(() => props.store.onboardingStep("look", { preferences }));
   }
+
+  // Light and dark each switch to a preset of that scheme, keeping the
+  // family already picked when it has one.
+  const preset = () => matchingPreset(store().preferences);
+  const scheme = () => activeScheme(String(store().preferences.theme || "system"));
+  const schemePresets = () => PRESETS.filter((p) => p.base === scheme());
+  const pickScheme = (value: unknown) => saveLook(presetPrefs(schemePreset(preset(), value as Scheme)));
 
   function finish(names: string[], withStarter: boolean) {
     return run(() => props.store.onboardingStep("first", { projects: names, starter: withStarter }));
@@ -130,7 +140,16 @@ export function Onboarding(props: { store: Store }) {
             <h1>Look</h1>
             <div class="brand">{store().workspaceName}</div>
             <div class="stack">
-              <For each={LOOK_FIELDS}>{(f) => field(f, () => store().preferences[f.key], (value) => saveLook(f.key, value))}</For>
+              {field(MODE, () => store().preferences.theme, pickScheme)}
+              <div class="field">
+                <span class="label">Theme</span>
+                <div class="preset-grid" role="group" aria-label="Theme">
+                  <For each={schemePresets()}>{(p) => (
+                    <PresetButton preset={p} label={p.name} pressed={preset()?.id === p.id} onClick={() => saveLook(presetPrefs(p))} />
+                  )}</For>
+                </div>
+              </div>
+              <For each={LOOK_FIELDS}>{(f) => field(f, () => store().preferences[f.key], (value) => saveLook({ [f.key]: value }))}</For>
               <div class="row">
                 <Button onClick={() => go("first")}>Next</Button>
                 <Button variant="ghost" size="sm" onClick={() => go("workday")}>Back</Button>

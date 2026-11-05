@@ -31,17 +31,19 @@ const type = (input: HTMLInputElement, value: string) => { input.value = value; 
 
 describe("settings", () => {
   it("shows every preference on its group's tab", async () => {
-    const { el, show } = await open({ theme: "dark", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
+    const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
     for (const group of PREFERENCE_GROUPS as { name: string; fields: { key: string; label: string; type: string }[] }[]) {
       for (const field of group.fields) {
+        // The presets and colour overrides on the Theme tab set these.
+        if (field.key === "theme" || field.key === "accent") continue;
         show(field.type === "css" ? "Theme" : group.name);
         const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
         expect(labels, field.key).toContain(field.label);
       }
     }
     show("Appearance");
-    expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Dark");
+    expect(el.querySelector('.segment button[aria-pressed="true"]')!.textContent).toBe("Serif");
     show("Workday");
     expect([...el.querySelectorAll<HTMLInputElement>(".checks input")].filter((i) => i.checked).length).toBe(1);
   });
@@ -87,7 +89,8 @@ describe("settings", () => {
   it("picks a preset family in the current scheme, then switches its variant", async () => {
     const { store, el, button } = await open({ theme: "dark" }, "theme");
     const tokens = (id: string) => PRESETS.find((p) => p.id === id)!.tokens;
-    expect(el.querySelector(".preset-grid.variants")).toBeNull();
+    expect(button("Default").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Dark").getAttribute("aria-pressed")).toBe("true");
 
     button("Catppuccin").click();
     expect(store.preferences.theme_tokens).toEqual({ dark: tokens("catppuccin-frappe") });
@@ -107,7 +110,7 @@ describe("settings", () => {
     expect(Object.keys(store.preferences.themes as object)).toEqual(["Night"]);
     expect(rowOf("Night").querySelector(".hint")!.textContent).toBe("dark · blue · mono · custom CSS");
 
-    button("Default").click();
+    button("System").click();
     expect(store.preferences.theme).toBe("system");
     rowOf("Night").querySelector<HTMLButtonElement>("button")!.click();
     expect(store.preferences.theme).toBe("dark");

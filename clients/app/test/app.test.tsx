@@ -4,6 +4,7 @@ import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
+import { PRESETS } from "../src/theme";
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -131,10 +132,19 @@ describe("app", () => {
     expect(workday.preferences.time_format).toBe("12h");
     expect(container.querySelector("h1")?.textContent).toBe("Look");
 
+    expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
     await wait();
     expect(store.pref("theme")).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(button(container, "Default Dark").getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(button(container, "Catppuccin Mocha"));
+    await wait();
+    fireEvent.click(button(container, "Light"));
+    await wait();
+    const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
+    expect(look.preferences).toEqual({ theme: "light", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens } });
 
     fireEvent.click(button(container, "Next"));
     const first = container.querySelector<HTMLInputElement>("input[aria-label='Project 1']")!;

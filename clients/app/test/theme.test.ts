@@ -57,6 +57,7 @@ describe("presets and theme files", () => {
     expect(matchingPreset({ theme: "light", theme_tokens: { light: reordered } })?.id).toBe("paper");
     expect(matchingPreset({ ...prefs, theme_tokens: { light: { ...paper.tokens, bg: "#000" } } })).toBeNull();
     expect(matchingPreset({ theme: "system" })?.id).toBe("default");
+    expect(matchingPreset({ theme: "dark" })?.id).toBe("default-dark");
   });
 
   it("round-trips a theme through its file and rejects other files", () => {

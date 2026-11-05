@@ -42,7 +42,9 @@ export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string }
 export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens; family?: string; variant?: string }
 
 export const PRESETS: Preset[] = [
-  { id: "default", name: "Default", base: "system", tokens: {} },
+  { id: "default", name: "Default", family: "Default", variant: "System", base: "system", tokens: {} },
+  { id: "default-light", name: "Default Light", family: "Default", variant: "Light", base: "light", tokens: {} },
+  { id: "default-dark", name: "Default Dark", family: "Default", variant: "Dark", base: "dark", tokens: {} },
   { id: "paper", name: "Paper", base: "light", tokens: { bg: "#f7f1e5", surface: "#efe6d4", "surface-2": "#e6dbc5", line: "#d8cbb0", ink: "#2b2418", "ink-2": "#6b5f4a", radius: "8px" } },
   { id: "mono", name: "Mono", base: "light", tokens: { bg: "#ffffff", surface: "#f2f2f2", "surface-2": "#e6e6e6", line: "#cfcfcf", ink: "#111111", "ink-2": "#555555", radius: "0px" } },
   { id: "midnight", name: "Midnight", base: "dark", tokens: { bg: "#0f1420", surface: "#171d2c", "surface-2": "#1f2638", line: "#2a3348", ink: "#e6ebf5", "ink-2": "#9aa6c0", radius: "8px" } },
@@ -191,6 +193,14 @@ export function presetFamilies(presets: Preset[] = PRESETS): PresetFamily[] {
 // the scheme on screen, so choosing a theme doesn't flip light and dark.
 export function familyVariant(family: PresetFamily, scheme: Scheme): Preset {
   return family.presets.find((p) => p.base === "system" || p.base === scheme) || family.presets[0];
+}
+
+// The preset to switch to when light or dark is asked for: the current
+// family's variant for that scheme, or the plain default one.
+export function schemePreset(current: Preset | null, scheme: Scheme): Preset {
+  const family = current && (current.family || current.name);
+  const sibling = family ? PRESETS.find((p) => (p.family || p.name) === family && p.base === scheme) : undefined;
+  return sibling || PRESETS.find((p) => p.family === "Default" && p.base === scheme)!;
 }
 
 // Postgres jsonb reorders keys, so tokens are compared sorted.
