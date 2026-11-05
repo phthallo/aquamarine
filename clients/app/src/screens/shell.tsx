@@ -27,6 +27,7 @@ import { viewsScreen } from "./views";
 import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
+import { activePane, listKey } from "../keys";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
 // What the shell builds into the active tab. Screens still ported from the
@@ -171,6 +172,7 @@ export function Shell(props: { store: Store }) {
     if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
+    if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
     const mod = e.ctrlKey || e.metaKey;
     if (isPaletteKey(e)) {
       e.preventDefault();

@@ -194,6 +194,38 @@ describe("app", () => {
     store.stop();
   });
 
+  it("moves through list rows with the keyboard, checks one off and focuses on another", async () => {
+    const server = fakeServer({
+      tasks: [
+        { id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] },
+        { id: "t2", title: "Call the bank", status: "inbox", position: 2, tags: [] }
+      ]
+    });
+    location.hash = "#/inbox";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    const focused = () => (document.activeElement as HTMLElement).querySelector(".title")?.textContent;
+
+    fireEvent.keyDown(document.activeElement || document.body, { key: "ArrowDown" });
+    expect(focused()).toBe("Buy milk");
+    fireEvent.keyDown(document.activeElement!, { key: "j" });
+    expect(focused()).toBe("Call the bank");
+    fireEvent.keyDown(document.activeElement!, { key: "k" });
+    expect(focused()).toBe("Buy milk");
+
+    fireEvent.keyDown(document.activeElement!, { key: "x" });
+    expect(store.tasks.get("t1")!.status).toBe("done");
+
+    fireEvent.keyDown(document.activeElement!, { key: "j" });
+    fireEvent.keyDown(document.activeElement!, { key: "f" });
+    await wait();
+    expect(store.runningFocus?.task_id).toBe("t2");
+    expect(location.hash).toBe("#/focus");
+    store.stop();
+  });
+
   it("asks for a workspace when the account has none", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", signin_github: "true" }), { fetch: server.fetch });

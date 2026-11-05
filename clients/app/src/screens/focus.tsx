@@ -1,15 +1,18 @@
 import { createSignal, createMemo, createEffect, on, onCleanup, onMount, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
-import { taskBlock, type Store } from "../store";
+import { FOCUS_MINUTES, taskBlock, type Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { FocusSession, FocusThen, Task } from "../types";
-import { Button } from "~/ui/button";
+import { Button, buttonVariants } from "~/ui/button";
+import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
 } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
 import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
+import { screenKey } from "../keys";
+import { Section } from "./today";
 import { pickRecord } from "./widgets";
 import { taskEditor } from "./task_editor";
 
@@ -154,14 +157,17 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
       .sort((a, b) => a.block.start - b.block.start)
       .map((x) => x.task);
     const rest = open.filter((x) => !blocks.includes(x) && !x.scheduled_at);
-    return [...blocks, ...rest].slice(0, 3);
+    return [...blocks, ...rest].slice(0, 4);
   });
   const nowTask = () => {
     const first = suggestions()[0];
     const block = first && taskBlock(first);
     return block && block.start <= now() ? first : null;
   };
+  // The numbered choices below the start card leave out the task it offers.
+  const upNext = () => suggestions().filter((t) => t !== nowTask()).slice(0, 3);
   const start = (id: string | null) => act(async () => { await props.store.startFocus(id); if (props.id) props.nav.go("focus"); });
+  const startDefault = () => start(nowTask()?.id || null);
 
   async function pickTask() {
     const picked = await pickRecord(props.store, "task");
@@ -174,18 +180,22 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
   keyOwners.push(me);
   onCleanup(() => keyOwners.splice(keyOwners.indexOf(me), 1));
   function onKey(e: KeyboardEvent) {
-    if (e.defaultPrevented || !root.isConnected || keyOwners[keyOwners.length - 1] !== me) return;
-    if (document.querySelector("dialog[open], [role=dialog], [role=menu]")) return;
+    if (!screenKey(e) || !root.isConnected || keyOwners[keyOwners.length - 1] !== me) return;
     const target = e.target as HTMLElement;
-    if (target.closest("input, textarea, select, [contenteditable=true]")) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (!running()) {
+      if (mod || e.altKey) return;
       const n = Number(e.key);
-      if (!mod && n >= 1 && n <= suggestions().length) { e.preventDefault(); start(suggestions()[n - 1].id); }
+      let handled = true;
+      if (n >= 1 && n <= upNext().length) start(upNext()[n - 1].id);
+      else if (key === "s") startDefault();
+      else if (key === "p") pickTask();
+      else handled = false;
+      if (handled) e.preventDefault();
       return;
     }
-    const onControl = !!target.closest("button, a, [role=switch]");
+    const onControl = !!target.closest("button, a, input, [role=switch]");
     let handled = true;
     if (mod && key === "e") finish("done_now");
     else if (mod && key === "s") openSubtaskInput();
@@ -218,85 +228,99 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
     const id = task()?.project_id;
     return id ? store().projects.get(id) : null;
   };
+  const offerLength = () => {
+    const t = nowTask();
+    const block = t && taskBlock(t);
+    if (block) return `Until ${fmtTime(new Date(block.end).toISOString(), store().timeFormat)}`;
+    return fmtMinutes(FOCUS_MINUTES);
+  };
+
+  const finishedLabel = (s: FocusSession) => (s.outcome === "finished" ? "Done" : task()?.paused_at ? "Paused" : "Stopped");
 
   return (
-    <div class="focus" ref={root}>
-      <Show
-        when={session()}
-        fallback={
-          <div class="focus-pick">
-            <Show when={nowTask()} fallback={<h2>Nothing scheduled now</h2>}>{(t) => (
-              <>
-                <div class="muted">Scheduled now</div>
-                <h2>{t().title}</h2>
-              </>
-            )}</Show>
-            <Show when={suggestions().length}>
-              <div class="suggestions">
-                <For each={suggestions()}>{(t, i) => (
-                  <button type="button" class="row" onClick={() => start(t.id)} disabled={busy()}>
-                    <kbd>{i() + 1}</kbd>
-                    <span class="n">{t.title}</span>
-                    <span class="dur">{t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat) : fmtMinutes(t.duration_minutes)}</span>
-                  </button>
-                )}</For>
-              </div>
-            </Show>
-            <div class="controls">
-              <Button variant="outline" onClick={pickTask} disabled={busy()}>Pick another task</Button>
-              <Button variant="ghost" onClick={() => start(null)} disabled={busy()}>Start without a task</Button>
-            </div>
-            <History store={props.store} nav={props.nav} />
-          </div>
-        }
-      >
-        {(s) => (
-          <Show
-            when={!s().ended_at}
-            fallback={
-              <div class="focus-pick">
-                <div class="finished">{s().outcome === "finished" ? "Done" : task()?.paused_at ? "Paused" : "Stopped"}</div>
-                <div class="muted">{s().task_title || "No task"}, {fmtClock(timing()!.elapsed)} in total</div>
-                <div class="controls">
-                  <Show when={task()?.paused_at && s().task_id}>
-                    <Button onClick={() => start(s().task_id)} disabled={busy()}>Resume</Button>
-                  </Show>
-                  <Show when={suggestions()[0]}>{(next) => (
-                    <Button variant={task()?.paused_at ? "outline" : "default"} onClick={() => start(next().id)} disabled={busy()}>Next: {next().title}</Button>
-                  )}</Show>
-                  <Button variant="ghost" onClick={() => props.nav.go("focus")}>Start another</Button>
+    <>
+      <header><h1>Focus</h1></header>
+      <div class="focus-screen" ref={root}>
+        <Show
+          when={session()}
+          fallback={
+            <>
+              <div class="focus-card focus-offer">
+                <div class="eyebrow">{nowTask() ? "Scheduled now" : "Nothing scheduled now"}</div>
+                <h2>{nowTask()?.title || "Focus without a task"}</h2>
+                <div class="muted">{offerLength()}</div>
+                <div class="footer">
+                  <Button size="sm" onClick={startDefault} disabled={busy()}>Start focus <kbd>S</kbd></Button>
+                  <Button size="sm" variant="ghost" onClick={pickTask} disabled={busy()}>Pick a task <kbd>P</kbd></Button>
                 </div>
-                <History store={props.store} nav={props.nav} />
               </div>
-            }
-          >
-            <div class="focus-card" onContextMenu={(e) => { e.preventDefault(); setActionsOpen(true); }}>
-              <div class="chips">
-                <span class="chip"><span class="dot" style={{ background: project()?.color || "var(--accent)" }} />{project()?.name || (s().task_id ? "Task" : "Focus")}</span>
-                <span class="chip">{fmtMinutes(timing()!.total)}</span>
-                <Show when={timing()!.over}><span class="chip overdue">Overdue</span></Show>
-                <Show when={s().auto_extend}><span class="chip">Auto-extend</span></Show>
-              </div>
-              <div class="title-row">
-                <h2>{s().task_title || "Focus"}</h2>
-                <Show when={s().task_id}>
-                  <input type="checkbox" class="complete" aria-label="Complete" title="Complete (E)" onChange={() => finish("done")} disabled={busy()} />
-                </Show>
-              </div>
-              <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ transform: `scaleX(${timing()!.fill})` }} /></div>
-              <div class="meta">
-                <span class={timing()!.over ? "left over" : "left"}><b>{leftLabel()[0]}</b> {leftLabel()[1]}</span>
-                <span class="range">{range()}</span>
-              </div>
-              <Show when={s().task_id && (subtasks().length || adding())}>
-                <ul class="subtasks">
-                  <For each={subtasks()}>{(sub) => (
-                    <li class={sub.status === "done" ? "done" : ""}>
-                      <label><input type="checkbox" checked={sub.status === "done"} onChange={() => toggleSubtask(sub)} disabled={busy()} />{sub.title}</label>
-                    </li>
+              <Show when={upNext().length}>
+                <Section title="Up next">
+                  <For each={upNext()}>{(t, i) => (
+                    <button type="button" class="page-row" data-task-id={t.id} onClick={() => start(t.id)} disabled={busy()}>
+                      <kbd>{i() + 1}</kbd>
+                      <span class="title">{t.title}</span>
+                      <span class="when">{t.scheduled_at ? fmtTime(t.scheduled_at, store().timeFormat) : fmtMinutes(t.duration_minutes)}</span>
+                    </button>
                   )}</For>
-                  <Show when={adding()}>
-                    <li>
+                </Section>
+              </Show>
+              <History store={props.store} nav={props.nav} />
+            </>
+          }
+        >
+          {(s) => (
+            <Show
+              when={!s().ended_at}
+              fallback={
+                <>
+                  <div class="focus-card focus-offer">
+                    <div class="eyebrow">{finishedLabel(s())}</div>
+                    <h2>{s().task_title || "No task"}</h2>
+                    <div class="muted">{fmtClock(timing()!.elapsed)} in total</div>
+                    <div class="footer">
+                      <Show when={task()?.paused_at && s().task_id}>
+                        <Button size="sm" onClick={() => start(s().task_id)} disabled={busy()}>Resume</Button>
+                      </Show>
+                      <Show when={suggestions()[0]}>{(next) => (
+                        <Button size="sm" variant={task()?.paused_at ? "ghost" : "default"} onClick={() => start(next().id)} disabled={busy()}><span class="truncate">Next: {next().title}</span></Button>
+                      )}</Show>
+                      <Button size="sm" variant="ghost" onClick={() => props.nav.go("focus")}>Start another</Button>
+                    </div>
+                  </div>
+                  <History store={props.store} nav={props.nav} />
+                </>
+              }
+            >
+              <div class="focus-card" onContextMenu={(e) => { e.preventDefault(); setActionsOpen(true); }}>
+                <div class="chips">
+                  <span class={project()?.color ? `chip proj c-${project()!.color}` : "chip"}>{project()?.name || (s().task_id ? "Task" : "Focus")}</span>
+                  <span class="chip">{fmtMinutes(timing()!.total)}</span>
+                  <Show when={timing()!.over}><span class="chip danger">Overdue</span></Show>
+                  <Show when={s().auto_extend}><span class="chip">Auto-extend</span></Show>
+                </div>
+                <div class="title-row">
+                  <Show when={s().task_id}>
+                    <button type="button" class="check-btn" aria-label="Complete" title="Complete (E)" onClick={() => finish("done")} disabled={busy()} />
+                  </Show>
+                  <h2>{s().task_title || "Focus"}</h2>
+                </div>
+                <div class="bar-track" role="progressbar" aria-label="Time used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(timing()!.fill * 100)}>
+                  <div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ transform: `scaleX(${timing()!.fill})` }} />
+                </div>
+                <div class="meta">
+                  <span class={timing()!.over ? "left over" : "left"}><b>{leftLabel()[0]}</b> {leftLabel()[1]}</span>
+                  <span class="range">{range()}</span>
+                </div>
+                <Show when={s().task_id && (subtasks().length || adding())}>
+                  <div class="subtasks">
+                    <For each={subtasks()}>{(sub) => (
+                      <div class={sub.status === "done" ? "task done" : "task"} tabIndex={-1} data-row onClick={() => toggleSubtask(sub)}>
+                        <button type="button" class={sub.status === "done" ? "check-btn on" : "check-btn"} aria-label={sub.status === "done" ? `Reopen ${sub.title}` : `Complete ${sub.title}`} disabled={busy()} onClick={(e) => { e.stopPropagation(); toggleSubtask(sub); }}>{sub.status === "done" ? "✓" : ""}</button>
+                        <span class="body">{sub.title}</span>
+                      </div>
+                    )}</For>
+                    <Show when={adding()}>
                       <input
                         ref={subtaskInput}
                         type="text"
@@ -310,56 +334,57 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string }
                         }}
                         onBlur={() => { if (!subtaskText().trim()) setAdding(false); }}
                       />
-                    </li>
-                  </Show>
-                </ul>
-              </Show>
-              <div class="footer">
-                <Show when={s().task_id} fallback={<button type="button" class="primary" onClick={() => finish()} disabled={busy()}>Stop</button>}>
-                  <button type="button" class="primary" onClick={() => finish("done")} disabled={busy()}>Complete <kbd>E</kbd></button>
+                    </Show>
+                  </div>
                 </Show>
-                <DropdownMenu open={extendOpen()} onOpenChange={setExtendOpen}>
-                  <DropdownMenuTrigger as="button" type="button" class="quiet" disabled={busy() || s().planned_minutes >= MAX_MINUTES}>Extend <kbd>+</kbd></DropdownMenuTrigger>
-                  <DropdownMenuContent>
-                    <For each={EXTEND_STEPS}>{(m) => <DropdownMenuItem onSelect={() => stretch(m)}>+{fmtMinutes(m)}</DropdownMenuItem>}</For>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <button type="button" class="quiet" role="switch" aria-checked={!!s().auto_extend} onClick={toggleAuto} disabled={busy()} title={`Adds ${STEP} minutes each time the time runs out`}>
-                  Auto-extend <kbd>A</kbd><span class="toggle" aria-hidden="true" />
-                </button>
-                <DropdownMenu open={actionsOpen()} onOpenChange={setActionsOpen}>
-                  <DropdownMenuTrigger as="button" type="button" class="quiet">Actions <kbd>/</kbd></DropdownMenuTrigger>
-                  <DropdownMenuContent class="focus-actions">
-                    <Show when={s().task_id}>
-                      <DropdownMenuItem onSelect={() => finish("done")}>Complete<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => finish("done_now")}>Complete now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
+                <div class="footer">
+                  <Show when={s().task_id} fallback={<Button size="sm" onClick={() => finish()} disabled={busy()}>Stop <kbd>E</kbd></Button>}>
+                    <Button size="sm" onClick={() => finish("done")} disabled={busy()}>Complete <kbd>E</kbd></Button>
+                  </Show>
+                  <DropdownMenu open={extendOpen()} onOpenChange={setExtendOpen}>
+                    <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })} disabled={busy() || s().planned_minutes >= MAX_MINUTES}>Extend <kbd>+</kbd></DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      <For each={EXTEND_STEPS}>{(m) => <DropdownMenuItem onSelect={() => stretch(m)}>+{fmtMinutes(m)}</DropdownMenuItem>}</For>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Switch class="auto-extend" checked={!!s().auto_extend} onChange={toggleAuto} disabled={busy()} title={`Adds ${STEP} minutes each time the time runs out`}>
+                    <SwitchControl class="h-5 w-9"><SwitchThumb class="size-4 data-[checked]:translate-x-4" /></SwitchControl>
+                    <SwitchLabel>Auto-extend <kbd>A</kbd></SwitchLabel>
+                  </Switch>
+                  <DropdownMenu open={actionsOpen()} onOpenChange={setActionsOpen}>
+                    <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}>Actions <kbd>/</kbd></DropdownMenuTrigger>
+                    <DropdownMenuContent class="focus-actions">
+                      <Show when={s().task_id}>
+                        <DropdownMenuItem onSelect={() => finish("done")}>Complete<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("done_now")}>Complete now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => finish("pause")}>Pause<DropdownMenuShortcut>Space</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </Show>
+                      <DropdownMenuSub overlap gutter={4}>
+                        <DropdownMenuSubTrigger>Extend</DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent>
+                          <For each={EXTEND_STEPS}>{(m) => <DropdownMenuItem onSelect={() => stretch(m)}>+{fmtMinutes(m)}</DropdownMenuItem>}</For>
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                      <DropdownMenuItem onSelect={() => stretch(-STEP)} disabled={s().planned_minutes <= 1}>Shorten by {STEP} min<DropdownMenuShortcut>-</DropdownMenuShortcut></DropdownMenuItem>
+                      <DropdownMenuItem onSelect={toggleAuto}>{s().auto_extend ? "Turn off auto-extend" : "Auto-extend"}<DropdownMenuShortcut>A</DropdownMenuShortcut></DropdownMenuItem>
+                      <Show when={s().task_id}>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={openSubtaskInput}>Add subtask<DropdownMenuShortcut>{MOD}S</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={editTask}>Edit task<DropdownMenuShortcut>Enter</DropdownMenuShortcut></DropdownMenuItem>
+                        <DropdownMenuItem onSelect={moveToInbox}>Move to inbox</DropdownMenuItem>
+                      </Show>
                       <DropdownMenuSeparator />
-                    </Show>
-                    <DropdownMenuSub overlap gutter={4}>
-                      <DropdownMenuSubTrigger>Extend</DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        <For each={EXTEND_STEPS}>{(m) => <DropdownMenuItem onSelect={() => stretch(m)}>+{fmtMinutes(m)}</DropdownMenuItem>}</For>
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                    <DropdownMenuItem onSelect={() => stretch(-STEP)} disabled={s().planned_minutes <= 1}>Shorten by {STEP} min<DropdownMenuShortcut>-</DropdownMenuShortcut></DropdownMenuItem>
-                    <DropdownMenuItem onSelect={toggleAuto}>{s().auto_extend ? "Turn off auto-extend" : "Auto-extend"}<DropdownMenuShortcut>A</DropdownMenuShortcut></DropdownMenuItem>
-                    <Show when={s().task_id}>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={openSubtaskInput}>Add subtask<DropdownMenuShortcut>{MOD}S</DropdownMenuShortcut></DropdownMenuItem>
-                      <DropdownMenuItem onSelect={editTask}>Edit task<DropdownMenuShortcut>Enter</DropdownMenuShortcut></DropdownMenuItem>
-                      <DropdownMenuItem onSelect={moveToInbox}>Move to inbox</DropdownMenuItem>
-                    </Show>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => finish()}>Stop session</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      <DropdownMenuItem onSelect={() => finish()}>Stop session</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </div>
-            </div>
-          </Show>
-        )}
-      </Show>
-    </div>
+            </Show>
+          )}
+        </Show>
+      </div>
+    </>
   );
 }
 
@@ -367,19 +392,22 @@ function History(props: { store: Store; nav: Pick<Nav, "go"> }) {
   const store = useStore(props.store);
   return (
     <Show when={store().focusHistory.length}>
-      <div class="history">
-        <For each={store().focusHistory}>{(s) => (
-          <button class="row" onClick={() => props.nav.go(`focus/${s.id}`)}>
-            <span>{s.outcome === "finished" ? "✓" : "–"}</span>
-            <span class="n">{s.task_title || "No task"}</span>
-            <span class="dur">{fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000))} · {fmtRelative(s.started_at)}</span>
-          </button>
-        )}</For>
+      <div class="section history">
+        <h2>Recent</h2>
+        <div class="rows">
+          <For each={store().focusHistory}>{(s) => (
+            <button type="button" class="page-row" onClick={() => props.nav.go(`focus/${s.id}`)}>
+              <span class="icon">{s.outcome === "finished" ? "✓" : "–"}</span>
+              <span class="title">{s.task_title || "No task"}</span>
+              <span class="when">{fmtClock(Math.round((new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime()) / 1000))} · {fmtRelative(s.started_at)}</span>
+            </button>
+          )}</For>
+        </div>
       </div>
     </Show>
   );
 }
 
 export function focusScreen(store: Store, nav: Nav, id?: string): Screen {
-  return mountScreen(() => <Focus store={store} nav={nav} id={id} />);
+  return mountScreen(() => <Focus store={store} nav={nav} id={id} />, "page focus-page");
 }

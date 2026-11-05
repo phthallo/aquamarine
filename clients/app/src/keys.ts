@@ -1,0 +1,69 @@
+// Keyboard handling shared by the list screens and Focus.
+
+// Rows that arrow keys move between. Each must be focusable.
+export const ROW = ".task, .project-row, .routine-row, .notif, .page-row, .routine-pill, .next-up, [data-row]";
+
+export function isTyping(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest("input:not([type=checkbox], [type=radio], [type=button]), textarea, select, [contenteditable=true], .cm-editor");
+}
+
+// A dialog or menu that owns the keyboard.
+export function overlayOpen() {
+  return !!document.querySelector("dialog[open], [role=dialog], [role=menu], [role=listbox]");
+}
+
+// Free for single-letter shortcuts: nothing else has handled the key and no
+// field, dialog or menu would take it.
+export function screenKey(e: KeyboardEvent) {
+  return !e.defaultPrevented && !isTyping(e.target) && !overlayOpen();
+}
+
+const rowsIn = (scope: HTMLElement) =>
+  [...scope.querySelectorAll<HTMLElement>(ROW)].filter((r) => !r.closest("[hidden], [inert]") && (r.checkVisibility?.() ?? r.isConnected));
+
+// The pane the keyboard is in: the one holding focus, else `fallback`.
+export function activePane(fallback: HTMLElement) {
+  const at = document.activeElement;
+  return (at instanceof HTMLElement && at.closest<HTMLElement>(".main, .widget-body")) || fallback;
+}
+
+// Up and Down (or K and J) move between rows, Home and End jump, Enter
+// opens the focused row, Space or X checks off its task, F starts focus on
+// it and Escape leaves the list. Returns whether it handled the key.
+export function listKey(e: KeyboardEvent, scope: HTMLElement, actions: { focusTask?: (id: string) => void } = {}) {
+  if (!screenKey(e) || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const rows = rowsIn(scope);
+  const at = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const row = at?.closest<HTMLElement>(ROW);
+  const current = row && scope.contains(row) ? rows.indexOf(row) : -1;
+  const onRow = current >= 0 && at === row;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  let next = -1;
+  if (key === "ArrowDown" || key === "j") next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
+  else if (key === "ArrowUp" || key === "k") next = current < 0 ? rows.length - 1 : Math.max(0, current - 1);
+  else if (key === "Home" && current >= 0) next = 0;
+  else if (key === "End" && current >= 0) next = rows.length - 1;
+  else if (onRow && key === "Enter" && !(row instanceof HTMLButtonElement || row instanceof HTMLAnchorElement)) {
+    // Buttons and links already open on Enter.
+    e.preventDefault();
+    row!.click();
+    return true;
+  } else if (onRow && (key === " " || key === "x") && row!.querySelector(".check-btn")) {
+    e.preventDefault();
+    row!.querySelector<HTMLElement>(".check-btn")!.click();
+    return true;
+  } else if (onRow && key === "f" && row!.dataset.taskId && actions.focusTask) {
+    e.preventDefault();
+    actions.focusTask(row!.dataset.taskId);
+    return true;
+  } else if (onRow && key === "Escape") {
+    e.preventDefault();
+    row!.blur();
+    return true;
+  } else return false;
+  if (!rows.length) return false;
+  e.preventDefault();
+  rows[next].focus();
+  rows[next].scrollIntoView?.({ block: "nearest" });
+  return true;
+}

@@ -87,7 +87,6 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
             ref={(el) => taskTarget(el, p.id)}
             {...draggable({ type: "project", project_id: p.id }, p.name)}
             onClick={() => projectEditor(props.store, p.id)}
-            onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) projectEditor(props.store, p.id); }}
           >
             <span class="dot" />
             <span class="name">{p.name}</span>

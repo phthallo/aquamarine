@@ -54,7 +54,6 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
           tabIndex={0}
           {...draggable({ type: "routine", routine_id: r.id }, r.name)}
           onClick={() => routineEditor(props.store, r.id)}
-          onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) routineEditor(props.store, r.id); }}
         >
           <span class="icon">{r.icon || "◷"}</span>
           <div class="body">
