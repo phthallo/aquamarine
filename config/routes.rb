@@ -66,7 +66,9 @@ Rails.application.routes.draw do
       get "pages/daily", to: "pages#daily", as: :daily_page
       resources :pages, only: %i[index show create update] do
         member { post :archive; post :restore; post :favorite; post :duplicate }
-        resource :publication, only: %i[show update destroy]
+        resource :publication, only: %i[show update destroy] do
+          get :check
+        end
       end
       resources :captures, only: :create
       resource :parse, only: :create

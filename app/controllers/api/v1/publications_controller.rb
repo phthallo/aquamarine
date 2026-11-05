@@ -8,7 +8,17 @@ class Api::V1::PublicationsController < Api::V1::BaseController
     render json: serialize(publication)
   end
 
+  def check
+    render json: { items: Publication.check(@page) }
+  end
+
+  # Links that would go grey need `confirm: true`; without it the answer is
+  # 409 with the same list `check` gives.
   def update
+    items = Publication.check(@page)
+    if items.any? { _1[:blocking] } && !ActiveModel::Type::Boolean.new.cast(params[:confirm])
+      return render json: { error: "Some links will not work for visitors.", items: items }, status: :conflict
+    end
     display = params[:display].is_a?(ActionController::Parameters) ? params[:display].permit(*Publication::DISPLAY) : nil
     publication = Publication.publish!(@page, by: Current.user, display: display)
     render json: serialize(publication)

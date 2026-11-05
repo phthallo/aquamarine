@@ -343,7 +343,7 @@ data if wrong comes first.
 1. Done. `publications`, `published_slugs`, snapshot on publish, view-body
    transformation, `/p/:slug` rendering, REST publish and unpublish,
    `publish:notes` scope.
-2. Link resolution at view time, pre-publish check, backlinks count.
+2. Done. Link resolution at view time, pre-publish check, backlinks count.
 3. Lifecycle guards and the `409` flow, including the outbox.
 4. Password and expiry.
 5. Publish panel in the app, "Changes not published" state.

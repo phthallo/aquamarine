@@ -48,7 +48,7 @@ class PublishingTest < ActionDispatch::IntegrationTest
     MD
     publish(open)
     open_path = json["path"]
-    publish(page)
+    publish(page, confirm: true)
     get json["path"]
 
     assert_includes view["body"], "[Open notes](#{open_path})"
@@ -61,6 +61,33 @@ class PublishingTest < ActionDispatch::IntegrationTest
     delete api_v1_page_publication_path(open), headers: @headers
     get published_page_path(slug(page))
     assert_includes view["body"], %(<span class="link-off">Open notes</span>), "an unpublished target goes grey without a republish"
+  end
+
+  test "publishing with links that will not work needs confirming" do
+    @account.pages.create!(title: "Hiring", body: "private")
+    @account.pages.create!(title: "Old", body: "x").archive!
+    locked = @account.pages.create!(title: "Locked", body: "x")
+    publish(locked)
+    locked.publication.update_column(:password_digest, "digest")
+    brief = @account.pages.create!(title: "Brief", body: "x")
+    publish(brief)
+    brief.publication.update_column(:expires_at, 1.day.from_now)
+    page = @account.pages.create!(title: "Index", body: <<~MD)
+      [[Hiring]] [[Old]] [[Nowhere]] [[Locked]] [[Brief]] [[Index]]
+      ![[chart.png]]
+      `[[In code]]`
+    MD
+
+    put api_v1_page_publication_path(page), headers: @headers, as: :json
+    assert_response :conflict
+    reasons = json["items"].to_h { [ _1["title"], [ _1["reason"], _1["blocking"] ] ] }
+    assert_equal({ "Hiring" => [ "private", true ], "Old" => [ "archived", true ], "Nowhere" => [ "missing", true ],
+                   "Locked" => [ "password", false ], "Brief" => [ "expires_first", true ], "chart.png" => [ "file", true ] }, reasons)
+    assert_nil page.reload.publication
+
+    get check_api_v1_page_publication_path(page), headers: @headers
+    assert_equal 6, json["items"].size
+    publish(page, confirm: true)
   end
 
   test "comments are left out of the snapshot and code is kept as typed" do
@@ -152,8 +179,8 @@ class PublishingTest < ActionDispatch::IntegrationTest
 
   private
 
-  def publish(page, headers: @headers, display: nil)
-    put api_v1_page_publication_path(page), headers: headers, params: { display: display }.compact, as: :json
+  def publish(page, headers: @headers, display: nil, confirm: nil)
+    put api_v1_page_publication_path(page), headers: headers, params: { display: display, confirm: confirm }.compact, as: :json
     assert_response :success
   end
 

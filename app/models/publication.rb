@@ -134,6 +134,37 @@ class Publication < ApplicationRecord
     }
   end
 
+  # What publishing `page` as it is now would show greyed out or leave out,
+  # for the author to confirm first. `blocking` items need confirming; the
+  # others are for information.
+  def self.check(page)
+    draft = new(account: page.account, display: page.publication&.display.presence || DISPLAY_DEFAULTS, body: strip_comments(page.body))
+    targets = draft.send(:resolve_links, page.account)
+    pages = page.account.pages.where(id: targets.values.compact).index_by(&:id)
+    publications = where(page_id: pages.keys).index_by(&:page_id)
+    own_expiry = page.publication&.expires_at
+    items = draft.body.sub(Page::FRONTMATTER, "").gsub(CODE, "").scan(LINK).uniq.filter_map do |embed, title, _label|
+      title = title.strip
+      target = pages[targets[title.downcase]]
+      kind = embed.present? ? "embed" : "link"
+      reason = if target == page then nil
+      elsif target.nil?
+        title.match?(FILE) && embed.present? ? "file" : "missing"
+      elsif target.archived? then "archived"
+      elsif (published = publications[target.id]).nil? then "private"
+      elsif published.taken_down_at then "taken_down"
+      elsif !published.live? then "expired"
+      elsif published.expires_at && (own_expiry.nil? || published.expires_at < own_expiry) then "expires_first"
+      elsif published.password_digest.present? then "password"
+      end
+      { kind: kind, title: title, reason: reason, blocking: reason != "password" } if reason
+    end
+    if draft.display["properties"] && (keys = page.properties.keys).any?
+      items << { kind: "properties", title: keys.join(", "), reason: "shown", blocking: false }
+    end
+    items
+  end
+
   private
 
   def resolve_links(account)
