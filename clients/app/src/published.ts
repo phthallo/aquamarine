@@ -115,4 +115,9 @@ function mount(view: View, root: HTMLElement) {
 
 const data = document.getElementById("publication");
 const root = document.getElementById("published");
-if (data && root) mount(JSON.parse(data.textContent || "{}") as View, root);
+if (data && root) {
+  const parsed = JSON.parse(data.textContent || "{}") as View | { locked: true; look: ThemeSnapshot };
+  // The password form arrives as HTML; it only needs the author's look.
+  if ("locked" in parsed) applyTheme(document, snapshotPrefs(parsed.look));
+  else mount(parsed, root);
+}

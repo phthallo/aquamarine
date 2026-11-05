@@ -45,9 +45,15 @@ class Publication < ApplicationRecord
   belongs_to :author_user, class_name: "User", optional: true
   has_many :published_slugs, dependent: :nullify
 
+  has_secure_password validations: false
+
   validates :slug, presence: true, length: { in: 3..80 }, format: { with: SLUG }, exclusion: { in: RESERVED }
   validates :author_name, presence: true
+  validates :password, length: { in: 4..72 }, allow_nil: true
   validate :body_fits
+  validate :expiry_ahead, if: :expires_at_changed?
+  # Changing or removing the password signs out everyone who entered it.
+  before_save -> { self.password_version += 1 }, if: -> { password_digest_changed? && persisted? }
 
   scope :live, -> { where(taken_down_at: nil).where("expires_at IS NULL OR expires_at > ?", Time.current) }
   # Other live publications whose links lead to any of `publications`.
@@ -64,11 +70,14 @@ class Publication < ApplicationRecord
   # Publishes `page`, or republishes it with the slug, settings and author it
   # already has. Raises ActiveRecord::RecordInvalid when the page cannot be
   # published.
-  def self.publish!(page, by:, display: nil)
+  def self.publish!(page, by:, display: nil, access: {})
     publication = page.publication || page.build_publication(account: page.account, author_user: by, author_name: by.name)
     publication.check_publishable(page)
     publication.take_snapshot(page)
     publication.display = DISPLAY_DEFAULTS.merge(publication.display.slice(*DISPLAY)).merge(clean_display(display))
+    publication.assign_access(access)
+    # A republish puts back a page that had expired.
+    publication.expires_at = nil if publication.expires_at&.past? && !access.to_h.key?("expires_at")
     publication.taken_down_at = publication.takedown_reason = nil
     transaction do
       publication.claim_slug!
@@ -90,6 +99,20 @@ class Publication < ApplicationRecord
   def self.default_slug(title)
     base = title.to_s.parameterize[0, 60].delete_suffix("-").presence || "untitled"
     "#{base}-#{SecureRandom.alphanumeric(6).downcase}"
+  end
+
+  # Applies `password` ("" removes it) and `expires_at` ("" clears it) when
+  # the keys are present; absent keys leave the setting as it is.
+  def assign_access(settings)
+    settings = settings.to_h.stringify_keys
+    if settings.key?("password")
+      settings["password"].present? ? self.password = settings["password"] : self.password_digest = nil
+    end
+    self.expires_at = settings["expires_at"].presence if settings.key?("expires_at")
+  end
+
+  def protected?
+    password_digest.present?
   end
 
   def live?
@@ -249,6 +272,10 @@ class Publication < ApplicationRecord
     words = source.gsub(LINK) { ($3.to_s.strip.presence || $2).strip }.split(/\s+/).count(&:present?)
     backlinks = page_id ? Publication.live.where.not(id: id).where("? = ANY(linked_page_ids)", page_id).count : 0
     { words: words, characters: source.length, backlinks: backlinks }
+  end
+
+  def expiry_ahead
+    errors.add(:expires_at, "must be in the future") if expires_at&.past?
   end
 
   def body_fits

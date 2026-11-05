@@ -3,6 +3,7 @@ Rails.application.routes.draw do
 
   # Before the ":account_id" scope, which would take "mcp" or "p" as a workspace.
   get "p/:slug", to: "published_pages#show", as: :published_page
+  post "p/:slug", to: "published_pages#unlock"
   post "mcp", to: "mcp#create"
   match "mcp", to: "mcp#unsupported", via: %i[get delete]
 

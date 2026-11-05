@@ -45,4 +45,15 @@ body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--f
   .published-badge, .published-toc { display: none; }
 }
 
+.published-lock { max-width: 360px; margin: 18vh auto 0; padding: 0 20px; box-sizing: border-box; }
+.published-lock h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 20px; }
+.published-lock form { display: flex; flex-direction: column; gap: 8px; }
+.published-lock label { font-size: 13px; color: var(--ink-3); }
+.published-lock input { font: inherit; padding: 8px 10px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.published-lock input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.published-lock input[aria-invalid="true"] { border-color: var(--danger); }
+.published-lock-error { margin: 0; font-size: 13px; color: var(--danger); }
+.published-lock button { margin-top: 8px; font: inherit; font-weight: 600; padding: 9px 12px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: var(--radius); cursor: pointer; }
+.published-lock button:hover { filter: brightness(1.08); }
+
 .noscript { white-space: pre-wrap; max-width: 720px; margin: 48px auto; padding: 0 20px; font: 15px/1.6 var(--font-sans); }

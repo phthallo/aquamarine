@@ -172,8 +172,9 @@ is unpublished later goes grey without a republish.
 
 ## Access: password and expiry
 
-- Password: a form on the published URL. The form page loads no custom
-  CSS, because CSS attribute selectors can read typed characters. A correct
+- Password: a form on the published URL, in the author's theme and custom
+  CSS, carrying nothing else of the page. The field never gets a `value`
+  attribute, so CSS attribute selectors cannot read what is typed. A correct
   password sets a signed cookie `{publication_id, password_version}`
   scoped to that path, valid for 30 days. Changing the password bumps the
   version, which signs everyone out.
@@ -346,7 +347,9 @@ data if wrong comes first.
 2. Done. Link resolution at view time, pre-publish check, backlinks count.
 3. Done. Lifecycle guards and the `409` flow, including the outbox. The
    confirmation dialogs get screenshotted with the step 5 screens.
-4. Password and expiry.
+4. Done. Password and expiry. `PATCH publication` changes settings
+   without a new snapshot. The 429 is checked by hand against the dev
+   server; the test environment's `:null_store` keeps `rate_limit` off.
 5. Publish panel in the app, "Changes not published" state.
 6. MCP tools and regenerated extension docs.
 7. Custom slugs and redirects.

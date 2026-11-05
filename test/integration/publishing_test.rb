@@ -168,6 +168,73 @@ class PublishingTest < ActionDispatch::IntegrationTest
     assert_response :no_content
   end
 
+  test "a password keeps the page behind a form until it is entered, and changing it asks again" do
+    page = @account.pages.create!(title: "Salaries", body: "the numbers")
+    put api_v1_page_publication_path(page), headers: @headers, params: { password: "open sesame" }, as: :json
+    assert json["password"]
+    path = json["path"]
+
+    get path
+    assert_response :unauthorized
+    assert_not_includes response.body, "the numbers"
+    assert_not_includes response.body, "Salaries"
+    assert_equal "noindex", response.headers["X-Robots-Tag"]
+    assert_equal %w[locked look], view.keys, "the form gets the author's look and nothing else of the page"
+
+    post path, params: { password: "wrong" }
+    assert_response :unauthorized
+    assert_includes response.body, "Wrong password."
+    post path, params: { password: "open sesame" }
+    assert_redirected_to path
+    get path
+    assert_response :success
+    assert_includes view["body"], "the numbers"
+    assert_equal "noindex", response.headers["X-Robots-Tag"]
+
+    patch api_v1_page_publication_path(page), headers: @headers, params: { password: "new one" }, as: :json
+    get path
+    assert_response :unauthorized, "a new password signs everyone out"
+
+    patch api_v1_page_publication_path(page), headers: @headers, params: { password: "" }, as: :json
+    assert_not json["password"]
+    get path
+    assert_response :success
+    assert_nil response.headers["X-Robots-Tag"]
+  end
+
+  test "an expired page is gone until it is published again" do
+    page = @account.pages.create!(title: "Event", body: "x")
+    put api_v1_page_publication_path(page), headers: @headers, params: { expires_at: 2.days.from_now.iso8601 }, as: :json
+    path = json["path"]
+    get path
+    assert_response :success
+    assert_equal "noindex", response.headers["X-Robots-Tag"]
+
+    patch api_v1_page_publication_path(page), headers: @headers, params: { expires_at: 1.day.ago.iso8601 }, as: :json
+    assert_response :unprocessable_entity
+
+    travel 3.days do
+      get path
+      assert_response :gone
+      assert_includes response.body, "no longer shared"
+      publish(page)
+      assert_nil json["expires_at"]
+      get path
+      assert_response :success
+    end
+  end
+
+  test "changing settings keeps the snapshot" do
+    page = @account.pages.create!(title: "Notes", body: "First")
+    publish(page)
+    put api_v1_page_path(page), headers: @headers, params: { body: "Second" }
+    patch api_v1_page_publication_path(page), headers: @headers, params: { display: { author: false } }, as: :json
+    assert json["stale"]
+    get json["path"]
+    assert_includes view["body"], "First"
+    assert_nil view["author"]
+  end
+
   test "comments are left out of the snapshot and code is kept as typed" do
     page = @account.pages.create!(title: "Notes", body: <<~MD)
       Kept %%hidden one%% text <!-- hidden two -->
