@@ -129,25 +129,38 @@ export function tokenCss(tokens: SchemeTokens): string {
   return parts.join("\n");
 }
 
-function sheet(doc: Document, id: string) {
-  let el = doc.getElementById(id);
-  if (!el) {
-    el = doc.createElement("style");
-    el.id = id;
+// The desktop app's CSP (style-src 'self') blocks <style> elements, so the
+// token and custom CSS go in constructed stylesheets, which it does not
+// cover. Documents without them fall back to <style> elements.
+const adopted = new WeakMap<Document, CSSStyleSheet[]>();
+
+function setSheets(doc: Document, css: [id: string, text: string][]) {
+  const Sheet = doc.defaultView?.CSSStyleSheet;
+  if ("adoptedStyleSheets" in doc && Sheet && "replaceSync" in Sheet.prototype) {
+    const ours = adopted.get(doc) || css.map(() => new Sheet());
+    adopted.set(doc, ours);
+    css.forEach(([, text], i) => ours[i].replaceSync(text));
+    const others = doc.adoptedStyleSheets.filter((s) => !ours.includes(s));
+    doc.adoptedStyleSheets = [...others, ...ours];
+    return;
+  }
+  for (const [id, text] of css) {
+    let el = doc.getElementById(id);
+    if (!el) {
+      el = doc.createElement("style");
+      el.id = id;
+    }
+    el.textContent = text;
     doc.head.append(el);
   }
-  return el;
 }
 
-// Puts the preferences' look on the document. The custom CSS sheet is
-// re-appended so it stays after the token sheet.
+// Puts the preferences' look on the document, with the custom CSS after
+// the token overrides.
 export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const root = doc.documentElement;
   for (const key of LOOK_KEYS) root.dataset[key] = String(prefs[key] || LOOK_DEFAULTS[key]);
-  sheet(doc, "theme-tokens").textContent = tokenCss(cleanSchemeTokens(prefs.theme_tokens));
-  const custom = sheet(doc, "custom-css");
-  custom.textContent = String(prefs.custom_css || "");
-  doc.head.append(custom);
+  setSheets(doc, [["theme-tokens", tokenCss(cleanSchemeTokens(prefs.theme_tokens))], ["custom-css", String(prefs.custom_css || "")]]);
   applyFavicon(doc);
 }
 
