@@ -11,6 +11,7 @@ import { tagChipClass } from "../views/task_views";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { moveTask } from "../task_drop";
 
 // The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
 export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
@@ -29,6 +30,19 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
     if (!title) return;
     const ok = await attempt(() => props.store.createProject({ name: title, color: color() }));
     if (ok) setName("");
+  }
+
+  // A task dropped on a project row moves into that project.
+  function taskTarget(el: HTMLElement, projectId: string) {
+    const clear = () => el.classList.remove("drop-into");
+    onCleanup(dropTarget(el, {
+      accepts: (p: Payload) => p.type === "task",
+      over: () => el.classList.add("drop-into"),
+      leave: clear,
+      drop: (p) => {
+        if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, { kind: "project", project_id: projectId }));
+      }
+    }));
   }
 
   // The insertion index comes from the pointer against each row's middle.
@@ -70,6 +84,7 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "openTab"> }) {
           <div
             class={`project-row c-${p.color || "gray"}`}
             tabIndex={0}
+            ref={(el) => taskTarget(el, p.id)}
             {...draggable({ type: "project", project_id: p.id }, p.name)}
             onClick={() => projectEditor(props.store, p.id)}
             onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) projectEditor(props.store, p.id); }}

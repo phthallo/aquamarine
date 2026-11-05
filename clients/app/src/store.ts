@@ -1,5 +1,5 @@
 import { Api, ApiError, type SignInResult } from "./api";
-import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
+import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
@@ -12,6 +12,23 @@ const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 // A focus session started without a task or a length.
 const FOCUS_MINUTES = 25;
+// A scheduled task without a length, as the calendar draws it.
+const BLOCK_MINUTES = 30;
+
+// Without its own length a task takes the workspace default, which the
+// server's `scheduled_end` reflects.
+export function blockMinutes(task: Task) {
+  if (task.duration_minutes) return Number(task.duration_minutes);
+  if (task.scheduled_at && typeof task.scheduled_end === "string") return Math.round((Date.parse(task.scheduled_end) - Date.parse(task.scheduled_at)) / 60000);
+  return BLOCK_MINUTES;
+}
+
+// A task's calendar block in epoch milliseconds, when it is scheduled.
+export function taskBlock(task: Task): { start: number; end: number } | null {
+  if (!task.scheduled_at) return null;
+  const start = Date.parse(task.scheduled_at);
+  return { start, end: start + blockMinutes(task) * 60000 };
+}
 // The server keeps daily notes under this page and starts them from this
 // template; a note made offline follows the same layout.
 const DAILY_FOLDER = "Daily notes";
@@ -48,7 +65,8 @@ type Entry =
   | { kind: "routine.archive" | "routine.restore" | "routine.delete"; id: string }
   | { kind: "focus.start"; id: string; task_id: string | null; planned_minutes: number; started_at: string }
   | { kind: "focus.stretch"; id: string; delta: number }
-  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: "done" | "pause"; ended_at: string }
+  | { kind: "focus.auto_extend"; id: string; on: boolean }
+  | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
   | { kind: "event.create" | "event.update"; id: string; attrs: Partial<CalendarEvent> }
@@ -854,6 +872,11 @@ export class Store extends EventTarget {
         this.accept(this.focusSessions, session);
         break;
       }
+      case "focus.auto_extend": {
+        const session = await api.autoExtendFocus(entry.id, entry.on);
+        this.accept(this.focusSessions, session);
+        break;
+      }
       case "focus.finish": {
         const session = await api.finishFocus(entry.id, entry.outcome, entry.then, entry.ended_at);
         this.accept(this.focusSessions, session);
@@ -1304,31 +1327,65 @@ export class Store extends EventTarget {
     const running = this.runningFocus;
     if (running) return running;
     const task = taskId ? this.tasks.get(this.serverId(taskId)) : null;
-    const minutes = Math.min(240, Math.max(1, plannedMinutes || task?.duration_minutes || FOCUS_MINUTES));
-    const session: FocusSession = { id: localId(), task_id: task?.id || null, task_title: task?.title || null, started_at: new Date().toISOString(), ended_at: null, planned_minutes: minutes, outcome: null };
+    // A task whose calendar block is under way runs to the block's end.
+    const block = task && taskBlock(task);
+    const now = Date.now();
+    const left = block && block.start <= now && block.end > now ? Math.ceil((block.end - now) / 60000) : 0;
+    const minutes = Math.min(240, Math.max(1, plannedMinutes || left || task?.duration_minutes || FOCUS_MINUTES));
+    const session: FocusSession = {
+      id: localId(), task_id: task?.id || null, task_title: task?.title || null, task_scheduled_at: task?.scheduled_at || null,
+      started_at: new Date(now).toISOString(), ended_at: null, planned_minutes: minutes, outcome: null, auto_extend: false
+    };
     this.focusSessions.set(session.id, session);
     if (task?.paused_at) this.tasks.set(task.id, { ...task, paused_at: null });
     this.enqueue({ kind: "focus.start", id: session.id, task_id: session.task_id, planned_minutes: minutes, started_at: session.started_at });
     return session;
   }
 
+  // The task's calendar block moves with the session once the block has
+  // started, here and on the server.
   async stretchFocus(id: string, deltaMinutes: number) {
+    const before = this.focusSessions.get(id)?.planned_minutes ?? 0;
     const session = this.patchFocus(id, (s) => ({ planned_minutes: Math.min(240, Math.max(1, s.planned_minutes + deltaMinutes)) }));
+    const applied = session.planned_minutes - before;
+    const task = this.startedBlockTask(session);
+    if (task && applied) this.tasks.set(task.id, { ...task, duration_minutes: Math.min(1440, Math.max(1, blockMinutes(task) + applied)) });
     this.enqueue({ kind: "focus.stretch", id, delta: deltaMinutes });
     return session;
   }
 
-  // Finishing with `then` also completes or pauses the task; the server
-  // does the same when the write reaches it.
-  async finishFocus(id: string, outcome: "finished" | "stopped", then?: "done" | "pause") {
+  async autoExtendFocus(id: string, on: boolean) {
+    const session = this.patchFocus(id, () => ({ auto_extend: on }));
+    this.enqueue({ kind: "focus.auto_extend", id, on });
+    return session;
+  }
+
+  // Finishing with `then` also completes or pauses the task; "done_now"
+  // also ends its calendar block now. The server does the same when the
+  // write reaches it.
+  async finishFocus(id: string, outcome: "finished" | "stopped", then?: FocusThen) {
     const endedAt = new Date().toISOString();
     const session = this.patchFocus(id, (s) => (s.ended_at ? {} : { ended_at: endedAt, outcome }));
     if (then && session.task_id) {
       const task = this.tasks.get(session.task_id);
-      if (task) this.tasks.set(task.id, then === "done" ? { ...task, status: "done", completed_at: endedAt } : { ...task, paused_at: endedAt });
+      const block = then === "done_now" ? this.startedBlockTask(session) : null;
+      if (block && Date.parse(endedAt) > Date.parse(block.scheduled_at!)) {
+        this.tasks.set(block.id, { ...block, duration_minutes: Math.min(1440, Math.max(1, Math.ceil((Date.parse(endedAt) - Date.parse(block.scheduled_at!)) / 60000))) });
+      }
+      const latest = task && this.tasks.get(task.id)!;
+      if (latest) this.tasks.set(latest.id, then === "pause" ? { ...latest, paused_at: endedAt } : { ...latest, status: "done", completed_at: endedAt });
     }
     this.enqueue({ kind: "focus.finish", id, outcome, then, ended_at: endedAt });
     return session;
+  }
+
+  // The session's task when its block has started and had not ended when
+  // the session began.
+  private startedBlockTask(session: FocusSession) {
+    const task = session.task_id ? this.tasks.get(session.task_id) : null;
+    const block = task && task.status !== "done" ? taskBlock(task) : null;
+    if (!block || block.start > Date.now() || block.end < Date.parse(session.started_at)) return null;
+    return task;
   }
 
   private patchFocus(id: string, patch: (s: FocusSession) => Partial<FocusSession>): FocusSession {
@@ -1382,6 +1439,14 @@ export class Store extends EventTarget {
   get openTasks() { return [...this.tasks.values()].filter((t) => t.status !== "done").sort(byPosition); }
   get routineList() { return [...this.routines.values()].filter((r) => !r.archived_at).sort(byPosition); }
   get archivedRoutines() { return [...this.routines.values()].filter((r) => r.archived_at).sort(byPosition); }
+  // The open task whose calendar block is under way.
+  get currentBlockTask() {
+    const now = Date.now();
+    return [...this.tasks.values()].find((t) => {
+      const block = t.status !== "done" && !t.parent_id ? taskBlock(t) : null;
+      return block && block.start <= now && block.end > now;
+    }) || null;
+  }
   get runningFocus() { return [...this.focusSessions.values()].find((s) => s.ended_at == null) || null; }
   get focusHistory() { return [...this.focusSessions.values()].filter((s) => s.ended_at != null).sort((a, b) => b.started_at.localeCompare(a.started_at)); }
   // Unread first, newest first within each.

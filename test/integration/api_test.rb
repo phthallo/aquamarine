@@ -424,6 +424,23 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal [ second, id ], json.map { _1["id"] }
   end
 
+  test "focus on a block under way runs to its end, resizes it, and complete now trims it" do
+    started = 20.minutes.ago.change(sec: 0)
+    task = as_account(@account) { @account.tasks.create!(title: "Draft", scheduled_at: started, duration_minutes: 60) }
+    post api_v1_focus_sessions_path, headers: @headers, params: { task_id: task.id }
+    id = json["id"]
+    assert_in_delta 40, json["planned_minutes"], 1, "the session ends with the block"
+
+    patch api_v1_focus_session_path(id), headers: @headers, params: { delta: 15, auto_extend: true }
+    assert json["auto_extend"]
+    assert_equal 75, task.reload.duration_minutes, "extending moves the block's end"
+
+    post finish_api_v1_focus_session_path(id), headers: @headers, params: { outcome: "finished", then: "done_now" }
+    task.reload
+    assert_equal "done", task.status
+    assert_in_delta 20, task.duration_minutes, 1, "the block ends when the task was completed"
+  end
+
   test "focus sessions run offline keep the client's times, never in the future" do
     post finish_api_v1_focus_session_path(@account.focus_sessions.running.first || @account.focus_sessions.create!(started_at: Time.current, planned_minutes: 1)), headers: @headers, params: { outcome: "stopped" }
     started = 2.hours.ago.change(usec: 0)
