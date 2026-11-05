@@ -6,7 +6,7 @@ import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "../shared_fields";
 
-const COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
+export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
 export function Tags(props: { store: Store }) {
   const [tags, setTags] = createSignal<TagUse[] | null>(null);
@@ -53,7 +53,7 @@ export function Tags(props: { store: Store }) {
             <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
           </div>
           <div class="row">
-            <ColorSwatches colors={COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
+            <ColorSwatches colors={TAG_COLORS} value={tag.color} label={`Colour of #${tag.name}`} onChange={(c) => recolor(tag, c)} />
             <Button size="sm" variant="destructive" onClick={() => remove(tag)}>Delete</Button>
           </div>
         </div>

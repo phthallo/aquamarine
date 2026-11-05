@@ -30,7 +30,7 @@ import { PreferenceControl, type PreferenceField } from "./preference_control";
 // preference_fields.js each get a tab of their own; the rest of the
 // workspace's settings are grouped by what they belong to.
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Workday", "Notifications", "Ask", "AI", "Workspace", "Account", "Integrations", "Data"] as const;
+export const SETTINGS_TABS = ["Appearance", "Theme", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // The tab stays chosen while the app runs, so coming back lands where you were.
@@ -132,6 +132,7 @@ export function Settings(props: { store: Store; extension?: string }) {
               <Fields store={props.store} group="Ask" />
               <div class="group"><AskKey store={props.store} /></div>
             </Match>
+            <Match when={tab() === "Tags"}><div class="group"><Tags store={props.store} /></div></Match>
             <Match when={tab() === "AI"}><AiSettingsPanel store={props.store} /></Match>
             <Match when={tab() === "Workspace"}>
               <div class="group">
@@ -157,10 +158,6 @@ export function Settings(props: { store: Store; extension?: string }) {
                     </div>
                   </Row>
                 </Show>
-              </div>
-              <div class="group">
-                <h2>Tags</h2>
-                <Tags store={props.store} />
               </div>
               <Members store={props.store} />
               <Domains store={props.store} />

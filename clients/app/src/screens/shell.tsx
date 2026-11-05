@@ -20,6 +20,7 @@ import { SETTINGS_TABS, confirmSignOut } from "./settings";
 import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { tagRoute } from "./tag";
+import { TagMenu } from "./tag_menu";
 import { captureDialog, taskSheet } from "./tasks";
 import { taskEditor } from "./task_editor";
 import { viewsScreen } from "./views";
@@ -204,10 +205,23 @@ export function Shell(props: { store: Store }) {
     nav.go(tagRoute(chip.dataset.tag));
   }
 
+  // Right-clicking a chip opens the tag's colour menu instead of the row's own menu.
+  const [tagMenu, setTagMenu] = createSignal<{ name: string; x: number; y: number; within: Element | null } | null>(null);
+  function tagContextMenu(e: MouseEvent) {
+    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag], [data-tag-menu]");
+    const name = chip?.dataset.tag || chip?.dataset.tagMenu;
+    if (!name) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // A modal dialog blocks pointer events and focus outside itself, so the menu has to open inside it.
+    setTagMenu({ name, x: e.clientX, y: e.clientY, within: chip!.closest("[role=dialog]") });
+  }
+
   const onHashChange = () => navigate();
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
+  document.addEventListener("contextmenu", tagContextMenu, true);
   if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
   navigate();
 
@@ -221,6 +235,7 @@ export function Shell(props: { store: Store }) {
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
+    document.removeEventListener("contextmenu", tagContextMenu, true);
     history.replaceState(null, "", location.pathname);
   });
 
@@ -380,6 +395,9 @@ export function Shell(props: { store: Store }) {
       <Show when={paletteOpen()}>
         <Palette store={s} nav={nav} commands={commands} onClose={() => setPaletteOpen(false)} />
       </Show>
+      <Show when={tagMenu()} keyed>{(m) => (
+        <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); nav.go(tagRoute(m.name)); }} />
+      )}</Show>
       <Show when={aiContext()}>{(context) => (
         <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
       )}</Show>

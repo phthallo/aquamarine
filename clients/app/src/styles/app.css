@@ -503,6 +503,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Undo the Today list's .event row layout, which also matches these blocks. */
 .week .block.event { display: block; margin: 0; min-height: 0; padding: 2px 6px; font-size: 12px; }
 .week .allday button.block { width: 100%; }
+.week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); box-shadow: inset 3px 0 0 var(--c); }
+.week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); }
 
 /* Routine run */
 .focus { text-align: center; padding-top: 24px; }
@@ -871,6 +873,10 @@ button.page-row:hover { background: var(--surface-2); }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.tag-menu { position: fixed; z-index: 60; padding: 6px 8px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); transform-origin: top left; animation: tray-in 120ms var(--ease-out); }
+.tag-menu .open { display: block; width: 100%; margin-bottom: 4px; padding: 4px 6px; border: 0; border-radius: 4px; background: none; font: inherit; font-size: 13px; text-align: left; color: var(--ink); cursor: pointer; }
+.tag-menu .open:hover { background: var(--surface-2); }
+.tag-menu .hint { font-size: 12px; color: var(--ink-3); padding: 2px 6px; }
 .color-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 2px; }
 .color-pick button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer; box-shadow: 0 0 0 2px var(--bg), 0 0 0 2px transparent; transition: box-shadow 120ms var(--ease-out), transform 120ms var(--ease-out); }
 .color-pick button:hover { transform: scale(1.12); }

@@ -2,7 +2,10 @@ import { createMemo, createResource, For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { CalendarEvent } from "../types";
+import type { CalendarEvent, TagUse } from "../types";
+import { attempt } from "../notify";
+import { ColorSwatches } from "./shared_fields";
+import { TAG_COLORS } from "./settings/tags";
 import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
@@ -24,12 +27,24 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
   const [events, { refetch }] = createResource(() => props.store.api.taggedEvents(props.name).catch(() => [] as CalendarEvent[]));
   const total = () => tasks().length + pages().length + (events()?.length || 0);
 
-  const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
+  // A tag only exists on the server once something carries it, so a fresh name has no swatches yet.
+  const [tag] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)).catch(() => undefined));
+  const recolor = (t: TagUse, color: string) => attempt(async () => {
+    const next = await props.store.api.updateTag(t.id, { color });
+    props.store.setTagColor(next.name, next.color);
+  });
+
+  const openEvent =(event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
 
   return (
     <>
       <header>
-        <h1><span class={tagChipClass(store().tagColors[props.name])}>#{props.name}</span></h1>
+        <h1><span class={tagChipClass(store().tagColors[props.name])} data-tag-menu={props.name}>#{props.name}</span></h1>
+        <Show when={tag()}>{(t) => (
+          <div class="actions">
+            <ColorSwatches colors={TAG_COLORS} value={store().tagColors[props.name] || "gray"} label={`Colour of #${props.name}`} onChange={(c) => recolor(t(), c)} />
+          </div>
+        )}</Show>
       </header>
       <Show when={total() === 0 && !events.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
       <Show when={tasks().length}>

@@ -190,7 +190,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
-            <button class="tag" onClick={() => props.tools.openTab(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
+            <button class="tag" data-tag-menu={name} onClick={() => props.tools.openTab(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>

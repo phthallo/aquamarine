@@ -20,6 +20,17 @@ const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "W
 const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
 type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task };
 
+// A block takes the colour of its first coloured tag, and right-clicking it
+// opens that tag's menu (or the first tag's, when none is coloured).
+function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
+  const color = (tags || []).map((t) => colors[t]).find(Boolean);
+  return color ? ` tagged c-${color}` : "";
+}
+const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.task.tags);
+function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
+  return (tags || []).find((t) => colors[t]) || tags?.[0];
+}
+
 // The view mode survives leaving and reopening the screen within a session.
 let lastMode: Mode = "week";
 
@@ -176,10 +187,10 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             <For each={columns()}>{({ day }) => (
               <div class="allday">
                 <For each={day.events.filter((e) => e.all_day)}>{(event) => (
-                  <button type="button" class="block event" title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
+                  <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
                 )}</For>
                 <For each={day.due}>{(task) => (
-                  <button type="button" class="block" title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
+                  <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
                 )}</For>
               </div>
             )}</For>
@@ -205,7 +216,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <For each={blocks}>{(block) => (
                   <button
                     type="button"
-                    class={block.item.kind === "event" ? "block event" : `block${block.item.kind === "task" && block.item.task.status === "done" ? " done" : ""}`}
+                    class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
+                      + tagClass(blockTags(block.item), store().tagColors)}
+                    data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={blockStyle(block, firstHour())}
                     title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}

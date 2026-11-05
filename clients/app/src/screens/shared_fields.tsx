@@ -196,7 +196,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
     <div class="pick" id={`${props.id}-field`}>
       <div class="box" onClick={() => input.focus()}>
         <For each={chosen()}>{(value) => (
-          <span class={props.chipClass?.(value) || "chip"}>
+          <span class={props.chipClass?.(value) || "chip"} data-tag-menu={props.hash ? value : undefined}>
             <span>{value}</span>
             <button type="button" aria-label={`Remove ${value}`} onClick={(e) => { e.stopPropagation(); remove(value); input.focus(); }}><X /></button>
           </span>

@@ -234,7 +234,7 @@ export function PageTree(props: TreeProps) {
           <Show when={p.page.favorite}><span class="star" title="Favorite">★</span></Show>
           <Show when={p.page.tags?.length}>
             <span class="tags">
-              <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])}>{tag}</span>}</For>
+              <For each={p.page.tags.slice(0, 3)}>{(tag) => <span class={tagChipClass(store().tagColors[tag])} data-tag-menu={tag}>{tag}</span>}</For>
             </span>
           </Show>
           <span class="when">{fmtRelative(p.page.updated_at)}</span>
