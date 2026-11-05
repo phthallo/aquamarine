@@ -7,9 +7,25 @@ import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
 import { Row } from "./row";
 import {
-  TOKENS, PRESETS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, importTheme,
-  matchingPreset, presetPrefs, snapshot, snapshotPrefs, type SchemeTokens, type ThemeSnapshot, type Tokens
+  TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme,
+  matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs,
+  type Preset, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens
 } from "../../theme";
+
+const families = presetFamilies();
+
+function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
+  const t = () => props.preset.tokens;
+  return (
+    <button
+      type="button"
+      class="preset"
+      aria-pressed={props.pressed}
+      style={{ "--p-bg": t().bg, "--p-surface": t().surface, "--p-line": t().line, "--p-ink": t().ink, "--p-accent": t().accent }}
+      onClick={() => props.onClick()}
+    ><span class="swatches" aria-hidden="true"><i /><i /><i /></span>{props.label}</button>
+  );
+}
 
 // The part of Appearance below the plain preferences: presets, the token
 // overrides for the scheme on screen, and saved themes with import and
@@ -49,6 +65,13 @@ export function ThemeEditor(props: { store: Store }) {
   const tokens = (): Tokens => all()[scheme()] || {};
   const saved = () => cleanSaved(prefs().themes);
   const preset = () => matchingPreset(prefs());
+  const activeFamily = () => families.find((f) => f.presets.some((p) => p.id === preset()?.id));
+  // A family's card shows the variant in use, or the one picking it would apply.
+  const shownVariant = (f: PresetFamily) => (activeFamily() === f ? preset()! : familyVariant(f, scheme()));
+  const withVariants = () => {
+    const f = activeFamily();
+    return f && f.presets.length > 1 ? f : undefined;
+  };
   const [name, setName] = createSignal("");
   let picker!: HTMLInputElement;
 
@@ -113,16 +136,22 @@ export function ThemeEditor(props: { store: Store }) {
     <>
       <Row label="Preset" hint="Sets the theme and its colours. Font and density stay as they are, and so does the accent unless the preset has its own." block>
         <div class="preset-grid">
-          <For each={PRESETS}>{(p) => (
-            <button
-              type="button"
-              class="preset"
-              aria-pressed={preset()?.id === p.id}
-              style={{ "--p-bg": p.tokens.bg, "--p-surface": p.tokens.surface, "--p-line": p.tokens.line, "--p-ink": p.tokens.ink, "--p-accent": p.tokens.accent }}
-              onClick={() => save(presetPrefs(p))}
-            ><span class="swatches" aria-hidden="true"><i /><i /><i /></span>{p.name}</button>
+          <For each={families}>{(f) => (
+            <PresetButton
+              preset={shownVariant(f)}
+              label={f.name}
+              pressed={activeFamily()?.name === f.name}
+              onClick={() => activeFamily()?.name !== f.name && save(presetPrefs(familyVariant(f, scheme())))}
+            />
           )}</For>
         </div>
+        <Show when={withVariants()}>{(f) => (
+          <div class="preset-grid variants" role="group" aria-label={`${f().name} variants`}>
+            <For each={f().presets}>{(p) => (
+              <PresetButton preset={p} label={p.variant || p.name} pressed={preset()?.id === p.id} onClick={() => save(presetPrefs(p))} />
+            )}</For>
+          </div>
+        )}</Show>
       </Row>
       <div class="row block tokens">
         <div>

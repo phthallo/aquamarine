@@ -5,6 +5,8 @@
 // are snapshots of those preferences, and a theme file is one such snapshot
 // with a format marker.
 
+import { applyFavicon } from "./logo";
+
 export type Scheme = "light" | "dark";
 export type Tokens = Record<string, string>;
 export type SchemeTokens = Partial<Record<Scheme, Tokens>>;
@@ -35,7 +37,9 @@ export interface Look { theme: string; accent: string; font: string; density: st
 // per scheme, and the custom CSS.
 export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string }
 
-export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens }
+// `family` and `variant` group presets that are flavours of one theme, such
+// as the four Catppuccin palettes, for pickers that choose them in two steps.
+export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens; family?: string; variant?: string }
 
 export const PRESETS: Preset[] = [
   { id: "default", name: "Default", base: "system", tokens: {} },
@@ -43,20 +47,20 @@ export const PRESETS: Preset[] = [
   { id: "mono", name: "Mono", base: "light", tokens: { bg: "#ffffff", surface: "#f2f2f2", "surface-2": "#e6e6e6", line: "#cfcfcf", ink: "#111111", "ink-2": "#555555", radius: "0px" } },
   { id: "midnight", name: "Midnight", base: "dark", tokens: { bg: "#0f1420", surface: "#171d2c", "surface-2": "#1f2638", line: "#2a3348", ink: "#e6ebf5", "ink-2": "#9aa6c0", radius: "8px" } },
   { id: "forest", name: "Forest", base: "dark", tokens: { bg: "#111a15", surface: "#18241d", "surface-2": "#1f2f26", line: "#2b3f33", ink: "#e4ece6", "ink-2": "#9fb3a6", radius: "4px" } },
-  { id: "catppuccin-latte", name: "Catppuccin Latte", base: "light", tokens: { bg: "#eff1f5", surface: "#e6e9ef", "surface-2": "#dce0e8", line: "#ccd0da", ink: "#4c4f69", "ink-2": "#5c5f77", accent: "#8839ef", "accent-ink": "#eff1f5" } },
-  { id: "catppuccin-frappe", name: "Catppuccin Frappé", base: "dark", tokens: { bg: "#303446", surface: "#414559", "surface-2": "#51576d", line: "#51576d", ink: "#c6d0f5", "ink-2": "#a5adce", accent: "#ca9ee6", "accent-ink": "#232634" } },
-  { id: "catppuccin-macchiato", name: "Catppuccin Macchiato", base: "dark", tokens: { bg: "#24273a", surface: "#363a4f", "surface-2": "#494d64", line: "#494d64", ink: "#cad3f5", "ink-2": "#a5adcb", accent: "#c6a0f6", "accent-ink": "#181926" } },
-  { id: "catppuccin-mocha", name: "Catppuccin Mocha", base: "dark", tokens: { bg: "#1e1e2e", surface: "#313244", "surface-2": "#45475a", line: "#45475a", ink: "#cdd6f4", "ink-2": "#a6adc8", accent: "#cba6f7", "accent-ink": "#11111b" } },
-  { id: "dracula", name: "Dracula", base: "dark", tokens: { bg: "#282a36", surface: "#343746", "surface-2": "#424450", line: "#44475a", ink: "#f8f8f2", "ink-2": "#c4c9d7", accent: "#bd93f9", "accent-ink": "#282a36" } },
-  { id: "alucard", name: "Alucard", base: "light", tokens: { bg: "#fffbeb", surface: "#f3f0e8", "surface-2": "#e7e5e4", line: "#cfcfde", ink: "#1f1f1f", "ink-2": "#635d97", accent: "#644ac9", "accent-ink": "#fffbeb" } },
-  { id: "everforest-dark-hard", name: "Everforest Dark Hard", base: "dark", tokens: { bg: "#272e33", surface: "#2e383c", "surface-2": "#374145", line: "#414b50", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#272e33" } },
-  { id: "everforest-dark", name: "Everforest Dark", base: "dark", tokens: { bg: "#2d353b", surface: "#343f44", "surface-2": "#3d484d", line: "#475258", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#2d353b" } },
-  { id: "everforest-dark-soft", name: "Everforest Dark Soft", base: "dark", tokens: { bg: "#333c43", surface: "#3a464c", "surface-2": "#434f55", line: "#4d5960", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#333c43" } },
-  { id: "everforest-light-hard", name: "Everforest Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fffbef" } },
-  { id: "everforest-light", name: "Everforest Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fdf6e3" } },
-  { id: "everforest-light-soft", name: "Everforest Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#f3ead3" } },
-  { id: "nord", name: "Nord", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#d8dee9", accent: "#88c0d0", "accent-ink": "#2e3440" } },
-  { id: "nord-light", name: "Nord Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } }
+  { id: "catppuccin-latte", name: "Catppuccin Latte", family: "Catppuccin", variant: "Latte", base: "light", tokens: { bg: "#eff1f5", surface: "#e6e9ef", "surface-2": "#dce0e8", line: "#ccd0da", ink: "#4c4f69", "ink-2": "#5c5f77", accent: "#8839ef", "accent-ink": "#eff1f5" } },
+  { id: "catppuccin-frappe", name: "Catppuccin Frappé", family: "Catppuccin", variant: "Frappé", base: "dark", tokens: { bg: "#303446", surface: "#414559", "surface-2": "#51576d", line: "#51576d", ink: "#c6d0f5", "ink-2": "#a5adce", accent: "#ca9ee6", "accent-ink": "#232634" } },
+  { id: "catppuccin-macchiato", name: "Catppuccin Macchiato", family: "Catppuccin", variant: "Macchiato", base: "dark", tokens: { bg: "#24273a", surface: "#363a4f", "surface-2": "#494d64", line: "#494d64", ink: "#cad3f5", "ink-2": "#a5adcb", accent: "#c6a0f6", "accent-ink": "#181926" } },
+  { id: "catppuccin-mocha", name: "Catppuccin Mocha", family: "Catppuccin", variant: "Mocha", base: "dark", tokens: { bg: "#1e1e2e", surface: "#313244", "surface-2": "#45475a", line: "#45475a", ink: "#cdd6f4", "ink-2": "#a6adc8", accent: "#cba6f7", "accent-ink": "#11111b" } },
+  { id: "dracula", name: "Dracula", family: "Dracula", variant: "Dracula", base: "dark", tokens: { bg: "#282a36", surface: "#343746", "surface-2": "#424450", line: "#44475a", ink: "#f8f8f2", "ink-2": "#c4c9d7", accent: "#bd93f9", "accent-ink": "#282a36" } },
+  { id: "alucard", name: "Alucard", family: "Dracula", variant: "Alucard", base: "light", tokens: { bg: "#fffbeb", surface: "#f3f0e8", "surface-2": "#e7e5e4", line: "#cfcfde", ink: "#1f1f1f", "ink-2": "#635d97", accent: "#644ac9", "accent-ink": "#fffbeb" } },
+  { id: "everforest-dark-hard", name: "Everforest Dark Hard", family: "Everforest", variant: "Dark Hard", base: "dark", tokens: { bg: "#272e33", surface: "#2e383c", "surface-2": "#374145", line: "#414b50", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#272e33" } },
+  { id: "everforest-dark", name: "Everforest Dark", family: "Everforest", variant: "Dark", base: "dark", tokens: { bg: "#2d353b", surface: "#343f44", "surface-2": "#3d484d", line: "#475258", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#2d353b" } },
+  { id: "everforest-dark-soft", name: "Everforest Dark Soft", family: "Everforest", variant: "Dark Soft", base: "dark", tokens: { bg: "#333c43", surface: "#3a464c", "surface-2": "#434f55", line: "#4d5960", ink: "#d3c6aa", "ink-2": "#9da9a0", accent: "#a7c080", "accent-ink": "#333c43" } },
+  { id: "everforest-light-hard", name: "Everforest Light Hard", family: "Everforest", variant: "Light Hard", base: "light", tokens: { bg: "#fffbef", surface: "#f8f5e4", "surface-2": "#f2efdf", line: "#bec5b2", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fffbef" } },
+  { id: "everforest-light", name: "Everforest Light", family: "Everforest", variant: "Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fdf6e3" } },
+  { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#f3ead3" } },
+  { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#d8dee9", accent: "#88c0d0", "accent-ink": "#2e3440" } },
+  { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } }
 ];
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|color|color-mix)\([^;{}]*\)|[a-z]+)$/i;
@@ -142,6 +146,7 @@ export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const custom = sheet(doc, "custom-css");
   custom.textContent = String(prefs.custom_css || "");
   doc.head.append(custom);
+  applyFavicon(doc);
 }
 
 // Which scheme the theme preference shows right now.
@@ -166,6 +171,26 @@ export function presetPrefs(preset: Preset): Record<string, unknown> {
   const tokens: SchemeTokens = {};
   if (preset.base !== "system") tokens[preset.base] = { ...preset.tokens };
   return { theme: preset.base, theme_tokens: tokens };
+}
+
+export interface PresetFamily { name: string; presets: Preset[] }
+
+// Presets grouped by family, in the order each family first appears.
+export function presetFamilies(presets: Preset[] = PRESETS): PresetFamily[] {
+  const out: PresetFamily[] = [];
+  for (const p of presets) {
+    const name = p.family || p.name;
+    let family = out.find((f) => f.name === name);
+    if (!family) out.push((family = { name, presets: [] }));
+    family.presets.push(p);
+  }
+  return out;
+}
+
+// The variant to switch to when a family is picked: the first that keeps
+// the scheme on screen, so choosing a theme doesn't flip light and dark.
+export function familyVariant(family: PresetFamily, scheme: Scheme): Preset {
+  return family.presets.find((p) => p.base === "system" || p.base === scheme) || family.presets[0];
 }
 
 // Postgres jsonb reorders keys, so tokens are compared sorted.

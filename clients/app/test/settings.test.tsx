@@ -84,6 +84,22 @@ describe("settings", () => {
     expect((store.preferences.theme_tokens as { light: Record<string, string> }).light.bg).toBeUndefined();
   });
 
+  it("picks a preset family in the current scheme, then switches its variant", async () => {
+    const { store, el, button } = await open({ theme: "dark" }, "theme");
+    const tokens = (id: string) => PRESETS.find((p) => p.id === id)!.tokens;
+    expect(el.querySelector(".preset-grid.variants")).toBeNull();
+
+    button("Catppuccin").click();
+    expect(store.preferences.theme_tokens).toEqual({ dark: tokens("catppuccin-frappe") });
+    expect(button("Catppuccin").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Frappé").getAttribute("aria-pressed")).toBe("true");
+
+    button("Latte").click();
+    expect(store.preferences.theme).toBe("light");
+    expect(store.preferences.theme_tokens).toEqual({ light: tokens("catppuccin-latte") });
+    expect(button("Catppuccin").getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("saves the look under a name, brings it back, exports it and imports a file", async () => {
     const { store, el, button, rowOf } = await open({ theme: "dark", font: "mono", custom_css: ".a { }" }, "theme");
     type(el.querySelector<HTMLInputElement>('input[aria-label="Theme name"]')!, "Night");
