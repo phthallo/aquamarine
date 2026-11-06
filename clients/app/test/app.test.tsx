@@ -201,12 +201,12 @@ describe("app", () => {
         { id: "t2", title: "Call the bank", status: "inbox", position: 2, tags: [] }
       ]
     });
-    location.hash = "#/inbox";
+    location.hash = "#/tasks/list";
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     render(() => <App store={store} />);
     await store.refresh();
     await wait();
-    const focused = () => (document.activeElement as HTMLElement).querySelector(".title")?.textContent;
+    const focused = () => (document.activeElement as HTMLElement).querySelector(".open-task")?.textContent;
 
     fireEvent.keyDown(document.activeElement || document.body, { key: "ArrowDown" });
     expect(focused()).toBe("Buy milk");
@@ -238,11 +238,11 @@ describe("app", () => {
     const click = (el: HTMLElement, detail: number) => fireEvent.click(el, { detail, button: 0 });
     const settle = () => wait(200);
 
-    click(link("inbox"), 1);
+    click(link("tasks"), 1);
     await wait();
     expect(tabs()).toEqual(["*Today"]);
     await settle();
-    expect(tabs()).toEqual(["*Inbox"]);
+    expect(tabs()).toEqual(["*Tasks"]);
 
     click(link("calendar"), 1);
     // The second press would otherwise select the link's text.
@@ -251,20 +251,20 @@ describe("app", () => {
     expect(press.defaultPrevented).toBe(true);
     click(link("calendar"), 2);
     await settle();
-    expect(tabs()).toEqual(["Inbox", "*Calendar"]);
+    expect(tabs()).toEqual(["Tasks", "*Calendar"]);
 
     // A second click after the wait ran is not a double click.
     click(link("routines"), 1);
     await settle();
     click(link("routines"), 2);
     await settle();
-    expect(tabs()).toEqual(["Inbox", "*Routines"]);
+    expect(tabs()).toEqual(["Tasks", "*Routines"]);
 
     // Switching tabs during the wait opens the link in the tab it was clicked from.
     click(link("pages"), 1);
-    click(tab("Inbox"), 1);
+    click(tab("Tasks"), 1);
     await settle();
-    expect(tabs()).toEqual(["*Inbox", "Pages"]);
+    expect(tabs()).toEqual(["*Tasks", "Pages"]);
 
     // Enter on a focused link is a click with detail 0 and opens at once.
     click(link("today"), 0);
@@ -280,10 +280,10 @@ describe("app", () => {
     expect(location.hash).toBe("#/tasks/list");
 
     await store.updatePreferences({ double_click_new_tab: false });
-    click(link("inbox"), 1);
-    click(link("inbox"), 2);
+    click(link("tasks"), 1);
+    click(link("tasks"), 2);
     await wait();
-    expect(tabs()).toEqual(["*Inbox", "Pages"]);
+    expect(tabs()).toEqual(["*Tasks", "Pages"]);
     store.stop();
   });
 
@@ -321,7 +321,7 @@ describe("app", () => {
     window.dispatchEvent(pointer("pointermove", 30));
     today.dispatchEvent(pointer("pointermove", 10));
     window.dispatchEvent(pointer("pointerup", 10));
-    expect(links(root).slice(0, 3)).toEqual(["calendar", "today", "inbox"]);
+    expect(links(root).slice(0, 3)).toEqual(["calendar", "today", "tasks"]);
 
     fireEvent.contextMenu(link(root, "routines"));
     await wait();
@@ -337,7 +337,7 @@ describe("app", () => {
     const second = render(() => <App store={again} />);
     await again.refresh();
     await wait();
-    expect(links(second.container)).toEqual(["calendar", "today", "inbox", "tasks", "projects", "pages"]);
+    expect(links(second.container)).toEqual(["calendar", "today", "tasks", "pages"]);
     again.stop();
   });
 });

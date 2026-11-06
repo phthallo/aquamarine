@@ -301,7 +301,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
     meta.push(<span class={late ? "late" : ""}>{dayLabel(day, ctx.today)}{task.scheduled_at ? ` ${time(task.scheduled_at, ctx.timeFormat, ctx.tz)}` : ""}</span>);
   }
   if (task.duration_minutes) meta.push(<span>{minutes(task.duration_minutes)}</span>);
-  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()}>{project.name}</span>);
+  if (project && !compact) meta.push(<span class={`chip proj ${project.color ? `c-${project.color}` : ""}`.trim()} data-project={project.id}>{project.name}</span>);
   if (!compact) for (const tag of task.tags || []) meta.push(<span class={tagChipClass(ctx.tagColors[tag])} data-tag={tag}>{tag}</span>);
   const priority = task.priority || 0;
   const movable = Boolean(ctx.onMove);
@@ -310,7 +310,11 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
     <div
       class={["vcard", done ? "done" : "", compact ? "compact" : ""].join(" ").trim()}
       draggable={movable ? true : undefined}
+      tabIndex={-1}
       data-id={task.id}
+      data-row=""
+      data-task-id={task.id}
+      data-ref={`task:${task.id}`}
       onClick={() => ctx.onOpen?.(task)}
       onDragStart={movable ? (e) => {
         dragged = task;
@@ -322,7 +326,7 @@ function card(task: Task, ctx: Ctx, { showDay = true, compact = false }: CardOpt
       } : undefined}
       onDragEnd={movable ? (e) => { dragged = null; e.currentTarget.classList.remove("dragging"); } : undefined}
     >
-      <button type="button" class={done ? "check-btn on" : "check-btn"} aria-label={done ? "Reopen" : "Done"} onClick={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }}>✓</button>
+      <button type="button" class={done ? "check-btn on" : "check-btn"} aria-label={done ? "Reopen" : "Done"} onClick={(e) => { e.stopPropagation(); ctx.onToggle?.(task); }}>{done ? "✓" : ""}</button>
       <div class="vbody">
         <button type="button" class="vtitle open-task">
           {task.title}

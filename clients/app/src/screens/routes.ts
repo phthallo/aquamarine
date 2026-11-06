@@ -1,19 +1,17 @@
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import { todayScreen } from "./today";
-import { inboxScreen } from "./inbox";
 import { calendarScreen } from "./calendar";
 import { pagesScreen, pageScreen } from "./pages";
-import { projectsScreen } from "./projects";
-import { notificationsScreen } from "./notifications";
 import { searchScreen } from "./search";
 import { viewsScreen } from "./views";
 import { tagScreen } from "./tag";
 import { extensionViewScreen } from "../extensions/view";
+import { currentRoute } from "../merged_routes";
 
 export const ROUTE_NAMES: Record<string, string> = {
-  today: "Today", inbox: "Inbox", tasks: "Tasks", calendar: "Calendar", projects: "Projects", routines: "Routines", pages: "Pages", settings: "Settings",
-  focus: "Focus", notifications: "Notifications", search: "Search", report: "Report"
+  today: "Today", tasks: "Tasks", calendar: "Calendar", routines: "Routines", pages: "Pages", settings: "Settings",
+  focus: "Focus", search: "Search"
 };
 
 // Screens off the usual start pages load on first visit, keeping them out of
@@ -37,15 +35,17 @@ function lazyScreen(load: () => Promise<Screen>): Screen {
 }
 
 const SCREENS: Record<string, (store: Store, nav: Nav) => Screen> = {
-  today: todayScreen, inbox: inboxScreen, calendar: calendarScreen, projects: projectsScreen, pages: pagesScreen, notifications: notificationsScreen, search: searchScreen,
-  routines: (store, nav) => lazyScreen(async () => (await import("./routines")).routinesScreen(store, nav)),
-  report: (store, nav) => lazyScreen(async () => (await import("./report")).reportScreen(store, nav))
+  today: todayScreen, calendar: calendarScreen, pages: pagesScreen, search: searchScreen,
+  routines: (store, nav) => lazyScreen(async () => (await import("./routines")).routinesScreen(store, nav))
 };
 
 // The screen for a plain route: one the shell shows in the main view, or a
 // pane embeds as a widget. Routes that need the tab's own state (a filtered
 // task list, a new page) are built by the shell.
 export function screenFor(store: Store, nav: Nav, path: string): Screen {
+  const merged = currentRoute(path);
+  if (merged.filter) return viewsScreen(store, nav, merged.route.split("/")[1], { scope: "local", filter: merged.filter });
+  path = merged.route;
   const [head, id] = path.split("/");
   if (head === "routines" && id) return lazyScreen(async () => (await import("./routines")).routineRunScreen(store, nav, id));
   if (head === "focus") return lazyScreen(async () => (await import("./focus")).focusScreen(store, nav, id || undefined));

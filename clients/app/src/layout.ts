@@ -4,6 +4,8 @@
 // so every client reads the same shape. Nodes are passed by reference;
 // the tree is small enough that parents are found by walking it.
 
+import { currentRoute } from "./merged_routes";
+
 export interface Widget {
   kind: string;
   page_id?: string;
@@ -52,7 +54,11 @@ export function normalizeLayout(raw: unknown): Layout {
   if (!raw || typeof raw !== "object") return out;
   const data = raw as Record<string, any>;
   if (Array.isArray(data.tabs) && data.tabs.length) {
-    out.tabs = data.tabs.filter((t: any) => t && typeof t.route === "string").map((t: any) => ({ route: t.route, ...(t.filter ? { filter: t.filter } : {}) }));
+    out.tabs = data.tabs.filter((t: any) => t && typeof t.route === "string").map((t: any) => {
+      const merged = currentRoute(t.route);
+      const filter = merged.filter || t.filter;
+      return { route: merged.route, ...(filter ? { filter } : {}) };
+    });
     if (!out.tabs.length) out.tabs = [{ route: "today" }];
   }
   out.active = Math.min(Math.max(0, Number(data.active) || 0), out.tabs.length - 1);

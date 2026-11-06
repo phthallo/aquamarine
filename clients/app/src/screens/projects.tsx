@@ -1,68 +1,65 @@
 import { createSignal, onCleanup, For, Show } from "solid-js";
 import { render } from "solid-js/web";
-import { mountScreen, useStore } from "../solid";
+import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Nav, Screen } from "./shell";
 import type { Project } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { ColorSwatches, Field, Picker, knownTags } from "./shared_fields";
-import { tagChipClass } from "../views/task_views";
+import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { draggable, dropTarget, type Payload } from "../dnd";
-import { moveTask } from "../task_drop";
+import { moveTask, type TaskDestination } from "../task_drop";
+import { normalizeFilter, type TaskFilter } from "../views/task_filters";
+import { FileText, Pencil, Plus } from "lucide-solid";
 
 // The server's Project::COLORS; the shared stylesheet has a `c-<name>` class for each.
 export const PROJECT_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
-// Active projects in their order, with the archived ones below. Rows drag
-// to reorder; a click opens the editor.
-export function Projects(props: { store: Store; nav: Pick<Nav, "open"> }) {
+// The row above the task views: all open tasks, the inbox, then each active
+// project. A chip sets the view's filter; a task dropped on one moves into
+// it; project chips drag to reorder. The active project's page and editor
+// sit at the end.
+export function ProjectBar(props: { store: Store; filter: TaskFilter; onFilter: (filter: TaskFilter) => void; openPage: (id: string) => void }) {
   const store = useStore(props.store);
-  const [name, setName] = createSignal("");
-  const [color, setColor] = createSignal("blue");
+  const f = () => normalizeFilter(props.filter);
   const openCount = (p: Project) => [...store().tasks.values()].filter((t) => t.project_id === p.id && t.status !== "done").length;
+  const isAll = () => !f().project_id && f().status === "open";
+  const isInbox = () => !f().project_id && f().status === "inbox";
+  const active = () => (f().project_id ? store().projects.get(f().project_id) : undefined);
+  const pick = (patch: Partial<TaskFilter>) => props.onFilter({ ...f(), status: "open", project_id: "", ...patch });
 
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
-    const title = name().trim();
-    if (!title) return;
-    const ok = await attempt(() => props.store.createProject({ name: title, color: color() }));
-    if (ok) setName("");
-  }
-
-  // A task dropped on a project row moves into that project.
-  function taskTarget(el: HTMLElement, projectId: string) {
+  function taskTarget(el: HTMLElement, to: TaskDestination) {
     const clear = () => el.classList.remove("drop-into");
     onCleanup(dropTarget(el, {
       accepts: (p: Payload) => p.type === "task",
       over: () => el.classList.add("drop-into"),
       leave: clear,
       drop: (p) => {
-        if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, { kind: "project", project_id: projectId }));
+        clear();
+        if (p.type === "task" && p.task_id) attempt(() => moveTask(props.store, p.task_id!, to));
       }
     }));
   }
 
-  // The insertion index comes from the pointer against each row's middle.
   function reorderTarget(list: HTMLElement) {
-    const rows = () => [...list.querySelectorAll<HTMLElement>(".project-row")];
+    const chips = () => [...list.querySelectorAll<HTMLElement>(".chip.project")];
     const indexAt = (e: MouseEvent) => {
-      const i = rows().findIndex((r) => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
-      return i < 0 ? rows().length : i;
+      const i = chips().findIndex((c) => { const b = c.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; });
+      return i < 0 ? chips().length : i;
     };
-    const clear = () => { for (const r of rows()) r.classList.remove("drop-before", "drop-after"); };
+    const clear = () => { for (const c of chips()) c.classList.remove("drop-before", "drop-after"); };
     onCleanup(dropTarget(list, {
       accepts: (p: Payload) => p.type === "project",
       over: (_p, e) => {
         clear();
-        const all = rows();
+        const all = chips();
         const i = indexAt(e);
         (all[i] || all[all.length - 1])?.classList.add(all[i] ? "drop-before" : "drop-after");
       },
       leave: clear,
       drop: (p, e) => {
+        clear();
         if (p.type !== "project") return;
         const ids = props.store.projectList.map((x) => x.id);
         const from = ids.indexOf(p.project_id);
@@ -76,65 +73,61 @@ export function Projects(props: { store: Store; nav: Pick<Nav, "open"> }) {
     }));
   }
 
+  async function add() {
+    const made = await projectEditor(props.store);
+    if (made) pick({ project_id: made });
+  }
+
   return (
-    <>
-      <header><h1>Projects</h1></header>
-      <div class="list" ref={reorderTarget}>
-        <For each={store().projectList} fallback={<div class="empty">No projects yet</div>}>{(p) => (
-          <div
-            class={`project-row c-${p.color || "gray"}`}
-            tabIndex={0}
-            ref={(el) => taskTarget(el, p.id)}
-            {...draggable({ type: "project", project_id: p.id }, p.name)}
-            onClick={() => projectEditor(props.store, p.id)}
-          >
-            <span class="dot" />
-            <span class="name">{p.name}</span>
-            <Show when={p.keyword}>{(keyword) => <span class={tagChipClass(store().tagColors[keyword()])}>{keyword()}</span>}</Show>
-            <span class="count">{openCount(p)} open</span>
-            <Button size="sm" variant="ghost" onClick={(e: MouseEvent) => { e.stopPropagation(); props.nav.open("tasks/list", { filter: { project_id: p.id } }); }}>Tasks</Button>
-          </div>
-        )}</For>
-      </div>
-      <form class="new-project" onSubmit={add}>
-        <input type="text" placeholder="New project" aria-label="New project" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <ColorSwatches colors={PROJECT_COLORS} value={color()} label="Colour" onChange={setColor} />
-        <Button type="submit" variant="outline" disabled={!name().trim()}>Add</Button>
-      </form>
+    <div class="project-bar" role="toolbar" aria-label="Projects" ref={reorderTarget}>
+      <button type="button" class="chip" aria-pressed={isAll()} onClick={() => pick({})}>All</button>
+      <button type="button" class="chip" aria-pressed={isInbox()} ref={(el) => taskTarget(el, { kind: "inbox" })} onClick={() => pick({ status: "inbox" })}>
+        Inbox<Show when={store().inbox.length}><span class="count">{store().inbox.length}</span></Show>
+      </button>
+      <For each={store().projectList}>{(p) => (
+        <button
+          type="button"
+          class={`chip project c-${p.color || "gray"}`}
+          aria-pressed={f().project_id === p.id}
+          ref={(el) => taskTarget(el, { kind: "project", project_id: p.id })}
+          onClick={() => pick({ project_id: p.id })}
+          onDblClick={() => projectEditor(props.store, p.id)}
+          {...draggable({ type: "project", project_id: p.id }, p.name)}
+        >
+          <span class="dot" />{p.name}<Show when={openCount(p)}><span class="count">{openCount(p)}</span></Show>
+        </button>
+      )}</For>
+      <button type="button" class="chip add" aria-label="New project" title="New project" onClick={add}><Plus size={13} /></button>
       <Show when={store().archivedProjects.length}>
-        <section class="section">
-          <h2>Archived <span class="count">{store().archivedProjects.length}</span></h2>
-          <For each={store().archivedProjects}>{(p) => (
-            <div class={`project-row archived c-${p.color || "gray"}`}>
-              <span class="dot" />
-              <span class="name">{p.name}</span>
-              <Button size="sm" variant="ghost" onClick={() => attempt(() => props.store.restoreProject(p.id))}>Restore</Button>
-            </div>
-          )}</For>
-        </section>
+        <button type="button" class="chip quiet" onClick={() => archivedProjects(props.store)}>Archived<span class="count">{store().archivedProjects.length}</span></button>
       </Show>
-    </>
+      <Show when={active()}>{(p) => (
+        <span class="project-tools">
+          <Show when={p().page_id}>{(pageId) => (
+            <button type="button" class="icon-btn" title="Open project page" aria-label="Open project page" onClick={() => props.openPage(pageId())}><FileText size={14} /></button>
+          )}</Show>
+          <button type="button" class="icon-btn" title="Edit project" aria-label="Edit project" onClick={() => projectEditor(props.store, p().id)}><Pencil size={14} /></button>
+        </span>
+      )}</Show>
+    </div>
   );
 }
 
-export function projectsScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Projects store={store} nav={nav} />, "page projects");
-}
-
-// Edits one project's name, colour and capture keyword, and archives or
-// deletes it. Resolves once the dialog closes.
-export function projectEditor(store: Store, id: string): Promise<void> {
+// Edits one project's name, colour, capture keyword and page, and archives
+// or deletes it; without an id, makes a new one. Resolves with the project's
+// id once saved, or null.
+export function projectEditor(store: Store, id?: string): Promise<string | null> {
   return new Promise((resolve) => {
     const dispose = render(() => {
-      const close = () => {
+      const close = (saved: string | null) => {
         queueMicrotask(dispose);
-        resolve();
+        resolve(saved);
       };
       return (
-        <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
+        <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
           <DialogContent class="project-editor">
-            <Show when={store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
-              {(project) => <ProjectEditor store={store} project={project()} onClose={close} />}
+            <Show when={!id || store.projects.get(id)} fallback={<p class="muted">This project was deleted.</p>}>
+              <ProjectEditor store={store} project={id ? store.projects.get(id) : undefined} onClose={close} />
             </Show>
           </DialogContent>
         </Dialog>
@@ -143,33 +136,45 @@ export function projectEditor(store: Store, id: string): Promise<void> {
   });
 }
 
-function ProjectEditor(props: { store: Store; project: Project; onClose: () => void }) {
-  const [name, setName] = createSignal(props.project.name);
-  const [color, setColor] = createSignal(props.project.color || "gray");
-  const [keyword, setKeyword] = createSignal(props.project.keyword || "");
+function ProjectEditor(props: { store: Store; project?: Project; onClose: (saved: string | null) => void }) {
+  const [name, setName] = createSignal(props.project?.name || "");
+  const [color, setColor] = createSignal(props.project?.color || "blue");
+  const [keyword, setKeyword] = createSignal(props.project?.keyword || "");
+  const [pageId, setPageId] = createSignal(props.project?.page_id || "");
 
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
+  async function save(e?: SubmitEvent) {
+    e?.preventDefault();
     const title = name().trim();
-    if (!title) return;
-    const ok = await attempt(() => props.store.updateProject(props.project.id, { name: title, color: color(), keyword: keyword().trim() || null }));
-    if (ok) props.onClose();
+    if (!title) return null;
+    setPageId(linkedPage(props.store, pageId(), title) || "");
+    const attrs = { name: title, color: color(), keyword: keyword().trim() || null, page_id: pageId() || null };
+    let saved: Project | undefined;
+    const ok = await attempt(async () => {
+      saved = props.project ? await props.store.updateProject(props.project.id, attrs) : await props.store.createProject(attrs);
+    });
+    if (!ok || !saved) return null;
+    props.onClose(saved.id);
+    return saved.id;
+  }
+
+  async function openPage() {
+    if (await save()) location.hash = `#/page/${pageId()}`;
   }
 
   async function archive() {
-    await attempt(() => props.store.archiveProject(props.project.id));
-    props.onClose();
+    await attempt(() => props.store.archiveProject(props.project!.id));
+    props.onClose(null);
   }
 
   async function remove() {
-    if (!(await confirm(`Delete ${props.project.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
-    await attempt(() => props.store.deleteProject(props.project.id));
-    props.onClose();
+    if (!(await confirm(`Delete ${props.project!.name}?`, { body: "Its tasks stay, without a project.", action: "Delete", danger: true }))) return;
+    await attempt(() => props.store.deleteProject(props.project!.id));
+    props.onClose(null);
   }
 
   return (
     <>
-      <DialogTitle>Edit project</DialogTitle>
+      <DialogTitle>{props.project ? "Edit project" : "New project"}</DialogTitle>
       <form class="stack tight" onSubmit={save}>
         <Field id="project-name" label="Name">
           <input type="text" id="project-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.select())} />
@@ -181,12 +186,38 @@ function ProjectEditor(props: { store: Store; project: Project; onClose: () => v
         <Field id="project-keyword" label="Keyword" after={<span class="hint">Captured text with #keyword goes to this project.</span>}>
           <Picker id="project-keyword" hash options={knownTags(props.store)} value={keyword() ? [keyword()] : []} onChange={(values) => setKeyword(values[0] || "")} />
         </Field>
+        <Field id="project-page_id" label="Page">
+          <PageLinkField store={props.store} id="project-page_id" value={pageId()} newTitle={name} onChange={setPageId} onOpen={openPage} />
+        </Field>
         <div class="form-actions">
           <Button type="submit" disabled={!name().trim()}>Save</Button>
-          <Button type="button" variant="outline" onClick={archive}>Archive</Button>
-          <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
+          <Show when={props.project}>
+            <Button type="button" variant="outline" onClick={archive}>Archive</Button>
+            <Button type="button" variant="ghost" onClick={remove}>Delete</Button>
+          </Show>
         </div>
       </form>
     </>
   );
+}
+
+// Lists archived projects to restore.
+function archivedProjects(store: Store) {
+  const dispose = render(() => {
+    const live = useStore(store);
+    return (
+      <Dialog open onOpenChange={(next) => { if (!next) queueMicrotask(dispose); }}>
+        <DialogContent class="project-editor">
+          <DialogTitle>Archived projects</DialogTitle>
+          <For each={live().archivedProjects} fallback={<p class="muted">Nothing archived.</p>}>{(p) => (
+            <div class={`project-row archived c-${p.color || "gray"}`}>
+              <span class="dot" />
+              <span class="name">{p.name}</span>
+              <Button size="sm" variant="ghost" onClick={() => attempt(() => store.restoreProject(p.id))}>Restore</Button>
+            </div>
+          )}</For>
+        </DialogContent>
+      </Dialog>
+    );
+  }, document.createElement("div"));
 }

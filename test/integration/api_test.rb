@@ -166,8 +166,9 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match(/Name/, json["error"])
 
-    patch api_v1_project_path(work), headers: @headers, params: { name: "Office", color: "blue" }
-    assert_equal [ "Office", "blue" ], json.values_at("name", "color")
+    page = as_account(@account) { @account.pages.create!(title: "Office notes") }
+    patch api_v1_project_path(work), headers: @headers, params: { name: "Office", color: "blue", page_id: page.id }
+    assert_equal [ "Office", "blue", page.id ], json.values_at("name", "color", "page_id")
 
     post reorder_api_v1_projects_path, headers: @headers, params: { ids: [ home, work ] }
     assert_response :no_content
@@ -226,13 +227,14 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match(/Name/, json["error"])
 
+    reading = as_account(@account) { @account.pages.create!(title: "Reading list") }
     patch api_v1_routine_path(id), headers: @headers, as: :json, params: {
       name: "Early morning", finish_by: "", days: [],
-      steps_attributes: [ { id: stretch, _destroy: true }, { id: coffee, name: "Tea" }, { name: "Read", estimated_seconds: 600, position: 2 } ]
+      steps_attributes: [ { id: stretch, _destroy: true }, { id: coffee, name: "Tea" }, { name: "Read", estimated_seconds: 600, position: 2, page_id: reading.id } ]
     }
     assert_response :ok
     assert_equal [ "Early morning", nil, [] ], json.values_at("name", "finish_by", "days")
-    assert_equal [ "Tea", "Read" ], json["steps"].map { _1["name"] }
+    assert_equal [ [ "Tea", nil ], [ "Read", reading.id ] ], json["steps"].map { _1.values_at("name", "page_id") }
 
     post archive_api_v1_routine_path(id), headers: @headers
     assert_not_nil json["archived_at"]
@@ -641,6 +643,11 @@ class ApiTest < ActionDispatch::IntegrationTest
 
     project = as_account(other) { other.projects.create!(name: "Their project") }
     post api_v1_tasks_path, headers: @headers, params: { title: "Sneaky", project_id: project.id }
+    assert_response :not_found
+    their_page = as_account(other) { other.pages.create!(title: "Their notes") }
+    post api_v1_projects_path, headers: @headers, params: { name: "Sneaky", page_id: their_page.id }
+    assert_response :not_found
+    post api_v1_routines_path, headers: @headers, params: { name: "Sneaky", steps_attributes: [ { name: "Peek", page_id: their_page.id } ] }
     assert_response :not_found
 
     get api_v1_search_path, headers: @headers, params: { q: "Theirs" }

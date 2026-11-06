@@ -37,7 +37,7 @@ describe("today dashboard", () => {
     // The fake server's day; completing a task stamps the current time.
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-03T15:00:00Z") });
     const { store, screen } = await mount();
-    expect(titles(screen.el)).toEqual(["Task summary", "Next up", "Schedule", "Due today", "Overdue", "Routines"]);
+    expect(titles(screen.el)).toEqual(["Task summary", "Next up", "Schedule", "Due today", "Overdue", "Routines", "This week"]);
     const summary = card(screen.el, "Task summary");
     expect(summary.querySelector(".big")!.textContent).toBe("1 of 2 done");
     expect(summary.querySelector(".count.warn b")!.textContent).toBe("1");
@@ -62,10 +62,10 @@ describe("today dashboard", () => {
     button(screen.el.querySelector(".card-picker")!, "Counts").click();
     await wait(50);
 
-    const expected = ["Next up", "Task summary", "Schedule", "Due today", "Routines", "Counts"];
+    const expected = ["Next up", "Task summary", "Schedule", "Due today", "Routines", "This week", "Counts"];
     expect(titles(screen.el)).toEqual(expected);
     const saved = server.me.account.preferences.today_dashboard as { cards: { kind: string }[] };
-    expect(saved.cards.map((c) => c.kind)).toEqual(["next", "summary", "schedule", "due", "routines", "counts"]);
+    expect(saved.cards.map((c) => c.kind)).toEqual(["next", "summary", "schedule", "due", "routines", "week", "counts"]);
     screen.dispose();
     store.stop();
   });

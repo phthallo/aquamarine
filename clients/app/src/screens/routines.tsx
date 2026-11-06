@@ -6,9 +6,9 @@ import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { Plus } from "lucide-solid";
+import { FileText, Plus } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
-import { Field } from "./shared_fields";
+import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { fmtClock, fmtSecondsShort, fmtTime } from "../format";
@@ -20,6 +20,7 @@ const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"
 
 interface StepRun {
   id: string;
+  step_id?: string | null;
   name: string;
   icon?: string | null;
   outcome?: string | null;
@@ -115,11 +116,12 @@ interface StepDraft {
   icon: string;
   minutes: string;
   optional: boolean;
+  pageId: string;
 }
 
 let stepKey = 0;
 const draftStep = (s?: RoutineStep): StepDraft => ({
-  key: stepKey++, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false
+  key: stepKey++, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false, pageId: s?.page_id || ""
 });
 
 function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => void }) {
@@ -150,7 +152,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   function attrs(): RoutineAttrs {
     const kept = steps().filter((s) => s.name.trim());
     const steps_attributes: RoutineStepAttrs[] = kept.map((s, position) => ({
-      id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position
+      id: s.id, name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
     // finish_by is retired; saving clears any old value so its reminder stops.
@@ -160,6 +162,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
   async function save(e: SubmitEvent) {
     e.preventDefault();
     if (!name().trim()) return;
+    setSteps((list) => list.map((s) => (s.pageId === NEW_PAGE && s.name.trim() ? { ...s, pageId: linkedPage(props.store, NEW_PAGE, s.name) || "" } : s)));
     const ok = await attempt(() => (r ? props.store.updateRoutine(r.id, attrs()) : props.store.createRoutine(attrs())));
     if (ok) props.onClose();
   }
@@ -218,6 +221,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
               <button type="button" class="btn-quiet small" aria-label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}>↑</button>
               <button type="button" class="btn-quiet small" aria-label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}>↓</button>
               <button type="button" class="btn-quiet small" aria-label="Remove step" onClick={() => removeStep(s)}>×</button>
+              <PageLinkField store={props.store} id={`step-page-${s.key}`} value={s.pageId} newTitle={() => s.name} onChange={(pageId) => patchStep(s.key, { pageId })} />
             </div>
           )}</For>
           <Button type="button" size="sm" variant="ghost" onClick={() => setSteps((list) => [...list, draftStep()])}>Add step</Button>
@@ -238,7 +242,7 @@ function RoutineEditor(props: { store: Store; routine?: Routine; onClose: () => 
 
 // A routine run: one step at a time with a countdown against the step's
 // predicted time, and an estimated finish from the steps still to do.
-export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: string }) {
+export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go" | "page">; id: string }) {
   const store = useStore(props.store);
   const routine = () => store().routines.get(props.id) as Routine | undefined;
   const [run, setRun] = createSignal<Run | null>(null);
@@ -299,6 +303,10 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
   });
 
   const total = () => run()!.steps.reduce((sum, s) => sum + (s.elapsed_seconds || 0), 0);
+  const stepPage = (r: Routine, s?: StepRun) => {
+    const pageId = s?.step_id ? r.steps?.find((x) => x.id === s.step_id)?.page_id : null;
+    return pageId ? store().pages.get(pageId) : undefined;
+  };
 
   return (
     <Show when={routine()} fallback={<div class="empty">This routine was deleted.</div>}>
@@ -319,6 +327,9 @@ export function RoutineRun(props: { store: Store; nav: Pick<Nav, "go">; id: stri
               >
                 <div class="step-icon">{timing()!.current?.icon || r().icon || "◷"}</div>
                 <div class="step-name">{timing()!.current?.name || r().name}</div>
+                <Show when={stepPage(r(), timing()!.current)}>{(page) => (
+                  <Button variant="ghost" size="sm" onClick={() => props.nav.page(page().id)}><FileText size={14} />{page().title || "Untitled"}</Button>
+                )}</Show>
                 <div class={timing()!.over ? "clock over" : "clock"}>{timing()!.clockText}</div>
                 <div class="pace">{timing()!.paceText}</div>
                 <div class="bar-track"><div class={timing()!.over ? "bar-fill over" : "bar-fill"} style={{ width: `${timing()!.fill}%` }} /></div>

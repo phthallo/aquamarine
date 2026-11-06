@@ -8,6 +8,7 @@ export interface Task {
   position?: number;
   parent_id?: string | null;
   project_id?: string | null;
+  page_id?: string | null;
   tags: string[];
   notes?: string | null;
   location?: string | null;
@@ -89,6 +90,7 @@ export interface Project {
   name: string;
   color?: string | null;
   keyword?: string | null;
+  page_id?: string | null;
   position?: number;
   archived_at?: string | null;
   updated_at?: string;
@@ -176,6 +178,7 @@ export interface RoutineStep {
   estimated_seconds: number;
   optional?: boolean;
   position?: number;
+  page_id?: string | null;
   predicted_seconds?: number;
 }
 

@@ -50,6 +50,8 @@ class Api::V1::ProjectsController < Api::V1::BaseController
   end
 
   def project_params
-    params.permit(:name, :color, :keyword)
+    permitted = params.permit(:name, :color, :keyword, :page_id)
+    permitted[:page_id] = account.pages.find(permitted[:page_id]).id if permitted[:page_id].present?
+    permitted
   end
 end

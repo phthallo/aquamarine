@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("AI", () => {
   it("opens only for a user who turned it on, and sends the selected text and records with the question", async () => {
-    location.hash = "#/inbox";
+    location.hash = "#/tasks/list";
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
@@ -77,7 +77,7 @@ describe("AI", () => {
     fireEvent.input(input, { target: { value: "rename this to oat milk" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await wait();
-    expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "inbox", selection: "Buy milk", task_ids: ["t1"] } } });
+    expect(ai.at(-1)).toEqual({ method: "POST", path: "/ai/runs", body: { prompt: "rename this to oat milk", context: { screen: "tasks", selection: "Buy milk", task_ids: ["t1"] } } });
     expect(bar.querySelector(".ai-busy")).not.toBeNull();
     await wait(400);
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");

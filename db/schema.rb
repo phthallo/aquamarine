@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_05_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -306,7 +306,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_180000) do
     t.datetime "archived_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.uuid "page_id"
     t.index ["account_id", "position"], name: "index_projects_on_account_id_and_position"
+    t.index ["page_id"], name: "index_projects_on_page_id"
   end
 
   create_table "publications", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -426,6 +428,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_180000) do
     t.integer "position", default: 0, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.uuid "page_id"
+    t.index ["page_id"], name: "index_routine_steps_on_page_id"
     t.index ["routine_id", "position"], name: "index_routine_steps_on_routine_id_and_position"
     t.index ["routine_id"], name: "index_routine_steps_on_routine_id"
   end
@@ -583,6 +587,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_180000) do
   add_foreign_key "memberships", "users"
   add_foreign_key "passkeys", "identities"
   add_foreign_key "pending_sign_ins", "sessions", on_delete: :nullify
+  add_foreign_key "projects", "pages", on_delete: :nullify
   add_foreign_key "publications", "accounts"
   add_foreign_key "publications", "pages", on_delete: :nullify
   add_foreign_key "publications", "publishing_domains", column: "domain_id", on_delete: :nullify
@@ -590,6 +595,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_05_180000) do
   add_foreign_key "published_slugs", "publications", on_delete: :nullify
   add_foreign_key "publishing_domains", "accounts"
   add_foreign_key "remote_mcp_servers", "users"
+  add_foreign_key "routine_steps", "pages", on_delete: :nullify
   add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
   add_foreign_key "users", "identities"

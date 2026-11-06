@@ -13,9 +13,12 @@ import { taskDay, dayOf } from "../views/task_views";
 import { observeTile, type TileSize } from "~/ui/responsive";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import {
-  TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide,
+  TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
 } from "../today_dashboard";
+import { WeekCard } from "./week_card";
+import { INBOX_FILTER } from "../merged_routes";
+import { attempt } from "../notify";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
   return (
@@ -53,6 +56,12 @@ export function Today(props: { store: Store; nav: Nav }) {
 
   const update = (f: (d: Dashboard) => Dashboard) => props.store.updatePreferences({ today_dashboard: f(dashboard()) });
 
+  let board: HTMLDivElement | undefined;
+  async function showWeek() {
+    if (!dashboard().cards.some((c) => c.kind === "week")) await attempt(() => update(withWeekCard));
+    queueMicrotask(() => board?.querySelector(".card.kind-week")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
+
   async function add(kind: string, needs?: "page" | "task" | "routine") {
     const picked = needs ? await pickRecord(props.store, needs) : {};
     if (!picked) return;
@@ -69,7 +78,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           { label: "Add card", icon: Plus, collapse: "never", expanded: adding(), run: () => setAdding(!adding()) },
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
-          { label: "Week report", icon: ChartColumn, run: () => props.nav.go("report") },
+          { label: "This week", icon: ChartColumn, run: showWeek },
           { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store, day()?.date) },
           { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
         ]} />
@@ -81,7 +90,7 @@ export function Today(props: { store: Store; nav: Nav }) {
       </Show>
       <Show when={day()} fallback={<div class="empty">{store().error || "Loading"}</div>}>
         {(d) => (
-          <div class="dashboard" classList={{ editing: editing() }}>
+          <div class="dashboard" ref={board} classList={{ editing: editing() }}>
             <For each={dashboard().cards} fallback={<div class="empty">No cards. Use Edit, then Add card.</div>}>{(card, i) => (
               <DashboardCard
                 store={props.store} nav={props.nav} day={d()} card={card} index={i()} count={dashboard().cards.length} editing={editing()}
@@ -193,7 +202,7 @@ function SummaryCard(props: CardProps) {
       <div class="counts">
         <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
         <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
-        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.go("inbox")} />
+        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("tasks/list", { filter: { ...INBOX_FILTER } })} />
         <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
       </div>
     </div>
@@ -263,7 +272,7 @@ function RoutinesCard(props: CardProps) {
 }
 
 const OWN: Record<string, Component<CardProps>> = {
-  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
+  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard, week: WeekCard
 };
 
 function EventRow(props: { event: CalendarEvent; timeFormat: string }) {

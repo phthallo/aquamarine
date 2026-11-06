@@ -1,10 +1,11 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Rows3, Star } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Page } from "../types";
+import type { Page, Routine } from "../types";
+import { TaskRow } from "./tasks";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
@@ -56,7 +57,7 @@ export function pagesScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <Pages store={store} nav={nav} />);
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go">;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine">;
 
 const MODES = ["read", "edit", "source"] as const;
 type Mode = (typeof MODES)[number];
@@ -335,6 +336,7 @@ function PageEditor(props: PageViewProps) {
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
         />
       </Show>
+      <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} words</span>
         <span>{body().length} characters</span>
@@ -420,6 +422,39 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
         </section>
       </Show>
     </>
+  );
+}
+
+// The tasks, projects and routine steps that link to this page, with a
+// button to add a task linked to it.
+function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
+  const store = useStore(props.store);
+  const tasks = createMemo(() => [...store().tasks.values()].filter((t) => t.page_id === props.pageId && !t.parent_id)
+    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")));
+  const projects = createMemo(() => store().projectList.filter((p) => p.page_id === props.pageId));
+  const routines = createMemo(() => (store().routineList as Routine[])
+    .map((r) => ({ routine: r, steps: (r.steps || []).filter((s) => s.page_id === props.pageId) }))
+    .filter((r) => r.steps.length));
+  return (
+    <section class="linked-records">
+      <header>
+        <h2>Tasks<Show when={tasks().length}><span class="count">{tasks().length}</span></Show></h2>
+        <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={14} />Add task</Button>
+      </header>
+      <For each={tasks()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
+      <Show when={projects().length || routines().length}>
+        <div class="linked-chips">
+          <For each={projects()}>{(p) => (
+            <button type="button" class={`chip project c-${p.color || "gray"}`} data-project={p.id}><span class="dot" />{p.name}</button>
+          )}</For>
+          <For each={routines()}>{(r) => (
+            <button type="button" class="chip" onClick={() => props.nav.routine(r.routine.id)} title={r.steps.map((s) => s.name).join(", ")}>
+              {r.routine.icon || "◷"} {r.routine.name}
+            </button>
+          )}</For>
+        </div>
+      </Show>
+    </section>
   );
 }
 

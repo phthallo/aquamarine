@@ -7,7 +7,7 @@ module Api::V1::Serializer
       record.slice(:id, :title, :notes, :status, :priority, :duration_minutes, :due_on, :scheduled_at, :recurrence, :board_column,
         :location, :category, :project_id, :parent_id, :page_id, :completed_at, :paused_at, :position, :created_at, :updated_at)
         .merge(tags: record.tags.map(&:name), scheduled_end: record.scheduled_end)
-    when Project then record.slice(:id, :name, :color, :keyword, :position, :archived_at, :updated_at)
+    when Project then record.slice(:id, :name, :color, :keyword, :page_id, :position, :archived_at, :updated_at)
     when Page
       record.slice(:id, :kind, :title, :icon, :body, :parent_id, :position, :template, :favorite, :archived_at, :updated_at)
         .merge(tags: record.tags.map(&:name), links: record.link_titles, category: record.category, date: record.note_date,
@@ -29,9 +29,9 @@ module Api::V1::Serializer
       record.slice(:id, :name, :icon, :color, :days, :halfway_cue, :sound, :position, :archived_at, :updated_at).merge(
         finish_by: record.finish_by&.strftime("%H:%M"),
         predicted_seconds: record.predicted_seconds,
-        steps: record.steps.map { |s| s.slice(:id, :name, :icon, :estimated_seconds, :optional, :position).merge(predicted_seconds: s.predicted_seconds) }
+        steps: record.steps.map { |s| s.slice(:id, :name, :icon, :estimated_seconds, :optional, :position, :page_id).merge(predicted_seconds: s.predicted_seconds) }
       )
-    when RoutineStep then record.slice(:id, :routine_id, :name, :icon, :estimated_seconds, :optional, :position)
+    when RoutineStep then record.slice(:id, :routine_id, :name, :icon, :estimated_seconds, :optional, :position, :page_id)
     when RoutineRun
       now = Time.current
       record.slice(:id, :routine_id, :started_at, :finished_at, :target_finish_at, :status).merge(

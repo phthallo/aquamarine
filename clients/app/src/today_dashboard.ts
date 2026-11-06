@@ -19,7 +19,8 @@ export const TODAY_CARDS = [
   { kind: "schedule", name: "Schedule" },
   { kind: "due", name: "Due today" },
   { kind: "overdue", name: "Overdue" },
-  { kind: "routines", name: "Routines" }
+  { kind: "routines", name: "Routines" },
+  { kind: "week", name: "This week" }
 ] as const;
 
 // Pane widgets that follow the open note have nothing to show here.
@@ -33,9 +34,15 @@ export function defaultDashboard(): Dashboard {
       { kind: "schedule" },
       { kind: "due" },
       { kind: "overdue" },
-      { kind: "routines" }
+      { kind: "routines" },
+      { kind: "week", wide: true }
     ]
   };
+}
+
+// Shows the week card, adding it at the end when the dashboard has none.
+export function withWeekCard(d: Dashboard): Dashboard {
+  return d.cards.some((c) => c.kind === "week") ? d : addCard(d, { kind: "week", wide: true });
 }
 
 export function normalizeDashboard(raw: unknown): Dashboard {

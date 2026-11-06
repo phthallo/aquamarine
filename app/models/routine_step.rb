@@ -5,6 +5,7 @@ class RoutineStep < ApplicationRecord
   HISTORY = 7
 
   belongs_to :routine
+  belongs_to :page, optional: true
   has_many :step_runs, class_name: "RoutineStepRun", dependent: :destroy
 
   validates :name, presence: true, length: { maximum: 120 }

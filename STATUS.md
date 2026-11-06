@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-04.
+Updated 2026-11-07.
 
 ## Done and verified
 
@@ -24,12 +24,14 @@ Updated 2026-11-04.
   from an app makes the profile and personal workspace over the API.
 - Onboarding in the client: workday, look, first projects, optional
   starter content, through `/api/v1/onboarding`.
-- Screens, all in the client: today, inbox, tasks with nine views, calendar
-  (day and week), projects, pages with templates, routines with learned
-  step durations and finish-by pacing, focus sessions, report, search,
-  ask, notifications, settings.
+- Screens, all in the client: today (with the week report as a card),
+  tasks with nine views and an inbox and project bar, calendar (day and
+  week), pages with templates, routines with learned step durations and
+  finish-by pacing, focus sessions, search, ask, settings. Notifications
+  are a popover. Tasks, projects and routine steps can each link a page,
+  and a page lists what links to it.
 - Settings in the client: profile, appearance (theme, accent, font,
-  density, start page, sidebar sections, custom CSS), workday,
+  density, start page, custom CSS), workday,
   notifications, passkeys, devices, webhooks, members and invitations,
   export, import, Ask key, tags, connections (OAuth starts in the browser
   from `/integrations/:provider/start` and returns to the app).
@@ -227,15 +229,16 @@ Done:
 - Notes: reading view, edit view, wikilinks with aliases and headings,
   embeds, backlinks, outline, tags, properties, callouts, daily notes,
   page templates with date placeholders, vault import and export.
-- Tasks: list, inbox, today, week calendar, per-project kanban, focus
-  sessions, routines, weekly report, search, command palette.
+- Tasks: list with inbox and project filters, today, week calendar,
+  per-project kanban, focus sessions, routines, weekly report on Today,
+  search, command palette.
 - Task views from one module (`clients/app/src/views`): list, kanban, grid,
   planner, skyline, stream, workload, matrix, calendar. Drag between
   columns, days and matrix cells; the chosen view is the `task_view`
   preference.
-- Tasks drag across views: onto Inbox or Today in the sidebar, onto a
-  project row, or onto a calendar column to schedule them at that quarter
-  hour.
+- Tasks drag across views: onto Today in the sidebar, onto the Inbox or
+  a project chip on the Tasks bar, or onto a calendar column to schedule
+  them at that quarter hour.
 - Focus follows the calendar block, as in aftertone.io: a session on a
   block under way ends with the block, and extending or shortening it
   moves the block's end (the next occurrence of a recurring task keeps

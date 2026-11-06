@@ -13,6 +13,7 @@ import { ExtensionWidget } from "../extensions/widget";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
+import { currentRoute } from "../merged_routes";
 import { observeTile, type TileSize } from "~/ui/responsive";
 
 // Lucide "puzzle", for every extension widget in the tray.
@@ -154,7 +155,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const widgetTitle = (s: Store, w: Widget) => {
     if (w.kind === SCREEN_WIDGET.kind) return tabName({ route: w.route || "today" });
     const f = w.filter as Record<string, unknown> | undefined;
-    if (w.kind === "tasks" && (f?.tag || f?.from || f?.project_id)) return tabName({ route: "tasks/list", filter: w.filter as Record<string, unknown> });
+    if (w.kind === "tasks" && (f?.tag || f?.from || f?.project_id || f?.status === "inbox")) return tabName({ route: "tasks/list", filter: w.filter as Record<string, unknown> });
     if (w.kind.startsWith("ext:")) return widgetByKind(w.kind)?.name || w.kind;
     return builtinTitle(s, w);
   };
@@ -294,15 +295,18 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     if (p.type === "tab") onTabChange();
   }
 
-  function tabName(tab: Tab) {
+  function tabName(given: Tab) {
+    const merged = currentRoute(given.route);
+    const tab = merged.filter ? { route: merged.route, filter: merged.filter } : { ...given, route: merged.route };
     const [head, id] = tab.route.split("/");
     if (head === "page") return id === "new" ? "New note" : store.pages.get(id)?.title || "Note";
     if (head === "routines" && id) return store.routines.get(id)?.name || "Routine";
     if (head === "tag" && id) return `#${decodeURIComponent(id)}`;
     if (head === "ext") return hostFor(store)?.viewEntry(id, tab.route.split("/")[2] || "")?.name || "Extension";
     if (head === "tasks") {
-      const { tag, from, project_id } = tab.filter || {};
+      const { tag, from, project_id, status } = tab.filter || {};
       if (tag) return `#${tag}`;
+      if (status === "inbox" && !project_id) return "Inbox";
       if (project_id) return store.projects.get(String(project_id))?.name || "Project";
       return from ? String(from) : ROUTE_NAMES.tasks;
     }

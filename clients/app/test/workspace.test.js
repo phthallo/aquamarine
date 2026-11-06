@@ -219,22 +219,22 @@ describe("workspace", () => {
   it("tiles or stacks a sidebar entry as a screen widget and opens it as a tab", async () => {
     const { ws, tabChanges } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] } });
     ws.setRoute("today");
-    // Projects, dropped on the counts pane's header, stacks as a tab there.
-    drag({ type: "route", route: "projects" }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
+    // Pages, dropped on the counts pane's header, stacks as a tab there.
+    drag({ type: "route", route: "pages" }, ws.el.querySelector('[data-kind="counts"] .leaf-head'));
     expect(kinds(ws)).toEqual(["counts+screen", "main"]);
-    expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "screen", route: "projects" });
-    expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Projects");
-    expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen > .page.projects')).not.toBeNull();
+    expect(ws.layout.root.children[0].widgets[1]).toEqual({ kind: "screen", route: "pages" });
+    expect(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"] .title').textContent).toBe("Pages");
+    expect(ws.el.querySelector('[data-kind="screen"] .widget-body.screen h1').textContent).toBe("Pages");
     // Routines, dropped on the main view's right edge, tiles beside it.
     drag({ type: "route", route: "routines" }, ws.el.querySelector(".main-leaf .leaf-body"), 95, 50);
     expect(kinds(ws)).toEqual(["counts+screen", "main", "screen"]);
-    // The projects widget tab, dropped on the main view's header, becomes a tab there.
+    // The pages widget tab, dropped on the main view's header, becomes a tab there.
     drag(ws.el.querySelector('[data-kind="screen"] .wtab[aria-selected="true"]'), ws.el.querySelector(".main-leaf .tabs"));
-    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "projects"]);
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "pages"]);
     expect(kinds(ws)).toEqual(["counts", "main", "screen"]);
-    // Calendar, dropped on the empty part of the header past the tabs, opens a tab.
-    drag({ type: "route", route: "calendar" }, ws.el.querySelector(".main-leaf .tabs .spacer"));
-    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "projects", "calendar"]);
+    // Search, dropped on the empty part of the header past the tabs, opens a tab.
+    drag({ type: "route", route: "search" }, ws.el.querySelector(".main-leaf .tabs .spacer"));
+    expect(ws.layout.tabs.map((t) => t.route)).toEqual(["today", "pages", "search"]);
     expect(ws.layout.active).toBe(2);
     expect(tabChanges()).toBe(2);
   });
