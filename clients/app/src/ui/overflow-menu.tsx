@@ -1,4 +1,4 @@
-import { For, Show, onCleanup, type Component } from "solid-js"
+import { For, Show, type Component } from "solid-js"
 import { Ellipsis, type LucideProps } from "lucide-solid"
 
 import { AdaptiveButton } from "~/ui/adaptive-button"
@@ -52,23 +52,6 @@ export const OverflowMenu = (props: { actions: Action[]; label?: string; class?:
   const byLabel = (label: string) => props.actions.find((a) => a.label === label)
   const shown = () => props.actions.filter((a) => !inMenu(a, size())).map((a) => a.label)
   const hidden = () => props.actions.filter((a) => inMenu(a, size())).map((a) => a.label)
-  // A picked action runs once the menu has closed and Kobalte has focused
-  // the trigger, which it does after onCloseAutoFocus whatever the handler
-  // does. Run earlier, focus the action moves (a rename field, a dialog) is
-  // taken back by the trigger. The timer runs it if the close never reports.
-  let pending: (() => void) | undefined
-  let fallback: ReturnType<typeof setTimeout> | undefined
-  const flush = () => {
-    clearTimeout(fallback)
-    const run = pending
-    pending = undefined
-    run?.()
-  }
-  const pick = (action: Action) => {
-    pending = () => action.run()
-    fallback = setTimeout(flush, 400)
-  }
-  onCleanup(flush)
   return (
     <div ref={el} class={cn("overflow-menu", props.class)}>
       <For each={shown()}>{(label) => (
@@ -79,10 +62,10 @@ export const OverflowMenu = (props: { actions: Action[]; label?: string; class?:
           <DropdownMenuTrigger as={Button} size="sm" variant="outline" class="overflow-more" aria-label={props.label ?? "More actions"} title={props.label ?? "More actions"}>
             <Ellipsis size={16} aria-hidden="true" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent onCloseAutoFocus={() => queueMicrotask(flush)}>
+          <DropdownMenuContent>
             <For each={hidden()}>{(label) => (
               <Show when={byLabel(label)}>{(a) => (
-                <DropdownMenuItem disabled={a().disabled} title={a().title} onSelect={() => pick(a())}>
+                <DropdownMenuItem disabled={a().disabled} title={a().title} onSelect={() => byLabel(label)?.run()}>
                   <Show when={a().icon}>{(icon) => { const Icon = icon(); return <Icon size={14} aria-hidden="true" /> }}</Show>
                   {a().label}
                 </DropdownMenuItem>

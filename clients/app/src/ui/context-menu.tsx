@@ -5,6 +5,7 @@ import * as ContextMenuPrimitive from "@kobalte/core/context-menu"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
+import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
 
 const ContextMenu = ContextMenuPrimitive.Root
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger
@@ -16,24 +17,34 @@ const content =
 type ContentProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuContentProps<T> & { class?: string | undefined }
 
 const ContextMenuContent = <T extends ValidComponent = "div">(props: PolymorphicProps<T, ContentProps<T>>) => {
-  const [, rest] = splitProps(props as ContentProps, ["class"])
+  const [local, rest] = splitProps(props as ContentProps, ["class", "onCloseAutoFocus"])
+  const menu = createMenuDefer()
   return (
-    <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Content class={cn(content, props.class)} {...rest} />
-    </ContextMenuPrimitive.Portal>
+    <MenuDeferProvider value={menu}>
+      <ContextMenuPrimitive.Portal>
+        <ContextMenuPrimitive.Content
+          class={cn(content, local.class)}
+          onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
+          {...rest}
+        />
+      </ContextMenuPrimitive.Portal>
+    </MenuDeferProvider>
   )
 }
 
 type ItemProps<T extends ValidComponent = "div"> = ContextMenuPrimitive.ContextMenuItemProps<T> & { class?: string | undefined }
 
 const ContextMenuItem = <T extends ValidComponent = "div">(props: PolymorphicProps<T, ItemProps<T>>) => {
-  const [, rest] = splitProps(props as ItemProps, ["class"])
+  const [local, rest] = splitProps(props as ItemProps, ["class", "onSelect"])
+  const defer = useMenuDefer()
   return (
     <ContextMenuPrimitive.Item
       class={cn(
         "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        props.class
+        local.class
       )}
+      // An item that keeps the menu open gets no close to wait for.
+      onSelect={() => { const run = local.onSelect; if (run) props.closeOnSelect === false ? run() : defer(run) }}
       {...rest}
     />
   )
