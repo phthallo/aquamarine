@@ -2,7 +2,8 @@ import { For, Show } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import { Button } from "~/ui/button";
+import { Plus } from "lucide-solid";
+import { OverflowMenu } from "~/ui/overflow-menu";
 import { TaskRow, reorderTarget } from "./tasks";
 import { Section } from "./today";
 
@@ -15,9 +16,7 @@ export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
     <>
       <header>
         <h1>Inbox</h1>
-        <div class="actions">
-          <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button>
-        </div>
+        <OverflowMenu actions={[{ label: "Capture", icon: Plus, collapse: "never", run: () => props.nav.capture() }]} />
       </header>
       <div class="list" ref={(el) => reorderTarget(el, props.store, () => props.store.inbox.map((t) => t.id))}>
         <For each={inbox()} fallback={<div class="empty">Inbox is empty</div>}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>

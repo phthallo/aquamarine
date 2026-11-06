@@ -7,7 +7,8 @@ import { attempt } from "../notify";
 import { autoplan } from "./tasks";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
-import { ChevronDown, ListFilter } from "lucide-solid";
+import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
+import { OverflowMenu } from "~/ui/overflow-menu";
 
 // Every task in one of the views. The chosen view is a workspace
 // preference, so the web app opens the same one.
@@ -99,8 +100,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             <button class={filterActive(filter()) ? "btn small icon on" : "btn small icon"} aria-pressed={showFilter() ? "true" : "false"} title="Filter" aria-label="Filter" onClick={() => setShowFilter(!showFilter())}>
               <ListFilter size={15} />
             </button>
-            <button class="btn small" onClick={() => props.nav.newTask({})}>New task</button>
-            <button class="btn small" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time"} disabled={store().offline} onClick={() => autoplan(props.store)}>Autoplan</button>
+            <OverflowMenu actions={[
+              { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store) }
+            ]} />
           </div>
         </header>
       </Show>

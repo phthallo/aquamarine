@@ -1,5 +1,6 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, FileCode, Globe, Link, Pencil, Star } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Rows3, Star } from "lucide-solid";
+import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
@@ -27,12 +28,12 @@ export function Pages(props: { store: Store; nav: Pick<Nav, "page" | "newPage" |
     <>
       <header>
         <h1>Pages</h1>
-        <div class="actions">
-          <Button size="sm" variant="outline" onClick={() => props.nav.daily()}>Daily note</Button>
-          <Button size="sm" variant="outline" onClick={() => tree?.create("section")}>New section</Button>
-          <Button size="sm" variant="outline" onClick={() => tree?.create("folder")}>New folder</Button>
-          <Button size="sm" variant="outline" onClick={() => props.nav.newPage()}>New page</Button>
-        </div>
+        <OverflowMenu actions={[
+          { label: "Daily note", icon: CalendarDays, run: () => props.nav.daily() },
+          { label: "New section", icon: Rows3, collapse: "medium", run: () => tree?.create("section") },
+          { label: "New folder", icon: FolderPlus, collapse: "medium", run: () => tree?.create("folder") },
+          { label: "New page", icon: FilePlus, collapse: "never", run: () => props.nav.newPage() }
+        ]} />
       </header>
       <PageTree store={props.store} nav={props.nav} detail register={(h) => (tree = h)} />
       <Show when={store().archivedPages.length}>
