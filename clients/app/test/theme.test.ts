@@ -24,20 +24,22 @@ describe("theme tokens", () => {
     expect(tokenCss({})).toBe("");
   });
 
-  it("puts the look on the document, with custom CSS after the tokens", () => {
-    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", theme_tokens: { dark: { bg: "#101010" } }, custom_css: "body { color: red }" };
+  it("puts the look on the document, with preset CSS between the tokens and custom CSS", () => {
+    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "spotify", custom_css: "body { color: red }" };
     applyTheme(document, prefs);
     applyTheme(document, { ...prefs, custom_css: "body { color: blue }" });
     const root = document.documentElement;
     expect([root.dataset.theme, root.dataset.accent, root.dataset.font, root.dataset.density]).toEqual(["dark", "rose", "mono", "compact"]);
     const sheets = [...document.head.querySelectorAll("style")];
-    expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "custom-css"]);
+    expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "custom-css"]);
     expect(sheets[0].textContent).toContain("--bg: #101010");
-    expect(sheets[1].textContent).toBe("body { color: blue }");
+    expect(sheets[1].textContent).toContain(".app > .side");
+    expect(sheets[2].textContent).toBe("body { color: blue }");
 
-    applyTheme(document, {});
+    applyTheme(document, { theme_style: "paper" });
     expect(root.dataset.theme).toBe("system");
     expect(document.getElementById("theme-tokens")!.textContent).toBe("");
+    expect(document.getElementById("preset-css")!.textContent).toBe("");
   });
 
   it("resolves the system theme from the OS", () => {
@@ -60,8 +62,15 @@ describe("presets and theme files", () => {
     expect(matchingPreset({ theme: "dark" })?.id).toBe("default-dark");
   });
 
+  it("switches preset CSS with the preset and leaves custom CSS alone", () => {
+    const spotify = PRESETS.find((p) => p.id === "spotify")!;
+    expect(presetPrefs(spotify)).toEqual({ theme: "dark", accent: "blue", theme_tokens: { dark: spotify.tokens }, theme_style: "spotify" });
+    expect(presetPrefs(paper).theme_style).toBe("");
+    expect(presetPrefs(paper)).not.toHaveProperty("custom_css");
+  });
+
   it("round-trips a theme through its file and rejects other files", () => {
-    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", theme_tokens: { light: paper.tokens }, custom_css: ".x { }" };
+    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "slack" };
     const snap = snapshot(prefs);
     const imported = importTheme(exportTheme("Mine", snap));
     expect(imported.name).toBe("Mine");

@@ -74,7 +74,7 @@ describe("settings", () => {
     const paper = PRESETS.find((p) => p.id === "paper")!;
     button("Paper").click();
     expect(store.preferences.theme).toBe("light");
-    expect(store.preferences.accent).toBe("teal");
+    expect(store.preferences.accent).toBe("blue");
     expect(store.preferences.theme_tokens).toEqual({ light: paper.tokens });
     expect(button("Paper").getAttribute("aria-pressed")).toBe("true");
 

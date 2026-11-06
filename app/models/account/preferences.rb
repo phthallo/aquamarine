@@ -43,6 +43,7 @@ module Account::Preferences
     "layout" => {},
     "today_dashboard" => {},
     "theme_tokens" => {},
+    "theme_style" => "",
     "themes" => {}
   }.freeze
 
@@ -72,6 +73,7 @@ module Account::Preferences
     validates :break_minutes, numericality: { in: 0..60 }
     validates :sync_interval_minutes, numericality: { in: 5..120 }
     validates :custom_css, length: { maximum: 20_000 }
+    validates :theme_style, format: { with: /\A[a-z0-9-]{0,40}\z/ }
     validates :ai_model, format: { with: /\A[\w.-]+\z/ }, length: { maximum: 80 }
     validate { errors.add(:layout, "is too large") if layout.to_json.bytesize > 50_000 }
     validate { errors.add(:today_dashboard, "is too large") if today_dashboard.to_json.bytesize > 20_000 }

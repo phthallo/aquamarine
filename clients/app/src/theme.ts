@@ -1,11 +1,13 @@
 // The look of the app, as the preferences describe it. Four data attributes
 // on <html> pick the base theme, accent, font and density; `theme_tokens`
-// then overrides the design system's variables per colour scheme, and
-// `custom_css` is appended last so it beats both. Presets and saved themes
+// then overrides the design system's variables per colour scheme,
+// `theme_style` adds a preset's own CSS, and `custom_css` is appended last
+// so it beats all three. Presets and saved themes
 // are snapshots of those preferences, and a theme file is one such snapshot
 // with a format marker.
 
 import { applyFavicon } from "./logo";
+import { CLAUDE_CSS, DISCORD_CSS, MACOS_CSS, RETRO_CSS, SPOTIFY_CSS, TUI_CSS, githubCss, slackCss } from "./theme_styles";
 
 export type Scheme = "light" | "dark";
 export type Tokens = Record<string, string>;
@@ -35,20 +37,25 @@ export interface Look { theme: string; accent: string; font: string; density: st
 
 // A snapshot of the look: the four base preferences, the token overrides
 // per scheme, and the custom CSS.
-export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string }
+export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string; style: string }
 
 // `family` and `variant` group presets that are flavours of one theme, such
 // as the four Catppuccin palettes, for pickers that choose them in two steps.
-export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens; family?: string; variant?: string }
+// `css` restyles parts the tokens can't reach. The `theme_style` preference
+// names the preset whose CSS applies, so it stays out of the custom CSS.
+export interface Preset { id: string; name: string; base: "light" | "dark" | "system"; tokens: Tokens; family?: string; variant?: string; css?: string }
+
+// Pickers show presets with CSS apart from the plain colour schemes.
+export const isStyle = (p: Preset) => !!p.css;
 
 export const PRESETS: Preset[] = [
   { id: "default", name: "Default", family: "Default", variant: "System", base: "system", tokens: {} },
   { id: "default-light", name: "Default Light", family: "Default", variant: "Light", base: "light", tokens: {} },
   { id: "default-dark", name: "Default Dark", family: "Default", variant: "Dark", base: "dark", tokens: {} },
-  { id: "paper", name: "Paper", base: "light", tokens: { bg: "#f7f1e5", surface: "#efe6d4", "surface-2": "#e6dbc5", line: "#d8cbb0", ink: "#2b2418", "ink-2": "#6b5f4a", radius: "8px" } },
-  { id: "mono", name: "Mono", base: "light", tokens: { bg: "#ffffff", surface: "#f2f2f2", "surface-2": "#e6e6e6", line: "#cfcfcf", ink: "#111111", "ink-2": "#555555", radius: "0px" } },
-  { id: "midnight", name: "Midnight", base: "dark", tokens: { bg: "#0f1420", surface: "#171d2c", "surface-2": "#1f2638", line: "#2a3348", ink: "#e6ebf5", "ink-2": "#9aa6c0", radius: "8px" } },
-  { id: "forest", name: "Forest", base: "dark", tokens: { bg: "#111a15", surface: "#18241d", "surface-2": "#1f2f26", line: "#2b3f33", ink: "#e4ece6", "ink-2": "#9fb3a6", radius: "4px" } },
+  { id: "paper", name: "Paper", base: "light", tokens: { bg: "#f7f1e5", surface: "#efe6d4", "surface-2": "#e6dbc5", line: "#d8cbb0", ink: "#2b2418", "ink-2": "#6b5f4a", accent: "#9a4f1f", "accent-ink": "#f7f1e5", radius: "8px" } },
+  { id: "mono", name: "Mono", base: "light", tokens: { bg: "#ffffff", surface: "#f2f2f2", "surface-2": "#e6e6e6", line: "#cfcfcf", ink: "#111111", "ink-2": "#555555", accent: "#111111", "accent-ink": "#ffffff", radius: "0px" } },
+  { id: "midnight", name: "Midnight", base: "dark", tokens: { bg: "#0f1420", surface: "#171d2c", "surface-2": "#1f2638", line: "#2a3348", ink: "#e6ebf5", "ink-2": "#9aa6c0", accent: "#7aa2ff", "accent-ink": "#0f1420", radius: "8px" } },
+  { id: "forest", name: "Forest", base: "dark", tokens: { bg: "#111a15", surface: "#18241d", "surface-2": "#1f2f26", line: "#2b3f33", ink: "#e4ece6", "ink-2": "#9fb3a6", accent: "#7cc68a", "accent-ink": "#111a15", radius: "4px" } },
   { id: "catppuccin-latte", name: "Catppuccin Latte", family: "Catppuccin", variant: "Latte", base: "light", tokens: { bg: "#eff1f5", surface: "#e6e9ef", "surface-2": "#dce0e8", line: "#ccd0da", ink: "#4c4f69", "ink-2": "#5c5f77", accent: "#8839ef", "accent-ink": "#eff1f5" } },
   { id: "catppuccin-frappe", name: "Catppuccin Frappé", family: "Catppuccin", variant: "Frappé", base: "dark", tokens: { bg: "#303446", surface: "#414559", "surface-2": "#51576d", line: "#51576d", ink: "#c6d0f5", "ink-2": "#a5adce", accent: "#ca9ee6", "accent-ink": "#232634" } },
   { id: "catppuccin-macchiato", name: "Catppuccin Macchiato", family: "Catppuccin", variant: "Macchiato", base: "dark", tokens: { bg: "#24273a", surface: "#363a4f", "surface-2": "#494d64", line: "#494d64", ink: "#cad3f5", "ink-2": "#a5adcb", accent: "#c6a0f6", "accent-ink": "#181926" } },
@@ -62,8 +69,31 @@ export const PRESETS: Preset[] = [
   { id: "everforest-light", name: "Everforest Light", family: "Everforest", variant: "Light", base: "light", tokens: { bg: "#fdf6e3", surface: "#f4f0d9", "surface-2": "#efebd4", line: "#bdc3af", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#fdf6e3" } },
   { id: "everforest-light-soft", name: "Everforest Light Soft", family: "Everforest", variant: "Light Soft", base: "light", tokens: { bg: "#f3ead3", surface: "#eae4ca", "surface-2": "#e5dfc5", line: "#b9c0ab", ink: "#5c6a72", "ink-2": "#4f5c50", accent: "#556200", "accent-ink": "#f3ead3" } },
   { id: "nord", name: "Nord", family: "Nord", variant: "Dark", base: "dark", tokens: { bg: "#2e3440", surface: "#3b4252", "surface-2": "#434c5e", line: "#4c566a", ink: "#eceff4", "ink-2": "#d8dee9", accent: "#88c0d0", "accent-ink": "#2e3440" } },
-  { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } }
+  { id: "nord-light", name: "Nord Light", family: "Nord", variant: "Light", base: "light", tokens: { bg: "#eceff4", surface: "#e5e9f0", "surface-2": "#d8dee9", line: "#d8dee9", ink: "#2e3440", "ink-2": "#4c566a", accent: "#44628a", "accent-ink": "#eceff4" } },
+  { id: "spotify", name: "Spotify", base: "dark", css: SPOTIFY_CSS, tokens: { bg: "#121212", surface: "#181818", "surface-2": "#282828", line: "#2a2a2a", ink: "#ffffff", "ink-2": "#b3b3b3", accent: "#1db954", "accent-ink": "#000000", radius: "8px" } },
+  { id: "discord", name: "Discord", family: "Discord", variant: "Dark", base: "dark", css: DISCORD_CSS, tokens: { bg: "#313338", surface: "#2b2d31", "surface-2": "#1e1f22", line: "#3f4147", ink: "#f2f3f5", "ink-2": "#b5bac1", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "discord-light", name: "Discord Light", family: "Discord", variant: "Light", base: "light", css: DISCORD_CSS, tokens: { bg: "#ffffff", surface: "#f2f3f5", "surface-2": "#e3e5e8", line: "#e1e2e4", ink: "#060607", "ink-2": "#4e5058", accent: "#5865f2", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "slack", name: "Slack", family: "Slack", variant: "Aubergine", base: "light", css: slackCss("#3f0e40"), tokens: { bg: "#ffffff", surface: "#f8f8f8", "surface-2": "#efefef", line: "#dddddd", ink: "#1d1c1d", "ink-2": "#616061", accent: "#007a5a", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "slack-dark", name: "Slack Dark", family: "Slack", variant: "Dark", base: "dark", css: slackCss("#19171d"), tokens: { bg: "#1a1d21", surface: "#222529", "surface-2": "#2c2d30", line: "#35373b", ink: "#d1d2d3", "ink-2": "#ababad", accent: "#1d9bd1", "accent-ink": "#1a1d21", radius: "8px" } },
+  { id: "github", name: "GitHub", family: "GitHub", variant: "Light", base: "light", css: githubCss("#fd8c73", "#0969da"), tokens: { bg: "#ffffff", surface: "#f6f8fa", "surface-2": "#eff2f5", line: "#d1d9e0", ink: "#1f2328", "ink-2": "#59636e", accent: "#1f883d", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "github-dark", name: "GitHub Dark", family: "GitHub", variant: "Dark", base: "dark", css: githubCss("#f78166", "#4493f8"), tokens: { bg: "#0d1117", surface: "#151b23", "surface-2": "#010409", line: "#3d444d", ink: "#f0f6fc", "ink-2": "#9198a1", accent: "#238636", "accent-ink": "#ffffff", radius: "6px" } },
+  { id: "macos", name: "macOS", family: "macOS", variant: "Light", base: "light", css: MACOS_CSS, tokens: { bg: "#ffffff", surface: "#f5f5f7", "surface-2": "#e8e8ed", line: "#e0e0e5", ink: "#1d1d1f", "ink-2": "#6e6e73", accent: "#007aff", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "macos-dark", name: "macOS Dark", family: "macOS", variant: "Dark", base: "dark", css: MACOS_CSS, tokens: { bg: "#1e1e1e", surface: "#2a2a2a", "surface-2": "#323232", line: "#3d3d3d", ink: "#f5f5f7", "ink-2": "#a1a1a6", accent: "#0a84ff", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "claude", name: "Claude", family: "Claude", variant: "Light", base: "light", css: CLAUDE_CSS, tokens: { bg: "#faf9f5", surface: "#f5f4ed", "surface-2": "#f0eee6", line: "#e8e6dc", ink: "#141413", "ink-2": "#5e5d59", accent: "#c96442", "accent-ink": "#ffffff", radius: "8px" } },
+  { id: "claude-dark", name: "Claude Dark", family: "Claude", variant: "Dark", base: "dark", css: CLAUDE_CSS, tokens: { bg: "#262624", surface: "#30302e", "surface-2": "#1f1e1d", line: "#3e3e38", ink: "#faf9f5", "ink-2": "#c2c0b6", accent: "#d97757", "accent-ink": "#1f1e1d", radius: "8px" } },
+  { id: "tui", name: "TUI", base: "dark", css: TUI_CSS, tokens: { bg: "#0c0c0c", surface: "#161616", "surface-2": "#0c0c0c", line: "#3a3a3a", ink: "#d0d0d0", "ink-2": "#8a8a8a", accent: "#5fd75f", "accent-ink": "#0c0c0c", radius: "0px" } },
+  { id: "retro", name: "Retro", base: "light", css: RETRO_CSS, tokens: { bg: "#ffffff", surface: "#d4d0c8", "surface-2": "#c0c0c0", line: "#808080", ink: "#000000", "ink-2": "#404040", accent: "#000080", "accent-ink": "#ffffff", radius: "0px" } }
 ];
+
+// The CSS of the preset a `theme_style` preference names, if it has any.
+export function presetCss(style: unknown): string {
+  return PRESETS.find((p) => p.id === style)?.css || "";
+}
+
+// A `theme_style` that names a preset with CSS, or "".
+function cleanStyle(style: unknown): string {
+  return presetCss(style) ? String(style) : "";
+}
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab|lab|lch|color|color-mix)\([^;{}]*\)|[a-z]+)$/i;
 const LENGTH = /^\d+(\.\d+)?(px|rem|em)$/;
@@ -160,7 +190,11 @@ function setSheets(doc: Document, css: [id: string, text: string][]) {
 export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
   const root = doc.documentElement;
   for (const key of LOOK_KEYS) root.dataset[key] = String(prefs[key] || LOOK_DEFAULTS[key]);
-  setSheets(doc, [["theme-tokens", tokenCss(cleanSchemeTokens(prefs.theme_tokens))], ["custom-css", String(prefs.custom_css || "")]]);
+  setSheets(doc, [
+    ["theme-tokens", tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
+    ["preset-css", presetCss(prefs.theme_style)],
+    ["custom-css", String(prefs.custom_css || "")]
+  ]);
   applyFavicon(doc);
 }
 
@@ -172,20 +206,23 @@ export function activeScheme(theme: string, prefersDark = () => typeof matchMedi
 
 export function snapshot(prefs: Record<string, unknown>): ThemeSnapshot {
   const look = Object.fromEntries(LOOK_KEYS.map((k) => [k, String(prefs[k] || LOOK_DEFAULTS[k])])) as unknown as Look;
-  return { look, tokens: cleanSchemeTokens(prefs.theme_tokens), css: String(prefs.custom_css || "") };
+  return { look, tokens: cleanSchemeTokens(prefs.theme_tokens), css: String(prefs.custom_css || ""), style: cleanStyle(prefs.theme_style) };
 }
 
 // The preferences that put a snapshot in place.
 export function snapshotPrefs(snap: ThemeSnapshot): Record<string, unknown> {
-  return { ...snap.look, theme_tokens: snap.tokens, custom_css: snap.css };
+  return { ...snap.look, theme_tokens: snap.tokens, custom_css: snap.css, theme_style: snap.style };
 }
 
-// A preset keeps the accent, font and density; it sets the base theme and
-// replaces the overrides for its own scheme, clearing the other.
+// A preset keeps the font and density; it sets the base theme and replaces
+// the overrides for its own scheme, clearing the other, and swaps in its own
+// CSS. The custom CSS is left alone. The accent preference has no control
+// any more, so it goes back to the default rather than tinting presets
+// without an accent token.
 export function presetPrefs(preset: Preset): Record<string, unknown> {
   const tokens: SchemeTokens = {};
   if (preset.base !== "system") tokens[preset.base] = { ...preset.tokens };
-  return { theme: preset.base, theme_tokens: tokens };
+  return { theme: preset.base, accent: LOOK_DEFAULTS.accent, theme_tokens: tokens, theme_style: preset.css ? preset.id : "" };
 }
 
 export interface PresetFamily { name: string; presets: Preset[] }
@@ -246,7 +283,8 @@ function readSnapshot(value: unknown): ThemeSnapshot | null {
   return {
     look: Object.fromEntries(LOOK_KEYS.map((k) => [k, String(look[k] || LOOK_DEFAULTS[k])])) as unknown as Look,
     tokens: cleanSchemeTokens(v.tokens),
-    css: typeof v.css === "string" ? v.css.slice(0, 20_000) : ""
+    css: typeof v.css === "string" ? v.css.slice(0, 20_000) : "",
+    style: cleanStyle(v.style)
   };
 }
 

@@ -144,7 +144,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Light"));
     await wait();
     const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    expect(look.preferences).toEqual({ theme: "light", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens } });
+    expect(look.preferences).toEqual({ theme: "light", accent: "blue", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens }, theme_style: "" });
 
     fireEvent.click(button(container, "Next"));
     const first = container.querySelector<HTMLInputElement>("input[aria-label='Project 1']")!;
