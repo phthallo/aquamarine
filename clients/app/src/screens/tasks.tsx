@@ -10,11 +10,11 @@ import { attempt, note } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { taskEditor } from "./task_editor";
 
-// Schedules unscheduled open tasks into the day's free time and says how
-// many landed.
-export async function autoplan(store: Store, date?: string) {
+// Schedules unscheduled open tasks into the free time of the days from
+// `from` to `to` and says how many landed.
+export async function autoplan(store: Store, from?: string, to?: string) {
   await attempt(async () => {
-    const planned = await store.autoplan(date);
+    const planned = await store.autoplan(from, to);
     note(planned ? `Planned ${planned} ${planned === 1 ? "task" : "tasks"}` : "Nothing left to plan.");
   });
 }

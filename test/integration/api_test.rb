@@ -305,8 +305,8 @@ class ApiTest < ActionDispatch::IntegrationTest
     post reorder_api_v1_tasks_path, headers: @headers, params: { ids: [ first.id ], board_column: 3 }
     assert_equal "done", first.reload.status
 
-    post autoplan_api_v1_tasks_path, headers: @headers, params: { date: Date.tomorrow.iso8601 }
-    assert_equal [ Date.tomorrow.iso8601, 1 ], json.values_at("date", "planned")
+    post autoplan_api_v1_tasks_path, headers: @headers, params: { from: Date.tomorrow.iso8601, to: (Date.tomorrow + 2).iso8601 }
+    assert_equal [ Date.tomorrow.iso8601, (Date.tomorrow + 2).iso8601, 1 ], json.values_at("from", "to", "planned")
     assert_equal "planned", second.reload.status
     assert_equal Date.tomorrow, second.scheduled_at.in_time_zone.to_date
   end

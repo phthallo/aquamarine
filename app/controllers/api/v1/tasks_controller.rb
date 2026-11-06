@@ -78,12 +78,18 @@ class Api::V1::TasksController < Api::V1::BaseController
     head :no_content
   end
 
-  # Schedules unscheduled open tasks into the day's free time; answers how
-  # many were placed.
+  # Schedules unscheduled open tasks into the free time of the days from
+  # `from` to `to`; answers how many were placed. `date` is the older
+  # single-day form.
   def autoplan
-    date = params[:date].present? ? Date.parse(params[:date]) : Time.zone.today
-    planned = Planner.new(account, date).plan!
-    render json: { date: date, planned: planned }
+    start = params[:from].presence || params[:date].presence
+    from = start ? Date.parse(start) : Time.zone.today
+    to = params[:to].present? ? Date.parse(params[:to]) : from
+    to = to.clamp(from, from + Api::V1::CalendarController::MAX_DAYS - 1)
+    planned = Planner.new(account, from, to).plan!
+    render json: { date: from, from: from, to: to, planned: planned }
+  rescue Date::Error
+    render json: { error: "dates must be YYYY-MM-DD" }, status: :bad_request
   end
 
   private

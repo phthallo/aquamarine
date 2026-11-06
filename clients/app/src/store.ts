@@ -1012,10 +1012,11 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "task.reorder", ids });
   }
 
-  // Schedules unscheduled open tasks into the day's free time on the
-  // server and takes the result; answers how many were placed.
-  async autoplan(date?: string) {
-    const result = await this.api.autoplan(date);
+  // Schedules unscheduled open tasks into the free time of the days from
+  // `from` to `to` on the server and takes the result; answers how many
+  // were placed.
+  async autoplan(from?: string, to?: string) {
+    const result = await this.api.autoplan(from, to);
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;

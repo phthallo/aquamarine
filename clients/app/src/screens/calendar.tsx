@@ -13,6 +13,7 @@ import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
+import { autoplan } from "./tasks";
 import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
@@ -204,6 +205,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     props.nav.go("focus");
   });
 
+  const planRange = async () => {
+    await autoplan(props.store, range().from, range().to);
+    reload();
+  };
+
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
     const start = localDate(mode() === "day" ? anchor() : today());
@@ -241,11 +247,13 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator />
                 </Show>
+                <DropdownMenuItem disabled={store().offline} onSelect={planRange}>Autoplan</DropdownMenuItem>
                 <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
                 <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           }>
+            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline} onClick={planRange}>Autoplan</Button>
             <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
             <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
           </Show>

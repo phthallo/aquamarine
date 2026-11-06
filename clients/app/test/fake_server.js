@@ -337,7 +337,8 @@ export function fakeServer(options = {}) {
     if (path === "/tasks/autoplan") {
       const planned = state.tasks.filter((t) => t.status === "inbox" && !t.scheduled_at);
       for (const t of planned) Object.assign(t, { status: "planned", scheduled_at: "2026-11-03T09:00:00Z" });
-      return json({ date: body.date || "2026-11-03", planned: planned.length });
+      const from = body.from || "2026-11-03";
+      return json({ from, to: body.to || from, planned: planned.length });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {
