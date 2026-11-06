@@ -274,7 +274,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       </EditorRow>
       <EditorRow icon={<AlignLeft />}>
         <Field id="task-notes" label="Notes">
-          <textarea id="task-notes" rows="2" placeholder="Add notes" value={notes()} onInput={edit("notes", setNotes)} />
+          <textarea
+            id="task-notes"
+            rows="1"
+            placeholder="Add notes"
+            value={notes()}
+            ref={(el) => queueMicrotask(() => grow(el))}
+            onInput={(e) => { grow(e.currentTarget); edit("notes", setNotes)(e); }}
+          />
         </Field>
       </EditorRow>
       <EditorRow icon={<ListChecks />}>
@@ -320,6 +327,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       </div>
     </form>
   );
+}
+
+// Fits a textarea to its text so the sheet scrolls instead of the box.
+function grow(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }
 
 // A datetime-local value in the device's clock, or blank.

@@ -11,7 +11,7 @@ const TEXT_INPUTS = `input[type="text"], input[type="email"], input[type="passwo
 export const SPOTIFY_CSS = `
 .app > .side { background: #000000; border-right: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
 .app > .status { background: #000000; border-top: 0; }
-.workspace .tabs { background: #000000; border-bottom: 0; }
+.workspace .tabs, .leaf-head { background: #000000; border-bottom: 0; }
 .tab[aria-selected="true"] { background: var(--bg); color: var(--ink); }
 .side nav a, .side nav button.nav { font-weight: 700; }
 .side nav a[aria-current="page"] { background: none; color: var(--accent); }
@@ -28,7 +28,7 @@ export const SPOTIFY_CSS = `
 export const DISCORD_CSS = `
 .app > .side { border-right: 0; }
 .app > .status { border-top: 0; }
-.workspace .tabs { border-bottom: 1px solid color-mix(in srgb, var(--surface-2) 70%, transparent); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
+.workspace .tabs, .leaf-head { border-bottom: 1px solid color-mix(in srgb, var(--surface-2) 70%, transparent); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2); }
 .side .tree-head { text-transform: uppercase; letter-spacing: 0.02em; font-size: 11px; font-weight: 700; }
 .side nav a, .side nav button.nav { position: relative; padding: 6px 8px; font-weight: 500; }
 .side nav a:hover, .side nav button.nav:hover { background: color-mix(in srgb, var(--ink-2) 12%, transparent); }
@@ -58,7 +58,7 @@ export const slackCss = (side: string) => `
 // Primer: underlined tabs, a blue bar on the current nav item, outlined
 // labels and hairline-shadowed buttons. `tab` is the underline colour.
 export const githubCss = (tab: string, current: string) => `
-.workspace .tabs { background: var(--surface); }
+.workspace .tabs, .leaf-head { background: var(--surface); }
 .tab { border: 0; border-radius: var(--radius) var(--radius) 0 0; }
 .tab[aria-selected="true"] { background: none; color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 ${tab}; }
 .side nav a, .side nav button.nav { position: relative; }
@@ -103,7 +103,7 @@ export const MACOS_CSS = `
 .side nav a, .side nav button.nav { padding: 5px 8px; font-size: 13px; }
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 10%, transparent); font-weight: 400; }
 .side .tree-head { font-size: 11px; font-weight: 700; color: color-mix(in srgb, var(--ink) 45%, transparent); }
-.workspace .tabs { background: var(--surface-2); }
+.workspace .tabs, .leaf-head { background: var(--surface-2); }
 .tab[aria-selected="true"] { background: var(--bg); color: var(--ink); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08); }
 .page > header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .btn, .btn-danger { background: var(--bg); border-color: transparent; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 1px rgba(0, 0, 0, 0.08); }
@@ -119,7 +119,7 @@ const SUNKEN = "inset -1px -1px #ffffff, inset 1px 1px #808080, inset -2px -2px 
 export const RETRO_CSS = `
 :root { --font-sans: "MS Sans Serif", "Microsoft Sans Serif", Tahoma, Geneva, "Pixelated MS Sans Serif", sans-serif; --shadow: ${RAISED}; }
 * { border-radius: 0 !important; }
-.workspace .tabs { background: linear-gradient(90deg, #000080, #1084d0); border-bottom: 0; ${regionTokens("#000080", "#ffffff", "#dfdfdf")} }
+.workspace .tabs, .leaf-head { background: linear-gradient(90deg, #000080, #1084d0); border-bottom: 0; ${regionTokens("#000080", "#ffffff", "#dfdfdf")} }
 .tab { color: #ffffff; }
 .tab[aria-selected="true"] { background: #c0c0c0; color: #000000; box-shadow: ${RAISED}; }
 .app > .side { border-right: 0; box-shadow: ${RAISED}; }

@@ -14,7 +14,7 @@ import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
 import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
@@ -46,6 +46,18 @@ function fittingMode(mode: Mode, width: number): Mode {
   if (mode === "week" && fits("week")) return "week";
   if (mode !== "day" && fits("three")) return "three";
   return "day";
+}
+
+// "Fit day" shares the pane's height between the hours instead of scrolling.
+// It is kept per device, as what fits depends on the screen. Below
+// MIN_FIT_HOUR the hours scroll again. Rows shorter than MIN_ROW cannot hold
+// their label, so hours merge into the shortest interval in ROW_SPANS that can.
+const FIT_KEY = "calendar_fit_day";
+const MIN_FIT_HOUR = 8;
+const MIN_ROW = 24;
+const ROW_SPANS = [1, 2, 3, 4, 6];
+function storedFit() {
+  try { return localStorage.getItem(FIT_KEY) === "1"; } catch { return false; }
 }
 
 export function CalendarView(props: { store: Store; nav: Nav }) {
@@ -109,14 +121,54 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     }
     return out;
   };
-  const columns = createMemo(() => (data()?.days || []).map((day) => ({ day, blocks: lanes(timed(day)) })));
-  const hours = createMemo(() => visibleHours(data()?.hours || [], columns().flatMap((c) => c.blocks)));
+  const [fit, setFit] = createSignal(storedFit());
+  const toggleFit = () => {
+    const next = !fit();
+    setFit(next);
+    try { localStorage.setItem(FIT_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
+  };
+  // With Fit day the grid fills the scroll area and the hours row takes what
+  // the day names and all-day row leave; the gutter stretches to that row.
+  const [hoursSpace, setHoursSpace] = createSignal(0);
+  const measureHours = (gutter: HTMLElement) => {
+    const observer = new ResizeObserver(() => setHoursSpace(gutter.clientHeight));
+    observer.observe(gutter);
+    onCleanup(() => observer.disconnect());
+  };
+  const items = createMemo(() => (data()?.days || []).map((day) => ({ day, timed: timed(day) })));
+  const hours = createMemo(() => visibleHours(data()?.hours || [], items().flatMap((c) => c.timed)));
+  const hourHeight = createMemo(() => {
+    const n = hours().length;
+    if (!fit() || !n || hoursSpace() <= 0) return HOUR_HEIGHT;
+    // Rounded down to a quarter pixel so the rows never outgrow the space
+    // they were measured from.
+    return Math.max(MIN_FIT_HOUR, Math.floor((hoursSpace() / n) * 4) / 4);
+  });
+  // The rows drawn: one per hour, or longer intervals when an hour is too
+  // short to label. The last interval stops at the last hour.
+  const rows = createMemo(() => {
+    const hs = hours();
+    const span = ROW_SPANS.find((s) => s * hourHeight() >= MIN_ROW) ?? ROW_SPANS[ROW_SPANS.length - 1];
+    const out: { hour: number; height: number }[] = [];
+    for (let i = 0; i < hs.length; i += span) out.push({ hour: hs[i], height: Math.min(span, hs.length - i) * hourHeight() });
+    return out;
+  });
+  // The columns are keyed by date, so a reload or a new hour height (Fit
+  // day) keeps their elements: a drag in progress holds on to one.
+  const dates = createMemo(() => items().map(({ day }) => day.date));
+  const byDate = createMemo(() => new Map(items().map((c) => [c.day.date, c])));
+  const dayOf = (ymd: string) => byDate().get(ymd)?.day;
+  const blocksOf = (ymd: string) => {
+    const c = byDate().get(ymd);
+    return c ? lanes(c.timed, hourHeight()) : [];
+  };
   const firstHour = () => hours()[0] ?? 8;
+  const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day)));
 
   const [now, setNow] = createSignal(new Date());
   const clock = setInterval(() => setNow(new Date()), 30000);
   onCleanup(() => clearInterval(clock));
-  const nowOffset = (ymd: string) => (ymd === isoDate(now()) ? offsetOf(now(), hours()) : null);
+  const nowOffset = (ymd: string) => (ymd === isoDate(now()) ? offsetOf(now(), hours(), hourHeight()) : null);
 
   const title = () => {
     const a = localDate(range().from);
@@ -135,21 +187,26 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   };
   // Pressing on a column's empty space and dragging selects the quarter hours
   // to make an event over; a press without a drag makes an hour-long one.
-  const [selection, setSelection] = createSignal<{ date: string; fromY: number; toY: number } | null>(null);
-  const selectionStyle = (sel: { date: string; fromY: number; toY: number }) =>
-    blockStyle({ ...slotRange(sel.date, sel.fromY, sel.toY, firstHour()), item: null, lane: 0, lanes: 1 }, firstHour());
-  const selectionLabel = (sel: { date: string; fromY: number; toY: number }) => {
-    const { start, end } = slotRange(sel.date, sel.fromY, sel.toY, firstHour());
+  // The ends are kept in hours below the first row, as Fit day can change the
+  // hour height while the drag is under way.
+  type Selection = { date: string; from: number; to: number };
+  const [selection, setSelection] = createSignal<Selection | null>(null);
+  const selectedRange = (sel: Selection) => slotRange(sel.date, sel.from * hourHeight(), sel.to * hourHeight(), firstHour(), hourHeight());
+  const selectionStyle = (sel: Selection) =>
+    blockStyle({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 }, firstHour(), hourHeight());
+  const selectionLabel = (sel: Selection) => {
+    const { start, end } = selectedRange(sel);
     return `${fmtTime(start.toISOString(), store().timeFormat)} – ${fmtTime(end.toISOString(), store().timeFormat)}`;
   };
   const onColumnDown = (e: PointerEvent, ymd: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest(".block")) return;
     e.preventDefault();
     const col = e.currentTarget as HTMLElement;
-    const offset = (ev: PointerEvent) => Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1);
-    const fromY = offset(e);
-    setSelection({ date: ymd, fromY, toY: fromY });
-    const move = (ev: PointerEvent) => setSelection({ date: ymd, fromY, toY: offset(ev) });
+    const offset = (ev: PointerEvent) =>
+      Math.min(Math.max(ev.clientY - col.getBoundingClientRect().top, 0), col.clientHeight - 1) / hourHeight();
+    const from = offset(e);
+    setSelection({ date: ymd, from, to: from });
+    const move = (ev: PointerEvent) => setSelection({ date: ymd, from, to: offset(ev) });
     const finish = (ev: Event) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
@@ -158,11 +215,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       const sel = selection();
       setSelection(null);
       if (!sel || ev.type !== "pointerup") return;
-      if (Math.abs(sel.toY - sel.fromY) < 4) {
-        const start = slotAt(ymd, sel.fromY, firstHour());
+      if (Math.abs(sel.to - sel.from) * hourHeight() < 4) {
+        const start = slotAt(ymd, sel.from * hourHeight(), firstHour(), hourHeight());
         editEvent({ start, end: new Date(start.getTime() + 3600000) });
       } else {
-        editEvent(slotRange(ymd, sel.fromY, sel.toY, firstHour()));
+        editEvent(selectedRange(sel));
       }
     };
     const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
@@ -180,7 +237,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     return task ? blockMinutes(task) : 30;
   };
   const columnTarget = (col: HTMLElement, ymd: string) => {
-    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour());
+    const startAt = (e: MouseEvent) => slotAt(ymd, Math.max(0, e.clientY - col.getBoundingClientRect().top), firstHour(), hourHeight());
     onCleanup(dropTarget(col, {
       accepts: (p) => p.type === "task",
       over: (p, e) => setDropAt({ date: ymd, start: startAt(e), minutes: dropMinutes(p) }),
@@ -193,7 +250,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     }));
   };
   const dropStyle = (d: { start: Date; minutes: number }) =>
-    blockStyle({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 }, firstHour());
+    blockStyle({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 }, firstHour(), hourHeight());
   const dropLabel = (d: { start: Date; minutes: number }) =>
     `${fmtTime(d.start.toISOString(), store().timeFormat)} – ${fmtTime(new Date(d.start.getTime() + d.minutes * 60000).toISOString(), store().timeFormat)}`;
 
@@ -218,7 +275,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   return (
     <>
-      <header ref={measure}>
+      <header ref={measure} classList={{ compact: compact() }}>
         <h1>{title()}</h1>
         <div class="actions">
           <Show when={!compact() && fittingModes().length > 1}>
@@ -228,24 +285,33 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
               )}</For>
             </div>
           </Show>
-          <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
-          <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
-          <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
+          <Show when={!compact()}>
+            <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
+            <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
+          </Show>
           <Show when={!compact()} fallback={
             <DropdownMenu>
               <DropdownMenuTrigger as={Button} size="sm" variant="outline" aria-label="Calendar actions"><Ellipsis size={16} /></DropdownMenuTrigger>
               <DropdownMenuContent>
+                {/* Kept open so the title can be read while stepping. */}
+                <DropdownMenuItem closeOnSelect={false} onSelect={() => step(-1)}>Previous {STEP_LABEL[mode()]}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setAnchor(today())}>Today</DropdownMenuItem>
+                <DropdownMenuItem closeOnSelect={false} onSelect={() => step(1)}>Next {STEP_LABEL[mode()]}</DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <Show when={fittingModes().length > 1}>
                   <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
                     <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m}>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
                   </DropdownMenuRadioGroup>
                   <DropdownMenuSeparator />
                 </Show>
+                <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day</DropdownMenuCheckboxItem>
                 <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
                 <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           }>
+            <Button size="sm" variant="ghost" aria-pressed={fit()} title="Fit the whole day in the pane" onClick={toggleFit}>Fit day</Button>
             <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
             <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
           </Show>
@@ -253,56 +319,67 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       </header>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
         <div class="week-wrap">
-          <div class="week" style={{ "grid-template-columns": `${GUTTER}px repeat(${columns().length}, minmax(0, 1fr))` }}>
+          <div
+            class="week"
+            classList={{ fit: fit() }}
+            style={{
+              "grid-template-columns": `${GUTTER}px repeat(${dates().length}, minmax(0, 1fr))`,
+              // A zero minimum so the hours row is sized by the space left,
+              // not by its own rows, which are sized from it.
+              "grid-template-rows": fit() ? `auto ${hasAllDay() ? "auto " : ""}minmax(0, 1fr)` : undefined
+            }}
+          >
             <div class="head" />
-            <For each={columns()}>{({ day }) => (
-              <div class={`head${day.date === today() ? " today" : ""}`}>
-                {fmtWeekday(localDate(day.date))}<small>{Number(day.date.slice(8))}</small>
+            <For each={dates()}>{(date) => (
+              <div class={`head${date === today() ? " today" : ""}`}>
+                {fmtWeekday(localDate(date))}<small>{Number(date.slice(8))}</small>
               </div>
             )}</For>
+            <Show when={hasAllDay()}>
             <div class="gutter" />
-            <For each={columns()}>{({ day }) => (
+            <For each={dates()}>{(date) => (
               <div class="allday">
-                <For each={day.events.filter((e) => e.all_day)}>{(event) => (
+                <For each={dayOf(date)?.events.filter((e) => e.all_day)}>{(event) => (
                   <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
                 )}</For>
-                <For each={day.due}>{(task) => (
+                <For each={dayOf(date)?.due}>{(task) => (
                   <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
                 )}</For>
               </div>
             )}</For>
-            <div class="gutter">
-              <For each={hours()}>{(h) => <div class="hour" style={{ height: `${HOUR_HEIGHT}px`, border: "0" }}>{hourLabel(h)}</div>}</For>
+            </Show>
+            <div class="gutter" ref={measureHours}>
+              <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px`, border: "0" }}>{hourLabel(row.hour)}</div>}</For>
             </div>
-            <For each={columns()}>{({ day, blocks }) => (
+            <For each={dates()}>{(date) => (
               <div
-                class={`col${day.date === today() ? " today" : ""}`}
-                data-date={day.date}
-                style={{ height: `${hours().length * HOUR_HEIGHT}px` }}
-                onPointerDown={(e) => onColumnDown(e, day.date)}
-                ref={(el) => columnTarget(el, day.date)}
+                class={`col${date === today() ? " today" : ""}`}
+                data-date={date}
+                style={{ height: `${hours().length * hourHeight()}px` }}
+                onPointerDown={(e) => onColumnDown(e, date)}
+                ref={(el) => columnTarget(el, date)}
               >
-                <For each={hours()}>{() => <div class="hour" />}</For>
-                <Show when={dropAt()?.date === day.date && dropAt()}>{(d) => (
+                <For each={rows()}>{(row) => <div class="hour" style={{ height: `${row.height}px` }} />}</For>
+                <Show when={dropAt()?.date === date && dropAt()}>{(d) => (
                   <div class="block selecting" style={dropStyle(d())} aria-hidden="true">
                     <span class="t">{dropLabel(d())}</span>
                   </div>
                 )}</Show>
-                <Show when={selection()?.date === day.date && selection()}>{(sel) => (
+                <Show when={selection()?.date === date && selection()}>{(sel) => (
                   <div class="block event selecting" style={selectionStyle(sel())} aria-hidden="true">
                     <span class="t">{selectionLabel(sel())}</span>
                   </div>
                 )}</Show>
-                <Show when={nowOffset(day.date) !== null}>
-                  <div class="now" style={{ top: `${nowOffset(day.date)}px` }} aria-hidden="true" />
+                <Show when={nowOffset(date) !== null}>
+                  <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
-                <For each={blocks}>{(block) => (
+                <For each={blocksOf(date)}>{(block) => (
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
                       + tagClass(blockTags(block.item), store().tagColors)}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
-                    style={blockStyle(block, firstHour())}
+                    style={blockStyle(block, firstHour(), hourHeight())}
                     title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
