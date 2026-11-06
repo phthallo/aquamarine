@@ -13,6 +13,7 @@ import { ExtensionWidget } from "../extensions/widget";
 import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
+import { observeTile, type TileSize } from "~/ui/responsive";
 
 // Lucide "puzzle", for every extension widget in the tray.
 const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";
@@ -437,7 +438,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       return (
         <div class="leaf main-leaf" classList={{ "pane-on": shown(node) }}>
           <Tabs />
-          <div class="leaf-body" ref={(body) => dropBody(node, body)}>{main}</div>
+          <div class="leaf-body" ref={(body) => { dropBody(node, body); onCleanup(observeTile(body)); }}>{main}</div>
         </div>
       );
     }
@@ -472,6 +473,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const s = useStore(store);
     const widget = leaf.widgets[leaf.active];
     const def = widgetByKind(widget.kind);
+    const [size, setSize] = createSignal<TileSize>("full");
     return (
       <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget.kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
@@ -500,8 +502,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
             }}</For>
           </div>
         </header>
-        <div class="leaf-body" ref={(body) => dropBody(leaf, body)}>
-          <Show when={def} fallback={<div class="empty">Unknown widget</div>}>{(d) => <Dynamic component={d().component} store={store} nav={nav} config={widget} view={view} tools={tools} />}</Show>
+        <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
+          <Show when={def} fallback={<div class="empty">Unknown widget</div>}>{(d) => <Dynamic component={d().component} store={store} nav={nav} config={widget} view={view} tools={tools} size={size} />}</Show>
         </div>
       </section>
     );

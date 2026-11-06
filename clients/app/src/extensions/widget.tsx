@@ -7,12 +7,13 @@ import { useStore } from "../solid";
 import type { WidgetProps } from "../screens/widgets";
 import { hostFor } from "./host";
 import { openExternal } from "../platform";
-import { drawCharts, watchCharts, noteTarget } from "./enhance";
+import { drawCharts, watchCharts, enhanceMenus, noteTarget } from "./enhance";
+import { drawIcons } from "./icons";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "form", "input", "textarea", "select"],
   FORBID_ATTR: ["style", "srcset", "src", "action", "formaction", "ping", "background", "poster"],
-  ADD_ATTR: ["data-command", "data-note", "data-chart", "data-points"],
+  ADD_ATTR: ["data-command", "data-note", "data-chart", "data-points", "data-icon", "data-icon-only", "data-collapse"],
   ALLOW_DATA_ATTR: false
 };
 
@@ -26,12 +27,12 @@ export function ExtensionWidget(props: WidgetProps) {
   const [error, setError] = createSignal<string | null>(null);
   const parts = () => props.config.kind.split(":");
   let generation = 0;
-  createEffect(on([store, () => props.view().route, () => props.view().pageId], () => {
+  createEffect(on([store, () => props.view().route, () => props.view().pageId, props.size], () => {
     const host = hostFor(props.store);
     const [, extensionId, kind] = parts();
     const n = ++generation;
     if (!host) return;
-    host.render(extensionId, kind, props.view()).then(
+    host.render(extensionId, kind, props.view(), props.size()).then(
       (markup) => { if (n === generation) { setHtml(sanitizeWidget(markup)); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
@@ -43,6 +44,8 @@ export function ExtensionWidget(props: WidgetProps) {
     unwatch();
     if (!root) return;
     drawCharts(root);
+    drawIcons(root);
+    enhanceMenus(root);
     unwatch = watchCharts(root);
   }));
   onCleanup(() => unwatch());

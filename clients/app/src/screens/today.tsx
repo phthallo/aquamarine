@@ -10,6 +10,7 @@ import { TaskRow, autoplan } from "./tasks";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay, dayOf } from "../views/task_views";
+import { observeTile, type TileSize } from "~/ui/responsive";
 import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide,
   type Card, type Dashboard
@@ -115,7 +116,9 @@ function DashboardCard(props: CardProps & {
     const r = el.getBoundingClientRect();
     return (props.card.wide ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2) ? "before" : "after";
   };
+  const [size, setSize] = createSignal<TileSize>("full");
   onMount(() => {
+    onCleanup(observeTile(el, setSize));
     onCleanup(dropTarget(el, {
       accepts: (p: Payload) => props.editing && p.type === "card" && p.index !== props.index,
       over: (_p, e) => setDrop(side(e)),
@@ -127,7 +130,8 @@ function DashboardCard(props: CardProps & {
   const widgetProps = (): WidgetProps => ({
     store: props.store, nav: props.nav, config: props.card,
     view: () => ({ route: "today", pageId: null }),
-    tools: { save: props.onSave }
+    tools: { save: props.onSave },
+    size
   });
 
   return (

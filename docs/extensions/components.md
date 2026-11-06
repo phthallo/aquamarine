@@ -201,6 +201,72 @@ aquamarine.ui.confirm({ label: "Delete", action: "delete", value: book.id, messa
 or form can do the same with `data-confirm="<question>"`, plus
 `data-confirm-body` and `data-confirm-label`.
 
+## Fitting the pane
+
+Every widget and tab sits in a pane with a size class: `compact` (under
+420px wide), `medium` (under 640px) or `full`. `render` receives it as
+`size` and runs again when it changes:
+
+```js
+aquamarine.widgets.register({ kind: "shelf", name: "Shelf", render: ({ view, note, size }) => /* ... */ });
+aquamarine.views.register({ id: "books", name: "Books", icon: "book", render: ({ path, size }) => /* ... */ });
+```
+
+Use `size` to pick a different layout, for example fewer table columns in
+`compact`. For buttons, use [ui.overflowMenu](#uioverflowmenu) and
+[ui.adaptiveButton](#uiadaptivebutton) instead. They adapt without
+rendering again, because the app's stylesheet picks what shows.
+
+## ui.overflowMenu
+
+A row of buttons that moves actions into a "More" menu as the pane
+narrows:
+
+```js
+aquamarine.ui.overflowMenu([
+  { label: "New book", icon: "plus", go: "new", key: "n", primary: true },
+  { label: "Export", icon: "download", action: "export", collapse: "medium" },
+  { label: "Delete all", icon: "trash", action: "wipe", confirm: "Delete every book?", danger: true }
+], { label: "More book actions" });
+```
+
+Each action has a `label` and exactly one of `action`, `go` or `command`.
+Views use `action` and `go`; widgets use `command`. The other fields are
+`icon`, `value`, `key`, `confirm`, `danger` and `primary`, which work as
+they do on [ui.confirm](#uiconfirm) and [keyboard shortcuts](#keyboard-shortcuts),
+and `title`, the tooltip (the label by default).
+
+`collapse` is the largest size at which the action is in the menu:
+`"compact"` (the default), `"medium"` or `"never"`. At that size and
+smaller the action leaves the row. An action with an icon and a `collapse`
+of `"compact"` or `"never"` shows only its icon at `medium` and smaller; its label is
+still the accessible name and tooltip. An action with no icon keeps its
+text until it moves. `"never"` keeps the action in the row at every size.
+
+`key` shortcuts keep working when the button is in the menu. `label` names
+the More button (default "More actions").
+
+## ui.adaptiveButton
+
+A button with an icon and a label that drops the label in a narrow pane:
+
+```js
+aquamarine.ui.adaptiveButton({ label: "Refresh", icon: "refresh", action: "refresh", iconOnly: "medium" });
+```
+
+It takes the same fields as an `overflowMenu` action, and `icon` is
+required. `iconOnly` is the largest size at which only the icon shows:
+`"compact"` (the default), `"medium"` or `"never"`. The label stays as the
+accessible name and tooltip.
+
+## Icons
+
+Extension HTML cannot contain SVG, so the app draws icons from a fixed
+set: `archive`, `check`, `download`, `more`, `filter`, `pencil`, `plus`,
+`refresh`, `search`, `settings`, `share`, `star`, `trash`, `upload` and
+`x`. The builders take these names as `icon`. Your own markup can use
+`<span data-icon="plus"></span>`.
+
 ## Toasts and Undo
 
 An action can answer a line for the status bar, with a button that runs
