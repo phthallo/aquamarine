@@ -1,6 +1,6 @@
 import { createSignal, onMount, For, Show } from "solid-js";
 import type { Store } from "../../store";
-import type { Device } from "../../types";
+import type { AiAction, Device } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { fmtRelative } from "../../format";
@@ -13,9 +13,19 @@ export function Devices(props: { store: Store }) {
   const [devices, setDevices] = createSignal<Device[]>([]);
   const [name, setName] = createSignal("");
   const [token, setToken] = createSignal<string | null>(null);
+  const [changes, setChanges] = createSignal<AiAction[]>([]);
   const api = () => props.store.api;
   const load = () => attempt(async () => setDevices(await api().devices()));
-  onMount(load);
+  const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
+  onMount(() => { load(); loadChanges(); });
+
+  async function undo(change: AiAction) {
+    const ok = await attempt(async () => {
+      const undone = await api().undoAiAction(change.id);
+      setChanges(changes().map((c) => c.id === undone.id ? undone : c));
+    });
+    if (!ok) loadChanges();
+  }
 
   const apps = () => devices().filter((d) => d.kind === "device");
   const browsers = () => devices().filter((d) => d.kind === "browser");
@@ -62,6 +72,16 @@ export function Devices(props: { store: Store }) {
           <Button size="sm" type="submit">Create</Button>
         </form>
       </Row>
+      <Show when={changes().length}>
+        <h2 style={{ "margin-top": "16px" }}>Changes from MCP clients</h2>
+        <For each={changes()}>{(c) => (
+          <Row label={c.summary} hint={`${c.client}, ${fmtRelative(c.created_at)}`}>
+            <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
+              <Button size="sm" variant="outline" onClick={() => undo(c)}>Undo</Button>
+            </Show>
+          </Row>
+        )}</For>
+      </Show>
       <Show when={browsers().length}>
         <h2 style={{ "margin-top": "16px" }}>Browsers</h2>
         <For each={browsers()}>{(d) => (

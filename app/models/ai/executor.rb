@@ -9,6 +9,9 @@ class Ai::Executor
   LINK_ATTRS = %w[connection_id external_id external_version pushed_at pulled_at].freeze
   EVENT_ATTRS = %w[title starts_at ends_at all_day location meeting_url source task_id].freeze
 
+  # The workspace tool's own answer after apply!; nil when it never ran.
+  attr_reader :response
+
   def initialize(action)
     @action = action
     @account = action.account
@@ -46,25 +49,25 @@ class Ai::Executor
     name = @action.tool
     tool = Ai::Toolbox.new(@action.user, @account).workspace_tool(name) or raise Refused, "Unknown tool #{name}."
     args = tool.sent_args(@action.arguments).symbolize_keys
-    undo = response = nil
+    undo = nil
     Current.set(account: @account, user: @action.user) do
       # A savepoint, since with_lock already opened a transaction and a bare
       # Rollback in a nested block is ignored.
       ActiveRecord::Base.transaction(requires_new: true) do
         before = tool.extension ? extension_snapshot(tool, args) : snapshot(name, args)
         started = Time.current.floor(6)
-        response = McpWorkspace.new(@account, Session.new).run(name, args)
-        raise ActiveRecord::Rollback if response.error?
-        undo = before || created(tool.extension ? tool.extension_tool["action"] : name, response.structured_content)
+        @response = McpWorkspace.new(@account, Session.new).run(name, args)
+        raise ActiveRecord::Rollback if @response.error?
+        undo = before || created(tool.extension ? tool.extension_tool["action"] : name, @response.structured_content)
         undo = undo.merge("spawned" => spawned_ids(undo, started)) if name == "tasks_complete"
         undo = undo.merge("stamp" => stamp(undo)) if undo
       end
     end
-    text = response.content.map { _1[:text] }.join("\n")
-    if response.error?
+    text = @response.content.map { _1[:text] }.join("\n")
+    if @response.error?
       @action.update!(status: "failed", error: text.first(500))
     else
-      @action.update!(status: "applied", applied_at: Time.current, result: response.structured_content, undo: undo)
+      @action.update!(status: "applied", applied_at: Time.current, result: @response.structured_content, undo: undo)
     end
   rescue ActiveRecord::RecordNotFound
     @action.update!(status: "failed", error: "not found")

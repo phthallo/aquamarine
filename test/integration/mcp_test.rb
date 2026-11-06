@@ -8,6 +8,7 @@ class McpTest < ActionDispatch::IntegrationTest
     @page = @account.pages.create!(title: "Plans", body: "# Plans\n\nShip the extension system.")
     @task = @account.tasks.create!(title: "Write the MCP test")
     @routine = @account.routines.create!(name: "Morning", steps_attributes: [ { name: "Coffee", estimated_seconds: 300 } ])
+    @event = @account.calendar_events.create!(title: "Standup", starts_at: 1.day.from_now, ends_at: 1.day.from_now + 15.minutes)
   end
 
   def headers(scopes)
@@ -29,6 +30,9 @@ class McpTest < ActionDispatch::IntegrationTest
     when "tasks_get", "tasks_update", "tasks_complete", "tasks_reopen" then { id: @task.id }
     when "tasks_create" then { title: "From MCP" }
     when "routines_get", "routines_start" then { id: @routine.id }
+    when "events_create" then { title: "From MCP", starts_at: "2026-11-06T09:00:00Z", ends_at: "2026-11-06T10:00:00Z" }
+    when "events_update" then { id: @event.id, title: "Moved standup" }
+    when "events_delete" then { id: @event.id }
     when "search" then { query: "plans" }
     else {}
     end
@@ -48,6 +52,21 @@ class McpTest < ActionDispatch::IntegrationTest
       assert_nil body["error"], name
       assert_equal false, body.dig("result", "isError"), "#{name}: #{body.dig('result', 'content')}"
     end
+  end
+
+  test "a client's write is listed in the app and can be undone there" do
+    body = rpc(headers(%w[write:calendar]), "tools/call", { name: "events_update", arguments: { id: @event.id, title: "Moved standup" } })
+    assert_equal "Moved standup", body.dig("result", "structuredContent", "title")
+    assert_equal "Moved standup", @event.reload.title
+
+    app = device_headers(@identity, @account)
+    get api_v1_ai_actions_path, headers: app
+    change = json.sole
+    assert_equal [ "MCP client", true ], [ change["client"], change["undoable"] ]
+
+    post undo_api_v1_ai_action_path(change["id"]), headers: app
+    assert_equal "undone", json["status"]
+    assert_equal "Standup", @event.reload.title
   end
 
   test "tools/list shows a token only the tools it can call" do

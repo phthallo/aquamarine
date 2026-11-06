@@ -461,6 +461,9 @@ export interface AiAction {
   remote: boolean;
   server: string | null;
   undoable: boolean;
+  // The device token's name when an MCP client made the change.
+  client: string | null;
+  created_at: string;
 }
 
 export interface AiRun {

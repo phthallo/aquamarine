@@ -57,6 +57,11 @@ class McpWorkspace
     "routines_get" => { scope: "read:routines", description: "A routine with its steps and the id of its running run.", properties: { id: ID }, required: %w[id] },
     "routines_start" => { scope: "write:routines", description: "Start a routine, or answer the run already going.",
                           properties: { id: ID, finish_by: { type: "string", description: "ISO 8601 time to finish by" } }, required: %w[id] },
+    "events_list" => { scope: "read:calendar", description: "List calendar events overlapping a range of days, 14 days from today by default.",
+                       properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, inclusive" } } },
+    "events_create" => { scope: "write:calendar", description: "Create a calendar event.", properties: EVENT_FIELDS, required: %w[title starts_at ends_at] },
+    "events_update" => { scope: "write:calendar", description: "Change or reschedule a calendar event.", properties: { id: ID }.merge(EVENT_FIELDS), required: %w[id] },
+    "events_delete" => { scope: "write:calendar", description: "Delete a calendar event.", properties: { id: ID }, required: %w[id] },
     "search" => { scope: ApiScope::ANY_READ, description: "Search notes, tasks, projects and routines; only the families the token can read are searched.",
                   properties: { query: TEXT }, required: %w[query] }
   }.freeze
@@ -68,12 +73,7 @@ class McpWorkspace
                       properties: { id: ID, parent_id: { type: %w[string null], description: "The new parent's id, or null for the top level" },
                                     position: { type: "integer", minimum: 0 } }, required: %w[id parent_id] },
     "notes_archive" => { scope: "write:notes", description: "Archive a page or folder. A folder's pages move up to where the folder was.",
-                         properties: { id: ID }, required: %w[id] },
-    "events_list" => { scope: "read:calendar", description: "List calendar events overlapping a range of days, 14 days from today by default.",
-                       properties: { from: { type: "string", description: "YYYY-MM-DD" }, to: { type: "string", description: "YYYY-MM-DD, inclusive" } } },
-    "events_create" => { scope: "write:calendar", description: "Create a calendar event.", properties: EVENT_FIELDS, required: %w[title starts_at ends_at] },
-    "events_update" => { scope: "write:calendar", description: "Change or reschedule a calendar event.", properties: { id: ID }.merge(EVENT_FIELDS), required: %w[id] },
-    "events_delete" => { scope: "write:calendar", description: "Delete a calendar event.", properties: { id: ID }, required: %w[id] }
+                         properties: { id: ID }, required: %w[id] }
   }.freeze
 
   AGENT_TOOLS = TOOLS.merge(AI_TOOLS).freeze
@@ -83,7 +83,7 @@ class McpWorkspace
   TOOL_CLASSES = TOOLS.to_h do |name, tool|
     klass = MCP::Tool.define(name: name, description: tool[:description],
       input_schema: { properties: tool[:properties], required: tool[:required] || [] }) do |server_context:, **args|
-      server_context[:workspace].run(name, args)
+      server_context[:workspace].call(name, args)
     end
     [ name, klass ]
   end.freeze
@@ -153,6 +153,21 @@ class McpWorkspace
     server.resources_list_handler { |_params| list_resources }
     server.resources_read_handler { |params| read_resource(params[:uri].to_s) }
     server
+  end
+
+  # A tool call from an MCP client. A write goes through Ai::Executor, so it
+  # is recorded with what undo needs and the user can take it back in the app.
+  def call(name, args)
+    user = @session.identity.user
+    tool = Ai::Toolbox.new(user, @account).workspace_tool(name)
+    return run(name, args) unless tool&.write
+
+    args = tool.sent_args(args)
+    action = AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
+      tool: name, arguments: args, summary: Ai::Summary.for(tool, args, @account))
+    executor = Ai::Executor.new(action)
+    executor.apply!
+    executor.response || failure(action.error || "failed")
   end
 
   def run(name, args)
@@ -246,7 +261,7 @@ class McpWorkspace
     extension_tools.filter_map do |name, (install, tool)|
       next unless allowed?(self.class.extension_scope(tool))
       MCP::Tool.define(name: name, description: "#{install.name}: #{tool['description']}", input_schema: self.class.extension_input(install, tool)) do |server_context:, **args|
-        server_context[:workspace].run(name, args)
+        server_context[:workspace].call(name, args)
       end
     end
   end
