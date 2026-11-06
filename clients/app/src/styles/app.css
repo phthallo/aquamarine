@@ -990,12 +990,24 @@ button.page-row:hover { background: var(--surface-2); }
 .erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; }
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
-.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { border-color: transparent; background: transparent; transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out); }
-.erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background: var(--surface-2); }
-.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: var(--line-strong); background: var(--bg); }
+.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { border-color: transparent; background-color: transparent; transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out); }
+.erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background-color: var(--surface-2); }
+.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { border-color: var(--line-strong); background-color: var(--bg); }
 .erow .pick .box input:is(:hover, :focus) { border-color: transparent; background: none; }
-.erow select { width: auto; max-width: 100%; }
-.erow textarea { min-height: 36px; }
+/* WebKitGTK draws `appearance: auto` selects as raised GTK buttons that
+   ignore border and background, so the arrow is drawn here instead. */
+.erow select {
+  appearance: none;
+  width: auto;
+  max-width: 100%;
+  padding-right: 28px;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.erow textarea { min-height: 36px; resize: none; overflow: hidden; }
 .erow .check { padding-left: 11px; white-space: nowrap; }
 .erow .range { display: flex; align-items: center; gap: 2px; }
 .erow .range input { padding-right: 6px; }
