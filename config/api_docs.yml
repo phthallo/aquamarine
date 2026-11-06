@@ -136,6 +136,9 @@ ai/providers#create: "Adds a provider from `name`, `kind`, `base_url`, `model` a
 ai/providers#update: "Changes a provider. A blank `api_key` keeps the saved key; `clear_key` removes it. `selected` makes it the one used."
 ai/providers#destroy: "Removes a provider. When it was selected, the next one is selected."
 ai/providers#test: "Sends one short request with the saved settings. Answers `ok` and the reply, or 422 with the provider's error."
+ai/web_searches#update: "Saves the signed-in user's web search service from `kind`, `base_url` and `api_key`, replacing any saved one. A blank `api_key` keeps the saved key unless `kind` changes."
+ai/web_searches#destroy: "Removes the signed-in user's web search service."
+ai/web_searches#test: "Runs one search with the saved service. Answers `ok` and `count`, 422 with the service's error, or 404 when none is saved."
 
 ai/servers#index: "The signed-in user's MCP servers. Secrets are never returned, only whether they are set."
 ai/servers#create: "Adds an MCP server from `name`, `url`, `enabled`, `auth_kind`, header or OAuth client settings and `allowed_tools`. Answers 201."
