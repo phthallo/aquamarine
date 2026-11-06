@@ -120,12 +120,6 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
     }, DEBOUNCE);
   }, { defer: true }));
   onCleanup(() => { clearTimeout(timer); generation++; });
-  // The dialog has no trigger to hand focus back to, so it goes back to
-  // what had it, unless the chosen action moved it somewhere else.
-  const before = document.activeElement as HTMLElement | null;
-  onCleanup(() => queueMicrotask(() => {
-    if ((!document.activeElement || document.activeElement === document.body) && before?.isConnected) before.focus();
-  }));
   const items = (): PaletteItem[] => {
     const mine = local();
     const seen = new Set(mine.map((i) => `${i.kind}:${i.label}`));

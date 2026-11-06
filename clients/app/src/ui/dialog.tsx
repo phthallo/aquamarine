@@ -54,8 +54,23 @@ const LAUNCHER =
 const DialogContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>
 ) => {
-  const [, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant"])
+  const [local, rest] = splitProps(props as DialogContentProps, ["class", "children", "closeButton", "variant", "onOpenAutoFocus", "onCloseAutoFocus"])
   const launcher = () => props.variant === "launcher"
+  // Kobalte hands focus back to a DialogTrigger on close. A dialog opened
+  // without one (an editor, capture) sends it back to what had it on open,
+  // unless whatever closed the dialog moved it somewhere else.
+  let before: HTMLElement | null = null
+  const opened = (e: Event) => {
+    before = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    local.onOpenAutoFocus?.(e)
+  }
+  const closed = (e: Event) => {
+    local.onCloseAutoFocus?.(e)
+    queueMicrotask(() => {
+      const at = document.activeElement
+      if ((!at || at === document.body) && before?.isConnected) before.focus()
+    })
+  }
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -66,6 +81,8 @@ const DialogContent = <T extends ValidComponent = "div">(
           launcher() && LAUNCHER,
           props.class
         )}
+        onOpenAutoFocus={opened}
+        onCloseAutoFocus={closed}
         {...rest}
       >
         {props.children}
