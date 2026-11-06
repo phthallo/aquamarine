@@ -28,6 +28,7 @@ import { NewWorkspaceDialog } from "./gate";
 import { workspace } from "./workspace";
 import { bridgeTaskDrag, draggable } from "../dnd";
 import { activePane, listKey } from "../keys";
+import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
 // What the shell builds into the active tab. Screens still ported from the
@@ -54,6 +55,9 @@ export interface Nav {
   daily(): void;
   capture(): void;
   openTab(path: string, extra?: Record<string, unknown>): void;
+  // Opens a tab's route the way the click in progress asks: in the current
+  // tab, or a new tab on a double click. Outside a click, in a new tab.
+  open(path: string, extra?: Record<string, unknown>): void;
 }
 
 const NAV: [string, string, Icon][] = [
@@ -95,8 +99,17 @@ export function Shell(props: { store: Store }) {
   let pendingTitle: string | null = null;
   let pendingParent: string | null = null;
 
+  const goNow = (path: string) => { location.hash = `#/${path}`; };
+  const opener = clickOpener({
+    enabled: () => doubleClickOpensTab(s.preferences),
+    delay: () => doubleClickMs(s.preferences),
+    // Through the tab, not the hash: a click that flushes this open may
+    // switch tabs before the hashchange arrives.
+    current: (t) => { if (t.extra || t.path !== route()) ws.showInTab(t.path, t.extra); },
+    newTab: (t) => ws.openTab(t.path, t.extra)
+  });
   const nav: Nav = {
-    go: (path) => { location.hash = `#/${path}`; },
+    go: (path) => opener.open({ path }, () => goNow(path)),
     // Changes the URL for the current screen without rebuilding it.
     replace: (path) => {
       history.replaceState(null, "", `#/${path}`);
@@ -114,7 +127,8 @@ export function Shell(props: { store: Store }) {
     },
     daily: () => attempt(async () => nav.page((await s.dailyPage()).id)),
     capture: () => captureDialog(s),
-    openTab: (path, extra) => ws.openTab(path, extra)
+    openTab: (path, extra) => ws.openTab(path, extra),
+    open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra))
   };
   // Launched without a route: the saved active tab decides what opens.
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });
@@ -222,7 +236,23 @@ export function Shell(props: { store: Store }) {
     setTagMenu({ name, x: e.clientX, y: e.clientY, within: chip!.closest("[role=dialog]") });
   }
 
+  const pressStart = (e: MouseEvent) => opener.mousedown(e);
+  const clickStart = (e: MouseEvent) => opener.track(e);
+  const clickEnd = (e: MouseEvent) => opener.release(e);
+  // Links to a route open through the same click rules as `nav.go`. On the
+  // document, after the drag module's listener, which cancels the click
+  // that ends a drag.
+  function linkClick(e: MouseEvent) {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/"]') : null;
+    if (!link || e.defaultPrevented) return;
+    if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
+  }
+
   const onHashChange = () => navigate();
+  window.addEventListener("mousedown", pressStart, true);
+  window.addEventListener("click", clickStart, true);
+  window.addEventListener("click", clickEnd);
+  document.addEventListener("click", linkClick, true);
   window.addEventListener("hashchange", onHashChange);
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
@@ -237,6 +267,11 @@ export function Shell(props: { store: Store }) {
 
   onCleanup(() => {
     screen?.dispose?.();
+    opener.dispose();
+    window.removeEventListener("mousedown", pressStart, true);
+    window.removeEventListener("click", clickStart, true);
+    window.removeEventListener("click", clickEnd);
+    document.removeEventListener("click", linkClick, true);
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);

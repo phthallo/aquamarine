@@ -30,6 +30,13 @@ export const PREFERENCE_GROUPS = [
     ]
   },
   {
+    name: "Preferences",
+    fields: [
+      { key: "double_click_new_tab", label: "Double-click opens in a new tab", type: "check", hint: "A single click waits a moment to tell the two apart. Turn off to open on the first click." },
+      { key: "double_click_ms", label: "Double-click speed", type: "number", min: 150, max: 800, unit: "ms", hint: "How long a single click waits for a second one." }
+    ]
+  },
+  {
     name: "Workday",
     fields: [
       { key: "work_start", label: "Start", type: "time" },

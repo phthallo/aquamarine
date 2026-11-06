@@ -23,7 +23,6 @@ export interface View {
 }
 
 export interface WidgetTools {
-  openTab(path: string, extra?: Record<string, unknown>): void;
   save(): void;
 }
 
@@ -190,7 +189,7 @@ function TagsWidget(props: WidgetProps) {
       <Show when={counts().length} fallback={<Empty text="No tags yet" />}>
         <div class="tag-cloud">
           <For each={counts()}>{([name, n]) => (
-            <button class="tag" data-tag-menu={name} onClick={() => props.tools.openTab(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
+            <button class="tag" data-tag-menu={name} onClick={() => props.nav.open(tagRoute(name))} {...draggable({ type: "route", route: tagRoute(name) }, `#${name}`)}>#{name}<span class="count">{n}</span></button>
           )}</For>
         </div>
       </Show>
@@ -237,7 +236,7 @@ function CalendarWidget(props: WidgetProps) {
           <Show when={ymd} fallback={<span />}>
             <button
               class={[ymd === today() ? "today" : "", busy().has(ymd!) ? "busy" : ""].join(" ").trim()}
-              onClick={() => props.tools.openTab("tasks/list", { filter: { from: ymd, to: ymd } })}
+              onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
               {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd!)}
             >{Number(ymd!.slice(8))}</button>
           </Show>
@@ -333,7 +332,7 @@ function CountsWidget(props: WidgetProps) {
   const dueToday = () => open().filter((t) => taskDay(t, store().pref("timezone")) === today()).length;
   const overdue = () => open().filter((t) => { const d = taskDay(t, store().pref("timezone")); return d && d < today(); }).length;
   const Count = (p: { n: number; label: string; route: string; filter?: Record<string, unknown> }) => (
-    <button class="count" onClick={() => props.tools.openTab(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><b>{p.n}</b>{p.label}</button>
+    <button class="count" onClick={() => props.nav.open(p.route, p.filter ? { filter: p.filter } : {})} {...draggable({ type: "route", route: p.route, ...(p.filter ? { filter: p.filter } : {}) }, p.label)}><b>{p.n}</b>{p.label}</button>
   );
   return (
     <div class="widget-body">
