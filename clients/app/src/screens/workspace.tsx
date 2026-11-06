@@ -76,6 +76,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   let layout = normalizeLayout(store.preferences.layout);
   // Edits not yet on the server; a sync must not overwrite them.
   let dirty = false;
+  // A divider drag holds the layout: neither the save timer nor a store
+  // change may swap it out from under the pointer.
+  let resizing = false;
   // Before the first sync the layout is a placeholder and must not be saved
   // over the real one.
   let synced = store.me != null;
@@ -108,11 +111,25 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     dirty = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      if (!synced) return;
+      // The drag's release saves again.
+      if (!synced || resizing) return;
       const snapshot = JSON.parse(JSON.stringify(layout));
       dirty = false;
       attempt(() => store.updatePreferences({ layout: snapshot }));
     }, SAVE_DELAY);
+  }
+
+  // Each rendered leaf's active-widget setter, so switching widgets re-renders
+  // that leaf alone instead of rebuilding the tree and every pane in it.
+  const leafActive = new WeakMap<LeafNode, (i: number) => void>();
+  function selectWidget(leaf: LeafNode, i: number) {
+    if (leaf.active === i) return;
+    leaf.active = i;
+    const set = leafActive.get(leaf);
+    if (!set) return changed({ structure: true });
+    set(i);
+    setTick((n) => n + 1);
+    save();
   }
 
   function changed({ structure: shape = false } = {}) {
@@ -363,7 +380,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const s = useStore(store);
     const pick = (i: number, leaf: LeafNode | null, w: number) => {
       setPane(i);
-      if (leaf && leaf.active !== w) { leaf.active = w; changed({ structure: true }); }
+      if (leaf) selectWidget(leaf, w);
     };
     const shownLeaf = () => {
       const node = panes()[shownPane()];
@@ -470,10 +487,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function Leaf(props: { leaf: LeafNode }) {
     const leaf = props.leaf;
     const s = useStore(store);
-    const widget = leaf.widgets[leaf.active];
-    const def = widgetByKind(widget.kind);
+    const [active, setActive] = createSignal(leaf.active);
+    leafActive.set(leaf, setActive);
+    const widget = () => leaf.widgets[active()];
     return (
-      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget.kind}>
+      <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
           <div class="wtabs" role="tablist">
             <For each={leaf.widgets}>{(w, index) => {
@@ -484,10 +502,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   <button
                     class="wtab"
                     role="tab"
-                    aria-selected={index() === leaf.active ? "true" : "false"}
+                    aria-selected={index() === active() ? "true" : "false"}
                     title="Drag to move. Shift+arrows dock it to an edge of the screen. Delete removes it."
                     ref={(b) => tabEls.set(w, b)}
-                    onClick={() => { if (leaf.active !== index()) { leaf.active = index(); changed({ structure: true }); } }}
+                    onClick={() => selectWidget(leaf, index())}
                     onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); remove(); } else widgetKeys(e, leaf, index()); }}
                     {...draggable({ type: "widget", leaf, index: index() }, () => widgetTitle(store, w))}
                   >
@@ -501,7 +519,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
           </div>
         </header>
         <div class="leaf-body" ref={(body) => dropBody(leaf, body)}>
-          <Show when={def} fallback={<div class="empty">Unknown widget</div>}>{(d) => <Dynamic component={d().component} store={store} nav={nav} config={widget} view={view} tools={tools} />}</Show>
+          <Show when={widget()} keyed>{(w) => {
+            const def = widgetByKind(w.kind);
+            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} /> : <div class="empty">Unknown widget</div>;
+          }}</Show>
         </div>
       </section>
     );
@@ -532,6 +553,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const row = split.dir === "row";
     const total = row ? splitEl.clientWidth : splitEl.clientHeight;
     const start = { x: e.clientX, y: e.clientY, a: split.sizes[a], b: split.sizes[b] };
+    resizing = true;
     divider.setPointerCapture(e.pointerId);
     divider.classList.add("dragging");
     const move = (ev: PointerEvent) => {
@@ -542,16 +564,20 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       resizeSplit(layout, split, a, delta);
       splitEl.style[row ? "gridTemplateColumns" : "gridTemplateRows"] = tracks(split);
     };
+    // On the window, so the drag still ends if the divider leaves the DOM
+    // and takes its pointer capture with it.
+    const win = divider.ownerDocument.defaultView!;
     const up = () => {
+      resizing = false;
       divider.classList.remove("dragging");
-      divider.removeEventListener("pointermove", move);
-      divider.removeEventListener("pointerup", up);
-      divider.removeEventListener("pointercancel", up);
+      win.removeEventListener("pointermove", move);
+      win.removeEventListener("pointerup", up);
+      win.removeEventListener("pointercancel", up);
       save();
     };
-    divider.addEventListener("pointermove", move);
-    divider.addEventListener("pointerup", up);
-    divider.addEventListener("pointercancel", up);
+    win.addEventListener("pointermove", move);
+    win.addEventListener("pointerup", up);
+    win.addEventListener("pointercancel", up);
   }
 
   function share(split: SplitNode, a: number) {
@@ -651,7 +677,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         }
         restore = false;
         setStructure((n) => n + 1);
-      } else if (!dirty && stable(fromServer) !== stable(layout)) {
+      } else if (!dirty && !resizing && stable(fromServer) !== stable(normalizeLayout(layout))) {
+        // Both sides normalized: the saved copy has its split sizes rescaled,
+        // and that float difference alone must not rebuild every pane.
         layout = fromServer;
         setStructure((n) => n + 1);
       }

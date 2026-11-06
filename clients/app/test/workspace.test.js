@@ -67,6 +67,36 @@ describe("workspace", () => {
     expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
   });
 
+  it("keeps a divider drag when an earlier save lands mid-drag", async () => {
+    const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }], sizes: [0.3, 0.7] } });
+    const split = ws.el.firstElementChild;
+    Object.defineProperty(split, "clientWidth", { value: 1000 });
+    const divider = split.querySelector(".divider");
+    divider.setPointerCapture = () => {};
+    ws.setTabFilter({ tag: "trip" });
+    divider.dispatchEvent(pointer("pointerdown", 300, 0));
+    await wait(450);
+    ws.update();
+    divider.dispatchEvent(pointer("pointermove", 500, 0));
+    await wait(50);
+    ws.update();
+    divider.dispatchEvent(pointer("pointerup", 500, 0));
+    await wait(450);
+    expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe("minmax(0, 0.5fr) auto minmax(0, 0.5fr)");
+    expect(store.preferences.layout.root.sizes[0]).toBeCloseTo(0.5);
+  });
+
+  it("switches a widget tab without remounting the other panes", async () => {
+    const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
+    const links = ws.el.querySelector('[data-kind="links"]');
+    ws.el.querySelectorAll(".leaf.many .wtab")[1].click();
+    expect(ws.el.querySelector('.leaf[data-kind="counts"]')).not.toBeNull();
+    await wait(450);
+    ws.update();
+    expect(links.isConnected).toBe(true);
+    expect(store.preferences.layout.root.children[0].active).toBe(1);
+  });
+
   it("keeps the layout as a preference when a widget is removed", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } });
     expect(ws.el.firstElementChild.style.gridTemplateColumns).toBe(`minmax(0, 0.3fr) auto minmax(0, 0.4fr) auto minmax(0, 0.3fr)`);
