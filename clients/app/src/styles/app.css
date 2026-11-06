@@ -1313,10 +1313,16 @@ button.page-row:hover { background: var(--surface-2); }
 .calendar-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; }
 .widget-body.screen > .calendar-page { padding-bottom: 12px; }
 .calendar-page > header { flex: none; }
+.calendar-page > header.compact { flex-wrap: nowrap; }
+.calendar-page > header.compact h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-page > .empty { flex: none; }
 .calendar-page .week-wrap { flex: 1; min-height: 120px; overflow: hidden auto; border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .calendar-page .week { border: 0; border-radius: 0; overflow: visible; }
 .calendar-page .week > .head { position: sticky; top: 0; z-index: 3; }
+/* Fit day: the grid takes exactly the scroll area's height. */
+.calendar-page .week-wrap { display: flex; flex-direction: column; }
+.calendar-page .week { flex: none; }
+.calendar-page .week.fit { flex: 1 0 0; min-height: 0; }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }

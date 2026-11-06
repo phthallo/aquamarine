@@ -18,7 +18,7 @@ const buttonVariants = cva(
         // Preflight is not loaded, so the backgrounds are explicit.
         outline: "border border-input bg-background hover:bg-accent hover:text-accent-foreground",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        ghost: "bg-transparent hover:bg-accent hover:text-accent-foreground",
+        ghost: "bg-transparent hover:bg-accent hover:text-accent-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground",
         link: "bg-transparent text-primary underline-offset-4 hover:underline"
       },
       size: {
