@@ -197,6 +197,10 @@ show only what the token can use.
 | `routines_list` | `read:routines` | none | List active routines with their steps. |
 | `routines_get` | `read:routines` | `id` | A routine with its steps and the id of its running run. |
 | `routines_start` | `write:routines` | `id`, `finish_by?` | Start a routine, or answer the run already going. |
+| `events_list` | `read:calendar` | `from?`, `to?` | List calendar events overlapping a range of days, 14 days from today by default. |
+| `events_create` | `write:calendar` | `title`, `starts_at`, `ends_at`, `all_day?`, `location?`, `meeting_url?`, `tags?` | Create a calendar event. |
+| `events_update` | `write:calendar` | `id`, `title?`, `starts_at?`, `ends_at?`, `all_day?`, `location?`, `meeting_url?`, `tags?` | Change or reschedule a calendar event. |
+| `events_delete` | `write:calendar` | `id` | Delete a calendar event. |
 | `search` | any `read:` scope | `query` | Search notes, tasks, projects and routines; only the families the token can read are searched. |
 
 ### Resources

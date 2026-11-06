@@ -137,7 +137,7 @@ Rails.application.routes.draw do
         resources :runs, only: %i[index show create destroy] do
           member { get :conversation }
         end
-        resources :actions, only: [] do
+        resources :actions, only: :index do
           member do
             post :apply
             post :reject

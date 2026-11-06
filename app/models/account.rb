@@ -29,6 +29,7 @@ class Account < ApplicationRecord
   has_many :extension_installs, dependent: :destroy
   has_many :extension_records, dependent: :delete_all
   has_many :ai_runs, dependent: :destroy
+  has_many :ai_actions, dependent: :delete_all
 
   ONBOARDING_STEPS = %w[workday look first].freeze
 

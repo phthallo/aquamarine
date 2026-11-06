@@ -352,4 +352,5 @@ export class Api {
   applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
+  mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
 }

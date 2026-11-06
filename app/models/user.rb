@@ -6,6 +6,7 @@ class User < ApplicationRecord
   has_many :remote_mcp_servers, dependent: :destroy
   has_one :web_search_provider, dependent: :destroy
   has_many :ai_runs, dependent: :destroy
+  has_many :ai_actions, dependent: :delete_all
 
   def ai_provider
     ai_providers.find_by(selected: true) || ai_providers.ordered.first

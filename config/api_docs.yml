@@ -150,6 +150,7 @@ ai/runs#conversation: "Every run of the conversation this run belongs to, oldest
 ai/runs#create: "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation, keeping its context and answering any `question`; 409 while its last run is still running. Runs in the background and answers 202 with the run."
 ai/runs#destroy: "Deletes the conversation this run belongs to. Changes already applied stay."
 
+ai/actions#index: "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. Works with AI turned off."
 ai/actions#apply: "Applies a proposed action. Answers 409 when it can no longer be applied."
 ai/actions#reject: "Rejects a proposed action. Answers 409 when it was already applied or rejected."
 ai/actions#undo: "Undoes an applied action. Answers 409 when the record has changed since."
