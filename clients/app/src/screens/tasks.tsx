@@ -73,7 +73,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
     attempt(() => (done() ? props.store.reopenTask(live().id) : props.store.completeTask(live().id)));
   };
   return (
-    <div class={done() ? "task done" : "task"} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
+    <div class={done() ? "task done" : "task"} tabIndex={-1} data-task-id={live().id} onClick={() => taskSheet(props.store, live().id)} {...draggable(() => ({ type: "task", task_id: live().id }), () => live().title)}>
       <Show when={props.showTime}><span class="time">{fmtTime(live().scheduled_at, store().timeFormat)}</span></Show>
       <button class={done() ? "check-btn on" : "check-btn"} aria-label={done() ? "Reopen" : "Done"} onClick={toggle}>{done() ? "✓" : ""}</button>
       <div class="body">

@@ -11,7 +11,7 @@ const SYNC_EVERY = 30000;
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
 // A focus session started without a task or a length.
-const FOCUS_MINUTES = 25;
+export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
 const BLOCK_MINUTES = 30;
 
