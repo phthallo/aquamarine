@@ -13,7 +13,8 @@ import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
-import { Clock, MapPin, Tag, Trash2, Video } from "lucide-solid";
+import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
@@ -36,15 +37,36 @@ function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
 
 // The view mode survives leaving and reopening the screen within a session.
 let lastMode: Mode = "week";
+// A day column narrower than this cannot show a block's title and time, so
+// a narrow calendar shows fewer days than the mode picked.
+const MIN_COLUMN = 80;
+const GUTTER = 48;
+function fittingMode(mode: Mode, width: number): Mode {
+  const fits = (m: Mode) => width === 0 || GUTTER + DAYS[m] * MIN_COLUMN <= width;
+  if (mode === "week" && fits("week")) return "week";
+  if (mode !== "day" && fits("three")) return "three";
+  return "day";
+}
 
 export function CalendarView(props: { store: Store; nav: Nav }) {
   const store = useStore(props.store);
   const startsOnSunday = () => store().pref("week_start") === "sunday";
-  const [mode, setMode] = createSignal<Mode>(lastMode);
+  const [picked, setPicked] = createSignal<Mode>(lastMode);
+  const [width, setWidth] = createSignal(0);
+  const mode = () => fittingMode(picked(), width());
+  const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
+  // Below this the view, Focus and New event controls share one menu so the
+  // actions stay on one row.
+  const compact = () => width() > 0 && width() < 520;
   const [anchor, setAnchor] = createSignal(store().today?.date || isoDate(new Date()));
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
+  const measure = (el: HTMLElement) => {
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
+  };
 
   const range = createMemo(() => {
     if (mode() !== "week") return { from: anchor(), to: addDays(anchor(), DAYS[mode()] - 1) };
@@ -70,7 +92,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   const reload = () => setVersion((v) => v + 1);
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
-  const switchMode = (next: Mode) => { lastMode = next; setMode(next); };
+  const switchMode = (next: Mode) => { lastMode = next; setPicked(next); };
 
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
@@ -196,24 +218,42 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   return (
     <>
-      <header>
+      <header ref={measure}>
         <h1>{title()}</h1>
         <div class="actions">
-          <div class="segment" role="group" aria-label="View">
-            <For each={["day", "three", "week"] as Mode[]}>{(m) => (
-              <button type="button" aria-pressed={mode() === m} onClick={() => switchMode(m)}>{MODE_LABEL[m]}</button>
-            )}</For>
-          </div>
+          <Show when={!compact() && fittingModes().length > 1}>
+            <div class="segment" role="group" aria-label="View">
+              <For each={fittingModes()}>{(m) => (
+                <button type="button" aria-pressed={mode() === m} onClick={() => switchMode(m)}>{MODE_LABEL[m]}</button>
+              )}</For>
+            </div>
+          </Show>
           <Button size="sm" variant="ghost" aria-label={`Previous ${STEP_LABEL[mode()]}`} onClick={() => step(-1)}>‹</Button>
           <Button size="sm" variant="ghost" onClick={() => setAnchor(today())}>Today</Button>
           <Button size="sm" variant="ghost" aria-label={`Next ${STEP_LABEL[mode()]}`} onClick={() => step(1)}>›</Button>
-          <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
-          <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
+          <Show when={!compact()} fallback={
+            <DropdownMenu>
+              <DropdownMenuTrigger as={Button} size="sm" variant="outline" aria-label="Calendar actions"><Ellipsis size={16} /></DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <Show when={fittingModes().length > 1}>
+                  <DropdownMenuRadioGroup value={mode()} onChange={(m: string) => switchMode(m as Mode)}>
+                    <For each={fittingModes()}>{(m) => <DropdownMenuRadioItem value={m}>{MODE_LABEL[m]}</DropdownMenuRadioItem>}</For>
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                </Show>
+                <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
+                <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          }>
+            <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
+            <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
+          </Show>
         </div>
       </header>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
         <div class="week-wrap">
-          <div class="week" style={{ "grid-template-columns": `48px repeat(${columns().length}, 1fr)` }}>
+          <div class="week" style={{ "grid-template-columns": `${GUTTER}px repeat(${columns().length}, minmax(0, 1fr))` }}>
             <div class="head" />
             <For each={columns()}>{({ day }) => (
               <div class={`head${day.date === today() ? " today" : ""}`}>
@@ -475,5 +515,5 @@ function toLocalInput(d: Date | null | undefined): string {
 }
 
 export function calendarScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <CalendarView store={store} nav={nav} />, "page wide");
+  return mountScreen(() => <CalendarView store={store} nav={nav} />, "page wide calendar-page");
 }

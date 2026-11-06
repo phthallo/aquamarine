@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck } from "lucide-solid";
+import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
@@ -89,6 +89,8 @@ export function Shell(props: { store: Store }) {
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [aiContext, setAiContext] = createSignal<AiContext | null>(null);
   const [notifOpen, setNotifOpen] = createSignal(false);
+  // The sidebar as a drawer over the content, on narrow screens.
+  const [drawer, setDrawer] = createSignal(false);
   let screen: Screen | null = null;
   let pendingTitle: string | null = null;
   let pendingParent: string | null = null;
@@ -169,6 +171,7 @@ export function Shell(props: { store: Store }) {
   function keydown(e: KeyboardEvent) {
     // The page editor handles its own formatting keys, such as Mod-k.
     if (e.defaultPrevented) return;
+    if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
     if (document.querySelector("dialog[open], [role=dialog]")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
@@ -261,7 +264,7 @@ export function Shell(props: { store: Store }) {
     task: (id) => { closePopups(); nav.task(id); },
     openTab: (p, extra) => { closePopups(); nav.openTab(p, extra); }
   };
-  function closePopups() { setNotifOpen(false); }
+  function closePopups() { setNotifOpen(false); setDrawer(false); }
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
 
@@ -324,7 +327,14 @@ export function Shell(props: { store: Store }) {
   };
 
   return (
-    <div class="app" style={{ "--sidebar": `${sidebar.width()}px` }}>
+    <div class="app" classList={{ "drawer-open": drawer() }} style={{ "--sidebar": `${sidebar.width()}px` }}>
+      <header class="mobile-bar">
+        <button class="tool" onClick={() => setDrawer(true)} aria-label="Open sidebar" aria-expanded={drawer() ? "true" : "false"}><Menu size={18} /></button>
+        {ws.switcher}
+        <button class="tool" onClick={() => setPaletteOpen(true)} aria-label="Search and commands"><Search size={18} /></button>
+        <button class="tool" onClick={() => captureDialog(s)} aria-label="Capture"><Plus size={18} /></button>
+      </header>
+      <div class="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
       <aside class="side" ref={bridgeTaskDrag}>
         <SidebarResizer width={sidebar.width()} set={sidebar.set} />
         <div class="head">
