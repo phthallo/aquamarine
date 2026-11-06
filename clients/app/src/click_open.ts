@@ -4,7 +4,7 @@
 // activation, modified clicks and clicks inside menus, dialogs and editable
 // text keep their usual immediate behaviour.
 
-const DOUBLE_CLICK_MS = 300;
+const DOUBLE_CLICK_MS = 225;
 
 export interface OpenTarget {
   path: string;

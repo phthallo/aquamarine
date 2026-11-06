@@ -37,7 +37,7 @@ module Account::Preferences
     "sync_interval_minutes" => 15,
     "sidebar_sections" => %w[inbox today tasks calendar projects pages routines report],
     "double_click_new_tab" => true,
-    "double_click_ms" => 300,
+    "double_click_ms" => 225,
     "custom_css" => "",
     "ai_enabled" => false,
     "ai_model" => "claude-opus-5-5",
