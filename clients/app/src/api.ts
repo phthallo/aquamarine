@@ -234,8 +234,11 @@ export class Api {
   unscheduleTask(id: string) { return this.post<Task>(`/tasks/${id}/unschedule`); }
   // Ids in their new order; with a board column the tasks move into it too.
   reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
-  // Schedules unscheduled open tasks into the day's free time.
-  autoplan(date?: string) { return this.post<{ date: string; planned: number }>("/tasks/autoplan", date ? { date } : {}); }
+  // Schedules unscheduled open tasks into the free time of the days from
+  // `from` to `to` (default: today only).
+  autoplan(from?: string, to?: string) {
+    return this.post<{ from: string; to: string; planned: number }>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }) });
+  }
 
   startRun(routineId: string, finishBy?: string | null) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }
   advanceRun(routineId: string, runId: string, outcome: string) { return this.post(`/routines/${routineId}/runs/${runId}/advance`, { outcome }); }
