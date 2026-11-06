@@ -1,6 +1,6 @@
 // What the app adds to an extension's cleaned HTML: the parts of ui.chart,
-// ui.notePicker, ui.tagPicker, ui.sortable and data-key shortcuts that need
-// the page. Everything here is built with DOM calls, never from the
+// ui.notePicker, ui.tagPicker, ui.sortable, ui.overflowMenu and data-key
+// shortcuts that need the page. Everything here is built with DOM calls, never from the
 // extension's markup, so it never passes through the sanitizer.
 import type { Store } from "../store";
 
@@ -161,6 +161,27 @@ export function watchCharts(root: HTMLElement) {
   const observe = () => root.querySelectorAll("[data-chart]").forEach((el) => observer.observe(el));
   observe();
   return () => observer.disconnect();
+}
+
+// Overflow menus ---------------------------------------------------------------
+
+// A ui.overflowMenu "More" list is a <details>: it closes after a pick, on
+// Escape, and when focus leaves it.
+export function enhanceMenus(root: HTMLElement) {
+  root.querySelectorAll<HTMLDetailsElement>("details.ext-more").forEach((menu) => {
+    const close = () => { menu.open = false; };
+    menu.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest(".ext-more-items button")) close(); });
+    // WebKit does not focus a clicked button: without this the press blurs the
+    // menu, the focusout below closes it, and the click lands on nothing.
+    menu.querySelector(".ext-more-items")?.addEventListener("mousedown", (e) => e.preventDefault());
+    menu.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !menu.open) return;
+      e.stopPropagation();
+      close();
+      menu.querySelector("summary")?.focus();
+    });
+    menu.addEventListener("focusout", (e) => { if (!menu.contains(e.relatedTarget as Node | null)) close(); });
+  });
 }
 
 // Note links -------------------------------------------------------------------

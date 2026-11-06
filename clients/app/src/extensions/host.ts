@@ -19,6 +19,7 @@ import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { Page, Task } from "../types";
 import type { View } from "../screens/widgets";
+import type { TileSize } from "../ui/responsive";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -541,13 +542,14 @@ export class ExtensionHost extends EventTarget {
   }
 
   // The widget's HTML for what the active tab shows. `view` goes along only
-  // with read:workspace, `note` only with read:notes.
-  async render(extensionId: string, kind: string, view: View): Promise<string> {
+  // with read:workspace, `note` only with read:notes. `size` is the size
+  // class of the pane the widget sits in.
+  async render(extensionId: string, kind: string, view: View, size: TileSize = "full"): Promise<string> {
     const ext = this.running.get(extensionId);
     if (!ext?.widgets.has(kind)) return "";
     const note = view.pageId && ext.manifest.scopes.includes("read:notes") ? this.store.pages.get(view.pageId) || null : null;
     const shown = ext.manifest.scopes.includes("read:workspace") ? view : NO_VIEW;
-    const html = await this.ask(ext, { t: "render", kind, ctx: { view: shown, note } });
+    const html = await this.ask(ext, { t: "render", kind, ctx: { view: shown, note, size } });
     return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
   }
 
@@ -562,11 +564,11 @@ export class ExtensionHost extends EventTarget {
   }
 
   // The view's HTML for `path`, the part of the route after the view.
-  async renderView(extensionId: string, viewId: string, path: string): Promise<string> {
+  async renderView(extensionId: string, viewId: string, path: string, size: TileSize = "full"): Promise<string> {
     const ext = this.running.get(extensionId);
     if (!ext?.views.has(viewId)) throw new Error("That tab's extension is not running");
     if (!VIEW_PATH.test(path)) throw new Error("That address is not one this tab knows");
-    const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path } }, VIEW_TIMEOUT);
+    const html = await this.ask(ext, { t: "view", view: viewId, ctx: { path, size } }, VIEW_TIMEOUT);
     return typeof html === "string" ? html.slice(0, RENDER_LIMIT) : "";
   }
 

@@ -15,6 +15,7 @@ import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import type { TileSize } from "~/ui/responsive";
 
 // What the active tab shows, for widgets that follow the open note.
 export interface View {
@@ -32,6 +33,8 @@ export interface WidgetProps {
   config: Widget;
   view: () => View;
   tools: WidgetTools;
+  // The size class of the pane the widget sits in.
+  size: () => TileSize;
 }
 
 export interface WidgetDef {

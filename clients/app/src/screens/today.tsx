@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show, onCleanup, onMount, type Component, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowLeft, ArrowRight, Check, GripVertical, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
+import { ArrowLeft, ArrowRight, CalendarClock, ChartColumn, Check, GripVertical, Maximize2, Minimize2, Pencil, Plus, RotateCcw, X } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -10,6 +10,8 @@ import { TaskRow, autoplan } from "./tasks";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay, dayOf } from "../views/task_views";
+import { observeTile, type TileSize } from "~/ui/responsive";
+import { OverflowMenu } from "~/ui/overflow-menu";
 import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide,
   type Card, type Dashboard
@@ -62,19 +64,15 @@ export function Today(props: { store: Store; nav: Nav }) {
     <>
       <header>
         <h1>Today</h1><span class="sub">{fmtDate(date())}</span>
-        <div class="actions">
-          <Show when={!editing()} fallback={
-            <>
-              <button class="btn small" onClick={() => update(defaultDashboard)}><RotateCcw size={14} /> Reset</button>
-              <button class="btn small" aria-expanded={adding()} onClick={() => setAdding(!adding())}><Plus size={14} /> Add card</button>
-              <button class="btn-primary small" onClick={() => { setEditing(false); setAdding(false); }}><Check size={14} /> Done</button>
-            </>
-          }>
-            <a class="btn small" href="#/report">Week report</a>
-            <button class="btn small" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time"} disabled={store().offline} onClick={() => autoplan(props.store, day()?.date)}>Autoplan</button>
-            <button class="btn small" title="Add, remove, move and resize cards" disabled={!store().me} onClick={() => setEditing(true)}><Pencil size={14} /> Edit</button>
-          </Show>
-        </div>
+        <OverflowMenu actions={editing() ? [
+          { label: "Reset", icon: RotateCcw, run: () => update(defaultDashboard) },
+          { label: "Add card", icon: Plus, collapse: "never", expanded: adding(), run: () => setAdding(!adding()) },
+          { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
+        ] : [
+          { label: "Week report", icon: ChartColumn, run: () => props.nav.go("report") },
+          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store, day()?.date) },
+          { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
+        ]} />
       </header>
       <Show when={adding()}>
         <div class="card-picker" role="group" aria-label="Add card">
@@ -115,7 +113,9 @@ function DashboardCard(props: CardProps & {
     const r = el.getBoundingClientRect();
     return (props.card.wide ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2) ? "before" : "after";
   };
+  const [size, setSize] = createSignal<TileSize>("full");
   onMount(() => {
+    onCleanup(observeTile(el, setSize));
     onCleanup(dropTarget(el, {
       accepts: (p: Payload) => props.editing && p.type === "card" && p.index !== props.index,
       over: (_p, e) => setDrop(side(e)),
@@ -127,7 +127,8 @@ function DashboardCard(props: CardProps & {
   const widgetProps = (): WidgetProps => ({
     store: props.store, nav: props.nav, config: props.card,
     view: () => ({ route: "today", pageId: null }),
-    tools: { save: props.onSave }
+    tools: { save: props.onSave },
+    size
   });
 
   return (

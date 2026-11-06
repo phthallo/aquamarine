@@ -6,6 +6,8 @@ import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { Plus } from "lucide-solid";
+import { OverflowMenu } from "~/ui/overflow-menu";
 import { Field } from "./shared_fields";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
@@ -46,7 +48,7 @@ export function Routines(props: { store: Store; nav: Pick<Nav, "routine"> }) {
     <>
       <header>
         <h1>Routines</h1>
-        <div class="actions"><Button size="sm" variant="outline" onClick={() => routineEditor(props.store)}>New routine</Button></div>
+        <OverflowMenu actions={[{ label: "New routine", icon: Plus, collapse: "never", run: () => routineEditor(props.store) }]} />
       </header>
       <For each={store().routineList} fallback={<div class="empty">No routines yet</div>}>{(r) => (
         <div

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -328,8 +328,8 @@ describe("app", () => {
     const hide = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((m) => m.textContent?.trim() === "Hide")!;
     hide.focus();
     fireEvent.keyDown(hide, { key: "Enter" });
-    await wait();
-    expect(links(root)).not.toContain("routines");
+    // A menu item runs once the menu has closed, which jsdom never reports.
+    await vi.waitFor(() => expect(links(root)).not.toContain("routines"));
     store.stop();
     first.unmount();
 

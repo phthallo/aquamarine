@@ -5,6 +5,7 @@ import * as DropdownMenuPrimitive from "@kobalte/core/dropdown-menu"
 import type { PolymorphicProps } from "@kobalte/core/polymorphic"
 
 import { cn } from "~/lib/utils"
+import { MenuDeferProvider, createMenuDefer, useMenuDefer } from "~/ui/menu-defer"
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 const DropdownMenuPortal = DropdownMenuPrimitive.Portal
@@ -24,17 +25,21 @@ type DropdownMenuContentProps<T extends ValidComponent = "div"> =
 const DropdownMenuContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuContentProps<T>>
 ) => {
-  const [, rest] = splitProps(props as DropdownMenuContentProps, ["class"])
+  const [local, rest] = splitProps(props as DropdownMenuContentProps, ["class", "onCloseAutoFocus"])
+  const menu = createMenuDefer()
   return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        class={cn(
-          "z-50 min-w-32 origin-[var(--kb-menu-content-transform-origin)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-150 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-100 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
-          props.class
-        )}
-        {...rest}
-      />
-    </DropdownMenuPrimitive.Portal>
+    <MenuDeferProvider value={menu}>
+      <DropdownMenuPrimitive.Portal>
+        <DropdownMenuPrimitive.Content
+          class={cn(
+            "z-50 min-w-32 origin-[var(--kb-menu-content-transform-origin)] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-150 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-100 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
+            local.class
+          )}
+          onCloseAutoFocus={(e: Event) => { local.onCloseAutoFocus?.(e); menu.closed() }}
+          {...rest}
+        />
+      </DropdownMenuPrimitive.Portal>
+    </MenuDeferProvider>
   )
 }
 
@@ -46,13 +51,16 @@ type DropdownMenuItemProps<T extends ValidComponent = "div"> =
 const DropdownMenuItem = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DropdownMenuItemProps<T>>
 ) => {
-  const [, rest] = splitProps(props as DropdownMenuItemProps, ["class"])
+  const [local, rest] = splitProps(props as DropdownMenuItemProps, ["class", "onSelect"])
+  const defer = useMenuDefer()
   return (
     <DropdownMenuPrimitive.Item
       class={cn(
         "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        props.class
+        local.class
       )}
+      // An item that keeps the menu open gets no close to wait for.
+      onSelect={() => { const run = local.onSelect; if (run) props.closeOnSelect === false ? run() : defer(run) }}
       {...rest}
     />
   )

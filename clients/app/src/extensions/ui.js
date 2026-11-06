@@ -288,6 +288,57 @@ export function confirmButton({ label, action, value, message, body, confirm, da
   return html`<button type="button" class="${danger ? "btn-danger" : "btn"}${small ? " small" : ""}" data-action="${action}"${raw(attr("data-value", value) + attr("data-confirm", message || `${label}?`) + attr("data-confirm-body", body) + attr("data-confirm-label", confirm || label))}>${label}</button>`;
 }
 
+// Pane sizes -------------------------------------------------------------------
+
+const SIZES = ["compact", "medium"];
+
+// What a button does: run a view action, open a view path, or run a command
+// (the one a widget can use). `key` makes it a keyboard shortcut.
+function doing(a, { key = true } = {}) {
+  if (!a || typeof a.label !== "string" || !a.label) throw new Error("a button needs a label");
+  if ([a.action, a.go, a.command].filter((v) => typeof v === "string").length !== 1) throw new Error(`"${a.label}" needs exactly one of action, go or command`);
+  return attr("data-action", a.action) + attr("data-value", a.value) + attr("data-go", a.go) + attr("data-command", a.command)
+    + attr("data-key", key ? a.key : null) + attr("data-confirm", a.confirm);
+}
+
+function buttonClass(a) {
+  return a.danger ? "btn-danger" : a.primary ? "btn-primary" : "btn";
+}
+
+export function adaptiveButton(a) {
+  const iconOnly = a.iconOnly ?? "compact";
+  if (iconOnly !== "never" && !SIZES.includes(iconOnly)) throw new Error("iconOnly is compact, medium or never");
+  if (!a.icon) throw new Error("an adaptive button needs an icon");
+  return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + attr("data-icon-only", iconOnly === "never" ? null : iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
+}
+
+// A row of buttons that fits its pane: at its `collapse` size (compact by
+// default) and smaller an action moves into the "More" menu, and one with an
+// icon that collapses at compact or never shows only the icon at medium. The app's stylesheet
+// picks what shows from the pane's size, so the row adapts without the
+// extension rendering again.
+export function overflowMenu(actions, { label = "More actions" } = {}) {
+  const list = actions || [];
+  const collapseOf = (a) => {
+    const at = a.collapse ?? "compact";
+    if (at !== "never" && !SIZES.includes(at)) throw new Error("collapse is compact, medium or never");
+    return at;
+  };
+  const bar = list.map((a) => {
+    const at = collapseOf(a);
+    const collapse = attr("data-collapse", at === "never" ? null : at);
+    if (!a.icon) return html`<button type="button" class="${buttonClass(a)} small"${raw(doing(a) + collapse)}>${a.label}</button>`;
+    const iconOnly = at === "never" ? "medium" : at === "compact" ? "medium" : null;
+    return html`<button type="button" class="${buttonClass(a)} small ext-adaptive" aria-label="${a.label}" title="${a.title || a.label}"${raw(doing(a) + collapse + attr("data-icon-only", iconOnly))}><span class="ext-icon" data-icon="${a.icon}"></span><span class="ext-label">${a.label}</span></button>`;
+  });
+  const folding = list.filter((a) => collapseOf(a) !== "never");
+  const menu = folding.length
+    ? html`<details class="ext-more"><summary class="btn small" aria-label="${label}" title="${label}"><span class="ext-icon" data-icon="more"></span></summary><div class="ext-more-items" role="group" aria-label="${label}">${folding.map((a) =>
+      html`<button type="button" data-collapse="${collapseOf(a)}"${raw(doing(a, { key: false }))}>${a.icon ? html`<span class="ext-icon" data-icon="${a.icon}"></span>` : ""}${a.label}</button>`)}</div></details>`
+    : "";
+  return html`<div class="ext-overflow">${bar}${menu}</div>`;
+}
+
 export function sortable(items, { action, value, label }) {
   if (typeof action !== "string") throw new Error("a sortable list needs an action");
   return html`<ol class="ext-sortable" data-reorder="${action}">${(items || []).map((item) =>
@@ -627,7 +678,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart
+    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton
   });
   return { api, act };
 }

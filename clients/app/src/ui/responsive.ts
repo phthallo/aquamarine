@@ -1,0 +1,87 @@
+import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+
+// How much room a tile (a pane of the workspace layout or a dashboard card)
+// gives its content. These constants are the only breakpoints the app uses
+// for tiles: CSS keys off the `data-tile`, `data-tile-short` and
+// `data-tile-wide` attributes that observeTile sets, never off its own
+// pixel values.
+export type TileSize = "compact" | "medium" | "full";
+
+export const TILE_WIDTHS = { compact: 420, medium: 640 } as const;
+export const SHORT_HEIGHT = 420;
+// Room for a column beside the content, such as a note's outline.
+export const WIDE_WIDTH = 1100;
+
+const ORDER: TileSize[] = ["compact", "medium", "full"];
+const EVENT = "tilechange";
+
+export function tileSizeOf(width: number): TileSize {
+  if (width < TILE_WIDTHS.compact) return "compact";
+  if (width < TILE_WIDTHS.medium) return "medium";
+  return "full";
+}
+
+// True when `size` is `limit` or smaller.
+export function atMost(size: TileSize, limit: TileSize) {
+  return ORDER.indexOf(size) <= ORDER.indexOf(limit);
+}
+
+function flag(el: HTMLElement, key: "tileShort" | "tileWide", on: boolean) {
+  if (on) el.dataset[key] = "";
+  else delete el.dataset[key];
+}
+
+function parse(value: string | null | undefined): TileSize {
+  return value === "compact" || value === "medium" ? value : "full";
+}
+
+// Makes `el` a tile: keeps its `data-tile` and `data-tile-short` attributes
+// in step with its size and tells listeners when the size class changes.
+// An element with no layout yet (0 × 0, as before it is attached) keeps
+// the "full" default. Returns a function that stops observing.
+export function observeTile(el: HTMLElement, onChange?: (size: TileSize) => void): () => void {
+  el.dataset.tile ??= "full";
+  if (typeof ResizeObserver !== "function") return () => {};
+  let measured = false;
+  const observer = new ResizeObserver(() => {
+    const { width, height } = el.getBoundingClientRect();
+    if (!width && !height) return;
+    const size = tileSizeOf(width);
+    const short = height < SHORT_HEIGHT;
+    const wide = width >= WIDE_WIDTH;
+    if (measured && el.dataset.tile === size && (el.dataset.tileShort != null) === short && (el.dataset.tileWide != null) === wide) return;
+    measured = true;
+    el.dataset.tile = size;
+    flag(el, "tileShort", short);
+    flag(el, "tileWide", wide);
+    onChange?.(size);
+    // Bubbles so a component moved into this tile from another one (the
+    // main pane after a layout change) hears it too.
+    el.dispatchEvent(new CustomEvent(EVENT, { bubbles: true }));
+  });
+  observer.observe(el);
+  return () => observer.disconnect();
+}
+
+// The size class of the tile holding `el`, for components that need more
+// than CSS (a different layout, which actions go in a menu). The element
+// can be built before it is attached or moved between tiles, so its tile is
+// looked up again on every size change of any tile and of the element
+// itself. Outside any tile it is "full".
+export function useTileSize(el: () => Element | undefined): Accessor<TileSize> {
+  const [size, setSize] = createSignal<TileSize>("full");
+  onMount(() => {
+    const node = el();
+    if (!node) return;
+    const read = () => setSize(parse(node.closest<HTMLElement>("[data-tile]")?.dataset.tile));
+    read();
+    document.addEventListener(EVENT, read);
+    onCleanup(() => document.removeEventListener(EVENT, read));
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(read);
+      observer.observe(node);
+      onCleanup(() => observer.disconnect());
+    }
+  });
+  return size;
+}

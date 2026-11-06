@@ -12,14 +12,17 @@ import { hostFor, type ViewToast } from "./host";
 import { openExternal } from "../platform";
 import { confirm } from "../screens/confirm";
 import { note } from "../notify";
-import { drawCharts, watchCharts, enhancePickers, enhanceReorder, noteTarget, shortcutTarget } from "./enhance";
+import { drawCharts, watchCharts, enhancePickers, enhanceReorder, enhanceMenus, noteTarget, shortcutTarget } from "./enhance";
+import { drawIcons } from "./icons";
+import { useTileSize } from "../ui/responsive";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
   FORBID_ATTR: ["style", "srcset", "src", "action", "formaction", "ping", "background", "poster", "href"],
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
-    "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points"
+    "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
+    "data-icon", "data-icon-only", "data-collapse"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -73,19 +76,20 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
   let generation = 0;
   let body: HTMLDivElement | undefined;
+  const size = useTileSize(() => body);
 
   function load() {
     const h = host();
     const n = ++generation;
     if (!h || !entry()) return;
-    h.renderView(props.extensionId, props.viewId, props.path).then(
+    h.renderView(props.extensionId, props.viewId, props.path, size()).then(
       (markup) => { if (n === generation) { setHtml(sanitizeView(markup)); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
-  // Renders when the extension starts and when its records change, not on
-  // every sync.
-  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion], load));
+  // Renders when the extension starts, when its records change and when its
+  // pane changes size class, not on every sync.
+  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size], load));
 
   // Fills in what the cleaned HTML only marks: charts, pickers, sortable
   // lists. Runs after each render has reached the page.
@@ -95,6 +99,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     unwatch();
     if (!root) return;
     drawCharts(root);
+    drawIcons(root);
+    enhanceMenus(root);
     unwatch = watchCharts(root);
     enhancePickers(root, props.store);
     enhanceReorder(root, (action, order) => act(action, { order }));

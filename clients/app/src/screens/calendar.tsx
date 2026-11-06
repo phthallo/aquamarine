@@ -16,6 +16,7 @@ import { taskEditor } from "./task_editor";
 import { autoplan } from "./tasks";
 import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
 import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
@@ -68,14 +69,17 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [width, setWidth] = createSignal(0);
   const mode = () => fittingMode(picked(), width());
   const fittingModes = () => (["day", "three", "week"] as Mode[]).filter((m) => fittingMode(m, width()) === m);
-  // Below this the view, Focus and New event controls share one menu so the
-  // actions stay on one row.
-  const compact = () => width() > 0 && width() < 520;
+  // In a compact or medium pane the view, Focus and New event controls share
+  // one menu so the actions stay on one row.
+  let head: HTMLElement | undefined;
+  const size = useTileSize(() => head);
+  const compact = () => atMost(size(), "medium");
   const [anchor, setAnchor] = createSignal(store().today?.date || isoDate(new Date()));
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
   const measure = (el: HTMLElement) => {
+    head = el;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
     observer.observe(el);
     onCleanup(() => observer.disconnect());

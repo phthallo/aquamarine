@@ -13,6 +13,7 @@ import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView } from "../src/extensions/view";
 import { drawCharts, enhancePickers, enhanceReorder, shortcutTarget } from "../src/extensions/enhance";
+import { drawIcons } from "../src/extensions/icons";
 import spec from "../src/extensions/spec.json";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
@@ -230,6 +231,34 @@ describe("the aquamarine object", () => {
     await settle();
     expect(await seeing.call("settings.get")).toEqual({ saw: "page/p1" });
     expect(await seeing.host.render("probe", "w", { route: "page/p1", pageId: "p1" })).toBe("page/p1");
+  });
+
+  it("gives widgets their pane's size and an overflow menu that survives cleaning", async () => {
+    const { host } = await running(`
+      aquamarine.widgets.register({ kind: "w", name: "W", render: ({ size }) => aquamarine.ui.html\`<p>\${size}</p>\${aquamarine.ui.overflowMenu([
+        { label: "Add", icon: "plus", command: "add", collapse: "never" },
+        { label: "Sync", icon: "refresh", command: "sync", key: "s" },
+        { label: "Clear", command: "clear", collapse: "medium" }
+      ])}\` });
+    `);
+    const root = document.createElement("div");
+    root.innerHTML = sanitizeWidget(await host.render("probe", "w", { route: "", pageId: null }, "compact"));
+    drawIcons(root);
+    expect(root.querySelector("p")!.textContent).toBe("compact");
+    const bar = [...root.querySelectorAll<HTMLElement>(".ext-overflow > button")];
+    expect(bar.map((b) => [b.dataset.command, b.dataset.collapse ?? null, b.dataset.iconOnly ?? null])).toEqual([["add", null, "medium"], ["sync", "compact", "medium"], ["clear", "medium", null]]);
+    expect(bar[0].querySelector("[data-icon=plus] svg")).not.toBeNull();
+    // The menu holds what can fold, without the shortcut, so a key press clicks one button.
+    const items = [...root.querySelectorAll<HTMLElement>("details.ext-more .ext-more-items > button")];
+    expect(items.map((b) => [b.dataset.command, b.dataset.collapse, b.dataset.key ?? null])).toEqual([["sync", "compact", null], ["clear", "medium", null]]);
+    expect(await host.render("probe", "w", { route: "", pageId: null })).toContain("<p>full</p>");
+  });
+
+  it("draws nothing for an icon name it does not know, including object built-ins", () => {
+    const root = document.createElement("div");
+    root.innerHTML = sanitizeWidget('<span data-icon="__proto__"></span><span data-icon="toString"></span><span data-icon="nope"></span>');
+    drawIcons(root);
+    expect([...root.querySelectorAll("span")].map((s) => s.innerHTML)).toEqual(["", "", ""]);
   });
 
   it("keeps tokens per workspace and revokes all of them on sign-out", async () => {

@@ -98,10 +98,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .leaf-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 /* The shared .main rule pads and caps the Rails layout; screens pad themselves here. */
 .workspace .main { flex: 1; overflow-y: auto; min-width: 0; min-height: 0; container-type: size; padding: 0; max-width: none; }
-@container (max-width: 640px) {
-  .doc { padding: 32px 20px 0; }
-  .doc .toolbar { flex-wrap: wrap; }
-}
+:is([data-tile="compact"], [data-tile="medium"]) .doc { padding: 32px 20px 0; }
+:is([data-tile="compact"], [data-tile="medium"]) .doc .toolbar { flex-wrap: wrap; }
 /* The main tab strip and every leaf header share one height. */
 .workspace { --bar: 36px; }
 .workspace .tabs { display: flex; align-items: flex-end; gap: 2px; height: var(--bar); box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); min-width: 0; position: relative; }
@@ -144,6 +142,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body h3:first-child { margin-top: 0; }
 .widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-body:not(.screen) a:hover { color: var(--ink); }
+.widget-body:not(.screen) .prose a { display: inline; padding: 0; white-space: normal; }
 .widget-body:not(.screen) a.missing { color: var(--ink-3); }
 .widget-body .toc .l2 { padding-left: 10px; }
 .widget-body .toc .l3 { padding-left: 20px; }
@@ -168,7 +167,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body .counts .count { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px; text-align: left; cursor: pointer; font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; }
 .widget-body .counts .count b { font-size: 20px; font-weight: 600; color: var(--ink); }
 .widget-body .counts .count:hover { border-color: var(--accent); }
-.widget-body .recent { display: flex; justify-content: space-between; gap: 8px; }
+.widget-body:not(.screen) a.recent { display: flex; justify-content: space-between; gap: 8px; }
+.widget-body .recent > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .widget-body .recent .when { color: var(--ink-3); font-size: 12px; flex: none; }
 .widget-body .steps { margin: 0 0 8px; padding-left: 18px; }
 .widget-body .prose { font-size: 13px; line-height: 1.5; }
@@ -478,7 +478,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .task .body { flex: 1; min-width: 0; }
 /* A task's title is the button that opens it; the row's click handler does the opening. */
 .open-task { width: 100%; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.task .title { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task .title { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
 .task .flag { color: var(--warn); font-size: 12px; }
@@ -528,10 +528,8 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .summary .count:not(:disabled):hover { border-color: var(--accent); }
 .summary .count b { font-size: 20px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .summary .count.warn b { color: var(--warn); }
-@container (max-width: 720px) {
-  .dashboard { grid-template-columns: minmax(0, 1fr); }
-  .summary .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
+:is([data-tile="compact"], [data-tile="medium"]) .dashboard { grid-template-columns: minmax(0, 1fr); }
+:is([data-tile="compact"], [data-tile="medium"]) .summary .counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* Calendar: the week grid itself comes from the Rails stylesheet; here the
    blocks are buttons and an empty slot takes a press or a drag. */
@@ -725,7 +723,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .properties dd { margin: 0; }
 .doc .props-editor { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 0 0 12px; }
 .doc .props-editor .field label { font-size: 12px; color: var(--ink-3); }
-@container (max-width: 640px) { .doc .props-editor { grid-template-columns: 1fr; } }
+:is([data-tile="compact"], [data-tile="medium"]) .doc .props-editor { grid-template-columns: 1fr; }
 /* The pane's size containment makes it the containing block for this fixed box. */
 .doc .page-outline { position: fixed; right: 20px; top: 140px; width: 160px; font-size: 12px; color: var(--ink-3); border-left: 1px solid var(--line); padding-left: 10px; }
 .doc .page-outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -737,7 +735,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .page-outline .l2 { padding-left: 10px; }
 .doc .page-outline .l3 { padding-left: 20px; }
 /* 720px of page plus room for the outline either side, measured on the pane. */
-@container (max-width: 1100px) { .doc .page-outline { display: none; } }
+[data-tile]:not([data-tile-wide]) .doc .page-outline { display: none; }
 .doc .empty-body { color: var(--ink-3); font-size: 15px; cursor: text; }
 
 .page-row { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: var(--radius); text-decoration: none; color: var(--ink); }
@@ -770,10 +768,11 @@ button.page-row:hover { background: var(--surface-2); }
 .settings-tabs button:hover { background: var(--surface); color: var(--ink); }
 .settings-tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
 .settings-panel > .group:first-child { margin-top: 0; }
-@container (max-width: 720px) {
-  .settings-body { grid-template-columns: 1fr; gap: 16px; }
-  .settings-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
-}
+:is([data-tile="compact"], [data-tile="medium"]) .settings-body { grid-template-columns: 1fr; gap: 16px; }
+:is([data-tile="compact"], [data-tile="medium"]) .settings-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
+/* One scrolling row rather than several wrapped ones above the settings. */
+:is([data-tile="compact"], [data-tile-short]) .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+:is([data-tile="compact"], [data-tile-short]) .settings-tabs button { flex: none; }
 .settings .group { margin-top: 24px; }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
@@ -955,7 +954,7 @@ button.page-row:hover { background: var(--surface-2); }
 [data-tag] { cursor: pointer; }
 .chip[data-tag]:hover { filter: brightness(0.94); }
 .tag-link:hover { color: var(--ink); text-decoration: underline; }
-@container (max-width: 560px) { .page-row .tags { display: none; } }
+:is([data-tile="compact"], [data-tile="medium"]) .page-row .tags { display: none; }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
@@ -1254,7 +1253,8 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
 .recipe-body > section > h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .recipe-ingredients { position: sticky; top: 16px; }
-@container (max-width: 720px) { .recipe-body { grid-template-columns: 1fr; gap: 20px; } .recipe-ingredients { position: static; } }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-body { grid-template-columns: 1fr; gap: 20px; }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-ingredients { position: static; }
 .recipe-checks { list-style: none; margin: 0; padding: 0; font-size: 14px; }
 .recipe-checks label, .recipe-step-text { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
 .recipe-checks li { padding: 5px 0; border-bottom: 1px solid var(--line); }
@@ -1309,15 +1309,12 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-table .recipe-step { background: var(--surface); font-weight: 500; text-align: center; min-width: 7em; }
 .recipe-table .recipe-step .muted { display: block; font-weight: 400; font-size: 12px; }
 .recipe-table .recipe-note td { background: var(--surface-2); font-weight: 500; }
-@container (max-width: 640px) {
-  .recipe-table { font-size: 12px; }
-  .recipe-table td { padding: 4px 6px; }
-  .recipe-table .recipe-step, .recipe-table .recipe-ingredient { min-width: 0; }
-}
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-table { font-size: 12px; }
+:is([data-tile="compact"], [data-tile="medium"]) .recipe-table td { padding: 4px 6px; }
+:is([data-tile="compact"], [data-tile="medium"]) :is(.recipe-table .recipe-step, .recipe-table .recipe-ingredient) { min-width: 0; }
 
-/* Pane-sized layout. Every screen sits in a size container (the main view
-   or a screen widget), so these follow the pane, not the window. They come
-   last so they win over the rules above at equal specificity. */
+/* Pane-sized layout. Every screen sits in a tile (see the toolkit rules
+   below), so these follow the pane, not the window. */
 .page > header { flex-wrap: wrap; row-gap: 10px; }
 .page > header .actions { flex-wrap: wrap; }
 .segment button { white-space: nowrap; }
@@ -1340,19 +1337,47 @@ button.page-row:hover { background: var(--surface-2); }
 /* The focus screen centres in its pane rather than in the window. */
 .page:has(> .focus) { display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
 .page > .focus { flex: 1; min-height: 0; justify-content: safe center; }
-@container (max-height: 420px) {
-  .page:has(> .focus) { padding-top: 12px; padding-bottom: 12px; }
-  .page > .focus { gap: 10px; padding: 0; }
-}
+[data-tile-short] .page:has(> .focus) { padding-top: 12px; padding-bottom: 12px; }
+[data-tile-short] .page > .focus { gap: 10px; padding: 0; }
 .page:has(> .focus.run) { height: 100%; }
 .focus.run { max-height: none; }
-@container (max-width: 640px) {
-  .settings .row { flex-wrap: wrap; row-gap: 6px; }
-  .page, .page.wide { padding: 20px 16px 48px; }
-  .page > header h1 { font-size: 22px; }
-}
-@container (max-width: 420px) {
-  .page, .page.wide { padding: 16px 12px 40px; }
-  .page > header { margin-bottom: 14px; }
-  .page > header h1 { font-size: 20px; }
-}
+[data-tile="medium"] .settings .row, [data-tile="compact"] .settings .row { flex-wrap: wrap; row-gap: 6px; }
+[data-tile="medium"] :is(.page, .page.wide) { padding: 20px 16px 48px; }
+[data-tile="medium"] .page > header h1 { font-size: 22px; }
+[data-tile="compact"] :is(.page, .page.wide) { padding: 16px 12px 40px; }
+[data-tile="compact"] .page > header { margin-bottom: 14px; }
+[data-tile="compact"] .page > header h1 { font-size: 20px; }
+/* A compact pane keeps the title and its actions on one row: the actions
+   fold into an overflow menu (src/ui/overflow-menu.tsx) rather than wrap. */
+[data-tile="compact"] .page > header:has(.overflow-menu) { flex-wrap: nowrap; align-items: center; gap: 8px; }
+[data-tile="compact"] .page > header:has(.overflow-menu) h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-tile="compact"] .page > header:has(.overflow-menu) .actions { flex: none; flex-wrap: nowrap; }
+[data-tile="compact"] .page > header .sub { display: none; }
+[data-tile-short] .page > header { margin-bottom: 10px; }
+[data-tile-short] .doc .doc-status { display: none; }
+[data-tile-short] .doc .title-input { font-size: 22px; margin-bottom: 4px; }
+
+/* The responsive toolkit: src/ui/responsive.ts sets data-tile and
+   data-tile-short on every pane and dashboard card. */
+.overflow-menu { display: flex; flex: none; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.adaptive-btn.icon-only { width: 2.25rem; padding-inline: 0; }
+/* The same for extensions (ui.overflowMenu, ui.adaptiveButton). Their HTML
+   carries every state; these rules pick what shows for the pane. */
+.ext-overflow { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.ext-adaptive { display: inline-flex; align-items: center; gap: 6px; }
+.ext-icon { display: inline-flex; }
+.ext-icon:empty { display: none; }
+.ext-more { position: relative; display: none; }
+.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
+.ext-more > summary::-webkit-details-marker { display: none; }
+.ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); }
+.ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ext-more-items > button:hover, .ext-more-items > button:focus-visible { background: var(--surface-2); }
+[data-tile="compact"] .ext-overflow > [data-collapse],
+[data-tile="medium"] .ext-overflow > [data-collapse="medium"] { display: none; }
+[data-tile="compact"] .ext-more-items > button,
+[data-tile="medium"] .ext-more-items > [data-collapse="medium"] { display: flex; }
+[data-tile="compact"] .ext-overflow > .ext-more,
+[data-tile="medium"] .ext-overflow:has(> [data-collapse="medium"]) > .ext-more { display: inline-block; }
+[data-tile="compact"] .ext-adaptive[data-icon-only] .ext-label,
+[data-tile="medium"] .ext-adaptive[data-icon-only="medium"] .ext-label { display: none; }
