@@ -50,6 +50,7 @@ module Authentication
   def resume_bearer
     token = bearer_token or return
     return Session.resume(token) unless Session.key_token?(token)
+    return unless key_tokens_allowed?
     if TokenThrottle.blocked?(request.remote_ip)
       @throttled = true
       return
@@ -61,6 +62,11 @@ module Authentication
 
   def bearer_token
     request.authorization.to_s[/\ABearer (.+)\z/, 1]
+  end
+
+  # Key-carrying tokens are for the JSON API and /mcp, not the web pages.
+  def key_tokens_allowed?
+    false
   end
 
   def request_authentication

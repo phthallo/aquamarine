@@ -16,10 +16,18 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     collection = params[:collection].to_s
     raise ActiveRecord::RecordNotFound unless install.collection?(collection)
 
+    # Grants go only to the caller's own sessions, so another member would
+    # lose the collection.
+    raise CollectionKeyGrants::Invalid, "end-to-end encryption is only available in a workspace with one member" if account.memberships.count > 1
+
     ActiveRecord::Base.transaction do
       install.lock!
-      version = (install.key_version(collection) || 0) + 1
+      current = install.key_version(collection)
+      version = (current || 0) + 1
       raise CollectionKeyGrants::Invalid, "key version must be #{version}" unless params[:key_version].to_i == version
+      if current && !previous_holders(install, collection).exists?(id: Current.session.id)
+        raise CollectionKeyGrants::Invalid, "only a device that holds the current key can move the collection to a new one"
+      end
 
       revoked = Current.identity.sessions.where(id: Array(params[:revoke_session_ids]))
       raise CollectionKeyGrants::Invalid, "the session making this change cannot revoke itself" if revoked.include?(Current.session)
@@ -45,10 +53,10 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
 
   private
 
-  # Sessions that hold the collection's current key.
+  # Sessions of any identity that hold the collection's current key.
   def previous_holders(install, collection)
     version = install.key_version(collection) or return Session.none
-    Current.identity.sessions.where(id: CollectionKey.where(account: account).for_collection(install.extension_id, collection).where(key_version: version).select(:session_id))
+    Session.where(id: CollectionKey.where(account: account).for_collection(install.extension_id, collection).where(key_version: version).select(:session_id))
   end
 
   def rewrite_records(install, collection, version)

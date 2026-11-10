@@ -23,6 +23,10 @@ class Api::V1::BaseController < ActionController::API
 
   private
 
+  def key_tokens_allowed?
+    true
+  end
+
   def request_authentication
     return render(json: { error: "too many failed token checks; try again later" }, status: :too_many_requests) if @throttled
     render json: { error: "unauthenticated" }, status: :unauthorized
@@ -39,6 +43,9 @@ class Api::V1::BaseController < ActionController::API
   def require_scope
     session_record = Current.session
     return if session_record.nil? || session_record.full?
+    if session_record.key_token? && !Session::KEY_TOKEN_CONTROLLERS.include?(controller_path)
+      return render(json: { error: "a token that carries keys reaches only extension records" }, status: :forbidden)
+    end
 
     required = ApiScope.required(controller_path, read: request.get? || request.head?)
     if required.nil?

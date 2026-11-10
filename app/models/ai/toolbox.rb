@@ -101,6 +101,9 @@ class Ai::Toolbox
       end
       taken = tools.map(&:name).to_set << ASK << WEB_SEARCH
       McpWorkspace.extension_tools(@account).each do |name, (install, tool)|
+        # Without a key ring (the in-app assistant) a proposed write would
+        # store the record's text in plain form.
+        next if install.encrypted?(tool["collection"]) && Current.key_ring.nil?
         next unless taken.add?(name)
         tools << Tool.new(name: name, description: "[#{install.name} extension] #{tool['description']}".first(1_000),
           input_schema: { "type" => "object" }.merge(McpWorkspace.extension_input(install, tool).as_json),

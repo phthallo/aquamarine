@@ -26,6 +26,7 @@ class ExtensionRecord < ApplicationRecord
 
   before_validation :require_key_for_payload, if: -> { @payload_assigned }
   before_save :encrypt_payload, if: -> { @encrypt_on_save }
+  before_save :match_current_key, if: -> { data_changed? || ciphertext_changed? || key_version_changed? }
 
   # Records of one collection, newest first. `query` matches any text in the
   # record, case-insensitively; `filter` keeps records whose data contains
@@ -132,6 +133,16 @@ class ExtensionRecord < ApplicationRecord
     self.data = nil
     @encrypt_on_save = false
     @payload_assigned = false
+  end
+
+  # Re-reads the collection's key version under a share lock, so a write
+  # that races a move to a new key either lands before it (and the move
+  # sees the record changed) or fails here instead of storing plain text or
+  # a ciphertext under a key that was just dropped.
+  def match_current_key
+    current = ExtensionInstall.lock("FOR SHARE").find_by(account_id: account_id, extension_id: extension_id)&.key_version(collection)
+    matches = current ? data.nil? && ciphertext.present? && key_version == current : ciphertext.nil?
+    raise Locked, "#{extension_id}'s #{collection} moved to a new key while this was saved; read them again and retry" unless matches
   end
 
   def data_matches_schema

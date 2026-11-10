@@ -24,14 +24,27 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
     render json: serialize(session_record)
   end
 
+  # The server cannot check a wrapped key, so a session may pass on only
+  # keys it holds itself; otherwise a session without the key could grant
+  # itself junk and then pass the holder check for a re-key.
   def create
-    grants = CollectionKeyGrants.new(account, Current.identity).add!(Array(params.require(:grants)))
+    raw = Array(params.require(:grants))
+    unless raw.all? { held_by_this_session?(_1) }
+      return render(json: { error: "this device can only send keys it holds" }, status: :unprocessable_entity)
+    end
+    grants = CollectionKeyGrants.new(account, Current.identity).add!(raw)
     render json: grants.map { grant_json(_1) }, status: :created
   rescue CollectionKeyGrants::Invalid => e
     render json: { error: e.message }, status: :unprocessable_entity
   end
 
   private
+
+  def held_by_this_session?(grant)
+    return false unless grant.respond_to?(:[])
+    Current.session.collection_keys.exists?(account: account, extension_id: grant[:extension_id].to_s,
+      collection: grant[:collection].to_s, key_version: grant[:key_version].to_i)
+  end
 
   def grant_json(grant)
     grant.slice(:id, :session_id, :extension_id, :collection, :key_version, :ephemeral_public_key, :wrapped_key)

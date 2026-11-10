@@ -69,7 +69,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   # Makes a token the way the app does and returns [session, aqm_ token].
-  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now)
+  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now, expect: :created)
     holder = Holder.new
     secret = SecureRandom.random_bytes(32)
     private_key = CollectionCrypto.encrypt(CollectionCrypto.token_key(secret, holder.public_key), holder.pkey.private_to_der, "token|#{holder.public_key}")
@@ -80,7 +80,8 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     post "/api/v1/settings/devices", headers: @desktop, params: { name: "Claude", scopes: scopes, key_token: {
       secret_digest: CollectionCrypto.digest(secret), public_key: holder.public_key, encrypted_private_key: private_key,
       expires_at: expires_at.iso8601, grants: grants } }.to_json
-    assert_response :created, response.body
+    assert_response expect, response.body
+    return unless expect == :created
     session = Session.find(json["id"])
     [ session, session.key_token(CollectionCrypto.encode(secret)), holder ]
   end
@@ -120,6 +121,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     result = rpc(token, "recipes_import", { name: "Plum crumble", steps: [ { instruction: "stew the plums" } ] })
     refute result["isError"], result.inspect
+    assert AiAction.exists?(account: @account, tool: "recipes_import"), "an MCP write is still recorded, without its contents"
     result = rpc(token, "recipes_list", { query: "plum" })
     assert_includes result["content"].first["text"], "Plum crumble"
 
@@ -164,6 +166,59 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_raises(CollectionCrypto::Error, OpenSSL::PKey::PKeyError) do
       CollectionCrypto.unwrap(other.pkey, recipient_public_key: other.public_key, ephemeral_public_key: grant.ephemeral_public_key, wrapped_key: grant.wrapped_key, aad: grant.aad)
     end
+  end
+
+  test "a key-carrying token reaches nothing but extension records and MCP" do
+    post "/api/v1/extensions/people/records/people", params: { data: { name: "Ada Lovelace" } }.to_json, headers: @desktop
+    assert_response :created
+    move_to_new_key("recipes")
+    _, token = key_token([ %w[recipes recipes] ])
+
+    get "/api/v1/changes", params: { since: 0 }, headers: bearer(token)
+    assert_response :forbidden
+    refute_includes response.body, "Lovelace"
+    get "/accounts", headers: bearer(token)
+    assert_response :unauthorized, "web pages do not take key-carrying tokens"
+
+    key_token([ %w[recipes recipes] ], scopes: %w[read:extensions write:settings], expect: :unprocessable_entity)
+    assert_match(/scopes must be read:extensions/i, json["error"])
+  end
+
+  test "only a holder of the current key, in a one-member workspace, can move a collection to a new key" do
+    post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
+    move_to_new_key("recipes")
+    record = @account.extension_records.sole
+    stored = record.ciphertext
+
+    keyless = @identity.sessions.create!(kind: "device", name: "Laptop")
+    laptop = Holder.new
+    headers = @desktop.merge("Authorization" => "Bearer #{keyless.token}")
+    put "/api/v1/collection_keys/device", params: { public_key: laptop.public_key }.to_json, headers: headers
+    junk = laptop.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1).merge("session_id" => keyless.id)
+    post "/api/v1/collection_keys", params: { grants: [ junk ] }.to_json, headers: headers
+    assert_response :unprocessable_entity, "a session cannot grant itself a key it does not hold"
+    key = SecureRandom.random_bytes(32)
+    put "/api/v1/extensions/recipes/encryption/recipes", headers: headers, params: {
+      key_version: 2, grants: [ laptop.wrap(key, "recipes", "recipes", 2).merge("session_id" => keyless.id) ],
+      records: [ { id: record.id, updated_at: record.updated_at.iso8601(3), ciphertext: CollectionCrypto.encrypt(key, "{}", record_aad(record.id, "recipes", 2)) } ]
+    }.to_json
+    assert_response :unprocessable_entity
+    assert_equal stored, record.reload.ciphertext
+
+    _, other, = create_workspace("other@example.com")
+    @account.add_member(other, role: :member)
+    move_to_new_key("recipes")
+    assert_response :unprocessable_entity
+    assert_match "one member", json["error"]
+  end
+
+  test "a write checked against a collection's old key state is refused once the collection moved to a new key" do
+    install = @account.extension_installs.find_by!(extension_id: "recipes")
+    record = @account.extension_records.new(extension_id: "recipes", collection: "recipes", payload: BREAD)
+    assert record.valid?
+    install.update_column(:encrypted_collections, { "recipes" => 1 })
+    assert_raises(ExtensionRecord::Locked) { record.save! }
+    assert_equal 0, ExtensionRecord.where(account: @account).count
   end
 
   test "expired, revoked and plain-token uses of a key-carrying session are refused" do

@@ -5,6 +5,9 @@ class Session < ApplicationRecord
   # server keeps only a digest of the secret.
   KEY_TOKEN = /\Aaqm_(\h{8}-\h{4}-\h{4}-\h{4}-\h{12})\.([A-Za-z0-9_-]{43})\z/
   KEY_TOKEN_LIFETIME = 365.days
+  KEY_TOKEN_SCOPES = %w[read:extensions write:extensions].freeze
+  # The only API controllers a key-carrying token reaches, besides /mcp.
+  KEY_TOKEN_CONTROLLERS = %w[api/v1/extension_records].freeze
 
   belongs_to :identity
   # Set on scoped tokens: they work in that workspace only.
@@ -118,7 +121,9 @@ class Session < ApplicationRecord
 
   def key_token_is_complete
     errors.add(:secret_digest, "must be a SHA-256 hex digest") unless secret_digest.match?(/\A\h{64}\z/)
-    errors.add(:scopes, "must be listed for a token that carries keys") if scopes.nil?
+    unless scopes&.include?("read:extensions") && (scopes - KEY_TOKEN_SCOPES).empty?
+      errors.add(:scopes, "must be read:extensions, and optionally write:extensions, for a token that carries keys")
+    end
     errors.add(:kind, "must be device for a token that carries keys") unless kind == "device"
     errors.add(:public_key, "is not a P-256 public key") unless CollectionCrypto.public_key?(public_key)
     errors.add(:encrypted_private_key, "is not an encrypted value") unless CollectionCrypto.well_formed?(encrypted_private_key)
