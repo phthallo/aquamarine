@@ -197,6 +197,11 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     junk = laptop.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1).merge("session_id" => keyless.id)
     post "/api/v1/collection_keys", params: { grants: [ junk ] }.to_json, headers: headers
     assert_response :unprocessable_entity, "a session cannot grant itself a key it does not hold"
+    token_holder = Holder.new
+    post "/api/v1/settings/devices", headers: headers, params: { name: "Spy", scopes: %w[read:extensions], key_token: {
+      secret_digest: "0" * 64, public_key: token_holder.public_key, encrypted_private_key: junk["wrapped_key"], expires_at: 30.days.from_now.iso8601,
+      grants: [ token_holder.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1) ] } }.to_json
+    assert_response :unprocessable_entity, "nor make a token holding a key it does not hold"
     key = SecureRandom.random_bytes(32)
     put "/api/v1/extensions/recipes/encryption/recipes", headers: headers, params: {
       key_version: 2, grants: [ laptop.wrap(key, "recipes", "recipes", 2).merge("session_id" => keyless.id) ],
@@ -210,6 +215,17 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     move_to_new_key("recipes")
     assert_response :unprocessable_entity
     assert_match "one member", json["error"]
+  end
+
+  test "one device holds keys for the same collection in two workspaces" do
+    move_to_new_key("recipes")
+    assert_response :success, response.body
+    @account = Account.create!(name: "Second", timezone: "UTC", onboarded_at: Time.current)
+    @account.add_member(@user, role: :owner)
+    @desktop = @desktop.merge("X-Aquamarine-Account" => @account.id)
+    put "/api/v1/extensions/recipes", params: MANIFESTS["recipes"].slice("name", "version", "collections", "tools").to_json, headers: @desktop
+    move_to_new_key("recipes")
+    assert_response :success, response.body
   end
 
   test "a write checked against a collection's old key state is refused once the collection moved to a new key" do

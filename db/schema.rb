@@ -128,7 +128,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["account_id"], name: "index_collection_keys_on_account_id"
-    t.index ["session_id", "extension_id", "collection", "key_version"], name: "index_collection_keys_uniqueness", unique: true
+    t.index ["session_id", "account_id", "extension_id", "collection", "key_version"], name: "index_collection_keys_uniqueness", unique: true
   end
 
   create_table "connections", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

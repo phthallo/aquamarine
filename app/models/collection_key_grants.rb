@@ -6,9 +6,13 @@ class CollectionKeyGrants
 
   FIELDS = %w[session_id extension_id collection key_version ephemeral_public_key wrapped_key].freeze
 
-  def initialize(account, identity)
+  # With `granter`, every grant must be for a key that session holds: the
+  # server cannot check a wrapped key, so otherwise a session without the
+  # key could make a holder of its own and receive the next re-key.
+  def initialize(account, identity, granter: nil)
     @account = account
     @identity = identity
+    @granter = granter
   end
 
   # Grants for an existing collection key version; raises Invalid.
@@ -34,6 +38,9 @@ class CollectionKeyGrants
     raise Invalid, "#{install.extension_id}'s #{attrs['collection']} is not end-to-end encrypted" unless install.encrypted?(attrs["collection"])
     unless attrs["key_version"].to_i == install.key_version(attrs["collection"])
       raise Invalid, "key version must be #{install.key_version(attrs['collection'])}, the collection's current key"
+    end
+    if @granter && !@granter.collection_keys.exists?(account: @account, extension_id: install.extension_id, collection: attrs["collection"].to_s, key_version: attrs["key_version"].to_i)
+      raise Invalid, "this device can only pass on keys it holds"
     end
     CollectionKey.new(attrs.merge("session" => session, "account" => @account).except("session_id"))
   end

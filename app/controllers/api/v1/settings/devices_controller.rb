@@ -40,7 +40,7 @@ class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
     ActiveRecord::Base.transaction do
       device = Current.identity.sessions.create!(kind: "device", name: params[:name].presence || "MCP client", scopes: scopes, account: Current.account,
         secret_digest: key[:secret_digest], public_key: key[:public_key], encrypted_private_key: key[:encrypted_private_key], expires_at: key[:expires_at])
-      CollectionKeyGrants.new(Current.account, Current.identity).add!(grants.map { _1.to_unsafe_h.merge("session_id" => device.id) })
+      CollectionKeyGrants.new(Current.account, Current.identity, granter: Current.session).add!(grants.map { _1.to_unsafe_h.merge("session_id" => device.id) })
       render json: serialize(device.reload), status: :created
     end
   rescue CollectionKeyGrants::Invalid => e

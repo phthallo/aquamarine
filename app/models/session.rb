@@ -129,7 +129,8 @@ class Session < ApplicationRecord
     errors.add(:encrypted_private_key, "is not an encrypted value") unless CollectionCrypto.well_formed?(encrypted_private_key)
     if expires_at.nil?
       errors.add(:expires_at, "is required for a token that carries keys")
-    elsif expires_at <= Time.current || expires_at > KEY_TOKEN_LIFETIME.from_now
+    # A day of slack for the device's clock.
+    elsif expires_at <= Time.current || expires_at > (KEY_TOKEN_LIFETIME + 1.day).from_now
       errors.add(:expires_at, "must be within the next #{KEY_TOKEN_LIFETIME.in_days.to_i} days")
     end
   end

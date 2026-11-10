@@ -23,6 +23,6 @@ class AddEndToEndCollections < ActiveRecord::Migration[8.1]
       t.text :wrapped_key, null: false
       t.timestamps
     end
-    add_index :collection_keys, [ :session_id, :extension_id, :collection, :key_version ], unique: true, name: "index_collection_keys_uniqueness"
+    add_index :collection_keys, [ :session_id, :account_id, :extension_id, :collection, :key_version ], unique: true, name: "index_collection_keys_uniqueness"
   end
 end

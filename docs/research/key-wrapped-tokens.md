@@ -1,6 +1,6 @@
 # Key-wrapped tokens and end-to-end encrypted collections
 
-Branch `feat/key-wrapped-tokens`, commits `cd7534c` (server), `0997858` (app) and `c94892b` (fixes from two review rounds).
+Branch `feat/key-wrapped-tokens`, commits `cd7534c` (server), `0997858` (app) `c94892b` (fixes from two review rounds) and a later commit with fixes from a third full re-review.
 
 ## Summary
 
@@ -35,7 +35,7 @@ collection key (32 random bytes, per workspace/extension/collection/key_version)
 | Stage | What happens |
 | --- | --- |
 | Create | Only the app's full session can create a key token (Settings > Devices). The device makes the secret and the key pair, wraps the chosen collection keys to the token's public key, and POSTs `/settings/devices` with `key_token {secret_digest, public_key, encrypted_private_key, expires_at, grants}` and scopes (`read:extensions` required, `write:extensions` optional via "Can change records"). The server creates the session and the grants in one transaction and returns the session without a token. The device shows `aqm_<id>.<secret>` once. |
-| Expiry | Required. The UI offers 7, 30, 90 or 365 days. The server requires `expires_at` and rejects more than 365 days. |
+| Expiry | Required. The UI offers 7, 30, 90 or 365 days. The server requires `expires_at` and rejects more than 365 days, with one extra day allowed for the device's clock. |
 | Use | `Authorization: Bearer aqm_...` only. Last-used time and IP are recorded (update throttled to 10 minutes unless the IP changes) and shown in Settings > Devices. |
 | Sign out | Deletes the session. `dependent: :delete_all` and the FK cascade delete its wrapped keys. |
 | Revoke and re-key | See below. |
@@ -111,7 +111,7 @@ The secret still protects everything. Without it the token's private key cannot 
 | Optimistic concurrency (`updated_at` check) and row locks on re-key | Lost writes during re-encryption | `app/controllers/api/v1/extension_encryptions_controller.rb` |
 | Every record save re-reads the collection's key version under `FOR SHARE` on the install row (`match_current_key`) | A write racing a re-key storing plain text, or ciphertext under a key that was just dropped | `app/models/extension_record.rb` |
 | Key tokens only on the JSON API and `/mcp`, only the extension records controller, only `read:extensions` and `write:extensions` scopes | A key token reading other data through `/changes` or web pages, or minting other tokens through settings | `app/controllers/concerns/authentication.rb`, `app/controllers/api/v1/base_controller.rb`, `app/models/session.rb` |
-| Re-key requires the current key and a one-member workspace; a session can send only keys it holds | A session without the key, or another member, overwriting every record with garbage ciphertext (directly, or after granting itself a junk key) and choosing the new key | `app/controllers/api/v1/extension_encryptions_controller.rb`, `app/controllers/api/v1/collection_keys_controller.rb` |
+| Re-key requires the current key and a one-member workspace; a session can send keys, or put them in a new token, only when it holds them | A session without the key, or another member, overwriting every record with garbage ciphertext (directly, or after granting itself a junk key) and choosing the new key; a session without the key making a token that the next re-key would wrap the new key for | `app/controllers/api/v1/extension_encryptions_controller.rb`, `app/models/collection_key_grants.rb` |
 | Encrypted collections' tools hidden when the request has no key ring (the in-app assistant) | A proposed write storing record text in plain form in `ai_actions` | `app/models/ai/toolbox.rb` |
 | `data` and `arguments` parameters filtered from logs | Record contents in the request log | `config/initializers/filter_parameter_logging.rb` |
 
@@ -149,8 +149,8 @@ The secret still protects everything. Without it the token's private key cannot 
 
 | Check | Result |
 | --- | --- |
-| `bin/rails test`, one worker | 276 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
-| `test/integration/end_to_end_collections_test.rb` (10 tests) | Pass; the 3 tests added for the review fixes fail without them |
+| `bin/rails test`, one worker | 277 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
+| `test/integration/end_to_end_collections_test.rb` (11 tests) | Pass; each assertion added for a review fix fails without that fix |
 | `clients/app`: `npm run check` | Clean |
 | `clients/app`: `npm test` | 29 files, 265 tests pass, including the interop vector and host tests |
 | Desktop: `npm run build` (vite) | Compiles |
@@ -165,7 +165,8 @@ What the integration tests cover:
 - A token in a query string returns 400 and never appears in the log or response (the test fails without the new log filter).
 - The throttle returns 429 while non-`aqm_` tokens are unaffected.
 - A key token gets 403 on `/changes`, 401 on web pages, and cannot be made with settings scopes.
-- A session without the current key cannot grant itself one or re-key, and no session in a two-member workspace can re-key.
+- A session without the current key cannot grant itself one, make a token holding one, or re-key, and no session in a two-member workspace can re-key.
+- One device holds keys for the same collection in two workspaces.
 - An MCP write to an encrypted collection still leaves an `ai_actions` row, without its contents.
 - A write validated before a collection moved to a new key is refused at save.
 
@@ -175,7 +176,7 @@ Not run: the Rust shell was not rebuilt and the desktop app was not launched.
 
 ## Review residuals
 
-Two adversarial review rounds ran. Round 1 found three high issues: a key token reading other data through `/changes`, a keyless session re-keying and wiping a collection, and writes racing a re-key. Round 2 found one more high issue: a keyless session granting itself a junk key, then re-keying. All four are fixed in `c94892b`, each with a test that fails without its fix. The findings below are medium or low and were not fixed.
+Two adversarial review rounds ran. Round 1 found three high issues: a key token reading other data through `/changes`, a keyless session re-keying and wiping a collection, and writes racing a re-key. Round 2 found one more high issue: a keyless session granting itself a junk key, then re-keying. A third full re-review of the diff found one more high issue of the same kind: a session without the key could make a key token holding a junk grant, and the owner's next re-key would wrap the new key for it. It also found that the `collection_keys` unique index left out `account_id`, so a device could not hold keys for the same collection in two workspaces, and that the 365-day expiry left no slack for the device's clock. All of these are fixed, each with a test that fails without its fix. The findings below are medium or low and were not fixed.
 
 | Finding | Severity | Detail | Possible fix |
 | --- | --- | --- | --- |
@@ -188,4 +189,6 @@ Two adversarial review rounds ran. Round 1 found three high issues: a key token 
 | `updated_at` compared to the millisecond | Low | The database stores microseconds. Two writes within one millisecond could pass the stale check. | Send and compare the full precision. |
 | `aqm_` query check is broad and bypassable | Low | Any query string containing `aqm_` gets 400, including searches. `aqm%5F` slips past, but no code reads tokens from the query anyway. | Match the token pattern after decoding. |
 | Clients with a cached old key version | Low | After a re-key, a client that has not reloaded gets 422 on writes until it reloads its keys. | Reload keys and retry once on that 422. |
+| Clients with a cached plain state | Low | The app loads which collections are encrypted once per workspace. If another device encrypts a collection meanwhile, this device's extensions get rows with ciphertext and no data, and plain writes are refused with 403, until it reloads. Nothing leaks. | Reload keys when a row arrives with `ciphertext`, then decrypt. |
+| Revoke and re-key across several collections is not atomic | Low | The app re-keys one collection at a time. The first call signs the session out; if a later collection fails (for example 409), that collection stays on its old key until it is retried. | Retry the remaining collections; or one endpoint for several collections. |
 | Wide log filter | Low | `/\Adata\z/` also feeds Active Record `filter_attributes`, so every model's `data` column shows `[FILTERED]` in `inspect`. | Filter `data` only for the extension records and MCP controllers. |
