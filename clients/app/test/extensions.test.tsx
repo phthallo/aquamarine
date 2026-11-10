@@ -425,6 +425,14 @@ describe("end-to-end encrypted collections", () => {
     await expect(call("records.list", "notes")).rejects.toThrow(/no key for probe's notes/);
     expect(JSON.stringify(server.state.records)).not.toContain("Plum");
   });
+
+  it("registers one device key when two screens load the keys at once", async () => {
+    const { server, store } = await running("", [], NOTES);
+    const keys = keysFor(store);
+    await Promise.all([keys.ready(true, true), keys.ready(true, true)]);
+    expect(keys.lostDeviceKey).toBe(false);
+    expect(JSON.parse(store.read("collection_device_key")!).publicKey).toBe(server.state.devicePublicKey);
+  });
 });
 
 describe("extension tabs", () => {

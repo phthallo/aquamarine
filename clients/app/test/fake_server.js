@@ -390,7 +390,7 @@ export function fakeServer(options = {}) {
       return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1"), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }] });
     }
     if (path === "/collection_keys/device" && method === "PUT") {
-      if (state.devicePublicKey) return json({ error: "this session already has a public key" }, 409);
+      if (state.devicePublicKey && state.devicePublicKey !== body.public_key) return json({ error: "this session already has a public key" }, 409);
       state.devicePublicKey = body.public_key;
       return json({ id: "d1", public_key: body.public_key });
     }

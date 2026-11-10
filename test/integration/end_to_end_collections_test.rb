@@ -45,6 +45,15 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     @keys = {}
   end
 
+  test "a device registers its public key once, and sending the same key again succeeds" do
+    put "/api/v1/collection_keys/device", params: { public_key: @device.public_key }.to_json, headers: @desktop
+    assert_response :success
+    put "/api/v1/collection_keys/device", params: { public_key: Holder.new.public_key }.to_json, headers: @desktop
+    assert_response :conflict
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_equal @device.public_key, response.parsed_body["public_key"]
+  end
+
   def record_aad(id, collection, version, extension_id: "recipes")
     CollectionCrypto.record_aad(account_id: @account.id, extension_id: extension_id, collection: collection, record_id: id, key_version: version)
   end

@@ -149,10 +149,10 @@ The secret still protects everything. Without it the token's private key cannot 
 
 | Check | Result |
 | --- | --- |
-| `bin/rails test`, one worker | 277 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
-| `test/integration/end_to_end_collections_test.rb` (11 tests) | Pass; each assertion added for a review fix fails without that fix |
+| `bin/rails test`, one worker | 278 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
+| `test/integration/end_to_end_collections_test.rb` (12 tests) | Pass; each assertion added for a review fix fails without that fix |
 | `clients/app`: `npm run check` | Clean |
-| `clients/app`: `npm test` | 29 files, 265 tests pass, including the interop vector and host tests |
+| `clients/app`: `npm test` | 29 files, 266 tests pass, including the interop vector and host tests |
 | Desktop: `npm run build` (vite) | Compiles |
 
 What the integration tests cover:

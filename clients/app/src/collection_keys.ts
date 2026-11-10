@@ -32,6 +32,7 @@ export class CollectionKeys {
   private installs: Map<string, Install> | null = null;
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
+  private devicePair: Promise<cc.KeyPair> | null = null;
   // Set when the server has another public key for this session than the
   // one stored here, so the keys wrapped to it cannot be opened.
   lostDeviceKey = false;
@@ -53,33 +54,55 @@ export class CollectionKeys {
     const account = this.accountId();
     if (reload || needDevice || !this.loading || this.loadedFor !== account) {
       this.loadedFor = account;
-      this.loading = this.load(needDevice).catch((e) => { this.loading = null; throw e; });
+      const loading: Promise<void> = this.load(needDevice).then((state) => {
+        // A later call started another load; its result wins.
+        if (this.loading !== loading) return this.loading ?? undefined;
+        this.installs = state.installs;
+        this.keys = state.keys;
+        this.lostDeviceKey = state.lostDeviceKey;
+      }, (e) => {
+        if (this.loading !== loading) return this.loading ?? undefined;
+        this.loading = null;
+        throw e;
+      });
+      this.loading = loading;
     }
     return this.loading;
   }
 
   private async load(needDevice: boolean) {
-    const installs = await this.api.get<Install[]>("/extensions");
-    this.installs = new Map(installs.map((i) => [i.extension_id, i]));
-    if (!needDevice && !installs.some((i) => Object.keys(i.encrypted_collections || {}).length) && this.storage.read(DEVICE_KEY) == null) return;
+    const list = await this.api.get<Install[]>("/extensions");
+    const installs = new Map(list.map((i) => [i.extension_id, i]));
+    const keys = new Map<string, Uint8Array>();
+    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && this.storage.read(DEVICE_KEY) == null) {
+      return { installs, keys, lostDeviceKey: false };
+    }
     const device = await this.deviceKey();
     let index = await this.api.get<KeyIndex>("/collection_keys");
     if (!index.public_key) {
       await this.api.put("/collection_keys/device", { public_key: device.publicKey });
       index = await this.api.get<KeyIndex>("/collection_keys");
     }
-    this.lostDeviceKey = index.public_key !== device.publicKey;
-    this.keys.clear();
-    if (this.lostDeviceKey) return;
-    for (const grant of index.keys) {
-      try { this.keys.set(this.id(grant.extension_id, grant.collection, grant.key_version), await cc.unwrap(device.privateKey, device.publicKey, grant)); }
-      catch { /* a grant this device cannot open is skipped */ }
-    }
+    const lostDeviceKey = index.public_key !== device.publicKey;
+    if (lostDeviceKey) return { installs, keys, lostDeviceKey };
+    // A grant this device cannot open is skipped.
+    const opened = await Promise.allSettled(index.keys.map((grant) => cc.unwrap(device.privateKey, device.publicKey, grant)));
+    opened.forEach((result, i) => {
+      const grant = index.keys[i];
+      if (result.status === "fulfilled") keys.set(this.id(grant.extension_id, grant.collection, grant.key_version), result.value);
+    });
+    return { installs, keys, lostDeviceKey };
   }
 
   // The device's P-256 key pair. WebCrypto cannot store a CryptoKey in
-  // localStorage, so the private key is kept there as PKCS8.
-  private async deviceKey(): Promise<cc.KeyPair> {
+  // localStorage, so the private key is kept there as PKCS8. Shared so two
+  // loads at once cannot each make a pair and register the losing one.
+  private deviceKey(): Promise<cc.KeyPair> {
+    this.devicePair ??= this.readOrMakeDeviceKey().finally(() => { this.devicePair = null; });
+    return this.devicePair;
+  }
+
+  private async readOrMakeDeviceKey(): Promise<cc.KeyPair> {
     const stored = this.storage.read(DEVICE_KEY);
     if (stored) {
       const { publicKey, privateKey } = JSON.parse(stored);

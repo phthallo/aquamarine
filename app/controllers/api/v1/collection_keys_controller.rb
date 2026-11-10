@@ -19,8 +19,15 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
 
   def device
     session_record = Current.session
-    return render(json: { error: "this session already has a public key" }, status: :conflict) if session_record.public_key.present?
-    session_record.update!(public_key: params.require(:public_key))
+    public_key = params.require(:public_key).to_s
+    # Locked so two requests at once cannot both see no key; sending the
+    # registered key again succeeds.
+    conflict = session_record.with_lock do
+      next session_record.public_key != public_key if session_record.public_key.present?
+      session_record.update!(public_key: public_key)
+      false
+    end
+    return render(json: { error: "this session already has a public key" }, status: :conflict) if conflict
     render json: serialize(session_record)
   end
 
