@@ -104,12 +104,25 @@ export function importPrivateKey(pkcs8: Uint8Array, extractable = false): Promis
   return subtle().importKey("pkcs8", bytes(pkcs8), EC, extractable, ["deriveBits"]);
 }
 
+// The SPKI public key (base64url) of an extractable private key.
+export async function publicKeyOf(privateKey: CryptoKey): Promise<string> {
+  const { kty, crv, x, y } = await subtle().exportKey("jwk", privateKey);
+  const pub = await subtle().importKey("jwk", { kty, crv, x, y }, EC, true, []);
+  return encode(new Uint8Array(await subtle().exportKey("spki", pub)));
+}
+
 function importPublicKey(spki: string) {
   return subtle().importKey("spki", decode(spki), EC, false, []);
 }
 
-async function wrapKey(privateKey: CryptoKey, peer: string, recipient: string, salt: Uint8Array) {
-  const shared = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: await importPublicKey(peer) }, privateKey, 256));
+// The ECDH shared secret with `peer`: the 32-byte x-coordinate. A device key
+// held in the OS keychain does this outside the webview instead.
+export type Derive = (peer: string) => Promise<Uint8Array>;
+
+export const deriveWith = (privateKey: CryptoKey): Derive => async (peer) =>
+  new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: await importPublicKey(peer) }, privateKey, 256));
+
+function wrapKey(shared: Uint8Array, recipient: string, salt: Uint8Array) {
   return hkdf(shared, salt, `${WRAP_INFO}|${recipient}`);
 }
 
@@ -125,15 +138,15 @@ export interface Grant {
 // Wraps a collection key to a key holder's public key.
 export async function wrap(collectionKey: Uint8Array, recipient: string, extensionId: string, collection: string, version: number): Promise<Grant> {
   const ephemeral = await generateKeyPair();
-  const kek = await wrapKey(ephemeral.privateKey, recipient, recipient, decode(ephemeral.publicKey));
+  const kek = await wrapKey(await deriveWith(ephemeral.privateKey)(recipient), recipient, decode(ephemeral.publicKey));
   return {
     extension_id: extensionId, collection, key_version: version, ephemeral_public_key: ephemeral.publicKey,
     wrapped_key: await encrypt(kek, collectionKey, grantAad(recipient, extensionId, collection, version))
   };
 }
 
-export async function unwrap(privateKey: CryptoKey, recipient: string, grant: Grant): Promise<Uint8Array> {
-  const kek = await wrapKey(privateKey, grant.ephemeral_public_key, recipient, decode(grant.ephemeral_public_key));
+export async function unwrap(derive: Derive, recipient: string, grant: Grant): Promise<Uint8Array> {
+  const kek = await wrapKey(await derive(grant.ephemeral_public_key), recipient, decode(grant.ephemeral_public_key));
   const key = await decryptBytes(kek, grant.wrapped_key, grantAad(recipient, grant.extension_id, grant.collection, grant.key_version));
   if (key.length !== KEY_BYTES) throw new Error("a collection key must be 32 bytes");
   return key;

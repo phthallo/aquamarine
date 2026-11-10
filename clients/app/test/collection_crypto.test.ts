@@ -15,7 +15,7 @@ describe("collection crypto", () => {
     expect(await cc.digest(secret)).toBe(VECTOR.secret_digest);
 
     const pkcs8 = await cc.decryptBytes(await cc.tokenKey(secret, VECTOR.public_key), VECTOR.encrypted_private_key, cc.tokenAad(VECTOR.public_key));
-    const key = await cc.unwrap(await cc.importPrivateKey(pkcs8), VECTOR.public_key, VECTOR.grant);
+    const key = await cc.unwrap(cc.deriveWith(await cc.importPrivateKey(pkcs8)), VECTOR.public_key, VECTOR.grant);
     expect(cc.encode(key)).toBe(VECTOR.key);
     expect(await cc.decrypt(key, VECTOR.record, VECTOR.record_aad)).toBe(VECTOR.plaintext);
 

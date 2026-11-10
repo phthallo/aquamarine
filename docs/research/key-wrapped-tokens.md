@@ -17,7 +17,7 @@ collection key (32 random bytes, per workspace/extension/collection/key_version)
   |
   +-- wrapped (ECIES, P-256) to each holder's public key  -> table collection_keys
         |
-        +-- app device: private key in device localStorage (PKCS8)
+        +-- app device: private key in the OS keychain (desktop) or IndexedDB (browser)
         |
         +-- key token: private key stored on the server,
                        encrypted under HKDF-SHA256(token secret)
@@ -25,7 +25,7 @@ collection key (32 random bytes, per workspace/extension/collection/key_version)
 ```
 
 - Collection key: made on a device. Never stored in plain anywhere.
-- Device holder: a P-256 key pair made on the device. The private key stays in `localStorage` under `collection_device_key`. The public key is registered once per session with `PUT /api/v1/collection_keys/device` and cannot change afterwards.
+- Device holder: a P-256 key pair made on the device. The desktop app keeps the private key in the OS keychain (`src-tauri/src/device_key.rs`) and does ECDH in Rust, so the webview never holds it; a browser keeps it as a non-extractable CryptoKey in IndexedDB (`src/device_key.ts`). A key that earlier versions kept in `localStorage` as PKCS8 is moved on first load and then removed. The public key is registered once per session with `PUT /api/v1/collection_keys/device` and cannot change afterwards.
 - Key token holder: a P-256 key pair made on the device at token creation. The private key is stored server-side, encrypted under a key derived from the secret.
 - Grants: table `collection_keys` (`session_id` with FK on delete cascade, `account_id`, `extension_id`, `collection`, `key_version`, `ephemeral_public_key`, `wrapped_key`). Unique per session, account, extension, collection and version.
 - `extension_installs.encrypted_collections` (jsonb) maps each collection to its current `key_version`.
@@ -128,7 +128,10 @@ The secret still protects everything. Without it the token's private key cannot 
 | OAuth issuance step that sees the secret | High if built | Not built: no inbound OAuth consent page exists (`McpOauth` is for outbound servers). A server-rendered consent page would see the secret at issuance. | Run the crypto in the app and hand the token to the client over a channel the server does not log (PKCE with a device-made secret, or copy and paste). |
 | Search and validation only work under a token | Medium | The server searches and validates only during a key token request. App devices search on the device by downloading the collection (up to 5000 records) per list call. Device writes skip server-side schema validation because the server cannot read them. | Validate against the manifest schema on the device; local index or cache. |
 | Metadata visible to the server | Medium | Record counts, ids, sizes (ciphertext length is close to plaintext length), created and updated times, which collections exist, which tokens hold which grants, last-used IPs and change feed entries. | Pad to size buckets. Little else is possible without a different architecture. |
-| Device private key in `localStorage` | Medium | Stored as PKCS8 because a CryptoKey cannot be put in `localStorage`. Anyone with the device's disk or profile gets all keys of that device. | Non-extractable key in IndexedDB, or the OS keychain through Tauri. |
+| Code running in the app can use the device key | Medium | The desktop app keeps the private key in the OS keychain and does ECDH in Rust; a browser keeps a non-extractable CryptoKey in IndexedDB. Neither hands out the key, but script running in the webview (an XSS) can still ask for ECDH results, and so unwrap this device's grants, while it runs. It can also replace the keychain key, which only cuts the device off. | Strict CSP; revoke and re-key after a suspected compromise. |
+| Device key at rest in a browser | Low to medium | IndexedDB keeps the non-extractable key's bytes in the browser profile unencrypted. A disk or profile copy still exposes it. The desktop app falls back to IndexedDB only when the system has no keychain (no Secret Service on Linux), and says so in Settings; a locked keychain or a dismissed unlock prompt is an error instead. | Use the desktop app with a keychain; full-disk encryption. |
+| The Rust side of the keychain has no automated test | Low | The keychain path's shared secret (`p256` `raw_secret_bytes`, the x-coordinate) matches WebCrypto's `deriveBits` by specification, but no test runs the Rust side against the shared vectors, and the mapping of keyring errors to "unavailable" and "locked" is checked only by reading. The webview's handling of each error kind is tested with a faked keychain. | A Rust unit test over `collection_crypto_vectors.json`. |
+| Old `localStorage` key bytes on disk | Low | The migration removes the `localStorage` entry, but the browser engine may keep the deleted bytes in its storage files until it compacts them. | Rotate the device key: sign the session out and back in. |
 | Shared workspaces | Medium (feature gap) | Grants go only to the current identity's sessions, so turning encryption on is refused in a workspace with more than one member. A member invited after encryption gets ciphertext only; the identity that holds the key can still re-key. | Member-to-member grants. |
 | Reverse proxies or load balancers that log Authorization headers | Medium | They would capture tokens. Outside the app's control. | Configure proxies not to log the header; document it. |
 | Old database backups | Low to medium | An old backup holds old-version ciphertext. Someone with an old key, such as a revoked token's secret plus a backup that still holds its encrypted private key and grants, can read records as they were then. | Backup retention limits; rotate after a leak. |

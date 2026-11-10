@@ -12,8 +12,9 @@ import { Row } from "./row";
 export function CollectionEncryption(props: { store: Store; states: ExtensionState[] }) {
   const keys = () => keysFor(props.store);
   const collections = () => props.states.filter((s) => s.enabled).flatMap((s) => Object.keys(s.manifest.collections).map((c) => ({ state: s, collection: c })));
+  // Holds the error message when loading failed.
   const [loaded, { refetch }] = createResource(() => collections().length > 0, async () => {
-    try { await keys().ready(true); return true; } catch { return false; }
+    try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : "Could not reach the server"; }
   });
 
   async function encrypt(state: ExtensionState, collection: string) {
@@ -26,7 +27,8 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   const hint = (id: string, collection: string) => {
     if (loaded.loading) return "Loading";
-    if (!loaded()) return "Could not reach the server";
+    const state = loaded();
+    if (state !== true) return state || "Could not reach the server";
     const version = keys().version(id, collection);
     if (version == null) return "Encrypted on the server";
     return keys().holds(id, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}; this device has no key`;
@@ -35,9 +37,12 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
   return (
     <Show when={collections().length}>
       <h2 style={{ "margin-top": "16px" }}>Extension data encryption</h2>
+      <Show when={loaded() === true && keys().keychainUnavailable}>
+        <p class="muted">This system has no keychain, so this device keeps its key in app storage, where a copy of the disk can read it.</p>
+      </Show>
       <For each={collections()}>{({ state, collection }) => (
         <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
-          <Show when={loaded() && !keys().encrypted(state.id, collection)}>
+          <Show when={loaded() === true && !keys().encrypted(state.id, collection)}>
             <Button size="sm" variant="outline" onClick={() => encrypt(state, collection)}>Encrypt end to end</Button>
           </Show>
         </Row>

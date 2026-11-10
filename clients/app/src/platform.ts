@@ -6,7 +6,7 @@ declare global {
   interface Window { __TAURI_INTERNALS__?: unknown }
 }
 
-const inTauri = () => !!window.__TAURI_INTERNALS__;
+export const inTauri = () => typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
 
 // Opens a link in the system browser.
 export async function openExternal(url: string) {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
@@ -9,6 +10,7 @@ import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
 import { keysFor } from "../src/collection_keys";
+import * as cc from "../src/collection_crypto";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
@@ -17,7 +19,7 @@ import { drawCharts, enhancePickers, enhanceReorder, shortcutTarget } from "../s
 import { drawIcons } from "../src/extensions/icons";
 import spec from "../src/extensions/spec.json";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false }));
+vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__ }));
 
 const COMMUNITY = resolve(fileURLToPath(import.meta.url), "../../../../community");
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -420,18 +422,106 @@ describe("end-to-end encrypted collections", () => {
     const { call, server, store } = await running("", [], NOTES);
     await call("records.create", "notes", { text: "Plum crumble" });
     await keysFor(store).moveToNewKey("probe", "notes");
-    store.write("collection_device_key", null);
+    server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
     await keysFor(store).ready(true);
     await expect(call("records.list", "notes")).rejects.toThrow(/no key for probe's notes/);
     expect(JSON.stringify(server.state.records)).not.toContain("Plum");
   });
 
-  it("registers one device key when two screens load the keys at once", async () => {
+  it("registers one device key when two screens load the keys at once, and keeps no private key in localStorage", async () => {
     const { server, store } = await running("", [], NOTES);
     const keys = keysFor(store);
     await Promise.all([keys.ready(true, true), keys.ready(true, true)]);
     expect(keys.lostDeviceKey).toBe(false);
-    expect(JSON.parse(store.read("collection_device_key")!).publicKey).toBe(server.state.devicePublicKey);
+    expect(server.state.devicePublicKey).toBeTruthy();
+    expect(store.read("collection_device_key")).toBeNull();
+  });
+
+  describe("in the desktop app", () => {
+    // Stands in for src-tauri/src/device_key.rs. `fail` makes every command
+    // reject with that error kind.
+    function fakeKeychain(fail?: "locked" | "unavailable") {
+      let held: { publicKey: string; privateKey: CryptoKey } | null = null;
+      mockIPC(async (cmd, args: any) => {
+        if (fail) throw { kind: fail, message: fail };
+        if (cmd === "device_key_public") return held?.publicKey ?? null;
+        if (cmd === "device_key_create") {
+          held ??= await cc.generateKeyPair();
+          return held.publicKey;
+        }
+        if (cmd === "device_key_import") {
+          const pkcs8 = cc.decode(args.pkcs8);
+          const publicKey = await cc.publicKeyOf(await cc.importPrivateKey(pkcs8, true));
+          if (held && held.publicKey !== publicKey) throw { kind: "conflict", message: "conflict" };
+          held = { publicKey, privateKey: await cc.importPrivateKey(pkcs8) };
+          return publicKey;
+        }
+        if (cmd === "device_key_derive") return cc.encode(await cc.deriveWith(held!.privateKey)(args.peer));
+        throw new Error(`unexpected ${cmd}`);
+      });
+      return { publicKey: () => held?.publicKey ?? null };
+    }
+
+    afterEach(() => {
+      clearMocks();
+      delete window.__TAURI_INTERNALS__;
+    });
+
+    it("keeps its key in the keychain and opens an encrypted collection with it", async () => {
+      const keychain = fakeKeychain();
+      const { call, server, store } = await running("", [], NOTES);
+      await call("records.create", "notes", { text: "Plum crumble" });
+      await keysFor(store).moveToNewKey("probe", "notes");
+      expect(server.state.devicePublicKey).toBe(keychain.publicKey());
+      await keysFor(store).ready(true);
+      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
+      expect(keysFor(store).keychainUnavailable).toBe(false);
+    });
+
+    it("makes no key elsewhere when the keychain is locked", async () => {
+      fakeKeychain("locked");
+      const { server, store } = await running("", [], NOTES);
+      await expect(keysFor(store).ready(true, true)).rejects.toThrow(/Unlock it and try again/);
+      expect(server.state.devicePublicKey).toBeNull();
+    });
+
+    it("keeps its key in app storage and says so when the system has no keychain", async () => {
+      fakeKeychain("unavailable");
+      const { call, server, store } = await running("", [], NOTES);
+      await call("records.create", "notes", { text: "Plum crumble" });
+      await keysFor(store).moveToNewKey("probe", "notes");
+      await keysFor(store).ready(true);
+      expect(server.state.devicePublicKey).toBeTruthy();
+      expect(keysFor(store).keychainUnavailable).toBe(true);
+      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
+    });
+
+    it("opens its keys with an old localStorage key when the keychain already holds another", async () => {
+      const keychain = fakeKeychain();
+      const { call, server, store } = await running("", [], NOTES);
+      await keysFor(store).ready(true, true);
+      const legacy = await cc.generateKeyPair(true);
+      store.write("collection_device_key", JSON.stringify({ publicKey: legacy.publicKey, privateKey: cc.encode(await cc.exportPrivateKey(legacy.privateKey)) }));
+      server.state.devicePublicKey = legacy.publicKey;
+      await call("records.create", "notes", { text: "Plum crumble" });
+      await keysFor(store).moveToNewKey("probe", "notes");
+      await keysFor(store).ready(true);
+      expect(keychain.publicKey()).not.toBe(legacy.publicKey);
+      expect(keysFor(store).lostDeviceKey).toBe(false);
+      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
+    });
+  });
+
+  it("still opens its keys with a device key an earlier version kept in localStorage", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const legacy = await cc.generateKeyPair(true);
+    store.write("collection_device_key", JSON.stringify({ publicKey: legacy.publicKey, privateKey: cc.encode(await cc.exportPrivateKey(legacy.privateKey)) }));
+    server.state.devicePublicKey = legacy.publicKey;
+    await call("records.create", "notes", { text: "Plum crumble" });
+    await keysFor(store).moveToNewKey("probe", "notes");
+    await keysFor(store).ready(true);
+    expect(keysFor(store).lostDeviceKey).toBe(false);
+    expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
   });
 });
 

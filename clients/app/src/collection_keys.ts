@@ -4,6 +4,7 @@
 import type { Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
+import { deviceKeys, type DeviceKey } from "./device_key";
 
 export interface StoredRecord {
   id: string;
@@ -23,16 +24,18 @@ interface KeyIndex { public_key: string | null; keys: cc.Grant[]; holders: Holde
 // The store: its API client, its storage and the open workspace.
 export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void }
 
-const DEVICE_KEY = "collection_device_key";
+// Where versions before the keychain kept the private key, as PKCS8.
+const LEGACY_DEVICE_KEY = "collection_device_key";
 const PAGE = 500;
 
 export class CollectionKeys {
   private owner: KeyOwner;
+  private deviceKeys = deviceKeys();
   private keys = new Map<string, Uint8Array>();
   private installs: Map<string, Install> | null = null;
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
-  private devicePair: Promise<cc.KeyPair> | null = null;
+  private devicePair: Promise<DeviceKey> | null = null;
   // Set when the server has another public key for this session than the
   // one stored here, so the keys wrapped to it cannot be opened.
   lostDeviceKey = false;
@@ -74,11 +77,11 @@ export class CollectionKeys {
     const list = await this.api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
     const keys = new Map<string, Uint8Array>();
-    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && this.storage.read(DEVICE_KEY) == null) {
+    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) {
       return { installs, keys, lostDeviceKey: false };
     }
-    const device = await this.deviceKey();
     let index = await this.api.get<KeyIndex>("/collection_keys");
+    const device = await this.deviceKey(index.public_key);
     if (!index.public_key) {
       await this.api.put("/collection_keys/device", { public_key: device.publicKey });
       index = await this.api.get<KeyIndex>("/collection_keys");
@@ -86,7 +89,7 @@ export class CollectionKeys {
     const lostDeviceKey = index.public_key !== device.publicKey;
     if (lostDeviceKey) return { installs, keys, lostDeviceKey };
     // A grant this device cannot open is skipped.
-    const opened = await Promise.allSettled(index.keys.map((grant) => cc.unwrap(device.privateKey, device.publicKey, grant)));
+    const opened = await Promise.allSettled(index.keys.map((grant) => cc.unwrap(device.derive, device.publicKey, grant)));
     opened.forEach((result, i) => {
       const grant = index.keys[i];
       if (result.status === "fulfilled") keys.set(this.id(grant.extension_id, grant.collection, grant.key_version), result.value);
@@ -94,24 +97,45 @@ export class CollectionKeys {
     return { installs, keys, lostDeviceKey };
   }
 
-  // The device's P-256 key pair. WebCrypto cannot store a CryptoKey in
-  // localStorage, so the private key is kept there as PKCS8. Shared so two
-  // loads at once cannot each make a pair and register the losing one.
-  private deviceKey(): Promise<cc.KeyPair> {
-    this.devicePair ??= this.readOrMakeDeviceKey().finally(() => { this.devicePair = null; });
+  // True when this desktop has no system keychain, so the device key is kept
+  // in app storage instead.
+  get keychainUnavailable() { return this.deviceKeys.keychainUnavailable; }
+
+  // With nothing encrypted, a keychain that cannot be read only means there
+  // is no key to load.
+  private async hasDeviceKey() {
+    if (this.storage.read(LEGACY_DEVICE_KEY) != null) return true;
+    try { return (await this.deviceKeys.keys()).length > 0; } catch { return false; }
+  }
+
+  // The device's key, made on first use. `serverKey` is the public key the
+  // server has for this session: of the keys the device holds, that one
+  // opens its grants. Shared so two loads at once cannot each make a key
+  // and register the losing one.
+  private deviceKey(serverKey: string | null): Promise<DeviceKey> {
+    this.devicePair ??= this.readOrMakeDeviceKey(serverKey).finally(() => { this.devicePair = null; });
     return this.devicePair;
   }
 
-  private async readOrMakeDeviceKey(): Promise<cc.KeyPair> {
-    const stored = this.storage.read(DEVICE_KEY);
-    if (stored) {
-      const { publicKey, privateKey } = JSON.parse(stored);
-      return { publicKey, privateKey: await cc.importPrivateKey(cc.decode(privateKey)) };
+  private async readOrMakeDeviceKey(serverKey: string | null): Promise<DeviceKey> {
+    const legacy = this.storage.read(LEGACY_DEVICE_KEY);
+    if (legacy) return this.migrate(legacy);
+    const held = await this.deviceKeys.keys();
+    return held.find((k) => k.publicKey === serverKey) ?? held[0] ?? this.deviceKeys.create();
+  }
+
+  // Moves a key that versions before the keychain kept in localStorage.
+  private async migrate(legacy: string): Promise<DeviceKey> {
+    const { publicKey, privateKey } = JSON.parse(legacy);
+    const pkcs8 = cc.decode(privateKey);
+    try {
+      const { key, durable } = await this.deviceKeys.import(pkcs8);
+      if (key.publicKey !== publicKey) throw new Error("the stored device key does not match its public key");
+      if (durable) this.storage.write(LEGACY_DEVICE_KEY, null);
+      return key;
+    } finally {
+      pkcs8.fill(0);
     }
-    const pair = await cc.generateKeyPair(true);
-    const pkcs8 = await cc.exportPrivateKey(pair.privateKey);
-    this.storage.write(DEVICE_KEY, JSON.stringify({ publicKey: pair.publicKey, privateKey: cc.encode(pkcs8) }));
-    return { publicKey: pair.publicKey, privateKey: await cc.importPrivateKey(pkcs8) };
   }
 
   version(extensionId: string, collection: string): number | null {
