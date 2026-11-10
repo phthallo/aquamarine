@@ -24,6 +24,7 @@ class Api::V1::BaseController < ActionController::API
   private
 
   def request_authentication
+    return render(json: { error: "too many failed token checks; try again later" }, status: :too_many_requests) if @throttled
     render json: { error: "unauthenticated" }, status: :unauthorized
   end
 

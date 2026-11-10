@@ -47,15 +47,20 @@ module Api::V1::Serializer
     when Tag then record.slice(:id, :name, :color)
     when Notification then record.slice(:id, :kind, :title, :body, :path, :read_at, :created_at)
     when Session
-      record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :created_at, :scopes, :extension_id).merge(current: record == Current.session)
+      record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :last_used_ip, :created_at, :expires_at, :scopes, :extension_id, :public_key)
+        .merge(current: record == Current.session, carries_keys: record.key_token?,
+          collection_keys: record.collection_keys.map { _1.slice(:extension_id, :collection, :key_version) })
     when Passkey then record.slice(:id, :name, :created_at)
     when Webhook then record.slice(:id, :url, :events, :enabled, :last_delivered_at, :last_status, :created_at)
     when Membership
       record.slice(:id, :role, :user_id, :created_at)
         .merge(name: record.user.name, email_address: record.user.identity.email_address, you: record.user_id == Current.user&.id)
     when Invitation then record.slice(:id, :email_address, :created_at)
-    when ExtensionRecord then record.slice(:id, :extension_id, :collection, :created_at, :updated_at).merge(data: record.payload)
-    when ExtensionInstall then record.slice(:extension_id, :name, :version, :updated_at).merge(collections: record.collections.keys, tools: record.tool_names)
+    when ExtensionRecord
+      base = record.slice(:id, :extension_id, :collection, :created_at, :updated_at)
+      record.readable? ? base.merge(data: record.payload) : base.merge(ciphertext: record.ciphertext, key_version: record.key_version)
+    when ExtensionInstall
+      record.slice(:extension_id, :name, :version, :updated_at, :encrypted_collections).merge(collections: record.collections.keys, tools: record.tool_names)
     else record.respond_to?(:attributes) ? record.attributes : record
     end
   end

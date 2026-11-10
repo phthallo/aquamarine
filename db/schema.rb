@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -117,6 +117,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
     t.index ["account_id", "id"], name: "index_changes_on_account_id_and_id"
   end
 
+  create_table "collection_keys", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "session_id", null: false
+    t.uuid "account_id", null: false
+    t.string "extension_id", null: false
+    t.string "collection", null: false
+    t.integer "key_version", null: false
+    t.text "ephemeral_public_key", null: false
+    t.text "wrapped_key", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_collection_keys_on_account_id"
+    t.index ["session_id", "extension_id", "collection", "key_version"], name: "index_collection_keys_uniqueness", unique: true
+  end
+
   create_table "connections", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.string "provider", null: false
@@ -145,6 +159,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
     t.jsonb "declaration", default: {}, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "encrypted_collections", default: {}, null: false
     t.index ["account_id", "extension_id"], name: "index_extension_installs_on_account_id_and_extension_id", unique: true
     t.index ["account_id"], name: "index_extension_installs_on_account_id"
   end
@@ -153,9 +168,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
     t.uuid "account_id", null: false
     t.string "extension_id", null: false
     t.string "collection", null: false
-    t.text "data", null: false
+    t.text "data"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.text "ciphertext"
+    t.integer "key_version"
     t.index ["account_id", "extension_id", "collection", "updated_at"], name: "index_extension_records_on_collection"
   end
 
@@ -463,6 +480,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
     t.string "scopes", array: true
     t.string "extension_id"
     t.uuid "account_id"
+    t.string "secret_digest"
+    t.datetime "expires_at"
+    t.string "last_used_ip"
+    t.text "public_key"
+    t.text "encrypted_private_key"
     t.index ["account_id"], name: "index_sessions_on_account_id"
     t.index ["identity_id"], name: "index_sessions_on_identity_id"
     t.index ["token"], name: "index_sessions_on_token", unique: true
@@ -579,6 +601,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_06_120000) do
   add_foreign_key "ai_runs", "ai_providers", on_delete: :nullify
   add_foreign_key "ai_runs", "ai_runs", column: "conversation_id", on_delete: :cascade
   add_foreign_key "ai_runs", "users"
+  add_foreign_key "collection_keys", "accounts", on_delete: :cascade
+  add_foreign_key "collection_keys", "sessions", on_delete: :cascade
   add_foreign_key "extension_installs", "accounts"
   add_foreign_key "extension_records", "accounts"
   add_foreign_key "invitations", "accounts"

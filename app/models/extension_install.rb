@@ -52,6 +52,25 @@ class ExtensionInstall < ApplicationRecord
     tools.map { tool_name(_1) }
   end
 
+  # A collection whose records the server holds only as ciphertext.
+  def encrypted?(collection)
+    encrypted_collections.key?(collection.to_s)
+  end
+
+  def key_version(collection)
+    encrypted_collections[collection.to_s]
+  end
+
+  # Earlier AI changes to a collection that is now end-to-end encrypted kept
+  # its data in their arguments, summary, result and undo snapshot.
+  def redact_ai_history(collection)
+    names = tools.select { _1["collection"] == collection.to_s }.map { tool_name(_1) }
+    AiAction.where(account_id: account_id, tool: names).find_each do |action|
+      action.update_columns(arguments: action.arguments.slice("id"), result: nil, undo: nil,
+        summary: "#{name}: #{action.tool.delete_prefix("#{extension_id.tr('-', '_')}_").tr('_', ' ')} (end-to-end encrypted record)")
+    end
+  end
+
   def records(collection)
     account.extension_records.where(extension_id: extension_id, collection: collection.to_s)
   end
