@@ -1,0 +1,192 @@
+use p256::SecretKey;
+use rand_core::OsRng;
+use serde_json::Value;
+
+use super::types::{CollectionGrant, IdentityIndex, IdentityKey, KeySignature, Member};
+use super::*;
+
+// Made by app/models/collection_crypto.rb (regenerate with a Rails runner
+// script); the server and this module must read each other's bytes.
+const RUBY: &str = include_str!("ruby_vectors.json");
+
+fn ruby(field: &str) -> String {
+    let vectors: Value = serde_json::from_str(RUBY).unwrap();
+    vectors[field].as_str().unwrap().to_string()
+}
+
+#[test]
+fn reads_what_the_server_side_crypto_wrote() {
+    let holder = crypto::from_pkcs8(&crypto::decode(&ruby("holder_pkcs8")).unwrap()).unwrap();
+    assert_eq!(crypto::public_key_of(&holder), ruby("holder_public_key"));
+    let aad = messages::collection_grant_aad(&ruby("holder_public_key"), "recipes", "recipes", 2);
+    let key = crypto::unwrap(&holder, &ruby("ephemeral_public_key"), &ruby("wrapped_key"), &aad).unwrap();
+    assert_eq!(crypto::encode(&key), ruby("collection_key"));
+
+    let message = messages::device("id-1", 3, "s-1", &ruby("holder_public_key"), true);
+    assert_eq!(message, ruby("message"));
+    assert!(crypto::verify(&ruby("signing_public_key"), &ruby("signature"), &message));
+    assert!(!crypto::verify(&ruby("signing_public_key"), &ruby("signature"), &messages::device("id-1", 3, "s-1", &ruby("holder_public_key"), false)));
+
+    let record = crypto::decrypt(&key, &ruby("record_ciphertext"), &messages::record_aad("a-1", "recipes", "recipes", "r-1", 2)).unwrap();
+    assert_eq!(&record[..], br#"{"name":"bread"}"#);
+    assert!(crypto::decrypt(&key, &ruby("record_ciphertext"), &messages::record_aad("a-1", "recipes", "recipes", "r-2", 2)).is_err());
+
+    let secret = crypto::decode(&ruby("token_secret")).unwrap();
+    assert_eq!(crypto::sha256_hex(&secret), ruby("token_digest"));
+    assert_eq!(crypto::encode(crypto::token_key(&secret, &ruby("holder_public_key")).as_ref()), ruby("token_key"));
+}
+
+struct Person {
+    encryption: SecretKey,
+    signing: SecretKey,
+}
+
+impl Person {
+    fn new() -> Self {
+        Person { encryption: SecretKey::random(&mut OsRng), signing: SecretKey::random(&mut OsRng) }
+    }
+
+    fn key(&self, identity_id: &str, version: u32, previous: Option<&Person>) -> IdentityKey {
+        let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        let mut key = new_key(identity_id, version, &self.encryption, &self.signing, recovery);
+        key.id = format!("{identity_id}-v{version}");
+        match previous {
+            Some(p) => key.rotation_signature = Some(crypto::sign(&p.signing, &messages::rotation(&key))),
+            None => key.recovery_check = Some("check".into()),
+        }
+        key
+    }
+}
+
+fn ids(keys: &[&IdentityKey]) -> Vec<u32> {
+    keys.iter().map(|k| k.version).collect()
+}
+
+#[test]
+fn follows_signed_rotations_and_stops_at_anything_else() {
+    let (a, b, c, d) = (Person::new(), Person::new(), Person::new(), Person::new());
+    let v1 = a.key("me", 1, None);
+    let v2 = b.key("me", 2, Some(&a));
+    let keys = vec![v1.clone(), v2.clone(), c.key("me", 3, Some(&b))];
+    assert_eq!(ids(&trust::chain(&keys, &v1)), vec![1, 2, 3]);
+
+    // Signed by a key the chain never held.
+    let forged = vec![v1.clone(), v2.clone(), c.key("me", 3, Some(&d))];
+    assert_eq!(ids(&trust::chain(&forged, &v1)), vec![1, 2]);
+
+    // A reset starts a new root, which only a new approval trusts.
+    let reset = vec![v1.clone(), v2.clone(), c.key("me", 3, None)];
+    assert_eq!(ids(&trust::chain(&reset, &v1)), vec![1, 2]);
+
+    let mut tampered = v2.clone();
+    tampered.encryption_public_key = crypto::public_key_of(&d.encryption);
+    assert_eq!(ids(&trust::chain(&[v1.clone(), tampered], &v1)), vec![1]);
+
+    let pin = trust::Pin::of(&v1);
+    let index = |keys: Vec<IdentityKey>| IdentityIndex {
+        identity_id: "me".into(),
+        keys,
+        grant: None,
+        recovery_grant: None,
+        devices: vec![],
+        members: vec![],
+        collection_keys: vec![],
+    };
+    assert_eq!(ids(&trust::own(&index(keys.clone()), &pin)), vec![1, 2, 3]);
+    let mut swapped = keys;
+    swapped[0] = d.key("me", 1, None);
+    assert!(trust::own(&index(swapped), &pin).is_empty(), "a pin trusts only the key it names");
+}
+
+fn member(identity_id: &str, keys: Vec<IdentityKey>, signatures: Vec<KeySignature>) -> Member {
+    Member { identity_id: identity_id.into(), name: None, email_address: None, keys, signatures }
+}
+
+fn signature(signer: &Person, signer_key: &IdentityKey, subject: &IdentityKey) -> KeySignature {
+    KeySignature { signer_id: signer_key.id.clone(), subject_id: subject.id.clone(), signature: crypto::sign(&signer.signing, &messages::verification(subject)) }
+}
+
+#[test]
+fn trusts_members_a_trusted_key_signed_and_their_rotations() {
+    let (me, them, them2, stranger) = (Person::new(), Person::new(), Person::new(), Person::new());
+    let mine = me.key("me", 1, None);
+    let theirs = them.key("them", 1, None);
+    let rotated = them2.key("them", 2, Some(&them));
+    let index = |signatures| IdentityIndex {
+        identity_id: "me".into(),
+        keys: vec![mine.clone()],
+        grant: None,
+        recovery_grant: None,
+        devices: vec![],
+        members: vec![member("them", vec![theirs.clone(), rotated.clone()], signatures)],
+        collection_keys: vec![],
+    };
+    let trusted = |signatures| ids(&trust::members(&index(signatures), &[&mine]));
+    assert_eq!(trusted(vec![signature(&me, &mine, &theirs)]), vec![1, 2]);
+    assert!(trusted(vec![]).is_empty());
+    let strangers = stranger.key("stranger", 1, None);
+    assert!(trusted(vec![KeySignature { signer_id: mine.id.clone(), ..signature(&stranger, &strangers, &theirs) }]).is_empty());
+}
+
+#[test]
+fn accepts_only_collection_grants_a_trusted_key_signed() {
+    let (me, them) = (Person::new(), Person::new());
+    let mine = me.key("me", 1, None);
+    let theirs = them.key("them", 1, None);
+    let secret = crypto::random::<32>();
+    let mut grant = signed_grant(secret.as_ref(), &mine, &them.signing, "a-1", "recipes", "recipes", 1).unwrap();
+    grant.signer_id = Some(theirs.id.clone());
+    assert!(trust::grant_signed(&grant, "a-1", &mine.encryption_public_key, &[&mine, &theirs]));
+    assert!(!trust::grant_signed(&grant, "a-1", &mine.encryption_public_key, &[&mine]), "signer not trusted");
+    assert!(!trust::grant_signed(&grant, "a-2", &mine.encryption_public_key, &[&mine, &theirs]), "moved to another workspace");
+    let swapped = CollectionGrant { wrapped_key: signed_grant(secret.as_ref(), &mine, &them.signing, "a-1", "recipes", "recipes", 1).unwrap().wrapped_key, ..grant.clone() };
+    assert!(!trust::grant_signed(&swapped, "a-1", &mine.encryption_public_key, &[&mine, &theirs]), "wrapped key replaced");
+}
+
+#[test]
+fn a_device_grant_opens_only_for_its_key() {
+    let (me, other) = (Person::new(), Person::new());
+    let key = me.key("me", 1, None);
+    let device = SecretKey::random(&mut OsRng);
+    let grant = identity_grant(&key, &me.encryption, Some(&me.signing), &me.signing, &crypto::public_key_of(&device), Some("s-1")).unwrap();
+    let (encryption, signing) = open_identity_grant(&grant, &device, &key).unwrap();
+    assert_eq!(crypto::public_key_of(&encryption), key.encryption_public_key);
+    assert_eq!(crypto::public_key_of(&signing.unwrap()), key.signing_public_key);
+    let message = messages::device("me", 1, "s-1", &crypto::public_key_of(&device), true);
+    assert!(crypto::verify(&key.signing_public_key, grant.certificate.as_deref().unwrap(), &message));
+
+    // The server offers a grant of someone else's key under this key's name.
+    let theirs = identity_grant(&key, &other.encryption, None, &me.signing, &crypto::public_key_of(&device), Some("s-1")).unwrap();
+    assert_eq!(open_identity_grant(&theirs, &device, &key).unwrap_err().kind, "untrusted");
+
+    let decrypt_only = identity_grant(&key, &me.encryption, None, &me.signing, &crypto::public_key_of(&device), Some("s-1")).unwrap();
+    assert!(open_identity_grant(&decrypt_only, &device, &key).unwrap().1.is_none());
+}
+
+#[test]
+fn a_recovery_code_rebuilds_the_same_keys() {
+    let code = crypto::recovery_code();
+    let (secret, check) = crypto::recovery_keys(&code).unwrap();
+    let (again, check_again) = crypto::recovery_keys(&code.to_lowercase().replace('-', " ")).unwrap();
+    assert_eq!(crypto::public_key_of(&secret), crypto::public_key_of(&again));
+    assert_eq!(check.as_ref(), check_again.as_ref());
+    let mac = crypto::hmac(check.as_ref(), "identity-key|me|1");
+    assert!(crypto::hmac_matches(check_again.as_ref(), "identity-key|me|1", &mac));
+    assert!(!crypto::hmac_matches(check.as_ref(), "identity-key|me|2", &mac));
+    assert!(crypto::recovery_keys("ABCD-EFGH").is_err());
+}
+
+#[test]
+fn both_people_see_the_same_safety_number() {
+    let (me, them) = (Person::new(), Person::new());
+    let (mine, theirs) = (me.key("a", 1, None), them.key("b", 1, None));
+    assert_eq!(trust::safety_number(&mine, &theirs), trust::safety_number(&theirs, &mine));
+    assert_ne!(trust::safety_number(&mine, &theirs), trust::safety_number(&mine, &Person::new().key("b", 1, None)));
+}
+
+// The web app computes pairing codes in TypeScript; clients/app/test/
+// account_keys.test.ts checks the same value.
+#[test]
+fn digits_match_the_web_app() {
+    assert_eq!(crypto::digits(&["pair", "a", "b"], 2), "72045 75211");
+}

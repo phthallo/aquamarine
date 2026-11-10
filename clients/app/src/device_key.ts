@@ -1,11 +1,12 @@
-// Where this device keeps the P-256 key its collection keys are wrapped to.
-// No store hands out the private key: the desktop app keeps it in the OS
-// keychain and does ECDH in Rust (src-tauri/src/device_key.rs); a browser
-// keeps a non-extractable CryptoKey in IndexedDB.
+// Where this device keeps the P-256 key its account key is wrapped to. No
+// store hands out the private key: the desktop app keeps it in the OS
+// keychain and opens what is wrapped to it in Rust (src-tauri/src/keys), so
+// a keychain key has no `derive` here; a browser keeps a non-extractable
+// CryptoKey in IndexedDB.
 import * as cc from "./collection_crypto";
 import { inTauri } from "./platform";
 
-export interface DeviceKey { publicKey: string; derive: cc.Derive }
+export interface DeviceKey { publicKey: string; derive?: cc.Derive }
 
 // "memory" keys are gone once the app closes.
 type Where = "keychain" | "app" | "memory";
@@ -95,8 +96,7 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 }
 
 function keychainStore(): KeyStore {
-  const derive: cc.Derive = async (peer) => cc.decode(await invoke<string>("device_key_derive", { peer }));
-  const key = (publicKey: string): DeviceKey => ({ publicKey, derive });
+  const key = (publicKey: string): DeviceKey => ({ publicKey });
   return {
     where: "keychain",
     async keys() {
@@ -167,5 +167,7 @@ export class DeviceKeys {
 
 export function deviceKeys(): DeviceKeys {
   const browser = typeof indexedDB === "undefined" ? memoryStore() : indexedDbStore();
-  return new DeviceKeys(inTauri() ? [keychainStore(), browser] : [browser]);
+  // The desktop's Rust side falls back to a file itself when the system has
+  // no keychain, so the key never moves into the webview.
+  return new DeviceKeys(inTauri() ? [keychainStore()] : [browser]);
 }

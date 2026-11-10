@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -118,7 +118,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
   end
 
   create_table "collection_keys", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
-    t.uuid "session_id", null: false
+    t.uuid "session_id"
     t.uuid "account_id", null: false
     t.string "extension_id", null: false
     t.string "collection", null: false
@@ -127,8 +127,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
     t.text "wrapped_key", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.uuid "identity_key_id"
+    t.uuid "signer_id"
+    t.text "signature"
     t.index ["account_id"], name: "index_collection_keys_on_account_id"
+    t.index ["identity_key_id", "account_id", "extension_id", "collection", "key_version"], name: "index_collection_keys_identity_uniqueness", unique: true
     t.index ["session_id", "account_id", "extension_id", "collection", "key_version"], name: "index_collection_keys_uniqueness", unique: true
+    t.index ["signer_id"], name: "index_collection_keys_on_signer_id"
+    t.check_constraint "(session_id IS NULL) <> (identity_key_id IS NULL)", name: "collection_keys_one_holder"
   end
 
   create_table "connections", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -198,6 +204,45 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
     t.string "github_login"
     t.index ["email_address"], name: "index_identities_on_email_address", unique: true
     t.index ["github_id"], name: "index_identities_on_github_id", unique: true
+  end
+
+  create_table "identity_key_grants", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_key_id", null: false
+    t.uuid "session_id"
+    t.text "ephemeral_public_key", null: false
+    t.text "wrapped_key", null: false
+    t.text "wrapped_signing_key"
+    t.text "certificate"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["identity_key_id", "session_id"], name: "index_identity_key_grants_on_identity_key_id_and_session_id", unique: true, nulls_not_distinct: true
+    t.index ["session_id"], name: "index_identity_key_grants_on_session_id"
+  end
+
+  create_table "identity_key_signatures", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "signer_id", null: false
+    t.uuid "subject_id", null: false
+    t.text "signature", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["signer_id", "subject_id"], name: "index_identity_key_signatures_on_signer_id_and_subject_id", unique: true
+    t.index ["subject_id"], name: "index_identity_key_signatures_on_subject_id"
+  end
+
+  create_table "identity_keys", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "identity_id", null: false
+    t.integer "version", null: false
+    t.text "encryption_public_key", null: false
+    t.text "signing_public_key", null: false
+    t.text "self_signature", null: false
+    t.text "recovery_public_key", null: false
+    t.text "recovery_check"
+    t.text "rotation_signature"
+    t.datetime "retired_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["identity_id", "version"], name: "index_identity_keys_on_identity_id_and_version", unique: true
+    t.index ["identity_id"], name: "index_identity_keys_current", unique: true, where: "(retired_at IS NULL)"
   end
 
   create_table "inbound_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -602,9 +647,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_10_120000) do
   add_foreign_key "ai_runs", "ai_runs", column: "conversation_id", on_delete: :cascade
   add_foreign_key "ai_runs", "users"
   add_foreign_key "collection_keys", "accounts", on_delete: :cascade
+  add_foreign_key "collection_keys", "identity_keys", column: "signer_id", on_delete: :nullify
+  add_foreign_key "collection_keys", "identity_keys", on_delete: :cascade
   add_foreign_key "collection_keys", "sessions", on_delete: :cascade
   add_foreign_key "extension_installs", "accounts"
   add_foreign_key "extension_records", "accounts"
+  add_foreign_key "identity_key_grants", "identity_keys", on_delete: :cascade
+  add_foreign_key "identity_key_grants", "sessions", on_delete: :cascade
+  add_foreign_key "identity_key_signatures", "identity_keys", column: "signer_id", on_delete: :cascade
+  add_foreign_key "identity_key_signatures", "identity_keys", column: "subject_id", on_delete: :cascade
+  add_foreign_key "identity_keys", "identities", on_delete: :cascade
   add_foreign_key "invitations", "accounts"
   add_foreign_key "magic_links", "identities"
   add_foreign_key "memberships", "accounts"

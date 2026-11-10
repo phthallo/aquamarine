@@ -21,28 +21,103 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
       CollectionCrypto.encode(@pkey.public_to_der)
     end
 
-    def wrap(collection_key, extension_id, collection, version)
+    def seal(secret, aad)
       ephemeral = OpenSSL::PKey::EC.generate("prime256v1")
       kek = CollectionCrypto.hkdf(ephemeral.derive(@pkey), salt: ephemeral.public_to_der, info: "#{CollectionCrypto::WRAP_INFO}|#{public_key}")
+      { "ephemeral_public_key" => CollectionCrypto.encode(ephemeral.public_to_der), "wrapped_key" => CollectionCrypto.encrypt(kek, secret, aad) }
+    end
+
+    def wrap(collection_key, extension_id, collection, version)
       aad = CollectionCrypto.grant_aad(public_key: public_key, extension_id: extension_id, collection: collection, key_version: version)
-      { "extension_id" => extension_id, "collection" => collection, "key_version" => version,
-        "ephemeral_public_key" => CollectionCrypto.encode(ephemeral.public_to_der), "wrapped_key" => CollectionCrypto.encrypt(kek, collection_key, aad) }
+      { "extension_id" => extension_id, "collection" => collection, "key_version" => version }.merge(seal(collection_key, aad))
+    end
+  end
+
+  # A person's identity key as the desktop app keeps it: an ECDH holder,
+  # a signing key and a recovery key.
+  class Person
+    attr_reader :identity, :enc, :signing, :recovery
+    attr_accessor :id, :version
+
+    def initialize(identity)
+      @identity = identity
+      @enc = Holder.new
+      @signing = OpenSSL::PKey::EC.generate("prime256v1")
+      @recovery = Holder.new
+    end
+
+    def sign(message)
+      CollectionCrypto.encode(@signing.sign("SHA256", message))
+    end
+
+    def signing_public_key
+      CollectionCrypto.encode(@signing.public_to_der)
+    end
+
+    def key_fields(version, previous: nil)
+      message = CollectionCrypto.identity_key_message(identity_id: identity.id, version: version, encryption_public_key: enc.public_key,
+        signing_public_key: signing_public_key, recovery_public_key: recovery.public_key)
+      fields = { encryption_public_key: enc.public_key, signing_public_key: signing_public_key, recovery_public_key: recovery.public_key, self_signature: sign(message) }
+      previous ? fields.merge(rotation_signature: previous.sign("rotate|#{message}")) : fields.merge(recovery_check: "hmac-made-with-the-recovery-code")
+    end
+
+    # The key's private halves wrapped to a device, with a certificate.
+    def grant(session, holder, version, signing: true)
+      aad = ->(part) { CollectionCrypto.identity_grant_aad(public_key: holder.public_key, identity_id: identity.id, version: version, part: part) }
+      sealed = holder.seal(enc.pkey.private_to_der, aad.call("encryption"))
+      sealed["wrapped_signing_key"] = holder.seal(@signing.private_to_der, aad.call("signing"))["wrapped_key"] if signing
+      certificate = sign(CollectionCrypto.device_message(identity_id: identity.id, version: version, session_id: session.id, public_key: holder.public_key, signing: signing))
+      sealed.merge("session_id" => session.id, "certificate" => certificate)
+    end
+
+    def recovery_grant(version)
+      grant = recovery.seal(enc.pkey.private_to_der, "recovery")
+      grant.merge("wrapped_signing_key" => recovery.seal(@signing.private_to_der, "recovery")["wrapped_key"])
+    end
+
+    # A collection key grant for an identity key, signed by this person.
+    def signed(grant, holder_public_key, account_id)
+      message = CollectionCrypto.collection_grant_message(account_id: account_id, extension_id: grant["extension_id"], collection: grant["collection"],
+        key_version: grant["key_version"], public_key: holder_public_key, ephemeral_public_key: grant["ephemeral_public_key"], wrapped_key: grant["wrapped_key"])
+      grant.merge("signature" => sign(message))
+    end
+
+    def verify(subject)
+      sign(CollectionCrypto.verification_message(identity_id: subject.identity.id, version: subject.version,
+        encryption_public_key: subject.enc.public_key, signing_public_key: subject.signing_public_key))
     end
   end
 
   setup do
     TokenThrottle.reset!
     @identity, @user, @account = create_workspace("e2e@example.com")
-    @app_session = @identity.sessions.create!(kind: "device", name: "Desktop")
-    @desktop = { "Authorization" => "Bearer #{@app_session.token}", "X-Aquamarine-Account" => @account.id, "Content-Type" => "application/json", "Accept" => "application/json" }
+    @app_session, @desktop, @device = device_for(@identity, "Desktop")
     MANIFESTS.each_value do |m|
       put "/api/v1/extensions/#{m['id']}", params: m.slice("name", "version", "collections", "tools").to_json, headers: @desktop
       assert_response :success
     end
-    @device = Holder.new
-    put "/api/v1/collection_keys/device", params: { public_key: @device.public_key }.to_json, headers: @desktop
-    assert_response :success
+    @me = set_up_key(@identity, @app_session, @device, @desktop)
     @keys = {}
+  end
+
+  # A signed-in device of `identity` with a registered public key.
+  def device_for(identity, name, account: @account)
+    session = identity.sessions.create!(kind: "device", name: name)
+    headers = { "Authorization" => "Bearer #{session.token}", "X-Aquamarine-Account" => account&.id, "Content-Type" => "application/json", "Accept" => "application/json" }.compact
+    holder = Holder.new
+    put "/api/v1/collection_keys/device", params: { public_key: holder.public_key }.to_json, headers: headers
+    assert_response :success
+    [ session, headers, holder ]
+  end
+
+  def set_up_key(identity, session, holder, headers)
+    person = Person.new(identity)
+    post "/api/v1/identity_key", headers: headers,
+      params: { key: person.key_fields(1), grant: person.grant(session, holder, 1).except("session_id"), recovery_grant: person.recovery_grant(1) }.to_json
+    assert_response :created, response.body
+    person.id = json["id"]
+    person.version = 1
+    person
   end
 
   test "a device registers its public key once, and sending the same key again succeeds" do
@@ -59,8 +134,10 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   # Re-encrypts every record of a collection under a new key, the way the
-  # app enables encryption or re-keys, wrapping the key for `holders`.
-  def move_to_new_key(collection, extension_id: "recipes", holders: {}, revoke: [])
+  # app enables encryption or re-keys, wrapping the key for the signed-in
+  # person's identity key, `people` (identity key id => holder) and
+  # `tokens` (session id => holder).
+  def move_to_new_key(collection, extension_id: "recipes", people: {}, tokens: {}, revoke: [], headers: @desktop)
     get "/api/v1/extensions/#{extension_id}/records/#{collection}", headers: @desktop
     rows = json
     old_key = @keys[[ extension_id, collection ]]
@@ -70,8 +147,9 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
       data = row["data"] || JSON.parse(CollectionCrypto.decrypt(old_key, row["ciphertext"], record_aad(row["id"], collection, row["key_version"], extension_id: extension_id)))
       { id: row["id"], updated_at: row["updated_at"], ciphertext: CollectionCrypto.encrypt(key, data.to_json, record_aad(row["id"], collection, version, extension_id: extension_id)) }
     end
-    grants = { @app_session.id => @device }.merge(holders).map { |id, holder| holder.wrap(key, extension_id, collection, version).merge("session_id" => id) }
-    put "/api/v1/extensions/#{extension_id}/encryption/#{collection}", headers: @desktop,
+    grants = { @me.id => @me.enc }.merge(people).map { |id, holder| @me.signed(holder.wrap(key, extension_id, collection, version), holder.public_key, @account.id).merge("identity_key_id" => id) } +
+      tokens.map { |id, holder| holder.wrap(key, extension_id, collection, version).merge("session_id" => id) }
+    put "/api/v1/extensions/#{extension_id}/encryption/#{collection}", headers: headers,
       params: { key_version: version, records: records, grants: grants, revoke_session_ids: revoke }.to_json
     @keys[[ extension_id, collection ]] = key if response.successful?
     key
@@ -198,39 +276,143 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_match(/scopes must be read:extensions/i, json["error"])
   end
 
-  test "only a holder of the current key can move a collection to a new key, and only a one-member workspace can turn encryption on" do
+  test "a device the account key never approved cannot grant, re-key or make tokens" do
     post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
     move_to_new_key("recipes")
     record = @account.extension_records.sole
     stored = record.ciphertext
 
-    keyless = @identity.sessions.create!(kind: "device", name: "Laptop")
-    laptop = Holder.new
-    headers = @desktop.merge("Authorization" => "Bearer #{keyless.token}")
-    put "/api/v1/collection_keys/device", params: { public_key: laptop.public_key }.to_json, headers: headers
-    junk = laptop.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1).merge("session_id" => keyless.id)
+    _, headers, laptop = device_for(@identity, "Laptop")
+    get "/api/v1/collection_keys", headers: headers
+    assert_empty json["keys"], "an unapproved device gets no wrapped keys"
+    junk = laptop.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1).merge("identity_key_id" => @me.id)
     post "/api/v1/collection_keys", params: { grants: [ junk ] }.to_json, headers: headers
-    assert_response :unprocessable_entity, "a session cannot grant itself a key it does not hold"
+    assert_response :forbidden, "a session cannot add a key it does not hold"
     token_holder = Holder.new
     post "/api/v1/settings/devices", headers: headers, params: { name: "Spy", scopes: %w[read:extensions], key_token: {
       secret_digest: "0" * 64, public_key: token_holder.public_key, encrypted_private_key: junk["wrapped_key"], expires_at: 30.days.from_now.iso8601,
       grants: [ token_holder.wrap(SecureRandom.random_bytes(32), "recipes", "recipes", 1) ] } }.to_json
-    assert_response :unprocessable_entity, "nor make a token holding a key it does not hold"
+    assert_response :forbidden, "nor make a token holding a key it does not hold"
     key = SecureRandom.random_bytes(32)
     put "/api/v1/extensions/recipes/encryption/recipes", headers: headers, params: {
-      key_version: 2, grants: [ laptop.wrap(key, "recipes", "recipes", 2).merge("session_id" => keyless.id) ],
+      key_version: 2, grants: [ @me.enc.wrap(key, "recipes", "recipes", 2).merge("identity_key_id" => @me.id) ],
       records: [ { id: record.id, updated_at: record.updated_at.iso8601(3), ciphertext: CollectionCrypto.encrypt(key, "{}", record_aad(record.id, "recipes", 2)) } ]
     }.to_json
     assert_response :unprocessable_entity
     assert_equal stored, record.reload.ciphertext
+  end
 
-    _, other, = create_workspace("other@example.com")
+  test "a device joins the account key only with a certificate from it, and a decrypting device only reads and writes" do
+    move_to_new_key("recipes")
+    browser, headers, holder = device_for(@identity, "Browser")
+    forger = Person.new(@identity)
+    post "/api/v1/identity_key/grants", headers: headers, params: { grants: [ forger.grant(browser, holder, 1, signing: false) ] }.to_json
+    assert_response :unprocessable_entity, "a certificate from another key is refused"
+    assert_match(/certificate/i, json["error"])
+
+    post "/api/v1/identity_key/grants", headers: @desktop, params: { grants: [ @me.grant(browser, holder, 1, signing: false) ] }.to_json
+    assert_response :created, response.body
+    get "/api/v1/collection_keys", headers: headers
+    assert_equal @me.id, json["identity_key_id"]
+    grant = json["keys"].sole
+    assert_equal @keys[%w[recipes recipes]], CollectionCrypto.unwrap(@me.enc.pkey, recipient_public_key: @me.enc.public_key,
+      ephemeral_public_key: grant["ephemeral_public_key"], wrapped_key: grant["wrapped_key"], aad: CollectionKey.find(grant["id"]).aad)
+
+    move_to_new_key("recipes", headers: headers)
+    assert_response :unprocessable_entity
+    assert_match "desktop device", json["error"]
+    post "/api/v1/collection_keys", headers: headers, params: { grants: [ Holder.new.wrap(@keys[%w[recipes recipes]], "recipes", "recipes", 1).merge("identity_key_id" => @me.id) ] }.to_json
+    assert_response :forbidden, "nor pass keys on"
+    post "/api/v1/settings/devices", headers: headers, params: { name: "Claude", scopes: %w[read:extensions], key_token: { secret_digest: "0" * 64 } }.to_json
+    assert_response :forbidden
+  end
+
+  test "a new key version needs the previous version's signature and every collection key, and cuts off the devices it leaves out" do
+    move_to_new_key("recipes")
+    laptop, laptop_headers, laptop_holder = device_for(@identity, "Laptop")
+    post "/api/v1/identity_key/grants", headers: @desktop, params: { grants: [ @me.grant(laptop, laptop_holder, 1) ] }.to_json
+    assert_response :created
+    old_key = IdentityKey.find(@me.id)
+
+    rotated = Person.new(@identity)
+    body = ->(previous:, keys: true) {
+      { key: rotated.key_fields(2, previous: previous), grants: [ rotated.grant(@app_session, @device, 2) ], recovery_grant: rotated.recovery_grant(2),
+        collection_keys: keys ? [ rotated.signed(rotated.enc.wrap(@keys[%w[recipes recipes]], "recipes", "recipes", 1), rotated.enc.public_key, @account.id).merge("account_id" => @account.id) ] : [],
+        revoke_session_ids: [ laptop.id ] }.to_json
+    }
+    put "/api/v1/identity_key/rotate", headers: @desktop, params: body.call(previous: Person.new(@identity))
+    assert_response :unprocessable_entity, "a new version signed by some other key is refused"
+    put "/api/v1/identity_key/rotate", headers: @desktop, params: body.call(previous: @me, keys: false)
+    assert_response :unprocessable_entity, "a new version that drops a collection key is refused"
+    assert_match "recipes", json["error"]
+    assert_nil old_key.reload.retired_at
+
+    put "/api/v1/identity_key/rotate", headers: @desktop, params: body.call(previous: @me)
+    assert_response :success, response.body
+    assert old_key.reload.retired_at
+    assert_empty old_key.grants
+    assert_empty old_key.collection_keys
+    refute Session.exists?(laptop.id), "a revoked device is signed out"
+    get "/api/v1/collection_keys", headers: laptop_headers
+    assert_response :unauthorized
+  end
+
+  test "a key made from scratch needs a recovery check, and a reset drops the keys wrapped to the old one" do
+    move_to_new_key("recipes")
+    delete "/api/v1/identity_key", headers: @desktop
+    assert_response :no_content
+    assert_empty CollectionKey.where(identity_key_id: @me.id)
+
+    fresh = Person.new(@identity)
+    params = { key: fresh.key_fields(2).except(:recovery_check), grant: fresh.grant(@app_session, @device, 2).except("session_id"), recovery_grant: fresh.recovery_grant(2) }
+    post "/api/v1/identity_key", headers: @desktop, params: params.to_json
+    assert_response :unprocessable_entity
+    post "/api/v1/identity_key", headers: @desktop, params: params.merge(key: fresh.key_fields(2)).to_json
+    assert_response :created, response.body
+    assert_equal 2, json["version"]
+  end
+
+  test "encryption in a shared workspace goes to every member's key, signatures are checked, and a member who leaves loses their keys" do
+    other_identity, other, = create_workspace("other@example.com")
     @account.add_member(other, role: :member)
     move_to_new_key("recipes")
-    assert_response :success, "a holder can still rotate a leaked key once another member joined"
-    move_to_new_key("people", extension_id: "people")
     assert_response :unprocessable_entity
-    assert_match "one member", json["error"]
+    assert_match "must set up an account key", json["error"]
+
+    session, headers, holder = device_for(other_identity, "Their desktop")
+    them = set_up_key(other_identity, session, holder, headers)
+    move_to_new_key("recipes")
+    assert_response :unprocessable_entity, "leaving a member out is refused"
+    move_to_new_key("recipes", people: { them.id => them.enc })
+    assert_response :success, response.body
+
+    post "/api/v1/identity_key/signatures", headers: @desktop, params: { signatures: [ { subject_id: them.id, signature: Person.new(@identity).verify(them) } ] }.to_json
+    assert_response :unprocessable_entity
+    post "/api/v1/identity_key/signatures", headers: @desktop, params: { signatures: [ { subject_id: them.id, signature: @me.verify(them) } ] }.to_json
+    assert_response :created
+    get "/api/v1/identity_key", headers: @desktop
+    assert_equal [ them.id ], json["members"].sole["signatures"].map { _1["subject_id"] }
+
+    # Their own key signs over the grant mine made, for their web app.
+    grant = CollectionKey.find_by!(identity_key_id: them.id)
+    assert_equal @me.id, grant.signer_id
+    post "/api/v1/collection_keys/countersign", headers: headers.merge("X-Aquamarine-Account" => @account.id),
+      params: { signatures: [ { id: grant.id, signature: @me.sign(grant.message) } ] }.to_json
+    assert_response :unprocessable_entity, "a countersignature must be their own"
+    post "/api/v1/collection_keys/countersign", headers: headers.merge("X-Aquamarine-Account" => @account.id),
+      params: { signatures: [ { id: grant.id, signature: them.sign(grant.message) } ] }.to_json
+    assert_response :success, response.body
+    assert_equal them.id, grant.reload.signer_id
+
+    @account.memberships.find_by!(user: other).destroy!
+    assert_empty CollectionKey.where(identity_key_id: them.id, account: @account)
+  end
+
+  test "a key wrapped to an account key without its granter's signature is refused" do
+    move_to_new_key("recipes")
+    post "/api/v1/collection_keys", headers: @desktop, params: { grants: [ @me.enc.wrap(@keys[%w[recipes recipes]], "recipes", "recipes", 1).merge("identity_key_id" => @me.id) ] }.to_json
+    assert_response :unprocessable_entity
+    assert_match(/signature/i, json["error"])
   end
 
   test "disabling and enabling an extension keeps its collections encrypted" do
@@ -300,7 +482,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity, "a remaining token must get the new key"
     assert_match "Claude", json["error"]
 
-    move_to_new_key("recipes", holders: { kept.id => kept_holder }, revoke: [ leaked.id ])
+    move_to_new_key("recipes", tokens: { kept.id => kept_holder }, revoke: [ leaked.id ])
     assert_response :success, response.body
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(leaked_token)
     assert_response :unauthorized
@@ -317,7 +499,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     record.update!(payload: BREAD.merge("name" => "Edited elsewhere"))
     key = SecureRandom.random_bytes(32)
     put "/api/v1/extensions/recipes/encryption/recipes", headers: @desktop, params: {
-      key_version: 1, grants: [ @device.wrap(key, "recipes", "recipes", 1).merge("session_id" => @app_session.id) ],
+      key_version: 1, grants: [ @me.signed(@me.enc.wrap(key, "recipes", "recipes", 1), @me.enc.public_key, @account.id).merge("identity_key_id" => @me.id) ],
       records: stale.map { { id: _1["id"], updated_at: _1["updated_at"], ciphertext: CollectionCrypto.encrypt(key, _1["data"].to_json, record_aad(_1["id"], "recipes", 1)) } }
     }.to_json
     assert_response :conflict

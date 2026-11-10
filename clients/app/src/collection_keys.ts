@@ -1,10 +1,13 @@
-// Collection keys on this device. The server stores only keys wrapped to a
-// holder's public key; this device's key pair stays here, and the keys it
-// unwraps live in memory only.
+// Collection keys on this device. The server stores only keys wrapped to
+// the person's account key (or, from before account keys, to a device);
+// the account key and the keys it opens stay with the backend in
+// account_keys.ts: in Rust on the desktop, in WebCrypto in a browser.
 import type { Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
+import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant } from "./account_keys";
+import { inTauri } from "./platform";
 
 export interface StoredRecord {
   id: string;
@@ -18,8 +21,10 @@ export interface StoredRecord {
 }
 
 interface Install { extension_id: string; encrypted_collections: Record<string, number> }
+interface Held { extension_id: string; collection: string; key_version: number }
 interface Holder extends Device { public_key: string | null }
-interface KeyIndex { public_key: string | null; keys: cc.Grant[]; holders: Holder[] }
+interface Person { id: string; identity_id: string; collection_keys: Held[] }
+interface KeyIndex { public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[] }
 
 // The store: its API client, its storage and the open workspace.
 export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void }
@@ -28,25 +33,37 @@ export interface KeyOwner { api: Api; accountId: string | null; read(key: string
 const LEGACY_DEVICE_KEY = "collection_device_key";
 const PAGE = 500;
 
+interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean }
+
 export class CollectionKeys {
   private owner: KeyOwner;
   private deviceKeys = deviceKeys();
-  private keys = new Map<string, Uint8Array>();
+  private backend: KeyBackend;
+  private held = new Set<string>();
   private installs: Map<string, Install> | null = null;
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
   private devicePair: Promise<DeviceKey> | null = null;
+  // What the backend made of the account key; null until something needs it.
+  status: KeyStatus | null = null;
+  identity: IdentityIndex | null = null;
   // Set when the server has another public key for this session than the
-  // one stored here, so the keys wrapped to it cannot be opened.
+  // one stored here, so what is wrapped to it cannot be opened.
   lostDeviceKey = false;
 
   constructor(owner: KeyOwner) {
     this.owner = owner;
+    this.backend = inTauri() ? desktopBackend() : webBackend(owner, () => this.deviceKey(null));
   }
 
   private get api() { return this.owner.api; }
-  private get storage() { return this.owner; }
-  private accountId() { return this.owner.accountId; }
+  get desktop() { return this.backend.desktop; }
+
+  private accountId() {
+    const account = this.owner.accountId;
+    if (!account) throw new Error("no workspace is open");
+    return account;
+  }
 
   private id(extensionId: string, collection: string, version: number) { return `${extensionId}|${collection}|${version}`; }
 
@@ -54,15 +71,17 @@ export class CollectionKeys {
   // workspace; `reload` after another device may have changed them. The
   // device key pair is made and registered only once something needs it.
   ready(reload = false, needDevice = false) {
-    const account = this.accountId();
+    const account = this.owner.accountId;
     if (reload || needDevice || !this.loading || this.loadedFor !== account) {
       this.loadedFor = account;
       const loading: Promise<void> = this.load(needDevice).then((state) => {
         // A later call started another load; its result wins.
         if (this.loading !== loading) return this.loading ?? undefined;
         this.installs = state.installs;
-        this.keys = state.keys;
+        this.status = state.status;
+        this.identity = state.identity;
         this.lostDeviceKey = state.lostDeviceKey;
+        this.held = new Set((state.status?.held || []).map((k) => this.id(k.extension_id, k.collection, k.key_version)));
       }, (e) => {
         if (this.loading !== loading) return this.loading ?? undefined;
         this.loading = null;
@@ -73,52 +92,48 @@ export class CollectionKeys {
     return this.loading;
   }
 
-  private async load(needDevice: boolean) {
+  private async load(needDevice: boolean): Promise<Loaded> {
     const list = await this.api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
-    const keys = new Map<string, Uint8Array>();
-    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) {
-      return { installs, keys, lostDeviceKey: false };
-    }
-    let index = await this.api.get<KeyIndex>("/collection_keys");
+    const none = { installs, status: null, identity: null, lostDeviceKey: false };
+    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) return none;
+    let index = await this.index();
     const device = await this.deviceKey(index.public_key);
     if (!index.public_key) {
       await this.api.put("/collection_keys/device", { public_key: device.publicKey });
-      index = await this.api.get<KeyIndex>("/collection_keys");
+      index = await this.index();
     }
-    const lostDeviceKey = index.public_key !== device.publicKey;
-    if (lostDeviceKey) return { installs, keys, lostDeviceKey };
-    // A grant this device cannot open is skipped.
-    const opened = await Promise.allSettled(index.keys.map((grant) => cc.unwrap(device.derive, device.publicKey, grant)));
-    opened.forEach((result, i) => {
-      const grant = index.keys[i];
-      if (result.status === "fulfilled") keys.set(this.id(grant.extension_id, grant.collection, grant.key_version), result.value);
-    });
-    return { installs, keys, lostDeviceKey };
+    if (index.public_key !== device.publicKey) return { ...none, lostDeviceKey: true };
+    const identity = await this.api.get<IdentityIndex>("/identity_key");
+    const status = await this.backend.load(this.accountId(), identity, index);
+    // Best effort: the next load tries again.
+    if (status.countersign.length) await this.api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
+    if (status.migrate.length) await this.api.post("/collection_keys", { grants: status.migrate }).catch(() => {});
+    return { installs, status, identity, lostDeviceKey: false };
   }
 
-  // True when this desktop has no system keychain, so the device key is kept
-  // in app storage instead.
-  get keychainUnavailable() { return this.deviceKeys.keychainUnavailable; }
+  // True when this desktop has no system keychain, so its keys sit in a
+  // file in the app's data folder.
+  get keychainUnavailable() { return !!this.status?.no_keychain; }
 
   // With nothing encrypted, a keychain that cannot be read only means there
   // is no key to load.
   private async hasDeviceKey() {
-    if (this.storage.read(LEGACY_DEVICE_KEY) != null) return true;
+    if (this.owner.read(LEGACY_DEVICE_KEY) != null) return true;
     try { return (await this.deviceKeys.keys()).length > 0; } catch { return false; }
   }
 
   // The device's key, made on first use. `serverKey` is the public key the
-  // server has for this session: of the keys the device holds, that one
-  // opens its grants. Shared so two loads at once cannot each make a key
-  // and register the losing one.
+  // server has for this session: of the keys the device holds, that one is
+  // used. Shared so two loads at once cannot each make a key and register
+  // the losing one.
   private deviceKey(serverKey: string | null): Promise<DeviceKey> {
     this.devicePair ??= this.readOrMakeDeviceKey(serverKey).finally(() => { this.devicePair = null; });
     return this.devicePair;
   }
 
   private async readOrMakeDeviceKey(serverKey: string | null): Promise<DeviceKey> {
-    const legacy = this.storage.read(LEGACY_DEVICE_KEY);
+    const legacy = this.owner.read(LEGACY_DEVICE_KEY);
     if (legacy) return this.migrate(legacy);
     const held = await this.deviceKeys.keys();
     return held.find((k) => k.publicKey === serverKey) ?? held[0] ?? this.deviceKeys.create();
@@ -131,7 +146,7 @@ export class CollectionKeys {
     try {
       const { key, durable } = await this.deviceKeys.import(pkcs8);
       if (key.publicKey !== publicKey) throw new Error("the stored device key does not match its public key");
-      if (durable) this.storage.write(LEGACY_DEVICE_KEY, null);
+      if (durable) this.owner.write(LEGACY_DEVICE_KEY, null);
       return key;
     } finally {
       pkcs8.fill(0);
@@ -145,35 +160,39 @@ export class CollectionKeys {
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
 
   holds(extensionId: string, collection: string, version = this.version(extensionId, collection)) {
-    return version != null && this.keys.has(this.id(extensionId, collection, version));
+    return version != null && this.held.has(this.id(extensionId, collection, version));
   }
 
-  private key(extensionId: string, collection: string, version: number) {
-    const key = this.keys.get(this.id(extensionId, collection, version));
-    if (!key) throw new Error(`this device has no key for ${extensionId}'s ${collection}; open it on a device that does and send the keys here`);
-    return key;
+  private missing(extensionId: string, collection: string) {
+    return new Error(`this device has no key for ${extensionId}'s ${collection}; approve it from a device that has, or ask a member who holds the key to share it`);
   }
 
-  private aad(extensionId: string, collection: string, id: string, version: number) {
-    const account = this.accountId();
-    if (!account) throw new Error("no workspace is open");
-    return cc.recordAad(account, extensionId, collection, id, version);
+  // Records as the server sent them, with `data` in place of `ciphertext`.
+  async openAll(rows: StoredRecord[]): Promise<StoredRecord[]> {
+    const sealed = rows.filter((r) => r.ciphertext != null);
+    const plain = sealed.length
+      ? await this.backend.open(this.accountId(), sealed.map((r) => ({ id: r.id, extension_id: r.extension_id, collection: r.collection, key_version: r.key_version!, ciphertext: r.ciphertext! })))
+      : [];
+    const opened = new Map(sealed.map((r, i) => [r, plain[i]]));
+    return rows.map((row) => {
+      if (row.ciphertext == null) return row;
+      const json = opened.get(row);
+      if (json == null) throw this.missing(row.extension_id, row.collection);
+      const { ciphertext: _c, key_version: _v, ...rest } = row;
+      return { ...rest, data: JSON.parse(json) };
+    });
   }
 
-  // A record as the server sent it, with `data` in place of `ciphertext`.
   async open(row: StoredRecord): Promise<StoredRecord> {
-    if (row.ciphertext == null) return row;
-    const { ciphertext, key_version, ...rest } = row;
-    const version = key_version!;
-    const json = await cc.decrypt(this.key(row.extension_id, row.collection, version), ciphertext, this.aad(row.extension_id, row.collection, row.id, version));
-    return { ...rest, data: JSON.parse(json) };
+    return (await this.openAll([row]))[0];
   }
 
   // The body that creates or replaces record `id` in an encrypted collection.
   async seal(extensionId: string, collection: string, id: string, data: Record<string, unknown>) {
     const version = this.version(extensionId, collection);
     if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
-    const ciphertext = await cc.encrypt(this.key(extensionId, collection, version), JSON.stringify(data), this.aad(extensionId, collection, id, version));
+    if (!this.holds(extensionId, collection, version)) throw this.missing(extensionId, collection);
+    const ciphertext = await this.backend.seal(this.accountId(), extensionId, collection, id, version, JSON.stringify(data));
     return { id, ciphertext, key_version: version };
   }
 
@@ -189,62 +208,45 @@ export class CollectionKeys {
 
   private async index() { return this.api.get<KeyIndex>("/collection_keys"); }
 
-  // Turns on end-to-end encryption for a collection, or moves it to a new
-  // key, signing out `revoke`. Every remaining holder of the current key
-  // gets the new one; the server refuses the change if a record changed
-  // while it ran.
-  async moveToNewKey(extensionId: string, collection: string, revoke: string[] = []) {
+  private async ensureApproved() {
     await this.ready(true, true);
     if (this.lostDeviceKey) throw new Error("this session's registered key is not on this device; sign in again to use encryption here");
+    if (this.status?.state !== "approved") throw new Error("set up or approve your account key in Settings first");
+  }
+
+  // Turns on end-to-end encryption for a collection, or moves it to a new
+  // key, signing out the key tokens in `revoke`. Turning it on gives every
+  // member's account key the key; a re-key keeps everyone who held the old
+  // one. The server refuses the change if a record changed while it ran.
+  async moveToNewKey(extensionId: string, collection: string, revoke: string[] = []) {
+    await this.ensureApproved();
     const current = this.version(extensionId, collection);
     if (current != null && !this.holds(extensionId, collection, current)) throw new Error("this device has no key for the collection, so it cannot re-encrypt it");
     const index = await this.index();
-    const version = (current ?? 0) + 1;
-    const key = cc.randomBytes(cc.KEY_BYTES);
-    const rows = await Promise.all((await this.readAll(this.api, extensionId, collection)).map((r) => this.open(r)));
-    const records = await Promise.all(rows.map(async (r) => ({
-      id: r.id, updated_at: r.updated_at,
-      ciphertext: await cc.encrypt(key, JSON.stringify(r.data || {}), this.aad(extensionId, collection, r.id, version))
-    })));
-    const keeping = index.holders.filter((h) => h.public_key && !revoke.includes(h.id) &&
-      (h.current || (current != null && (h.collection_keys || []).some((k) => k.extension_id === extensionId && k.collection === collection && k.key_version === current))));
-    const grants = await Promise.all(keeping.map(async (h) => ({ ...(await cc.wrap(key, h.public_key!, extensionId, collection, version)), session_id: h.id })));
-    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { key_version: version, records, grants, revoke_session_ids: revoke });
-    key.fill(0);
+    const holds = (keys: Held[] = []) => current != null && keys.some((k) => k.extension_id === extensionId && k.collection === collection && k.key_version === current);
+    const people = current == null ? index.people.map((p) => p.id) : index.people.filter((p) => holds(p.collection_keys)).map((p) => p.id);
+    const tokens = index.holders.filter((h) => h.carries_keys && h.public_key && !revoke.includes(h.id) && holds(h.collection_keys)).map((h) => ({ id: h.id, public_key: h.public_key! }));
+    const records = (await this.readAll(this.api, extensionId, collection)).map((r) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version }));
+    const body = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
+    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...body, revoke_session_ids: revoke });
     await this.ready(true);
-  }
-
-  // Wraps every key this device holds for a device that lacks them.
-  async sendKeys(holder: Holder) {
-    if (!holder.public_key) throw new Error("that device has not opened the app since keys were turned on");
-    await this.ready(true);
-    const has = new Set((holder.collection_keys || []).map((k) => this.id(k.extension_id, k.collection, k.key_version)));
-    const grants = [];
-    for (const [extensionId, install] of this.installs || []) {
-      for (const [collection, version] of Object.entries(install.encrypted_collections || {})) {
-        if (has.has(this.id(extensionId, collection, version)) || !this.holds(extensionId, collection, version)) continue;
-        grants.push({ ...(await cc.wrap(this.key(extensionId, collection, version), holder.public_key, extensionId, collection, version)), session_id: holder.id });
-      }
-    }
-    if (grants.length) await this.api.post("/collection_keys", { grants });
-    return grants.length;
   }
 
   // Makes a token that carries the keys of `collections` and answers it as
   // aqm_<id>.<secret>. The secret never leaves this device except in the
   // token itself.
   async createKeyToken(name: string, collections: [string, string][], scopes: string[], expiresAt: Date) {
-    await this.ready(true);
-    const parts = await cc.keyTokenParts();
-    const grants = await Promise.all(collections.map(([extensionId, collection]) => {
+    await this.ensureApproved();
+    const versions = collections.map(([extensionId, collection]): [string, string, number] => {
       const version = this.version(extensionId, collection);
       if (version == null) throw new Error(`${extensionId}'s ${collection} are not end-to-end encrypted`);
-      return cc.wrap(this.key(extensionId, collection, version), parts.public_key, extensionId, collection, version);
-    }));
+      return [extensionId, collection, version];
+    });
+    const parts = await this.backend.keyToken(this.accountId(), versions);
     const device = await this.api.post<Device>("/settings/devices", {
       name, scopes, key_token: {
         secret_digest: parts.secret_digest, public_key: parts.public_key, encrypted_private_key: parts.encrypted_private_key,
-        expires_at: expiresAt.toISOString(), grants
+        expires_at: expiresAt.toISOString(), grants: parts.grants
       }
     });
     return { device, token: cc.keyToken(device.id, parts.secret) };
@@ -253,6 +255,71 @@ export class CollectionKeys {
   encryptedCollections(): [string, string][] {
     return [...(this.installs?.values() || [])].flatMap((i) => Object.keys(i.encrypted_collections || {}).map((c) => [i.extension_id, c] as [string, string]));
   }
+
+  // The account key ------------------------------------------------------
+
+  // Makes the first account key on this device, or replaces one no device
+  // here can open; the Rust side warns in a native dialog that everything
+  // wrapped to the old key is lost. The recovery code is shown natively too.
+  async setUpAccountKey() {
+    await this.ready(true, true);
+    const body = await this.backend.create();
+    if (this.identity?.keys.some((k) => !k.retired_at)) await this.api.delete("/identity_key");
+    await this.backend.commit(await this.api.post<IdentityKey>("/identity_key", body));
+    await this.ready(true);
+  }
+
+  // `full` also lets the device approve others and change who holds keys;
+  // only a desktop should get it.
+  async approveDevice(deviceId: string, full: boolean) {
+    const grant = await this.backend.approve(deviceId, full);
+    await this.api.post("/identity_key/grants", { grants: [grant] });
+    await this.ready(true);
+  }
+
+  // Signs the device out and replaces the account key, then moves every
+  // encrypted collection this device holds to a new key, so the keys the
+  // revoked device kept open nothing written later.
+  async revokeDevice(deviceId: string) {
+    await this.ensureApproved();
+    const body = await this.backend.rotate([deviceId]);
+    await this.backend.commit(await this.api.put<IdentityKey>("/identity_key/rotate", body));
+    await this.ready(true);
+    for (const [extensionId, collection] of this.encryptedCollections()) {
+      if (this.holds(extensionId, collection)) await this.moveToNewKey(extensionId, collection);
+    }
+  }
+
+  async trustApproval() {
+    await this.backend.trustApproval();
+    await this.ready(true);
+  }
+
+  async recover(code: string) {
+    await this.ready(true, true);
+    const grant = await this.backend.recover(code);
+    await this.api.post("/identity_key/grants", { grants: [grant] });
+    await this.ready(true);
+  }
+
+  safetyNumber(identityId: string) { return this.backend.safetyNumber(identityId); }
+
+  // After the safety numbers match, trusts the member's key and gives it
+  // every key this device holds in the workspace.
+  async verifyMember(identityId: string) {
+    const signature = await this.backend.verifyMember(identityId);
+    await this.api.post("/identity_key/signatures", { signatures: [signature] });
+    await this.ready(true);
+    await this.shareWith(signature.subject_id);
+  }
+
+  async shareWith(identityKeyId: string) {
+    const grants = await this.backend.share(this.accountId(), identityKeyId);
+    if (grants.length) await this.api.post("/collection_keys", { grants });
+    return grants.length;
+  }
+
+  async forget() { await this.backend.forget(); }
 }
 
 // Record search for a collection the server cannot read, matching

@@ -12,6 +12,7 @@ import { ApiError } from "../api";
 import { Row } from "./settings/row";
 import { Members } from "./settings/members";
 import { Devices } from "./settings/devices";
+import { AccountKey } from "./settings/account_key";
 import { Passkeys } from "./settings/passkeys";
 import { Webhooks } from "./settings/webhooks";
 import { Export } from "./settings/export";
@@ -188,6 +189,7 @@ export function Settings(props: { store: Store; extension?: string }) {
                 </Row>
               </div>
               <Devices store={props.store} />
+              <AccountKey store={props.store} />
               <Passkeys store={props.store} />
             </Match>
             <Match when={tab() === "Integrations"}>

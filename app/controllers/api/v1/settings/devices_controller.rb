@@ -32,6 +32,9 @@ class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
   # and answers with the session id the device builds the token from.
   def create_key_token(scopes)
     return render(json: { error: "only the app's own sessions can make a token that carries keys" }, status: :forbidden) unless Current.session.full?
+    unless Current.identity.identity_key&.full_grant_for?(Current.session)
+      return render(json: { error: "only a desktop device that holds the whole account key can make a token that carries keys" }, status: :forbidden)
+    end
     key = params.require(:key_token)
     grants = Array(key[:grants])
     raise CollectionKeyGrants::Invalid, "a token that carries keys needs the read:extensions scope" unless scopes&.include?("read:extensions")

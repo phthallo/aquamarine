@@ -145,11 +145,62 @@ export async function wrap(collectionKey: Uint8Array, recipient: string, extensi
   };
 }
 
+// Opens any value wrapped to `recipient` under associated data `aad`.
+export async function unwrapValue(derive: Derive, recipient: string, ephemeral: string, wrapped: string, aad: string): Promise<Uint8Array> {
+  const kek = await wrapKey(await derive(ephemeral), recipient, decode(ephemeral));
+  return decryptBytes(kek, wrapped, aad);
+}
+
 export async function unwrap(derive: Derive, recipient: string, grant: Grant): Promise<Uint8Array> {
-  const kek = await wrapKey(await derive(grant.ephemeral_public_key), recipient, decode(grant.ephemeral_public_key));
-  const key = await decryptBytes(kek, grant.wrapped_key, grantAad(recipient, grant.extension_id, grant.collection, grant.key_version));
+  const key = await unwrapValue(derive, recipient, grant.ephemeral_public_key, grant.wrapped_key, grantAad(recipient, grant.extension_id, grant.collection, grant.key_version));
   if (key.length !== KEY_BYTES) throw new Error("a collection key must be 32 bytes");
   return key;
+}
+
+// ECDSA P-256 SHA-256 signatures arrive DER encoded (OpenSSL and the desktop
+// app's Rust both write DER); WebCrypto takes r and s as 32 bytes each.
+export function derToRaw(der: Uint8Array): Uint8Array<ArrayBuffer> {
+  let i = 0;
+  const byte = () => {
+    if (i >= der.length) throw new Error("malformed signature");
+    return der[i++];
+  };
+  if (byte() !== 0x30) throw new Error("malformed signature");
+  const length = byte();
+  if (length & 0x80) i += length & 0x7f;
+  const integer = () => {
+    if (byte() !== 0x02) throw new Error("malformed signature");
+    const n = byte();
+    let value = der.slice(i, i + n);
+    i += n;
+    while (value.length > 32 && value[0] === 0) value = value.slice(1);
+    if (value.length > 32 || value.length === 0) throw new Error("malformed signature");
+    const out = new Uint8Array(32);
+    out.set(value, 32 - value.length);
+    return out;
+  };
+  const raw = new Uint8Array(64);
+  raw.set(integer(), 0);
+  raw.set(integer(), 32);
+  return raw;
+}
+
+export async function verify(publicKey: string, signature: string | null | undefined, message: string): Promise<boolean> {
+  if (!signature) return false;
+  try {
+    const key = await subtle().importKey("spki", decode(publicKey), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await subtle().verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(decode(signature)), bytes(message));
+  } catch {
+    return false;
+  }
+}
+
+// Digits from a hash of `parts` for people to compare, in groups of five.
+// Matches `digits` in src-tauri/src/keys/crypto.rs.
+export async function digits(parts: string[], groups: number): Promise<string> {
+  const hash = new Uint8Array(await subtle().digest("SHA-256", bytes(parts.map((p) => `${p}|`).join(""))));
+  const view = new DataView(hash.buffer);
+  return Array.from({ length: Math.min(groups, 8) }, (_, i) => String(view.getUint32(i * 4) % 100_000).padStart(5, "0")).join(" ");
 }
 
 // What the server keeps for a token that carries keys, and the secret only

@@ -26,7 +26,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   # Collection keys stay with the app's own sessions: a scoped token that
   # could re-key a collection could replace its records with ciphertext no
   # one can open.
-  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions].freeze
+  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys].freeze
 
   test "a token with every scope is refused on the AI and collection key routes" do
     headers = scoped_headers(*ApiScope::ALL)

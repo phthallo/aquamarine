@@ -106,7 +106,12 @@ Rails.application.routes.draw do
         collection { post :read_all }
       end
       resources :collection_keys, only: %i[index create] do
-        collection { put :device }
+        collection { put :device; post :countersign }
+      end
+      resource :identity_key, only: %i[show create destroy] do
+        put :rotate
+        post :grants
+        post :signatures
       end
       get "search", to: "searches#show"
       get "report", to: "reports#show"

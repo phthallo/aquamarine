@@ -51,11 +51,6 @@ export function Devices(props: { store: Store }) {
     if (d.current) parts.push("this one");
     return parts.join(", ");
   };
-  // A device of this identity that registered a key but lacks a current key
-  // this device holds. Tokens get keys only when they are made.
-  const missingKeys = (d: Device) => !d.current && !d.carries_keys && !!d.public_key &&
-    encrypted().some(([e, c]) => !(d.collection_keys || []).some((k) => k.extension_id === e && k.collection === c && k.key_version === keys().version(e, c)));
-
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const ok = await attempt(async () => {
@@ -84,8 +79,9 @@ export function Devices(props: { store: Store }) {
     if (await attempt(() => api().deleteDevice(d.id))) setDevices(devices().filter((x) => x.id !== d.id));
   }
 
-  // Signs the session out and moves every collection it had a key for to a
-  // new key, so a copy of the old key it kept opens nothing written later.
+  // Signs a token that carries keys out and moves every collection it had a
+  // key for to a new key, so a copy of the old key opens nothing written
+  // later. Approved devices are revoked under Account key instead.
   async function revokeAndRekey(d: Device) {
     const held = [...new Set((d.collection_keys || []).map((k) => `${k.extension_id}/${k.collection}`))];
     const ok = await confirm(`Revoke ${label(d)} and re-key?`, {
@@ -102,10 +98,6 @@ export function Devices(props: { store: Store }) {
     load();
   }
 
-  async function sendKeys(d: Device) {
-    if (await attempt(() => keys().sendKeys(d as Device & { public_key: string | null }))) load();
-  }
-
   return (
     <div class="group">
       <h2>Devices</h2>
@@ -117,8 +109,7 @@ export function Devices(props: { store: Store }) {
       <For each={apps()}>{(d) => (
         <Row label={label(d)} hint={meta(d)}>
           <div class="row">
-            <Show when={missingKeys(d)}><Button size="sm" variant="outline" onClick={() => sendKeys(d)}>Send keys</Button></Show>
-            <Show when={!d.current && d.collection_keys?.length}>
+            <Show when={!d.current && d.carries_keys && d.collection_keys?.length && keys().desktop}>
               <Button size="sm" variant="destructive" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
             </Show>
             <Show when={!d.current}><Button size="sm" variant="destructive" onClick={() => signOut(d)}>Sign out</Button></Show>
@@ -131,7 +122,7 @@ export function Devices(props: { store: Store }) {
           <Button size="sm" type="submit">Create</Button>
         </form>
       </Row>
-      <Show when={encrypted().length}>
+      <Show when={encrypted().length && keys().desktop}>
         <Row label="New MCP token with keys" hint="Reads only the end-to-end encrypted collections you choose. Sent only in the Authorization header." block>
           <form style={{ display: "flex", "flex-direction": "column", gap: "6px" }} onSubmit={addKeyToken}>
             <input type="text" value={keyName()} placeholder="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />

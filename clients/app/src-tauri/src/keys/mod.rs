@@ -1,0 +1,880 @@
+// The desktop app's keys for end-to-end encrypted collections. The webview
+// fetches from the server and posts what these commands answer; the
+// private keys (the account key's halves and every collection key) stay in
+// this process, and every server value is checked against keys this device
+// trusts before use (trust.rs). Approving a device, verifying a member and
+// replacing the account key each ask in a native dialog, which the webview
+// cannot draw or answer.
+mod crypto;
+mod messages;
+pub(crate) mod store;
+mod trust;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard};
+
+use p256::SecretKey;
+use rand_core::OsRng;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use zeroize::Zeroizing;
+
+pub use store::Error;
+use store::Result;
+use trust::Pin;
+use types::{CollectionGrant, CollectionIndex, IdentityGrant, IdentityIndex, IdentityKey};
+
+struct Unlocked {
+    key: IdentityKey,
+    encryption: SecretKey,
+    signing: Option<SecretKey>,
+}
+
+// A key made here that the server has not stored yet.
+struct Pending {
+    key: IdentityKey,
+    encryption: SecretKey,
+    signing: SecretKey,
+    recovery_code: Option<Zeroizing<String>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    index: Option<IdentityIndex>,
+    session_id: Option<String>,
+    unlocked: Option<Unlocked>,
+    // Keys this device trusts: its own chain, then verified members'.
+    trusted: Vec<IdentityKey>,
+    // A key the server says approved this device, waiting for the person to
+    // compare codes.
+    awaiting: Option<IdentityKey>,
+    pending: Option<Pending>,
+    collection: HashMap<String, Zeroizing<[u8; crypto::KEY_BYTES]>>,
+    // Keys opened from grants wrapped to this device itself, from before
+    // account keys; they move to the account key on the next load.
+    legacy: HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct Keys(Mutex<Inner>);
+
+pub fn init(app: &AppHandle) {
+    app.manage(Keys::default());
+}
+
+fn lock(state: &Keys) -> Result<MutexGuard<'_, Inner>> {
+    state.0.lock().map_err(|_| Error::other("the key store is unusable after an earlier failure"))
+}
+
+fn slot(account_id: &str, extension_id: &str, collection: &str, version: u32) -> String {
+    format!("{account_id}|{extension_id}|{collection}|{version}")
+}
+
+fn device(app: &AppHandle) -> Result<SecretKey> {
+    crate::device_key::secret(app)?.ok_or_else(|| Error::other("this device has no key yet"))
+}
+
+fn pin_name(identity_id: &str) -> String {
+    format!("identity_pin_{identity_id}")
+}
+
+fn read_pin(app: &AppHandle, identity_id: &str) -> Result<Option<Pin>> {
+    let Some(bytes) = store::read(app, &pin_name(identity_id))? else { return Ok(None) };
+    Ok(serde_json::from_slice(&bytes).ok())
+}
+
+fn write_pin(app: &AppHandle, key: &IdentityKey) -> Result<()> {
+    let json = serde_json::to_vec(&Pin::of(key)).map_err(Error::other)?;
+    store::write(app, &pin_name(&key.identity_id), &json)
+}
+
+fn ask(app: &AppHandle, title: &str, text: String, ok: &str) -> Result<()> {
+    let yes = app
+        .dialog()
+        .message(text)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(ok.to_string(), "Cancel".to_string()))
+        .blocking_show();
+    if yes { Ok(()) } else { Err(Error { kind: "declined", message: "cancelled".into() }) }
+}
+
+fn tell(app: &AppHandle, title: &str, text: String) {
+    app.dialog().message(text).title(title).kind(MessageDialogKind::Info).buttons(MessageDialogButtons::Ok).blocking_show();
+}
+
+fn grant_part_aad(recipient: &str, key: &IdentityKey, part: &str) -> String {
+    messages::identity_grant_aad(recipient, &key.identity_id, key.version, part)
+}
+
+// The key's halves wrapped to `recipient`, with a certificate when it is a
+// device (session_id) rather than the recovery key.
+fn identity_grant(key: &IdentityKey, encryption: &SecretKey, signing: Option<&SecretKey>, signer: &SecretKey, recipient: &str, session_id: Option<&str>) -> Result<IdentityGrant> {
+    let enc = crypto::pkcs8(encryption);
+    let enc_aad = grant_part_aad(recipient, key, "encryption");
+    let sign_aad = grant_part_aad(recipient, key, "signing");
+    let sign_der = signing.map(crypto::pkcs8);
+    let mut parts: Vec<(&[u8], &str)> = vec![(enc.as_slice(), enc_aad.as_str())];
+    if let Some(der) = sign_der.as_ref() {
+        parts.push((der.as_slice(), sign_aad.as_str()));
+    }
+    let (ephemeral_public_key, mut wrapped) = crypto::wrap_parts(&parts, recipient)?;
+    let certificate = session_id.map(|id| crypto::sign(signer, &messages::device(&key.identity_id, key.version, id, recipient, signing.is_some())));
+    Ok(IdentityGrant {
+        session_id: session_id.map(str::to_string),
+        ephemeral_public_key,
+        wrapped_signing_key: if signing.is_some() { Some(wrapped.remove(1)) } else { None },
+        wrapped_key: wrapped.remove(0),
+        certificate,
+    })
+}
+
+fn open_identity_grant(grant: &IdentityGrant, holder: &SecretKey, key: &IdentityKey) -> Result<(SecretKey, Option<SecretKey>)> {
+    let recipient = crypto::public_key_of(holder);
+    let enc = crypto::unwrap(holder, &grant.ephemeral_public_key, &grant.wrapped_key, &grant_part_aad(&recipient, key, "encryption"))?;
+    let encryption = crypto::from_pkcs8(&enc)?;
+    if crypto::public_key_of(&encryption) != key.encryption_public_key {
+        return Err(Error::untrusted("the account key sent to this device does not match its public key"));
+    }
+    let signing = match grant.wrapped_signing_key.as_deref() {
+        Some(wrapped) => {
+            let der = crypto::unwrap(holder, &grant.ephemeral_public_key, wrapped, &grant_part_aad(&recipient, key, "signing"))?;
+            let signing = crypto::from_pkcs8(&der)?;
+            if crypto::public_key_of(&signing) != key.signing_public_key {
+                return Err(Error::untrusted("the account key sent to this device does not match its public key"));
+            }
+            Some(signing)
+        }
+        None => None,
+    };
+    Ok((encryption, signing))
+}
+
+// A collection key wrapped to an identity key, signed by `signer`.
+fn signed_grant(secret: &[u8], holder: &IdentityKey, signer: &SecretKey, account_id: &str, extension_id: &str, collection: &str, version: u32) -> Result<CollectionGrant> {
+    let aad = messages::collection_grant_aad(&holder.encryption_public_key, extension_id, collection, version);
+    let (ephemeral_public_key, wrapped_key) = crypto::wrap(secret, &holder.encryption_public_key, &aad)?;
+    let mut grant = CollectionGrant {
+        id: None,
+        identity_key_id: Some(holder.id.clone()),
+        session_id: None,
+        account_id: Some(account_id.to_string()),
+        extension_id: extension_id.to_string(),
+        collection: collection.to_string(),
+        key_version: version,
+        ephemeral_public_key,
+        wrapped_key,
+        signer_id: None,
+        signature: None,
+    };
+    grant.signature = Some(crypto::sign(signer, &trust::grant_message(&grant, account_id, &holder.encryption_public_key)));
+    Ok(grant)
+}
+
+fn new_key(identity_id: &str, version: u32, encryption: &SecretKey, signing: &SecretKey, recovery_public_key: String) -> IdentityKey {
+    let mut key = IdentityKey {
+        id: String::new(),
+        identity_id: identity_id.to_string(),
+        version,
+        encryption_public_key: crypto::public_key_of(encryption),
+        signing_public_key: crypto::public_key_of(signing),
+        recovery_public_key,
+        self_signature: String::new(),
+        rotation_signature: None,
+        recovery_check: None,
+        retired_at: None,
+    };
+    key.self_signature = crypto::sign(signing, &messages::identity_key(&key));
+    key
+}
+
+fn signer_of(inner: &Inner) -> Result<(&Unlocked, &SecretKey)> {
+    let unlocked = inner.unlocked.as_ref().ok_or_else(|| Error::other("this device does not hold the account key"))?;
+    let signing = unlocked
+        .signing
+        .as_ref()
+        .ok_or_else(|| Error::other("only a desktop device that holds the whole account key can do this"))?;
+    Ok((unlocked, signing))
+}
+
+fn index(inner: &Inner) -> Result<&IdentityIndex> {
+    inner.index.as_ref().ok_or_else(|| Error::other("load the account key first"))
+}
+
+#[derive(Serialize)]
+pub struct HeldKey {
+    account_id: String,
+    extension_id: String,
+    collection: String,
+    key_version: u32,
+}
+
+#[derive(Serialize)]
+pub struct Countersignature {
+    id: String,
+    signature: String,
+}
+
+#[derive(Serialize)]
+pub struct MemberStatus {
+    identity_id: String,
+    identity_key_id: Option<String>,
+    verified: bool,
+}
+
+// `state`: "no_device_key", "none" (no account key yet), "unapproved"
+// (show `pairing_code` and approve this device from another), "confirm"
+// (another device approved this one; compare codes with keys_trust_approval),
+// "reset" (the account key was replaced by one this device cannot follow;
+// approve it again) or "approved". `countersign` and `migrate` are for the
+// webview to post to /collection_keys/countersign and /collection_keys.
+#[derive(Serialize)]
+pub struct Status {
+    state: &'static str,
+    full: bool,
+    device_public_key: Option<String>,
+    pairing_code: Option<String>,
+    held: Vec<HeldKey>,
+    skipped: usize,
+    members: Vec<MemberStatus>,
+    countersign: Vec<Countersignature>,
+    migrate: Vec<CollectionGrant>,
+    // This system has no keychain, so keys sit in a file a disk copy reads.
+    no_keychain: bool,
+}
+
+impl Status {
+    fn new(state: &'static str) -> Self {
+        Status {
+            state,
+            no_keychain: store::keychain_unavailable(),
+            full: false,
+            device_public_key: None,
+            pairing_code: None,
+            held: vec![],
+            skipped: 0,
+            members: vec![],
+            countersign: vec![],
+            migrate: vec![],
+        }
+    }
+}
+
+// Checks what the server sent for the signed-in person (GET /identity_key)
+// and the open workspace (GET /collection_keys) and opens what it can.
+#[tauri::command(async)]
+pub fn keys_load(app: AppHandle, state: State<Keys>, account_id: Option<String>, identity: IdentityIndex, collections: Option<CollectionIndex>) -> Result<Status> {
+    let Some(device_secret) = crate::device_key::secret(&app)? else { return Ok(Status::new("no_device_key")) };
+    let device_public_key = crypto::public_key_of(&device_secret);
+    let pin = read_pin(&app, &identity.identity_id)?;
+    let mut inner = lock(&state)?;
+    inner.session_id = identity.devices.iter().find(|d| d.current).map(|d| d.id.clone());
+    inner.unlocked = None;
+    inner.awaiting = None;
+
+    let own: Vec<IdentityKey> = pin.as_ref().map(|p| trust::own(&identity, p).into_iter().cloned().collect()).unwrap_or_default();
+    let mut status = match identity.current().cloned() {
+        None => Status::new("none"),
+        Some(current) => {
+            let code = trust::pairing_code(&current.signing_public_key, &device_public_key);
+            let certified = identity.grant.as_ref().is_some_and(|g| {
+                let session = inner.session_id.as_deref().unwrap_or_default();
+                let message = messages::device(&current.identity_id, current.version, session, &device_public_key, g.wrapped_signing_key.is_some());
+                g.certificate.as_deref().is_some_and(|c| crypto::verify(&current.signing_public_key, c, &message))
+            });
+            let follows = own.last().is_some_and(|k| k.id == current.id);
+            let mut status = if !certified {
+                Status::new("unapproved")
+            } else if follows {
+                Status::new("approved")
+            } else {
+                inner.awaiting = Some(current.clone());
+                Status::new(if pin.is_some() { "reset" } else { "confirm" })
+            };
+            if status.state == "approved" {
+                let (encryption, signing) = open_identity_grant(identity.grant.as_ref().expect("certified"), &device_secret, &current)?;
+                status.full = signing.is_some();
+                if pin.as_ref().is_some_and(|p| p.version != current.version) {
+                    write_pin(&app, &current)?;
+                }
+                inner.unlocked = Some(Unlocked { key: current, encryption, signing });
+            } else {
+                status.pairing_code = Some(code);
+            }
+            status
+        }
+    };
+    status.device_public_key = Some(device_public_key.clone());
+
+    let own_refs: Vec<&IdentityKey> = own.iter().collect();
+    let member_keys: Vec<IdentityKey> = if inner.unlocked.is_some() { trust::members(&identity, &own_refs).into_iter().cloned().collect() } else { vec![] };
+    status.members = identity
+        .members
+        .iter()
+        .map(|m| {
+            let current = m.keys.iter().find(|k| k.retired_at.is_none());
+            MemberStatus {
+                identity_id: m.identity_id.clone(),
+                identity_key_id: current.map(|k| k.id.clone()),
+                verified: current.is_some_and(|c| member_keys.iter().any(|k| k.id == c.id)),
+            }
+        })
+        .collect();
+    inner.trusted = own.into_iter().chain(member_keys).collect();
+    inner.index = Some(identity);
+
+    if let (Some(account_id), Some(collections)) = (account_id, collections) {
+        open_collection_keys(&mut inner, &mut status, &account_id, &collections, &device_secret, &device_public_key)?;
+    }
+    Ok(status)
+}
+
+fn open_collection_keys(inner: &mut Inner, status: &mut Status, account_id: &str, collections: &CollectionIndex, device_secret: &SecretKey, device_public_key: &str) -> Result<()> {
+    let prefix = format!("{account_id}|");
+    inner.collection.retain(|k, _| !k.starts_with(&prefix));
+    inner.legacy.retain(|k| !k.starts_with(&prefix));
+    let trusted: Vec<&IdentityKey> = inner.trusted.iter().collect();
+    let own_ids: HashSet<&str> = inner.index.as_ref().map(|i| i.keys.iter().map(|k| k.id.as_str()).collect()).unwrap_or_default();
+    let mut opened: Vec<(String, Zeroizing<[u8; crypto::KEY_BYTES]>, bool)> = vec![];
+
+    for grant in &collections.keys {
+        let id = slot(account_id, &grant.extension_id, &grant.collection, grant.key_version);
+        let result = match (&inner.unlocked, grant.identity_key_id.as_deref(), grant.session_id.as_deref()) {
+            (Some(unlocked), Some(holder), _) if holder == unlocked.key.id => {
+                let public = &unlocked.key.encryption_public_key;
+                if !trust::grant_signed(grant, account_id, public, &trusted) {
+                    None
+                } else {
+                    let aad = messages::collection_grant_aad(public, &grant.extension_id, &grant.collection, grant.key_version);
+                    let key = crypto::unwrap(&unlocked.encryption, &grant.ephemeral_public_key, &grant.wrapped_key, &aad).ok();
+                    if let (Some(signing), Some(signer), Some(grant_id)) = (unlocked.signing.as_ref(), grant.signer_id.as_deref(), grant.id.as_deref()) {
+                        if key.is_some() && !own_ids.contains(signer) {
+                            let signature = crypto::sign(signing, &trust::grant_message(grant, account_id, public));
+                            status.countersign.push(Countersignature { id: grant_id.to_string(), signature });
+                        }
+                    }
+                    key.map(|k| (k, false))
+                }
+            }
+            // From before account keys: wrapped to this device by a device of
+            // the same person, unsigned.
+            (_, None, Some(_)) => {
+                let aad = messages::collection_grant_aad(device_public_key, &grant.extension_id, &grant.collection, grant.key_version);
+                crypto::unwrap(device_secret, &grant.ephemeral_public_key, &grant.wrapped_key, &aad).ok().map(|k| (k, true))
+            }
+            _ => None,
+        };
+        match result {
+            Some((bytes, legacy)) if bytes.len() == crypto::KEY_BYTES => {
+                let mut key = Zeroizing::new([0u8; crypto::KEY_BYTES]);
+                key.copy_from_slice(&bytes);
+                opened.push((id, key, legacy));
+            }
+            _ => status.skipped += 1,
+        }
+    }
+
+    for (id, key, legacy) in opened {
+        // A key held through the account key wins over a legacy copy.
+        if legacy && inner.collection.contains_key(&id) {
+            continue;
+        }
+        if legacy {
+            inner.legacy.insert(id.clone());
+        } else {
+            inner.legacy.remove(&id);
+        }
+        inner.collection.insert(id, key);
+    }
+
+    if let Ok((unlocked, signing)) = signer_of(inner) {
+        for id in inner.legacy.iter().filter(|k| k.starts_with(&prefix)) {
+            let [_, extension_id, collection, version] = id.splitn(4, '|').collect::<Vec<_>>()[..] else { continue };
+            let version: u32 = version.parse().unwrap_or_default();
+            status.migrate.push(signed_grant(inner.collection[id].as_ref(), &unlocked.key, signing, account_id, extension_id, collection, version)?);
+        }
+    }
+    status.held = inner
+        .collection
+        .keys()
+        .filter(|k| k.starts_with(&prefix))
+        .filter_map(|k| {
+            let [account_id, extension_id, collection, version] = k.splitn(4, '|').collect::<Vec<_>>()[..] else { return None };
+            Some(HeldKey { account_id: account_id.into(), extension_id: extension_id.into(), collection: collection.into(), key_version: version.parse().ok()? })
+        })
+        .collect();
+    Ok(())
+}
+
+// The person compares the code the approving device showed with this one;
+// on a match this device trusts the key from now on.
+#[tauri::command(async)]
+pub fn keys_trust_approval(app: AppHandle, state: State<Keys>) -> Result<()> {
+    let device_public_key = crypto::public_key_of(&device(&app)?);
+    let key = lock(&state)?.awaiting.clone().ok_or_else(|| Error::other("no approval is waiting"))?;
+    let code = trust::pairing_code(&key.signing_public_key, &device_public_key);
+    ask(
+        &app,
+        "Trust this account key?",
+        format!("Another device approved this one. Did it show this code?\n\n{code}\n\nIf the codes differ, cancel: someone else may have approved this device."),
+        "The codes match",
+    )?;
+    write_pin(&app, &key)
+}
+
+#[derive(Serialize)]
+pub struct CreateBody {
+    key: IdentityKey,
+    grant: IdentityGrant,
+    recovery_grant: IdentityGrant,
+}
+
+// A new account key for POST /identity_key: the first one, or a new one
+// after a reset. Kept aside until keys_commit.
+#[tauri::command(async)]
+pub fn keys_create(app: AppHandle, state: State<Keys>) -> Result<CreateBody> {
+    let device_secret = device(&app)?;
+    let device_public_key = crypto::public_key_of(&device_secret);
+    let (identity_id, version, replacing, session_id) = {
+        let inner = lock(&state)?;
+        let index = index(&inner)?;
+        if index.current().is_some() {
+            return Err(Error::other("an account key already exists"));
+        }
+        let session_id = inner.session_id.clone().ok_or_else(|| Error::other("this session is not a registered device"))?;
+        (index.identity_id.clone(), index.keys.iter().map(|k| k.version).max().unwrap_or(0) + 1, !index.keys.is_empty(), session_id)
+    };
+    if replacing {
+        ask(
+            &app,
+            "Make a new account key?",
+            "Your account key was reset. A new key replaces it: every other device must be approved again, and keys only the old one held are lost.".into(),
+            "Make a new key",
+        )?;
+    }
+    let encryption = SecretKey::random(&mut OsRng);
+    let signing = SecretKey::random(&mut OsRng);
+    let code = crypto::recovery_code();
+    let (recovery, check) = crypto::recovery_keys(&code)?;
+    let recovery_public_key = crypto::public_key_of(&recovery);
+    let mut key = new_key(&identity_id, version, &encryption, &signing, recovery_public_key.clone());
+    key.recovery_check = Some(crypto::hmac(check.as_ref(), &messages::identity_key(&key)));
+    let grant = identity_grant(&key, &encryption, Some(&signing), &signing, &device_public_key, Some(&session_id))?;
+    let recovery_grant = identity_grant(&key, &encryption, Some(&signing), &signing, &recovery_public_key, None)?;
+    lock(&state)?.pending = Some(Pending { key: key.clone(), encryption, signing, recovery_code: Some(code) });
+    // The server takes the grant for the signed-in session.
+    Ok(CreateBody { key, grant: IdentityGrant { session_id: None, ..grant }, recovery_grant })
+}
+
+// The key the server stored after keys_create or keys_rotate: this device
+// trusts it from now on, and a new key's recovery code is shown once.
+#[tauri::command(async)]
+pub fn keys_commit(app: AppHandle, state: State<Keys>, key: IdentityKey) -> Result<()> {
+    let pending = lock(&state)?.pending.take().ok_or_else(|| Error::other("no new account key is waiting"))?;
+    let same = pending.key.identity_id == key.identity_id
+        && pending.key.version == key.version
+        && pending.key.encryption_public_key == key.encryption_public_key
+        && pending.key.signing_public_key == key.signing_public_key
+        && pending.key.recovery_public_key == key.recovery_public_key;
+    if !same {
+        return Err(Error::untrusted("the server stored a different account key than this device made"));
+    }
+    write_pin(&app, &key)?;
+    if let Some(code) = pending.recovery_code.as_ref() {
+        tell(
+            &app,
+            "Your recovery code",
+            format!("Write this code down and keep it somewhere safe. It is the only way back into your encrypted data if you lose every device, and it is not shown again.\n\n{}", code.as_str()),
+        );
+    }
+    let mut inner = lock(&state)?;
+    inner.trusted.retain(|k| k.identity_id != key.identity_id);
+    inner.trusted.push(key.clone());
+    inner.unlocked = Some(Unlocked { key, encryption: pending.encryption, signing: Some(pending.signing) });
+    Ok(())
+}
+
+// A grant for POST /identity_key/grants that lets device `device_id` open
+// the account key; `full` adds the signing half (desktop only).
+#[tauri::command(async)]
+pub fn keys_approve(app: AppHandle, state: State<Keys>, device_id: String, full: bool) -> Result<IdentityGrant> {
+    let (device, key, signing, encryption) = {
+        let inner = lock(&state)?;
+        let (unlocked, signing) = signer_of(&inner)?;
+        let device = index(&inner)?.devices.iter().find(|d| d.id == device_id).cloned().ok_or_else(|| Error::other("unknown device"))?;
+        (device, unlocked.key.clone(), signing.clone(), unlocked.encryption.clone())
+    };
+    let code = trust::pairing_code(&key.signing_public_key, &device.public_key);
+    let name = device.name.as_deref().unwrap_or("this device");
+    let reach = if full { "read, change and share your encrypted data, and approve other devices" } else { "read and change your encrypted data" };
+    ask(
+        &app,
+        "Approve a device?",
+        format!("Approve “{name}”? It will be able to {reach}.\n\nCheck that it shows this code:\n\n{code}\n\nIf the codes differ, cancel."),
+        "Approve",
+    )?;
+    identity_grant(&key, &encryption, full.then_some(&signing), &signing, &device.public_key, Some(&device.id))
+}
+
+#[derive(Serialize)]
+pub struct Signature {
+    subject_id: String,
+    signature: String,
+}
+
+#[derive(Serialize)]
+pub struct RotateBody {
+    key: IdentityKey,
+    grants: Vec<IdentityGrant>,
+    recovery_grant: IdentityGrant,
+    collection_keys: Vec<CollectionGrant>,
+    signatures: Vec<Signature>,
+    revoke_session_ids: Vec<String>,
+}
+
+// A new version of the account key for PUT /identity_key/rotate, granted to
+// every approved device except `revoke`. Kept aside until keys_commit.
+#[tauri::command(async)]
+pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> Result<RotateBody> {
+    let device_public_key = crypto::public_key_of(&device(&app)?);
+    let mut inner = lock(&state)?;
+    let (unlocked, old_signing) = signer_of(&inner)?;
+    let old = &unlocked.key;
+    let index = index(&inner)?;
+    let encryption = SecretKey::random(&mut OsRng);
+    let signing = SecretKey::random(&mut OsRng);
+    let mut key = new_key(&old.identity_id, old.version + 1, &encryption, &signing, old.recovery_public_key.clone());
+    key.rotation_signature = Some(crypto::sign(old_signing, &messages::rotation(&key)));
+
+    let mut grants = vec![];
+    for d in index.devices.iter().filter(|d| d.approved && !revoke.contains(&d.id)) {
+        // Only a device the old key certified gets the new one.
+        let message = messages::device(&old.identity_id, old.version, &d.id, &d.public_key, d.signing);
+        if !d.certificate.as_deref().is_some_and(|c| crypto::verify(&old.signing_public_key, c, &message)) {
+            continue;
+        }
+        let full = d.signing || d.public_key == device_public_key;
+        grants.push(identity_grant(&key, &encryption, full.then_some(&signing), &signing, &d.public_key, Some(&d.id))?);
+    }
+    let recovery_grant = identity_grant(&key, &encryption, Some(&signing), &signing, &key.recovery_public_key, None)?;
+
+    let trusted: Vec<&IdentityKey> = inner.trusted.iter().collect();
+    let mut collection_keys = vec![];
+    for grant in &index.collection_keys {
+        let Some(account_id) = grant.account_id.as_deref() else { continue };
+        if !trust::grant_signed(grant, account_id, &old.encryption_public_key, &trusted) {
+            continue;
+        }
+        let aad = messages::collection_grant_aad(&old.encryption_public_key, &grant.extension_id, &grant.collection, grant.key_version);
+        let Ok(secret) = crypto::unwrap(&unlocked.encryption, &grant.ephemeral_public_key, &grant.wrapped_key, &aad) else { continue };
+        collection_keys.push(signed_grant(&secret, &key, &signing, account_id, &grant.extension_id, &grant.collection, grant.key_version)?);
+    }
+    let signatures = inner
+        .trusted
+        .iter()
+        .filter(|k| k.identity_id != old.identity_id && k.retired_at.is_none())
+        .map(|k| Signature { subject_id: k.id.clone(), signature: crypto::sign(&signing, &messages::verification(k)) })
+        .collect();
+    inner.pending = Some(Pending { key: key.clone(), encryption, signing, recovery_code: None });
+    Ok(RotateBody { key, grants, recovery_grant, collection_keys, signatures, revoke_session_ids: revoke })
+}
+
+// After the person compares safety numbers with `identity_id`, a signature
+// for POST /identity_key/signatures that makes their current key trusted.
+#[tauri::command(async)]
+pub fn keys_verify_member(app: AppHandle, state: State<Keys>, identity_id: String) -> Result<Signature> {
+    let (mine, theirs, name, signing) = {
+        let inner = lock(&state)?;
+        let (unlocked, signing) = signer_of(&inner)?;
+        let member = index(&inner)?.members.iter().find(|m| m.identity_id == identity_id).ok_or_else(|| Error::other("not a member of this workspace"))?;
+        let theirs = member.keys.iter().find(|k| k.retired_at.is_none()).cloned().ok_or_else(|| Error::other("they have not set up an account key yet"))?;
+        let name = member.name.clone().or(member.email_address.clone()).unwrap_or_else(|| "this person".into());
+        (unlocked.key.clone(), theirs, name, signing.clone())
+    };
+    if theirs.identity_id != identity_id || !crypto::verify(&theirs.signing_public_key, &theirs.self_signature, &messages::identity_key(&theirs)) {
+        return Err(Error::untrusted("their account key is not signed by itself"));
+    }
+    let number = trust::safety_number(&mine, &theirs);
+    ask(
+        &app,
+        "Verify a member",
+        format!("Compare this number with {name}, in person or on a call you trust. Their app shows the same number for you.\n\n{number}\n\nOnly confirm if every digit matches."),
+        "The numbers match",
+    )?;
+    Ok(Signature { subject_id: theirs.id.clone(), signature: crypto::sign(&signing, &messages::verification(&theirs)) })
+}
+
+// The safety number with a member, for the webview to show beside them.
+#[tauri::command(async)]
+pub fn keys_safety_number(state: State<Keys>, identity_id: String) -> Result<String> {
+    let inner = lock(&state)?;
+    let mine = &inner.unlocked.as_ref().ok_or_else(|| Error::other("this device does not hold the account key"))?.key;
+    let member = index(&inner)?.members.iter().find(|m| m.identity_id == identity_id).ok_or_else(|| Error::other("not a member of this workspace"))?;
+    let theirs = member.keys.iter().find(|k| k.retired_at.is_none()).ok_or_else(|| Error::other("they have not set up an account key yet"))?;
+    Ok(trust::safety_number(mine, theirs))
+}
+
+// Opens the account key with the recovery code: checks the code against
+// the key's root, then answers a grant for this device for POST
+// /identity_key/grants.
+#[tauri::command(async)]
+pub fn keys_recover(app: AppHandle, state: State<Keys>, code: String) -> Result<IdentityGrant> {
+    let code = Zeroizing::new(code);
+    let device_public_key = crypto::public_key_of(&device(&app)?);
+    let (recovery, check) = crypto::recovery_keys(&code)?;
+    let recovery_public_key = crypto::public_key_of(&recovery);
+    let mut inner = lock(&state)?;
+    let index = index(&inner)?;
+    let current = index.current().cloned().ok_or_else(|| Error::other("there is no account key to recover"))?;
+    let session_id = inner.session_id.clone().ok_or_else(|| Error::other("this session is not a registered device"))?;
+    // The newest root at or before the current key, and the chain from it.
+    let root = index
+        .keys
+        .iter()
+        .filter(|k| k.version <= current.version && k.recovery_check.is_some())
+        .max_by_key(|k| k.version)
+        .ok_or_else(|| Error::untrusted("the account key has no root"))?;
+    let reaches = trust::chain(&index.keys, root).last().is_some_and(|k| k.id == current.id);
+    let matches = root.recovery_public_key == recovery_public_key
+        && current.recovery_public_key == recovery_public_key
+        && crypto::hmac_matches(check.as_ref(), &messages::identity_key(root), root.recovery_check.as_deref().unwrap_or_default());
+    if !matches {
+        return Err(Error::other("that recovery code does not match this account key"));
+    }
+    if !reaches {
+        return Err(Error::untrusted("the current account key does not follow from the one the recovery code made"));
+    }
+    let grant = index.recovery_grant.as_ref().ok_or_else(|| Error::other("the server has no recovery copy of the account key"))?;
+    let (encryption, signing) = open_identity_grant(grant, &recovery, &current)?;
+    let signing = signing.ok_or_else(|| Error::untrusted("the recovery copy lacks the signing key"))?;
+    let own = identity_grant(&current, &encryption, Some(&signing), &signing, &device_public_key, Some(&session_id))?;
+    write_pin(&app, &current)?;
+    inner.unlocked = Some(Unlocked { key: current, encryption, signing: Some(signing) });
+    Ok(own)
+}
+
+fn held<'a>(inner: &'a Inner, account_id: &str, extension_id: &str, collection: &str, version: u32) -> Result<&'a [u8; crypto::KEY_BYTES]> {
+    inner
+        .collection
+        .get(&slot(account_id, extension_id, collection, version))
+        .map(|k| &**k)
+        .ok_or_else(|| Error::other(format!("this device has no key for {extension_id}'s {collection}; open it on a device that does and send the keys here")))
+}
+
+#[derive(Deserialize)]
+pub struct Sealed {
+    id: String,
+    extension_id: String,
+    collection: String,
+    key_version: u32,
+    ciphertext: String,
+}
+
+// Each record's JSON, or null where this device cannot open it.
+#[tauri::command(async)]
+pub fn keys_open(state: State<Keys>, account_id: String, records: Vec<Sealed>) -> Result<Vec<Option<String>>> {
+    let inner = lock(&state)?;
+    Ok(records
+        .iter()
+        .map(|r| {
+            let key = held(&inner, &account_id, &r.extension_id, &r.collection, r.key_version).ok()?;
+            let aad = messages::record_aad(&account_id, &r.extension_id, &r.collection, &r.id, r.key_version);
+            let plain = crypto::decrypt(key, &r.ciphertext, &aad).ok()?;
+            String::from_utf8(plain.to_vec()).ok()
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+pub fn keys_seal(state: State<Keys>, account_id: String, extension_id: String, collection: String, id: String, key_version: u32, json: String) -> Result<String> {
+    let inner = lock(&state)?;
+    let key = held(&inner, &account_id, &extension_id, &collection, key_version)?;
+    Ok(crypto::encrypt(key, json.as_bytes(), &messages::record_aad(&account_id, &extension_id, &collection, &id, key_version))?)
+}
+
+#[derive(Deserialize)]
+pub struct Row {
+    id: String,
+    updated_at: String,
+    data: Option<serde_json::Value>,
+    ciphertext: Option<String>,
+    key_version: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct TokenHolder {
+    id: String,
+    public_key: String,
+}
+
+#[derive(Serialize)]
+pub struct Rekeyed {
+    id: String,
+    updated_at: String,
+    ciphertext: String,
+}
+
+#[derive(Serialize)]
+pub struct RekeyBody {
+    key_version: u32,
+    records: Vec<Rekeyed>,
+    grants: Vec<CollectionGrant>,
+}
+
+// Moves a collection to a new key (or turns its encryption on) for PUT
+// /extensions/:id/encryption/:collection: every record re-encrypted, the
+// new key wrapped to this person, the members `people` (identity key ids,
+// each verified) and the key tokens `tokens`.
+#[tauri::command(async)]
+pub fn keys_rekey(
+    state: State<Keys>,
+    account_id: String,
+    extension_id: String,
+    collection: String,
+    current_version: Option<u32>,
+    records: Vec<Row>,
+    people: Vec<String>,
+    tokens: Vec<TokenHolder>,
+) -> Result<RekeyBody> {
+    let mut inner = lock(&state)?;
+    let (unlocked, signing) = signer_of(&inner)?;
+    let mut holders = vec![&unlocked.key];
+    for id in &people {
+        if *id == unlocked.key.id {
+            continue;
+        }
+        let key = inner
+            .trusted
+            .iter()
+            .find(|k| k.id == *id && k.retired_at.is_none())
+            .ok_or_else(|| Error::untrusted("verify every member before encrypting for them"))?;
+        holders.push(key);
+    }
+    let version = current_version.unwrap_or(0) + 1;
+    let key = crypto::random::<{ crypto::KEY_BYTES }>();
+    let mut out = Vec::with_capacity(records.len());
+    for row in &records {
+        let plain = match (&row.ciphertext, row.key_version) {
+            (Some(ciphertext), Some(v)) => {
+                let old = held(&inner, &account_id, &extension_id, &collection, v)?;
+                crypto::decrypt(old, ciphertext, &messages::record_aad(&account_id, &extension_id, &collection, &row.id, v))?
+            }
+            _ => Zeroizing::new(serde_json::to_vec(row.data.as_ref().unwrap_or(&serde_json::json!({}))).map_err(Error::other)?),
+        };
+        let ciphertext = crypto::encrypt(key.as_ref(), &plain, &messages::record_aad(&account_id, &extension_id, &collection, &row.id, version))?;
+        out.push(Rekeyed { id: row.id.clone(), updated_at: row.updated_at.clone(), ciphertext });
+    }
+    let mut grants = holders
+        .iter()
+        .map(|h| signed_grant(key.as_ref(), h, signing, &account_id, &extension_id, &collection, version))
+        .collect::<Result<Vec<_>>>()?;
+    for token in &tokens {
+        let aad = messages::collection_grant_aad(&token.public_key, &extension_id, &collection, version);
+        let (ephemeral_public_key, wrapped_key) = crypto::wrap(key.as_ref(), &token.public_key, &aad)?;
+        grants.push(CollectionGrant {
+            id: None,
+            identity_key_id: None,
+            session_id: Some(token.id.clone()),
+            account_id: None,
+            extension_id: extension_id.clone(),
+            collection: collection.clone(),
+            key_version: version,
+            ephemeral_public_key,
+            wrapped_key,
+            signer_id: None,
+            signature: None,
+        });
+    }
+    for g in grants.iter_mut() {
+        g.account_id = None;
+    }
+    // Usable at once for records written after the server takes the change.
+    inner.collection.insert(slot(&account_id, &extension_id, &collection, version), key);
+    Ok(RekeyBody { key_version: version, records: out, grants })
+}
+
+// Every key this device holds in the workspace, wrapped to verified member
+// key `identity_key_id`, for POST /collection_keys.
+#[tauri::command(async)]
+pub fn keys_share(state: State<Keys>, account_id: String, identity_key_id: String) -> Result<Vec<CollectionGrant>> {
+    let inner = lock(&state)?;
+    let (_, signing) = signer_of(&inner)?;
+    let holder = inner
+        .trusted
+        .iter()
+        .find(|k| k.id == identity_key_id && k.retired_at.is_none())
+        .ok_or_else(|| Error::untrusted("verify this member before sharing keys with them"))?;
+    let prefix = format!("{account_id}|");
+    inner
+        .collection
+        .iter()
+        .filter(|(k, _)| k.starts_with(&prefix))
+        .map(|(k, secret)| {
+            let [_, extension_id, collection, version] = k.splitn(4, '|').collect::<Vec<_>>()[..] else { unreachable!("slot has four parts") };
+            let mut grant = signed_grant(secret.as_ref(), holder, signing, &account_id, extension_id, collection, version.parse().unwrap_or_default())?;
+            grant.account_id = None;
+            Ok(grant)
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct KeyTokenBody {
+    secret: String,
+    secret_digest: String,
+    public_key: String,
+    encrypted_private_key: String,
+    grants: Vec<CollectionGrant>,
+}
+
+// The parts of a token that carries the keys of `collections` (extension,
+// collection) for POST /settings/devices. The webview shows the secret once.
+#[tauri::command(async)]
+pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(String, String, u32)>) -> Result<KeyTokenBody> {
+    let inner = lock(&state)?;
+    signer_of(&inner)?;
+    let secret = crypto::random::<32>();
+    let pair = SecretKey::random(&mut OsRng);
+    let public_key = crypto::public_key_of(&pair);
+    let encrypted_private_key = crypto::encrypt(crypto::token_key(secret.as_ref(), &public_key).as_ref(), &crypto::pkcs8(&pair), &messages::token_aad(&public_key))?;
+    let grants = collections
+        .iter()
+        .map(|(extension_id, collection, version)| {
+            let key = held(&inner, &account_id, extension_id, collection, *version)?;
+            let aad = messages::collection_grant_aad(&public_key, extension_id, collection, *version);
+            let (ephemeral_public_key, wrapped_key) = crypto::wrap(key, &public_key, &aad)?;
+            Ok(CollectionGrant {
+                id: None,
+                identity_key_id: None,
+                session_id: None,
+                account_id: None,
+                extension_id: extension_id.clone(),
+                collection: collection.clone(),
+                key_version: *version,
+                ephemeral_public_key,
+                wrapped_key,
+                signer_id: None,
+                signature: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(KeyTokenBody {
+        secret: crypto::encode(secret.as_ref()),
+        secret_digest: crypto::sha256_hex(secret.as_ref()),
+        public_key,
+        encrypted_private_key,
+        grants,
+    })
+}
+
+// Drops every key held in memory, on sign-out.
+#[tauri::command(async)]
+pub fn keys_forget(state: State<Keys>) -> Result<()> {
+    *lock(&state)? = Inner::default();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

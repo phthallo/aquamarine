@@ -68,6 +68,36 @@ module CollectionCrypto
     [ "grant", public_key, extension_id, collection, key_version ].join("|")
   end
 
+  # The messages an identity key's signing key signs (ECDSA P-256 SHA-256,
+  # DER, base64url). The desktop app signs the same strings in
+  # clients/app/src-tauri/src/keys/messages.rs.
+  def identity_key_message(identity_id:, version:, encryption_public_key:, signing_public_key:, recovery_public_key:)
+    [ "identity-key", identity_id, version, encryption_public_key, signing_public_key, recovery_public_key ].join("|")
+  end
+
+  def device_message(identity_id:, version:, session_id:, public_key:, signing:)
+    [ "device", identity_id, version, session_id, public_key, signing ? "full" : "decrypt" ].join("|")
+  end
+
+  def verification_message(identity_id:, version:, encryption_public_key:, signing_public_key:)
+    [ "verify", identity_id, version, encryption_public_key, signing_public_key ].join("|")
+  end
+
+  def collection_grant_message(account_id:, extension_id:, collection:, key_version:, public_key:, ephemeral_public_key:, wrapped_key:)
+    [ "collection-key", account_id, extension_id, collection, key_version, public_key, ephemeral_public_key, wrapped_key ].join("|")
+  end
+
+  def identity_grant_aad(public_key:, identity_id:, version:, part:)
+    [ "identity", public_key, identity_id, version, part ].join("|")
+  end
+
+  def verify(public_key, signature, message)
+    key = OpenSSL::PKey.read(decode(public_key.to_s))
+    key.verify("SHA256", decode(signature.to_s), message)
+  rescue OpenSSL::PKey::PKeyError, ArgumentError
+    false
+  end
+
   def digest(secret)
     OpenSSL::Digest::SHA256.hexdigest(secret)
   end

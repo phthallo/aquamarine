@@ -719,7 +719,7 @@ const HANDLERS: Record<string, Handler> = {
     const path = recordsPath(ext, name);
     const keys = await this.collectionKeys(ext, name);
     if (keys) {
-      const rows = await Promise.all((await keys.readAll(ext.api, ext.manifest.id, String(name))).map((r: StoredRecord) => keys.open(r)));
+      const rows = await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name)));
       return search(rows, {
         query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"),
         limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
