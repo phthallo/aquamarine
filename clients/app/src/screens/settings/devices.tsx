@@ -3,9 +3,12 @@ import type { Store } from "../../store";
 import type { AiAction, Device } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
-import { fmtRelative } from "../../format";
+import { fmtDate, fmtRelative } from "../../format";
+import { keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
 import { Row } from "./row";
+
+const EXPIRY_DAYS = [7, 30, 90, 365];
 
 // Device tokens and browser sessions of the signed-in identity. A new
 // token is shown once, right after it is made.
@@ -14,10 +17,19 @@ export function Devices(props: { store: Store }) {
   const [name, setName] = createSignal("");
   const [token, setToken] = createSignal<string | null>(null);
   const [changes, setChanges] = createSignal<AiAction[]>([]);
+  const [encrypted, setEncrypted] = createSignal<[string, string][]>([]);
+  const [keyName, setKeyName] = createSignal("");
+  const [chosen, setChosen] = createSignal<string[]>([]);
+  const [writes, setWrites] = createSignal(false);
+  const [days, setDays] = createSignal(30);
   const api = () => props.store.api;
+  const keys = () => keysFor(props.store);
   const load = () => attempt(async () => setDevices(await api().devices()));
   const loadChanges = () => attempt(async () => setChanges(await api().mcpChanges()));
-  onMount(() => { load(); loadChanges(); });
+  const loadKeys = async () => {
+    try { await keys().ready(true); setEncrypted(keys().encryptedCollections().filter(([e, c]) => keys().holds(e, c))); } catch { setEncrypted([]); }
+  };
+  onMount(() => { load(); loadChanges(); loadKeys(); });
 
   async function undo(change: AiAction) {
     const ok = await attempt(async () => {
@@ -32,11 +44,17 @@ export function Devices(props: { store: Store }) {
   const label = (d: Device) => d.kind === "device" ? d.name || "Device" : (d.user_agent || "Browser").slice(0, 60);
   const meta = (d: Device) => {
     const parts = [`added ${fmtRelative(d.created_at)}`];
-    if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}`);
+    if (d.last_used_at) parts.push(`used ${fmtRelative(d.last_used_at)}${d.last_used_ip ? ` from ${d.last_used_ip}` : ""}`);
+    if (d.expires_at) parts.push(`expires ${fmtDate(new Date(d.expires_at))}`);
+    if (d.collection_keys?.length) parts.push(`keys for ${d.collection_keys.map((k) => `${k.extension_id}/${k.collection}`).join(", ")}`);
     if (d.kind === "browser" && d.ip_address) parts.unshift(d.ip_address);
     if (d.current) parts.push("this one");
     return parts.join(", ");
   };
+  // A device of this identity that registered a key but lacks a current key
+  // this device holds. Tokens get keys only when they are made.
+  const missingKeys = (d: Device) => !d.current && !d.carries_keys && !!d.public_key &&
+    encrypted().some(([e, c]) => !(d.collection_keys || []).some((k) => k.extension_id === e && k.collection === c && k.key_version === keys().version(e, c)));
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
@@ -48,22 +66,63 @@ export function Devices(props: { store: Store }) {
     if (ok) setName("");
   }
 
+  async function addKeyToken(e: SubmitEvent) {
+    e.preventDefault();
+    const collections = encrypted().filter(([ext, c]) => chosen().includes(`${ext}/${c}`));
+    if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
+    const ok = await attempt(async () => {
+      const scopes = writes() ? ["read:extensions", "write:extensions"] : ["read:extensions"];
+      const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
+      setToken(made.token);
+      setDevices([made.device, ...devices()]);
+    });
+    if (ok) { setKeyName(""); setChosen([]); }
+  }
+
   async function signOut(d: Device) {
     if (!(await confirm(`Sign out ${label(d)}?`, { action: "Sign out", danger: true }))) return;
     if (await attempt(() => api().deleteDevice(d.id))) setDevices(devices().filter((x) => x.id !== d.id));
+  }
+
+  // Signs the session out and moves every collection it had a key for to a
+  // new key, so a copy of the old key it kept opens nothing written later.
+  async function revokeAndRekey(d: Device) {
+    const held = [...new Set((d.collection_keys || []).map((k) => `${k.extension_id}/${k.collection}`))];
+    const ok = await confirm(`Revoke ${label(d)} and re-key?`, {
+      body: `${held.join(", ")} get new keys and are re-encrypted on this device. Every other device and token that keeps access gets the new keys.`,
+      action: "Revoke and re-key", danger: true
+    });
+    if (!ok) return;
+    await attempt(async () => {
+      for (const pair of held) {
+        const [ext, c] = pair.split("/");
+        await keys().moveToNewKey(ext, c, [d.id]);
+      }
+    });
+    load();
+  }
+
+  async function sendKeys(d: Device) {
+    if (await attempt(() => keys().sendKeys(d as Device & { public_key: string | null }))) load();
   }
 
   return (
     <div class="group">
       <h2>Devices</h2>
       <Show when={token()}>
-        <Row label="New token" hint="Paste it into the app. It is shown once." block>
+        <Row label="New token" hint="Paste it into the app or MCP client. It is shown once." block>
           <div class="token">{token()}</div>
         </Row>
       </Show>
       <For each={apps()}>{(d) => (
         <Row label={label(d)} hint={meta(d)}>
-          <Show when={!d.current}><Button size="sm" variant="destructive" onClick={() => signOut(d)}>Sign out</Button></Show>
+          <div class="row">
+            <Show when={missingKeys(d)}><Button size="sm" variant="outline" onClick={() => sendKeys(d)}>Send keys</Button></Show>
+            <Show when={!d.current && d.collection_keys?.length}>
+              <Button size="sm" variant="destructive" onClick={() => revokeAndRekey(d)}>Revoke and re-key</Button>
+            </Show>
+            <Show when={!d.current}><Button size="sm" variant="destructive" onClick={() => signOut(d)}>Sign out</Button></Show>
+          </div>
         </Row>
       )}</For>
       <Row label="New device token" hint="For another desktop, a phone or the browser extension.">
@@ -72,6 +131,27 @@ export function Devices(props: { store: Store }) {
           <Button size="sm" type="submit">Create</Button>
         </form>
       </Row>
+      <Show when={encrypted().length}>
+        <Row label="New MCP token with keys" hint="Reads only the end-to-end encrypted collections you choose. Sent only in the Authorization header." block>
+          <form style={{ display: "flex", "flex-direction": "column", gap: "6px" }} onSubmit={addKeyToken}>
+            <input type="text" value={keyName()} placeholder="Client name" maxLength={60} onInput={(e) => setKeyName(e.currentTarget.value)} />
+            <For each={encrypted()}>{([ext, c]) => (
+              <label class="row">
+                <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
+                  onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
+                {ext}/{c}
+              </label>
+            )}</For>
+            <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
+            <label class="row">Expires in
+              <select value={days()} onChange={(e) => setDays(Number(e.currentTarget.value))}>
+                <For each={EXPIRY_DAYS}>{(n) => <option value={n}>{n} days</option>}</For>
+              </select>
+            </label>
+            <Button size="sm" type="submit">Create</Button>
+          </form>
+        </Row>
+      </Show>
       <Show when={changes().length}>
         <h2 style={{ "margin-top": "16px" }}>Changes from MCP clients</h2>
         <For each={changes()}>{(c) => (

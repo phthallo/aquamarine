@@ -18,6 +18,7 @@ import { Api } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { Page, Task } from "../types";
+import { keysFor, search, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
 
@@ -614,6 +615,15 @@ export class ExtensionHost extends EventTarget {
     return task;
   }
 
+  // The device's keys when collection `name` is end-to-end encrypted. When
+  // the list cannot load, the plain path runs; the server refuses plain
+  // data for an encrypted collection, so nothing leaks that way.
+  private async collectionKeys(ext: Running, name: unknown) {
+    const keys = keysFor(this.store);
+    try { await keys.ready(); } catch { return null; }
+    return keys.encrypted(ext.manifest.id, String(name)) ? keys : null;
+  }
+
   // Storage helpers ----------------------------------------------------------
 
   private list(key: string): string[] {
@@ -701,18 +711,50 @@ const HANDLERS: Record<string, Handler> = {
     this.store.write(`ext_settings:${ext.manifest.id}`, json);
     return JSON.parse(json);
   },
-  "records.list"(ext, [name, options]) {
+  // An end-to-end encrypted collection reaches the server as ciphertext:
+  // this device decrypts what it reads, searches it here, and encrypts
+  // what it writes.
+  async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
+    const path = recordsPath(ext, name);
+    const keys = await this.collectionKeys(ext, name);
+    if (keys) {
+      const rows = await Promise.all((await keys.readAll(ext.api, ext.manifest.id, String(name))).map((r: StoredRecord) => keys.open(r)));
+      return search(rows, {
+        query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"),
+        limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
+      });
+    }
     const query: Record<string, string> = {};
     if (typeof o.query === "string" && o.query) query.query = o.query;
     if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
     if (typeof o.limit === "number") query.limit = String(o.limit);
     if (typeof o.offset === "number") query.offset = String(o.offset);
-    return ext.api.get(recordsPath(ext, name), query);
+    return ext.api.get(path, query);
   },
-  "records.get"(ext, [name, recordId]) { return ext.api.get(`${recordsPath(ext, name)}/${id(recordId)}`); },
-  "records.create"(ext, [name, data]) { return ext.api.post(recordsPath(ext, name), { data: obj(data, "data") }); },
-  "records.update"(ext, [name, recordId, data]) { return ext.api.patch(`${recordsPath(ext, name)}/${id(recordId)}`, { data: obj(data, "data") }); },
+  async "records.get"(ext, [name, recordId]) {
+    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`);
+    const keys = await this.collectionKeys(ext, name);
+    return keys ? keys.open(row) : row;
+  },
+  async "records.create"(ext, [name, data]) {
+    const path = recordsPath(ext, name);
+    const keys = await this.collectionKeys(ext, name);
+    if (!keys) return ext.api.post(path, { data: obj(data, "data") });
+    const values = obj(data, "data");
+    const row = await ext.api.post<StoredRecord>(path, await keys.seal(ext.manifest.id, String(name), crypto.randomUUID(), values));
+    return withData(row, values);
+  },
+  async "records.update"(ext, [name, recordId, data]) {
+    const path = `${recordsPath(ext, name)}/${id(recordId)}`;
+    const keys = await this.collectionKeys(ext, name);
+    if (!keys) return ext.api.patch(path, { data: obj(data, "data") });
+    const current = await keys.open(await ext.api.get<StoredRecord>(path));
+    const merged = Object.fromEntries(Object.entries({ ...current.data, ...obj(data, "data") }).filter(([, v]) => v != null));
+    const { ciphertext, key_version } = await keys.seal(ext.manifest.id, String(name), current.id, merged);
+    const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version });
+    return withData(row, merged);
+  },
   async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); }
 };
 
@@ -726,6 +768,10 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
     text: t.text.slice(0, TOAST_LIMIT),
     undo: u ? { action: u.action!, value: u.value == null ? "" : String(u.value), label: typeof u.label === "string" && u.label ? u.label.slice(0, 30) : "Undo" } : null
   };
+}
+
+function withData({ ciphertext: _c, key_version: _k, ...row }: StoredRecord, data: Record<string, unknown>) {
+  return { ...row, data };
 }
 
 // Only the extension's own declared collections, so a name never reaches

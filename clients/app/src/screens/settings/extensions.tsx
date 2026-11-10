@@ -7,6 +7,7 @@ import { Row } from "./row";
 import { attempt, note } from "../../notify";
 import { confirm } from "../confirm";
 import { hostFor, type ExtensionState } from "../../extensions/host";
+import { CollectionEncryption } from "./collection_encryption";
 import type { IndexEntry } from "../../extensions/manifest";
 
 // Scopes that reach beyond the family name suggests.
@@ -84,6 +85,7 @@ export function Extensions(props: { store: Store; focus?: string }) {
         </Row>
       )}</For>
       <For each={host()?.folderErrors() || []}>{(message) => <Row label="Folder skipped" hint={message}><span /></Row>}</For>
+      <Show when={props.store.signedIn}><CollectionEncryption store={props.store} states={states()} /></Show>
       <Row label="Community index" hint={index.loading ? "Loading" : `${available().length} available at ${host()?.indexUrl || ""}`} block>
         <Show when={indexUrl() == null} fallback={
           <form class="row" onSubmit={saveIndex}>

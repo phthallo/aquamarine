@@ -22,7 +22,10 @@ export function fakeServer(options = {}) {
     passkeys: options.passkeys || [],
     // Registered extension declarations by id, and their records.
     extensions: /** @type {Record<string, any>} */ ({}),
-    records: /** @type {{ id: string, extension_id: string, collection: string, data: any }[]} */ (options.records || []),
+    records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, ciphertext?: string, key_version?: number }[]} */ (options.records || []),
+    encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
+    grants: /** @type {any[]} */ ([]),
+    devicePublicKey: /** @type {string | null} */ (null),
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
@@ -378,6 +381,31 @@ export function fakeServer(options = {}) {
         return json(null, 204);
       }
     }
+    // End-to-end encrypted collections, played as the server does: it only
+    // stores what devices send and hands out wrapped keys.
+    if (path === "/extensions" && method === "GET") {
+      return json(Object.keys(state.extensions).map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
+    }
+    if (path === "/collection_keys" && method === "GET") {
+      return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1"), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }] });
+    }
+    if (path === "/collection_keys/device" && method === "PUT") {
+      if (state.devicePublicKey) return json({ error: "this session already has a public key" }, 409);
+      state.devicePublicKey = body.public_key;
+      return json({ id: "d1", public_key: body.public_key });
+    }
+    const encryption = path.match(/^\/extensions\/([^/]+)\/encryption\/([^/]+)$/);
+    if (encryption && method === "PUT") {
+      const [, extensionId, collection] = encryption;
+      for (const sent of body.records) {
+        const record = state.records.find((r) => r.id === sent.id);
+        delete record.data;
+        Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version });
+      }
+      state.encrypted[extensionId] = { ...state.encrypted[extensionId], [collection]: body.key_version };
+      state.grants.push(...body.grants);
+      return json({ extension_id: extensionId, encrypted_collections: state.encrypted[extensionId] });
+    }
     const extension = path.match(/^\/extensions\/([^/]+)$/);
     if (extension && method === "PUT") {
       state.extensions[extension[1]] = body;
@@ -392,6 +420,20 @@ export function fakeServer(options = {}) {
       const [, extensionId, collection, recordId] = records;
       if (!state.extensions[extensionId]?.collections?.[collection]) return json({ error: "Not found" }, 404);
       const mine = state.records.filter((r) => r.extension_id === extensionId && r.collection === collection);
+      if (state.encrypted[extensionId]?.[collection]) {
+        if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
+        if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
+        if (method === "POST") {
+          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version };
+          state.records.push(record);
+          return json(record, 201);
+        }
+        if (method === "PATCH") {
+          const record = mine.find((r) => r.id === recordId);
+          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version });
+          return json(record);
+        }
+      }
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");
         const query = (u.searchParams.get("query") || "").toLowerCase();

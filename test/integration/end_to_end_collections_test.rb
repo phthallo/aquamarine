@@ -2,8 +2,9 @@ require "test_helper"
 
 # End-to-end encrypted extension collections and tokens that carry their
 # keys. The device side (what clients/app/src/collection_crypto.ts does) is
-# played here with OpenSSL; collection_crypto_vectors_test.rb proves the two
-# produce the same bytes.
+# played here with OpenSSL; test/models/collection_crypto_test.rb and
+# clients/app/test/collection_crypto.test.ts prove the two read each
+# other's bytes.
 class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   MANIFESTS = %w[recipes people].index_with { |id| JSON.parse(Rails.root.join("community/#{id}/manifest.json").read) }.freeze
   BREAD = { "name" => "Banana nut bread", "steps" => [ { "instruction" => "mash the bananas" } ] }.freeze

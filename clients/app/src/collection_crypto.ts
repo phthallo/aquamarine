@@ -1,0 +1,160 @@
+// The encryption shared with the server (app/models/collection_crypto.rb);
+// both sides must produce and read the same bytes.
+//
+// Encrypted value: "v1.<iv>.<ciphertext+tag>", base64url without padding,
+// AES-256-GCM with a 12-byte IV and a 16-byte tag, bound to associated data
+// naming what it is. A collection key reaches a key holder wrapped to the
+// holder's P-256 public key: ECDH with a one-time key pair, HKDF-SHA256 over
+// the shared secret (salt: the one-time public key's SPKI bytes), then
+// AES-GCM. A token's private key is stored encrypted under HKDF-SHA256 of
+// the token's secret.
+
+const VERSION = "v1";
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+export const KEY_BYTES = 32;
+const WRAP_INFO = "aquamarine collection key v1";
+const TOKEN_INFO = "aquamarine token private key v1";
+const EC = { name: "ECDH", namedCurve: "P-256" } as const;
+
+const subtle = () => globalThis.crypto.subtle;
+const text = new TextEncoder();
+const bytes = (value: string | Uint8Array): Uint8Array<ArrayBuffer> =>
+  typeof value === "string" ? text.encode(value) : new Uint8Array(value);
+
+export function encode(data: Uint8Array): string {
+  let s = "";
+  for (const b of data) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function decode(value: string): Uint8Array<ArrayBuffer> {
+  if (!/^[A-Za-z0-9_-]*$/.test(value)) throw new Error("not base64url");
+  const s = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+export function randomBytes(n: number): Uint8Array<ArrayBuffer> {
+  return globalThis.crypto.getRandomValues(new Uint8Array(n));
+}
+
+async function aesKey(raw: Uint8Array) {
+  return subtle().importKey("raw", bytes(raw), "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+export async function encrypt(key: Uint8Array, plaintext: string | Uint8Array, aad: string): Promise<string> {
+  const iv = randomBytes(IV_BYTES);
+  const body = await subtle().encrypt({ name: "AES-GCM", iv, additionalData: bytes(aad), tagLength: TAG_BYTES * 8 }, await aesKey(key), bytes(plaintext));
+  return [VERSION, encode(iv), encode(new Uint8Array(body))].join(".");
+}
+
+export async function decryptBytes(key: Uint8Array, value: string, aad: string): Promise<Uint8Array> {
+  const [version, iv, body, extra] = value.split(".");
+  if (version !== VERSION || !iv || !body || extra !== undefined) throw new Error("unknown encryption format");
+  const ivBytes = decode(iv);
+  const bodyBytes = decode(body);
+  if (ivBytes.length !== IV_BYTES || bodyBytes.length < TAG_BYTES) throw new Error("malformed ciphertext");
+  try {
+    return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: ivBytes, additionalData: bytes(aad), tagLength: TAG_BYTES * 8 }, await aesKey(key), bodyBytes));
+  } catch {
+    throw new Error("could not decrypt");
+  }
+}
+
+export async function decrypt(key: Uint8Array, value: string, aad: string): Promise<string> {
+  return new TextDecoder().decode(await decryptBytes(key, value, aad));
+}
+
+export async function hkdf(ikm: Uint8Array, salt: string | Uint8Array, info: string): Promise<Uint8Array> {
+  const base = await subtle().importKey("raw", bytes(ikm), "HKDF", false, ["deriveBits"]);
+  return new Uint8Array(await subtle().deriveBits({ name: "HKDF", hash: "SHA-256", salt: bytes(salt), info: bytes(info) }, base, KEY_BYTES * 8));
+}
+
+export const recordAad = (accountId: string, extensionId: string, collection: string, recordId: string, version: number) =>
+  ["record", accountId, extensionId, collection, recordId, version].join("|");
+
+export const grantAad = (publicKey: string, extensionId: string, collection: string, version: number) =>
+  ["grant", publicKey, extensionId, collection, version].join("|");
+
+export const tokenAad = (publicKey: string) => `token|${publicKey}`;
+
+export async function digest(secret: Uint8Array): Promise<string> {
+  const hash = new Uint8Array(await subtle().digest("SHA-256", bytes(secret)));
+  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function tokenKey(secret: Uint8Array, publicKey: string) {
+  return hkdf(secret, publicKey, TOKEN_INFO);
+}
+
+export interface KeyPair { publicKey: string; privateKey: CryptoKey }
+
+// `extractable` only for a token's key pair, whose private key is stored
+// encrypted under the token's secret.
+export async function generateKeyPair(extractable = false): Promise<KeyPair> {
+  const pair = await subtle().generateKey(EC, extractable, ["deriveBits"]);
+  return { publicKey: encode(new Uint8Array(await subtle().exportKey("spki", pair.publicKey))), privateKey: pair.privateKey };
+}
+
+export async function exportPrivateKey(key: CryptoKey): Promise<Uint8Array> {
+  return new Uint8Array(await subtle().exportKey("pkcs8", key));
+}
+
+export function importPrivateKey(pkcs8: Uint8Array, extractable = false): Promise<CryptoKey> {
+  return subtle().importKey("pkcs8", bytes(pkcs8), EC, extractable, ["deriveBits"]);
+}
+
+function importPublicKey(spki: string) {
+  return subtle().importKey("spki", decode(spki), EC, false, []);
+}
+
+async function wrapKey(privateKey: CryptoKey, peer: string, recipient: string, salt: Uint8Array) {
+  const shared = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: await importPublicKey(peer) }, privateKey, 256));
+  return hkdf(shared, salt, `${WRAP_INFO}|${recipient}`);
+}
+
+export interface Grant {
+  session_id?: string;
+  extension_id: string;
+  collection: string;
+  key_version: number;
+  ephemeral_public_key: string;
+  wrapped_key: string;
+}
+
+// Wraps a collection key to a key holder's public key.
+export async function wrap(collectionKey: Uint8Array, recipient: string, extensionId: string, collection: string, version: number): Promise<Grant> {
+  const ephemeral = await generateKeyPair();
+  const kek = await wrapKey(ephemeral.privateKey, recipient, recipient, decode(ephemeral.publicKey));
+  return {
+    extension_id: extensionId, collection, key_version: version, ephemeral_public_key: ephemeral.publicKey,
+    wrapped_key: await encrypt(kek, collectionKey, grantAad(recipient, extensionId, collection, version))
+  };
+}
+
+export async function unwrap(privateKey: CryptoKey, recipient: string, grant: Grant): Promise<Uint8Array> {
+  const kek = await wrapKey(privateKey, grant.ephemeral_public_key, recipient, decode(grant.ephemeral_public_key));
+  const key = await decryptBytes(kek, grant.wrapped_key, grantAad(recipient, grant.extension_id, grant.collection, grant.key_version));
+  if (key.length !== KEY_BYTES) throw new Error("a collection key must be 32 bytes");
+  return key;
+}
+
+// What the server keeps for a token that carries keys, and the secret only
+// the token's holder gets.
+export interface KeyTokenParts {
+  secret: string;
+  secret_digest: string;
+  public_key: string;
+  encrypted_private_key: string;
+}
+
+export async function keyTokenParts(): Promise<KeyTokenParts & { pair: KeyPair }> {
+  const secret = randomBytes(32);
+  const pair = await generateKeyPair(true);
+  const pkcs8 = await exportPrivateKey(pair.privateKey);
+  const encrypted = await encrypt(await tokenKey(secret, pair.publicKey), pkcs8, tokenAad(pair.publicKey));
+  pkcs8.fill(0);
+  return { secret: encode(secret), secret_digest: await digest(secret), public_key: pair.publicKey, encrypted_private_key: encrypted, pair };
+}
+
+export const keyToken = (sessionId: string, secret: string) => `aqm_${sessionId}.${secret}`;

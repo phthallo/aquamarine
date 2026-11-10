@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
+import { keysFor } from "../src/collection_keys";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
@@ -394,6 +395,37 @@ function submitted(html: string, op: string) {
   }
   return out;
 }
+
+describe("end-to-end encrypted collections", () => {
+  const NOTES = { collections: { notes: { schema: { type: "object" } } } };
+
+  it("sends an encrypted collection's records only as ciphertext and searches them on the device", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    const plum = (await call("records.create", "notes", { text: "Plum crumble" })) as { id: string };
+    await keysFor(store).moveToNewKey("probe", "notes");
+    const from = server.state.requests.length - 1;
+
+    const lemon = (await call("records.create", "notes", { text: "Lemon drizzle", tags: ["cake"] })) as { id: string };
+    expect(await call("records.update", "notes", plum.id, { text: null, done: true })).toMatchObject({ data: { done: true } });
+    expect((await call("records.list", "notes", { query: "LEMON" })) as unknown[]).toMatchObject([{ id: lemon.id, data: { text: "Lemon drizzle" } }]);
+    expect((await call("records.list", "notes", { filter: { tags: ["cake"] } })) as unknown[]).toHaveLength(1);
+    expect(await call("records.get", "notes", plum.id)).toMatchObject({ data: { done: true } });
+
+    const sent = JSON.stringify(server.state.requests.slice(from).map((r: any) => r.body)) + JSON.stringify(server.state.records);
+    for (const word of ["Plum", "Lemon", "cake", "done"]) expect(sent).not.toContain(word);
+    expect(server.state.records.every((r: any) => r.ciphertext && !("data" in r))).toBe(true);
+  });
+
+  it("cannot read an encrypted collection on a device that holds no key for it", async () => {
+    const { call, server, store } = await running("", [], NOTES);
+    await call("records.create", "notes", { text: "Plum crumble" });
+    await keysFor(store).moveToNewKey("probe", "notes");
+    store.write("collection_device_key", null);
+    await keysFor(store).ready(true);
+    await expect(call("records.list", "notes")).rejects.toThrow(/no key for probe's notes/);
+    expect(JSON.stringify(server.state.records)).not.toContain("Plum");
+  });
+});
 
 describe("extension tabs", () => {
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
