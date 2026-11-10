@@ -1,6 +1,6 @@
 # Key-wrapped tokens and end-to-end encrypted collections
 
-Branch `feat/key-wrapped-tokens`, commits `cd7534c` (server), `0997858` (app) `c94892b` (fixes from two review rounds) and a later commit with fixes from a third full re-review.
+Branch `feat/key-wrapped-tokens`, commits `cd7534c` (server), `0997858` (app) `c94892b` (fixes from two review rounds), and later fix commits from a third full re-review (`140e576`, `a7316f6`) and for the medium review residuals.
 
 ## Summary
 
@@ -47,9 +47,11 @@ Revoke and re-key, step by step:
 2. It makes a new collection key and re-encrypts every record.
 3. It wraps the new key for every remaining holder of the current key (other devices and other key tokens) using their public keys. No secrets are needed.
 4. It sends `PUT /extensions/:id/encryption/:collection` with `key_version`, `records [{id, updated_at, ciphertext}]`, `grants` and `revoke_session_ids`.
-5. The server refuses the change in a workspace with more than one member, and refuses a re-key from a session that does not hold the current key. In one transaction with row locks, it checks that the version is current + 1, that the set of record ids and every `updated_at` (to the millisecond) are unchanged (otherwise 409), and that grants exist for every remaining holder and for the calling device (otherwise 422). It then rewrites the records, deletes grants of older key versions and destroys the revoked sessions.
+5. The server refuses to turn encryption on in a workspace with more than one member (the check and `Account#add_member` both lock the account row), and refuses a re-key from a session that does not hold the current key. A re-key is allowed after another member joined, so a leaked key can still be rotated. In one transaction with row locks, it checks that the version is current + 1, that the set of record ids and every `updated_at` (to the millisecond) are unchanged (otherwise 409), and that grants exist for every remaining holder and for the calling device (otherwise 422). It then rewrites the records, deletes grants of older key versions and destroys the revoked sessions.
 
-Enabling encryption uses the same endpoint with version 1. It also redacts earlier AI undo history for that collection's tools: `ai_actions.arguments` becomes `{id}`, `result` and `undo` become NULL, and the summary becomes a generic text.
+Enabling encryption uses the same endpoint with version 1. It also redacts earlier AI history for that collection's tools: `ai_actions.arguments` becomes `{id}`, `result` and `undo` become NULL, and the summary becomes a generic text. Every `ai_runs` row whose transcript names one of those tools loses its transcript and pending question, and its reply is replaced with a note.
+
+Disabling an extension deletes its install row but keeps its records and wrapped keys. When the extension is enabled again, the new install takes each collection's key version from the highest version among its ciphertext records and its wrapped keys, so the collection stays encrypted.
 
 ## Request flow
 
@@ -107,7 +109,7 @@ The secret still protects everything. Without it the token's private key cannot 
 | Revoke and re-key | A copy of an old key cannot read records written after rotation | `app/controllers/api/v1/extension_encryptions_controller.rb`, `clients/app/src/collection_keys.ts` |
 | Per-collection grants; 403 everywhere else, plain collections included | Least privilege for MCP clients | `app/models/mcp_workspace.rb` (`run_extension`), the extension records API controller |
 | No `ApiScope` rule for `collection_keys` or `extension_encryptions`; only app full sessions create key tokens | A scoped token re-keying, granting keys or overwriting records with garbage ciphertext | `app/models/api_scope.rb` |
-| AI history redaction on enable; no plain undo log afterwards | Plaintext left in `ai_actions` | `app/controllers/api/v1/extension_encryptions_controller.rb`, `app/models/mcp_workspace.rb` |
+| AI history redaction on enable (`ai_actions` and the transcripts and replies of `ai_runs` that called the collection's tools); no plain undo log afterwards | Plaintext left in AI history | `app/controllers/api/v1/extension_encryptions_controller.rb`, `app/models/mcp_workspace.rb` |
 | Optimistic concurrency (`updated_at` check) and row locks on re-key | Lost writes during re-encryption | `app/controllers/api/v1/extension_encryptions_controller.rb` |
 | Every record save re-reads the collection's key version under `FOR SHARE` on the install row (`match_current_key`) | A write racing a re-key storing plain text, or ciphertext under a key that was just dropped | `app/models/extension_record.rb` |
 | Key tokens only on the JSON API and `/mcp`, only the extension records controller, only `read:extensions` and `write:extensions` scopes | A key token reading other data through `/changes` or web pages, or minting other tokens through settings | `app/controllers/concerns/authentication.rb`, `app/controllers/api/v1/base_controller.rb`, `app/models/session.rb` |
@@ -127,10 +129,10 @@ The secret still protects everything. Without it the token's private key cannot 
 | Search and validation only work under a token | Medium | The server searches and validates only during a key token request. App devices search on the device by downloading the collection (up to 5000 records) per list call. Device writes skip server-side schema validation because the server cannot read them. | Validate against the manifest schema on the device; local index or cache. |
 | Metadata visible to the server | Medium | Record counts, ids, sizes (ciphertext length is close to plaintext length), created and updated times, which collections exist, which tokens hold which grants, last-used IPs and change feed entries. | Pad to size buckets. Little else is possible without a different architecture. |
 | Device private key in `localStorage` | Medium | Stored as PKCS8 because a CryptoKey cannot be put in `localStorage`. Anyone with the device's disk or profile gets all keys of that device. | Non-extractable key in IndexedDB, or the OS keychain through Tauri. |
-| Shared workspaces | Medium (feature gap) | Grants go only to the current identity's sessions, so encryption is refused in a workspace with more than one member. A member invited after encryption gets ciphertext only and cannot re-key. | Member-to-member grants. |
+| Shared workspaces | Medium (feature gap) | Grants go only to the current identity's sessions, so turning encryption on is refused in a workspace with more than one member. A member invited after encryption gets ciphertext only; the identity that holds the key can still re-key. | Member-to-member grants. |
 | Reverse proxies or load balancers that log Authorization headers | Medium | They would capture tokens. Outside the app's control. | Configure proxies not to log the header; document it. |
 | Old database backups | Low to medium | An old backup holds old-version ciphertext. Someone with an old key, such as a revoked token's secret plus a backup that still holds its encrypted private key and grants, can read records as they were then. | Backup retention limits; rotate after a leak. |
-| In-app AI on encrypted collections | Low to medium | The assistant does not see encrypted collections' tools. Earlier AI run transcripts (`ai_runs`, messages) may still hold plain text read before encryption; only `ai_actions` are redacted. | Redact or delete transcripts on enable. |
+| In-app AI on encrypted collections | Low | The assistant does not see encrypted collections' tools. Runs that called them are redacted on enable, but a prompt the user typed is kept, and a run still in progress at that moment can save its transcript after the redaction. | Redact again when such a run finishes. |
 | Unknown session id vs wrong secret timing | Low | A database lookup versus a digest compare reveals whether an id exists. Ids are random UUIDs and throttling limits attempts. | Do a dummy digest compare on a miss. |
 | Throttle store | Low | The limit uses `Rails.cache`, which is solid_cache (shared across processes) in production. A deploy without a shared cache would count per process. | Keep a shared cache store in production. |
 | Last-used IP behind a misconfigured proxy | Low | `request.remote_ip` is the proxy's IP. | Configure trusted proxies. |
@@ -149,15 +151,16 @@ The secret still protects everything. Without it the token's private key cannot 
 
 | Check | Result |
 | --- | --- |
-| `bin/rails test`, one worker | 278 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
-| `test/integration/end_to_end_collections_test.rb` (12 tests) | Pass; each assertion added for a review fix fails without that fix |
+| `bin/rails test`, one worker | 279 runs, 0 failures (includes `test/models/collection_crypto_test.rb`) |
+| `test/integration/end_to_end_collections_test.rb` (13 tests) | Pass; each assertion added for a review fix fails without that fix |
 | `clients/app`: `npm run check` | Clean |
 | `clients/app`: `npm test` | 29 files, 266 tests pass, including the interop vector and host tests |
 | Desktop: `npm run build` (vite) | Compiles |
 
 What the integration tests cover:
 
-- The database holds no plaintext (raw SQL over `extension_records` and `ai_actions`, including `result` and `undo`).
+- The database holds no plaintext (raw SQL over `extension_records`, `ai_actions` including `result` and `undo`, and `ai_runs` transcripts and replies); a run that never called the collection's tools is kept.
+- Disabling and enabling an extension keeps its collections encrypted.
 - A token cannot reach collections it has no key for, over REST, MCP, or on a plain collection.
 - Expired tokens, revoked tokens, and use of the plain token value fail.
 - Revoke and re-key: the old key cannot read new records, and a remaining token still works.
@@ -165,7 +168,7 @@ What the integration tests cover:
 - A token in a query string returns 400 and never appears in the log or response (the test fails without the new log filter).
 - The throttle returns 429 while non-`aqm_` tokens are unaffected.
 - A key token gets 403 on `/changes`, 401 on web pages, and cannot be made with settings scopes.
-- A session without the current key cannot grant itself one, make a token holding one, or re-key, and no session in a two-member workspace can re-key.
+- A session without the current key cannot grant itself one, make a token holding one, or re-key. In a two-member workspace the key holder can still re-key, but no one can turn encryption on.
 - One device holds keys for the same collection in two workspaces.
 - An MCP write to an encrypted collection still leaves an `ai_actions` row, without its contents.
 - A write validated before a collection moved to a new key is refused at save.
@@ -176,13 +179,12 @@ Not run: the Rust shell was not rebuilt and the desktop app was not launched.
 
 ## Review residuals
 
-Two adversarial review rounds ran. Round 1 found three high issues: a key token reading other data through `/changes`, a keyless session re-keying and wiping a collection, and writes racing a re-key. Round 2 found one more high issue: a keyless session granting itself a junk key, then re-keying. A third full re-review of the diff found one more high issue of the same kind: a session without the key could make a key token holding a junk grant, and the owner's next re-key would wrap the new key for it. It also found that the `collection_keys` unique index left out `account_id`, so a device could not hold keys for the same collection in two workspaces, and that the 365-day expiry left no slack for the device's clock. All of these are fixed, each with a test that fails without its fix. The findings below are medium or low and were not fixed.
+Two adversarial review rounds ran. Round 1 found three high issues: a key token reading other data through `/changes`, a keyless session re-keying and wiping a collection, and writes racing a re-key. Round 2 found one more high issue: a keyless session granting itself a junk key, then re-keying. A third full re-review of the diff found one more high issue of the same kind: a session without the key could make a key token holding a junk grant, and the owner's next re-key would wrap the new key for it. It also found that the `collection_keys` unique index left out `account_id`, so a device could not hold keys for the same collection in two workspaces, and that the 365-day expiry left no slack for the device's clock. All of these are fixed, each with a test that fails without its fix.
+
+The three medium residuals were fixed afterwards, each with a test that fails without its fix: turning an extension off and on dropped the opt-in (a re-enabled install now restores it from ciphertext records and wrapped keys); a member added after encryption blocked every re-key (re-keys are now allowed, and the member check for turning encryption on runs under the account lock that `add_member` also takes); and `ai_runs` transcripts kept record text (they are now redacted on enable). The findings below are low and were not fixed.
 
 | Finding | Severity | Detail | Possible fix |
 | --- | --- | --- | --- |
-| Turning an extension off and on drops the opt-in | Medium | Disabling destroys the install row that holds `encrypted_collections`. Records keep their ciphertext, but a re-enabled install starts with `{}`, so new writes are stored in plain form next to the old ciphertext and the wrapped keys are orphaned. | Derive the opt-in from `collection_keys` rows when the install is recreated, or refuse to disable an extension with encrypted collections. |
-| A member added after encryption blocks re-keys | Medium | Nothing stops `Account#add_member` after a collection is encrypted. From then on the owner cannot re-key, so a leaked key cannot be rotated (revoking the session still cuts the token off). The member-count check also runs outside the transaction without a lock. | Refuse invitations while a collection is encrypted, or build member-to-member grants; move the check inside the locked transaction. |
-| Earlier AI run transcripts | Medium | `redact_ai_history` covers `ai_actions` only. `ai_runs` transcripts and replies may hold record text read before encryption. | Redact or delete those transcripts on enable. |
 | The device trusts the server's holder list | Low (under this threat model) | During a re-key `moveToNewKey` wraps the new key for every holder the server lists. A modified server could add its own public key and receive the new key. This is the same trust as the "server that changes its own code" hole. | Show holders for confirmation; pin known device keys on each device. |
 | Grants of another identity make a re-key impossible | Low | `previous_holders` counts sessions of any identity, but grants can only go to the caller's identity. Leftover rows from a former member would make the "must be wrapped for X" check fail every time. | Delete a member's grants when they leave; skip holders the caller cannot grant to. |
 | Rare deadlock on first encryption | Low | Enabling locks the install and then updates `ai_actions`. `Ai::Executor` may lock an action and then take the install `FOR SHARE`. Postgres aborts one of the two transactions (40P01); nothing hangs. | Redact AI history after the commit, or lock in the same order. |

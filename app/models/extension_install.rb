@@ -20,6 +20,11 @@ class ExtensionInstall < ApplicationRecord
   validates :version, format: { with: /\A\d+\.\d+\.\d+\z/ }
   validate :declaration_is_valid
 
+  # Disabling an extension deletes its install but keeps its records and
+  # wrapped keys, so enabling it again must not treat an encrypted
+  # collection as plain.
+  before_create :restore_encrypted_collections
+
   # A JSON Schema the declaration supplied, with references outside the
   # schema itself refused so validation never reaches the network.
   def self.schemer(schema)
@@ -62,13 +67,21 @@ class ExtensionInstall < ApplicationRecord
   end
 
   # Earlier AI changes to a collection that is now end-to-end encrypted kept
-  # its data in their arguments, summary, result and undo snapshot.
+  # its data in their arguments, summary, result and undo snapshot. A run
+  # that called one of the collection's tools kept what they returned in its
+  # transcript, and its reply may quote it.
   def redact_ai_history(collection)
     names = tools.select { _1["collection"] == collection.to_s }.map { tool_name(_1) }
+    return if names.empty?
     AiAction.where(account_id: account_id, tool: names).find_each do |action|
       action.update_columns(arguments: action.arguments.slice("id"), result: nil, undo: nil,
         summary: "#{name}: #{action.tool.delete_prefix("#{extension_id.tr('-', '_')}_").tr('_', ' ')} (end-to-end encrypted record)")
     end
+    # The transcript is in each provider's own shape, but every shape names
+    # the tool as a JSON string.
+    called = names.map { |n| AiRun.sanitize_sql_array([ "ai_runs.transcript::text LIKE ?", "%#{AiRun.sanitize_sql_like(n.to_json)}%" ]) }.join(" OR ")
+    AiRun.where(account_id: account_id).where(called).update_all(transcript: [], question: nil,
+      reply: "Removed: this answer read #{name} records that are now end-to-end encrypted.", updated_at: Time.current)
   end
 
   def records(collection)
@@ -76,6 +89,12 @@ class ExtensionInstall < ApplicationRecord
   end
 
   private
+
+  def restore_encrypted_collections
+    from_records = account.extension_records.where(extension_id: extension_id).where.not(ciphertext: nil).group(:collection).maximum(:key_version)
+    from_keys = CollectionKey.where(account_id: account_id, extension_id: extension_id).group(:collection).maximum(:key_version)
+    self.encrypted_collections = from_keys.merge(from_records) { |_, a, b| [ a, b ].max }.merge(encrypted_collections)
+  end
 
   def declaration_is_valid
     unless declaration.is_a?(Hash)

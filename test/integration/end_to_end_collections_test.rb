@@ -106,7 +106,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   def stored_text
-    ActiveRecord::Base.connection.select_rows("SELECT data, ciphertext FROM extension_records UNION ALL SELECT arguments::text || summary, coalesce(result::text, '') || coalesce(undo::text, '') FROM ai_actions").flatten.compact.join("\n")
+    ActiveRecord::Base.connection.select_rows("SELECT data, ciphertext FROM extension_records UNION ALL SELECT arguments::text || summary, coalesce(result::text, '') || coalesce(undo::text, '') FROM ai_actions UNION ALL SELECT transcript::text, coalesce(reply, '') FROM ai_runs").flatten.compact.join("\n")
   end
 
   test "a token carrying a collection's key reads, searches and writes it while the server stores only ciphertext" do
@@ -115,8 +115,13 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     bread_id = json["id"]
     refute rpc(@app_session.token, "recipes_update", { id: bread_id, name: "Banana nut bread", servings: 8 })["isError"]
     assert_includes stored_text, "Banana", "the undo log held the record before encryption"
+    AiRun.create!(user: @user, account: @account, prompt: "rename my bread", status: "done", reply: "Renamed Banana nut bread.",
+      transcript: [ { "role" => "assistant", "content" => [ { "type" => "tool_use", "name" => "recipes_update", "input" => BREAD } ] } ])
+    unrelated = AiRun.create!(user: @user, account: @account, prompt: "plan my day", status: "done", reply: "Done.",
+      transcript: [ { "role" => "assistant", "content" => [ { "type" => "tool_use", "name" => "list_tasks", "input" => {} } ] } ])
     move_to_new_key("recipes")
     assert_response :success, response.body
+    assert_equal "Done.", unrelated.reload.reply, "a run that never called the collection's tools is kept"
     _, token = key_token([ %w[recipes recipes] ])
 
     get "/api/v1/extensions/recipes/records/recipes", params: { query: "banana" }, headers: bearer(token)
@@ -193,7 +198,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_match(/scopes must be read:extensions/i, json["error"])
   end
 
-  test "only a holder of the current key, in a one-member workspace, can move a collection to a new key" do
+  test "only a holder of the current key can move a collection to a new key, and only a one-member workspace can turn encryption on" do
     post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
     move_to_new_key("recipes")
     record = @account.extension_records.sole
@@ -222,8 +227,23 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     _, other, = create_workspace("other@example.com")
     @account.add_member(other, role: :member)
     move_to_new_key("recipes")
+    assert_response :success, "a holder can still rotate a leaked key once another member joined"
+    move_to_new_key("people", extension_id: "people")
     assert_response :unprocessable_entity
     assert_match "one member", json["error"]
+  end
+
+  test "disabling and enabling an extension keeps its collections encrypted" do
+    post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
+    move_to_new_key("recipes")
+    move_to_new_key("recipes")
+    assert_response :success, response.body
+    delete "/api/v1/extensions/recipes", headers: @desktop
+    assert_response :no_content
+    put "/api/v1/extensions/recipes", params: MANIFESTS["recipes"].slice("name", "version", "collections", "tools").to_json, headers: @desktop
+    assert_equal({ "recipes" => 2 }, json["encrypted_collections"])
+    post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
+    assert_response :forbidden, "a plain write next to the ciphertext is still refused"
   end
 
   test "one device holds keys for the same collection in two workspaces" do

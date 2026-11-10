@@ -16,13 +16,18 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     collection = params[:collection].to_s
     raise ActiveRecord::RecordNotFound unless install.collection?(collection)
 
-    # Grants go only to the caller's own sessions, so another member would
-    # lose the collection.
-    raise CollectionKeyGrants::Invalid, "end-to-end encryption is only available in a workspace with one member" if account.memberships.count > 1
-
     ActiveRecord::Base.transaction do
+      # Account#add_member takes the same lock, so no member joins between
+      # this check and the commit.
+      account.lock!
       install.lock!
       current = install.key_version(collection)
+      # Grants go only to the caller's own sessions, so turning encryption on
+      # would cut other members off. A re-key changes nothing for them: only
+      # a holder of the current key can make it.
+      if current.nil? && account.memberships.count > 1
+        raise CollectionKeyGrants::Invalid, "end-to-end encryption is only available in a workspace with one member"
+      end
       version = (current || 0) + 1
       raise CollectionKeyGrants::Invalid, "key version must be #{version}" unless params[:key_version].to_i == version
       if current && !previous_holders(install, collection).exists?(id: Current.session.id)
