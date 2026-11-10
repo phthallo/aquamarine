@@ -930,6 +930,8 @@ export class Store extends EventTarget {
       }
     }
     for (const page of this.pages.values()) if (page.parent_id === local) page.parent_id = id;
+    for (const record of [...this.tasks.values(), ...this.projects.values()]) if (record.page_id === local) record.page_id = id;
+    for (const routine of this.routines.values()) for (const step of routine.steps || []) if (step.page_id === local) step.page_id = id;
     for (const entry of this.outbox) {
       if ("id" in entry && entry.id === local) entry.id = id;
       if ("ids" in entry) entry.ids = entry.ids.map((i) => (i === local ? id : i));
@@ -938,6 +940,10 @@ export class Store extends EventTarget {
       if ("attrs" in entry) {
         if (entry.attrs.parent_id === local) entry.attrs.parent_id = id;
         if (entry.attrs.project_id === local) entry.attrs.project_id = id;
+        if (entry.attrs.page_id === local) entry.attrs.page_id = id;
+        if (entry.kind === "routine.create" || entry.kind === "routine.update") {
+          for (const step of entry.attrs.steps_attributes || []) if (step.page_id === local) step.page_id = id;
+        }
       }
     }
   }

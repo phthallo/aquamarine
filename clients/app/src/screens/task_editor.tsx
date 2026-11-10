@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
-import { EditorRow, Field, TagsField, CategoryField, LocationField, splitTags } from "./shared_fields";
-import { AlignLeft, CalendarX2, Check, Clock, Flag, Folder, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
+import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
+import { AlignLeft, CalendarX2, Check, Clock, FileText, Flag, Folder, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
 
 const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -69,6 +69,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [duration, setDuration] = createSignal(task.duration_minutes ? String(task.duration_minutes) : "");
   const [priority, setPriority] = createSignal(String(task.priority ?? 0));
   const [projectId, setProjectId] = createSignal(task.project_id || "");
+  const [pageId, setPageId] = createSignal(task.page_id || "");
   const [recurrence, setRecurrence] = createSignal(task.recurrence || "");
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
@@ -142,6 +143,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       duration_minutes: duration() ? Number(duration()) : null,
       priority: Number(priority()),
       project_id: projectId() || null,
+      page_id: pageId() || null,
       recurrence: recurrence() || null,
       tags: splitTags(tags()),
       category: category().trim(),
@@ -149,15 +151,21 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     };
   }
 
+  // Saves first so edits made in the sheet are not lost on the way out.
+  async function openPage() {
+    if (await save()) window.location.hash = `#/page/${pageId()}`;
+  }
+
   async function save() {
     if (!title().trim()) {
       titleInput.focus();
-      return;
+      return false;
     }
     clearTimeout(parseTimer);
     setStatus("Saving");
     // Enter inside the debounce window: parse first so fragments still get their fields.
     await parseNow();
+    setPageId(linkedPage(props.store, pageId(), title()) || "");
     const ok = await attempt(async () => {
       // A view's placement (board column, matrix cell) has no control here.
       const saved = id ? await props.store.updateTask(id, attrs()) : await props.store.createTask({ ...props.patch, ...attrs() });
@@ -165,6 +173,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     });
     setStatus("");
     if (ok) props.onClose(true);
+    return ok;
   }
 
   async function addSubtask() {
@@ -265,6 +274,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </select>
         </Field>
         <CategoryField store={props.store} prefix="task" placeholder="Add category" value={category()} onInput={typed("category", setCategory)} />
+      </EditorRow>
+      <EditorRow icon={<FileText />}>
+        <Field id="task-page_id" label="Page">
+          <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
+        </Field>
       </EditorRow>
       <EditorRow icon={<Tag />}>
         <TagsField store={props.store} prefix="task" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />

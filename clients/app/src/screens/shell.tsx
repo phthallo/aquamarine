@@ -1,10 +1,10 @@
 import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
-import { Sun, Inbox, ListChecks, CalendarDays, FolderKanban, Repeat, FileText, Search, Bell, Plus, Settings, Timer, ChartColumn, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu } from "lucide-solid";
+import { Sun, ListChecks, CalendarDays, Repeat, FileText, Search, Bell, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Puzzle, Rows3, FolderPlus, Check, RotateCw, Moon, SunMoon, FolderOpen, Sparkles, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox } from "lucide-solid";
 import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { AiContext, Page, Routine, Task } from "../types";
+import type { AiContext, Page, Project, Routine, Task } from "../types";
 import { AiBar, collectContext } from "./ai_bar";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -19,6 +19,8 @@ import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type
 import { SETTINGS_TABS, confirmSignOut } from "./settings";
 import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
+import { currentRoute, INBOX_FILTER } from "../merged_routes";
+import { projectEditor } from "./projects";
 import { tagRoute } from "./tag";
 import { TagMenu } from "./tag_menu";
 import { captureDialog, taskSheet } from "./tasks";
@@ -62,18 +64,15 @@ export interface Nav {
 
 const NAV: [string, string, Icon][] = [
   ["today", "Today", Sun],
-  ["inbox", "Inbox", Inbox],
   ["tasks", "Tasks", ListChecks],
   ["calendar", "Calendar", CalendarDays],
-  ["projects", "Projects", FolderKanban],
   ["routines", "Routines", Repeat],
   ["pages", "Pages", FileText]
 ];
-// Reached from a task, the Today header or the palette. The palette and
-// notifications open over the app from the sidebar header instead.
+// Reached from a task or the palette. The palette and notifications open
+// over the app from the sidebar header instead.
 const MORE: [string, string, Icon][] = [
-  ["focus", "Focus", Timer],
-  ["report", "Report", ChartColumn]
+  ["focus", "Focus", Timer]
 ];
 
 // The signed-in app: sidebar on the left and the workspace (tabs, panes and
@@ -173,6 +172,11 @@ export function Shell(props: { store: Store }) {
 
   function navigate(force = false) {
     const next = routeFromHash();
+    const merged = currentRoute(next);
+    if (merged.route !== next) {
+      ws.showInTab(merged.route, merged.filter ? { filter: merged.filter } : {});
+      return;
+    }
     if (next === route() && screen && !force) return;
     screen?.dispose?.();
     setRoute(next);
@@ -216,12 +220,16 @@ export function Shell(props: { store: Store }) {
 
   // Tag chips sit inside rows and cards that open on click, so the chip is
   // caught in the capture phase before the row's own handler runs.
+  // Project chips open that project's tasks the same way.
   function tagClick(e: MouseEvent) {
-    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag]");
-    if (!chip?.dataset.tag) return;
+    const chip = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-tag], [data-project]");
+    if (!chip) return;
+    const { tag, project } = chip.dataset;
+    if (!tag && !project) return;
     e.preventDefault();
     e.stopPropagation();
-    nav.go(tagRoute(chip.dataset.tag));
+    if (tag) nav.go(tagRoute(tag));
+    else nav.open("tasks/list", { filter: { project_id: project } });
   }
 
   // Right-clicking a chip opens the tag's colour menu instead of the row's own menu.
@@ -282,7 +290,7 @@ export function Shell(props: { store: Store }) {
   const head = () => route().split("/")[0];
   const activePage = () => (head() === "page" ? route().split("/")[1] : null);
   let tree: { create(kind: "folder" | "section"): void } | undefined;
-  const badge = (key: string) => (key === "inbox" ? store().inbox.length : 0);
+  const badge = (key: string) => (key === "tasks" ? store().inbox.length : 0);
   const sidebar = sidebarWidth(s);
   const builtinItems: NavItem[] = NAV.map(([route, label, icon]) => ({ route, label, icon }));
   // The same objects come back while nothing changed, so the list keeps its rows.
@@ -321,10 +329,12 @@ export function Shell(props: { store: Store }) {
       go("Settings", Settings, "settings"),
       ...SETTINGS_TABS.map((tab) => go(`Settings: ${tab}`, Settings, `settings/${tab.toLowerCase()}`)),
       go("Search", Search, "search"),
+      { label: "Inbox", kind: "Go", glyph: Inbox, aliases: ["unscheduled"], run: () => nav.open("tasks/list", { filter: { ...INBOX_FILTER } }) },
       { label: "Notifications", kind: "Go", glyph: Bell, run: () => setNotifOpen(true) },
       { label: "Capture", kind: "Do", glyph: Plus, keys: "Mod+N", aliases: ["quick add"], run: () => captureDialog(s) },
       { label: "New task", kind: "Do", glyph: SquareCheck, aliases: ["add task"], run: () => nav.newTask() },
       { label: "New page", kind: "Do", glyph: Plus, aliases: ["new note", "new file"], run: () => nav.newPage() },
+      { label: "New project", kind: "Do", glyph: Folder, run: () => projectEditor(s).then((id) => id && nav.open("tasks/list", { filter: { project_id: id } })) },
       { label: "New folder", kind: "Do", glyph: FolderPlus, run: () => tree?.create("folder") },
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
@@ -347,6 +357,7 @@ export function Shell(props: { store: Store }) {
       ...(hostFor(s)?.views() || []).map((v) => go(v.name, VIEW_ICONS[v.icon] || Puzzle, viewRoute(v.extensionId, v.id))),
       ...(hostFor(s)?.commands() || []).map((c) => ({ label: `${c.extensionName}: ${c.name}`, kind: "Extension", glyph: Puzzle, run: () => attempt(() => hostFor(s)!.runCommand(c.extensionId, c.id)) })),
       ...(s.pageList as Page[]).map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => nav.page(p.id) })),
+      ...st.projectList.map((p: Project) => ({ label: p.name, kind: "Project", glyph: Folder, run: () => nav.open("tasks/list", { filter: { project_id: p.id } }) })),
       ...(s.routineList as Routine[]).map((r) => ({ label: r.name, kind: "Routine", glyph: r.icon || Repeat, run: () => nav.routine(r.id) })),
       ...(s.openTasks as Task[]).map((t) => ({ label: t.title, kind: "Task", glyph: "○", run: () => taskSheet(s, t.id) }))
     ];
@@ -385,7 +396,7 @@ export function Shell(props: { store: Store }) {
               <Show when={store().unreadCount}><span class="dot">{store().unreadCount}</span></Show>
             </PopoverTrigger>
             <PopoverContent class="notif-pop">
-              <Notifications store={s} nav={popNav} compact />
+              <Notifications store={s} nav={popNav} />
             </PopoverContent>
           </Popover>
           <button class="tool" onClick={() => captureDialog(s)} title="Capture (Ctrl N)" aria-label="Capture"><Plus size={16} /></button>

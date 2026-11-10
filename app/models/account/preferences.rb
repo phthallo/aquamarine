@@ -6,7 +6,7 @@ module Account::Preferences
   ACCENTS = %w[blue teal green amber rose violet gray].freeze
   FONTS = %w[sans serif mono].freeze
   DENSITIES = %w[comfortable compact].freeze
-  START_PAGES = %w[today inbox calendar pages routines].freeze
+  START_PAGES = %w[today tasks calendar pages routines].freeze
   WEEK_STARTS = %w[monday sunday].freeze
   TIME_FORMATS = %w[24h 12h].freeze
   DATE_FORMATS = %w[day_month month_day dmy mdy iso].freeze
@@ -35,7 +35,6 @@ module Account::Preferences
     "routine_reminders" => true,
     "routine_halfway_cue" => true,
     "sync_interval_minutes" => 15,
-    "sidebar_sections" => %w[inbox today tasks calendar projects pages routines report],
     "double_click_new_tab" => true,
     "double_click_ms" => 225,
     "custom_css" => "",
@@ -51,7 +50,7 @@ module Account::Preferences
 
   BOOLEANS = %w[inbox_zero_required daily_report_email weekly_report_email routine_reminders routine_halfway_cue ai_enabled double_click_new_tab].freeze
   INTEGERS = %w[focus_minutes break_minutes default_task_minutes sync_interval_minutes double_click_ms].freeze
-  LISTS = %w[work_days sidebar_sections].freeze
+  LISTS = %w[work_days].freeze
   # Hash preferences the clients edit in place: the global task filter
   # (string fields read by the shared task views), and the pane layout, the
   # Today dashboard, the theme token overrides and the saved themes, whose

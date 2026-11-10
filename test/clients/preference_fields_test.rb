@@ -25,7 +25,6 @@ class PreferenceFieldsTest < ActiveSupport::TestCase
     assert_equal Account::Preferences::DENSITIES, options.call("density")
     assert_equal Account::Preferences::START_PAGES, options.call("start_page")
     assert_equal Account::Preferences::TASK_VIEWS, options.call("task_view")
-    assert_equal Account::Preferences::DEFAULTS["sidebar_sections"], options.call("sidebar_sections")
     assert_equal Account::Preferences::WEEK_STARTS, options.call("week_start")
     assert_equal Account::Preferences::TIME_FORMATS, options.call("time_format")
     assert_equal Account::Preferences::DATE_FORMATS, options.call("date_format")

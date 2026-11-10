@@ -5,6 +5,7 @@ class Project < ApplicationRecord
 
   COLORS = Tag::COLORS
 
+  belongs_to :page, optional: true
   has_many :tasks, dependent: :nullify
 
   validates :name, presence: true, length: { maximum: 80 }

@@ -23,9 +23,8 @@ export const PREFERENCE_GROUPS = [
       { key: "accent", label: "Accent", type: "accent", options: ACCENTS },
       { key: "font", label: "Font", type: "segment", options: [["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]] },
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
-      { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["inbox", "Inbox"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
+      { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
-      { key: "sidebar_sections", label: "Sidebar", type: "checks", options: [["inbox", "Inbox"], ["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["projects", "Projects"], ["pages", "Pages"], ["routines", "Routines"], ["report", "Report"]] },
       { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
     ]
   },

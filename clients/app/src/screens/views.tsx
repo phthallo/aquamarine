@@ -5,6 +5,7 @@ import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt } from "../notify";
 import { autoplan } from "./tasks";
+import { ProjectBar } from "./projects";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
 import { CalendarClock, ChevronDown, ListFilter, Plus } from "lucide-solid";
@@ -106,6 +107,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             ]} />
           </div>
         </header>
+        <ProjectBar store={props.store} filter={filter()} onFilter={setFilter} openPage={props.nav.page} />
       </Show>
       <Show when={props.compact}>
         <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={() => setShowFilter(!showFilter())}>

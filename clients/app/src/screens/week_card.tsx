@@ -1,7 +1,6 @@
 import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
-import { mountScreen, useStore } from "../solid";
+import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Nav, Screen } from "./shell";
 import type { Report } from "../types";
 import { Button } from "~/ui/button";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate } from "../format";
@@ -12,7 +11,8 @@ function localDate(ymd: string): Date {
   return new Date(y, m - 1, d);
 }
 
-export function ReportView(props: { store: Store }) {
+// The Today card with a week's focus time, finished tasks and routine runs.
+export function WeekCard(props: { store: Store }) {
   const store = useStore(props.store);
   // Undefined means this week in the workspace's timezone; the server picks it.
   const [anchor, setAnchor] = createSignal<string | undefined>(undefined);
@@ -36,14 +36,12 @@ export function ReportView(props: { store: Store }) {
 
   return (
     <>
-      <header>
-        <h1>{data() ? `Week of ${fmtDayMonth(localDate(data()!.week.start))}` : "Report"}</h1>
-        <div class="actions">
-          <Button size="sm" variant="ghost" aria-label="Previous week" disabled={!data()} onClick={() => setAnchor(data()!.week.previous)}>‹</Button>
-          <Button size="sm" variant="ghost" onClick={() => setAnchor(undefined)}>This week</Button>
-          <Button size="sm" variant="ghost" aria-label="Next week" disabled={!data()} onClick={() => setAnchor(data()!.week.next)}>›</Button>
-        </div>
-      </header>
+      <div class="week-nav">
+        <span class="muted">{data() ? `Week of ${fmtDayMonth(localDate(data()!.week.start))}` : ""}</span>
+        <Button size="sm" variant="ghost" aria-label="Previous week" disabled={!data()} onClick={() => setAnchor(data()!.week.previous)}>‹</Button>
+        <Button size="sm" variant="ghost" disabled={anchor() === undefined} onClick={() => setAnchor(undefined)}>This week</Button>
+        <Button size="sm" variant="ghost" aria-label="Next week" disabled={!data()} onClick={() => setAnchor(data()!.week.next)}>›</Button>
+      </div>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>{(r) => (
         <Show when={!r().empty} fallback={<p class="empty">Nothing recorded this week</p>}>
           <div class="stats section">
@@ -54,7 +52,7 @@ export function ReportView(props: { store: Store }) {
             <div class="stat"><div class="v">{r().routines_finished}</div><div class="l">routines finished</div></div>
           </div>
           <section class="section">
-            <h2>By day</h2>
+            <h3>By day</h3>
             <div class="bars">
               <For each={r().by_day}>{(day) => (
                 <div class={day.date === r().peak_day ? "bar peak" : "bar"} title={`${fmtMinutes(day.focus_minutes) || "0 min"} focused, ${day.tasks_done} done`}>
@@ -68,7 +66,7 @@ export function ReportView(props: { store: Store }) {
           <div class="grid-2">
             <Show when={r().by_project.length}>
               <section class="section">
-                <h2>By project</h2>
+                <h3>By project</h3>
                 <table>
                   <tbody>
                     <For each={r().by_project}>{(row) => (
@@ -80,7 +78,7 @@ export function ReportView(props: { store: Store }) {
             </Show>
             <Show when={r().routine_runs.length}>
               <section class="section">
-                <h2>Routines</h2>
+                <h3>Routines</h3>
                 <table>
                   <tbody>
                     <For each={r().routine_runs}>{(run) => (
@@ -95,8 +93,4 @@ export function ReportView(props: { store: Store }) {
       )}</Show>
     </>
   );
-}
-
-export function reportScreen(store: Store, _nav: Nav): Screen {
-  return mountScreen(() => <ReportView store={store} />);
 }

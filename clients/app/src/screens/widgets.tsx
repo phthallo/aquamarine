@@ -12,6 +12,7 @@ import { render, outline, linkTargets } from "../markdown";
 import { TaskRow } from "./tasks";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
+import { INBOX_FILTER } from "../merged_routes";
 import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -340,7 +341,7 @@ function CountsWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <div class="counts">
-        <Count n={store().inbox.length} label="Inbox" route="inbox" />
+        <Count n={store().inbox.length} label="Inbox" route="tasks/list" filter={{ ...INBOX_FILTER }} />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
         <Count n={open().length} label="Open" route="tasks/list" />

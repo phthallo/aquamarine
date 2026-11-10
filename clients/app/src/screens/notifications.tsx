@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
-import { mountScreen, useStore } from "../solid";
+import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { Nav, Screen } from "./shell";
+import type { Nav } from "./shell";
 import type { Notification } from "../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
@@ -16,26 +16,26 @@ export function follow(nav: Pick<Nav, "go" | "task">, path: string | null | unde
   else if ((m = rest.match(/^pages\/([^/]+)$/))) nav.go(`page/${m[1]}`);
   else if ((m = rest.match(/^tasks\/([^/]+)$/))) nav.task(m[1]);
   else if (rest.startsWith("settings")) nav.go("settings");
-  else if (["today", "inbox", "tasks"].includes(rest)) nav.go(rest);
+  else if (["today", "tasks", "inbox"].includes(rest)) nav.go(rest);
   else return false;
   return true;
 }
 
-export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task">; compact?: boolean }) {
+// The sidebar's notification popover.
+export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task"> }) {
   const store = useStore(props.store);
   function open(n: Notification) {
     if (!n.read_at) attempt(() => props.store.markNotification(n.id));
     follow(props.nav, n.path);
   }
-  const readAll = () => <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>;
   return (
     <>
-      <Show when={!props.compact} fallback={<div class="pop-head">Notifications<Show when={store().unreadCount}>{readAll()}</Show></div>}>
-        <header>
-          <h1>Notifications</h1>
-          <Show when={store().unreadCount}><div class="actions">{readAll()}</div></Show>
-        </header>
-      </Show>
+      <div class="pop-head">
+        Notifications
+        <Show when={store().unreadCount}>
+          <Button size="sm" variant="outline" onClick={() => attempt(() => props.store.readAllNotifications())}>Mark all read</Button>
+        </Show>
+      </div>
       <For each={store().notificationList} fallback={<div class="empty">Nothing yet</div>}>{(n) => (
         <button class={n.read_at ? "notif" : "notif unread"} onClick={() => open(n)}>
           <span class="body">
@@ -47,8 +47,4 @@ export function Notifications(props: { store: Store; nav: Pick<Nav, "go" | "task
       )}</For>
     </>
   );
-}
-
-export function notificationsScreen(store: Store, nav: Nav): Screen {
-  return mountScreen(() => <Notifications store={store} nav={nav} />);
 }

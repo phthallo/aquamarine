@@ -15,6 +15,17 @@ describe("layout", () => {
     expect(normalizeLayout({ root: { type: "leaf", widgets: [{ kind: "toc" }] } }).root).toEqual({ type: "main" });
   });
 
+  it("reopens tabs saved on screens merged into Tasks and Today", () => {
+    const layout = normalizeLayout({ tabs: [{ route: "inbox" }, { route: "projects" }, { route: "report" }, { route: "notifications" }, { route: "tasks/list", filter: { tag: "x" } }] });
+    expect(layout.tabs).toEqual([
+      { route: "tasks/list", filter: { status: "inbox" } },
+      { route: "tasks" },
+      { route: "today" },
+      { route: "today" },
+      { route: "tasks/list", filter: { tag: "x" } }
+    ]);
+  });
+
   it("reads a layout saved with four side panes", () => {
     const layout = normalizeLayout({ panes: { left: { widgets: [{ kind: "toc" }], size: 300 }, bottom: { widgets: [{ kind: "tasks" }], hidden: true }, top: { widgets: [] } } });
     expect(layout.root.dir).toBe("row");

@@ -64,6 +64,28 @@ describe("task editor", () => {
     expect(await closed).toBeNull();
   });
 
+  it("makes the page picked with New only when the task saves", async () => {
+    const first = await open({});
+    const pages = () => first.store.pages.size;
+    const before = pages();
+    type(q(first.dialog, "#task-title"), "Read the lease");
+    button(first.dialog, "New").click();
+    button(first.dialog, "Close").click();
+    expect(await first.closed).toBeNull();
+    expect(pages()).toBe(before);
+
+    const closed = taskEditor(first.store, {});
+    await wait(0);
+    const dialog = document.querySelector<HTMLElement>(".task-editor")!;
+    type(q(dialog, "#task-title"), "Read the lease");
+    button(dialog, "New").click();
+    submit(dialog);
+    expect(await closed).toBe(true);
+    const page = [...first.store.pages.values()].find((p) => p.title === "Read the lease")!;
+    expect(pages()).toBe(before + 1);
+    expect([...first.store.tasks.values()].find((t) => t.title === "Read the lease")!.page_id).toBe(page.id);
+  });
+
   it("edits an existing task with its subtasks", async () => {
     const tasks = [
       { id: "t1", title: "Pack", status: "inbox", position: 1, tags: ["trip"], notes: "Light", priority: 2, location: "home" },

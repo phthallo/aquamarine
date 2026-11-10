@@ -48,11 +48,12 @@ class Api::V1::RoutinesController < Api::V1::BaseController
   # take `estimated_seconds` or the form's `estimated_minutes`.
   def routine_params
     permitted = params.permit(:name, :icon, :color, :finish_by, :halfway_cue, :sound, days: [],
-      steps_attributes: %i[id name icon estimated_seconds estimated_minutes optional position _destroy])
+      steps_attributes: %i[id name icon estimated_seconds estimated_minutes optional position page_id _destroy])
     permitted[:finish_by] = nil if permitted.key?(:finish_by) && permitted[:finish_by].blank?
     Array(permitted[:steps_attributes]).each do |step|
       minutes = step.delete(:estimated_minutes)
       step[:estimated_seconds] = (minutes.to_f * 60).round if minutes.present? && step[:estimated_seconds].blank?
+      step[:page_id] = account.pages.find(step[:page_id]).id if step[:page_id].present?
     end
     permitted
   end

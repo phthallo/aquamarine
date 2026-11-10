@@ -2,6 +2,7 @@ import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import { X } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import type { Page } from "../types";
 import { tagChipClass } from "../views/task_views";
 
 // A labelled control. The id ties the label to the input.
@@ -234,6 +235,42 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
 
 export function splitTags(text: string): string[] {
   return [...new Set(text.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
+}
+
+// A page link chosen with New. The note is made only when the record saves,
+// so a cancelled editor leaves no empty note behind.
+export const NEW_PAGE = "new";
+
+// The page id to save for a PageLinkField value, making the note for New.
+export function linkedPage(store: Store, value: string, title: string): string | null {
+  if (value !== NEW_PAGE) return value || null;
+  return store.createPage(title.trim() || "Untitled", "").id;
+}
+
+// Picks the note a task, project or routine step links to. With nothing
+// linked, New picks a note titled after the record; once linked, Open goes to it.
+export function PageLinkField(props: { store: Store; id: string; value: string; newTitle: () => string; onChange: (id: string) => void; onOpen?: (id: string) => void }) {
+  const store = useStore(props.store);
+  const pages = createMemo(() => {
+    const list = [...(store().pageList as Page[])];
+    const linked = props.value ? store().pages.get(props.value) : undefined;
+    if (linked && !list.includes(linked)) list.push(linked);
+    return list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+  });
+  return (
+    <div class="page-link">
+      <select id={props.id} value={props.value} onInput={(e) => props.onChange(e.currentTarget.value)}>
+        <option value="">No page</option>
+        <Show when={props.value === NEW_PAGE}>
+          <option value={NEW_PAGE} selected>New: {props.newTitle().trim() || "Untitled"}</option>
+        </Show>
+        <For each={pages()}>{(p) => <option value={p.id} selected={p.id === props.value}>{p.title || "Untitled"}</option>}</For>
+      </select>
+      <Show when={props.value} fallback={<button type="button" class="btn small" onClick={() => props.onChange(NEW_PAGE)}>New</button>}>
+        <Show when={props.onOpen}>{(open) => <button type="button" class="btn small" onClick={() => open()(props.value)}>Open</button>}</Show>
+      </Show>
+    </div>
+  );
 }
 
 export function knownTags(store: Store): string[] {
