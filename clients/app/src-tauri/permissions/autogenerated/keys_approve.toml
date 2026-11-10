@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-approve"
+description = "Enables the keys_approve command without any pre-configured scope."
+commands.allow = ["keys_approve"]
+
+[[permission]]
+identifier = "deny-keys-approve"
+description = "Denies the keys_approve command without any pre-configured scope."
+commands.deny = ["keys_approve"]

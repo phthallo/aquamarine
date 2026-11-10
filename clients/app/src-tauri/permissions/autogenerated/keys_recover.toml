@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-recover"
+description = "Enables the keys_recover command without any pre-configured scope."
+commands.allow = ["keys_recover"]
+
+[[permission]]
+identifier = "deny-keys-recover"
+description = "Denies the keys_recover command without any pre-configured scope."
+commands.deny = ["keys_recover"]

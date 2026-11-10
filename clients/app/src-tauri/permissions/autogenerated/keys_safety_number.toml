@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-safety-number"
+description = "Enables the keys_safety_number command without any pre-configured scope."
+commands.allow = ["keys_safety_number"]
+
+[[permission]]
+identifier = "deny-keys-safety-number"
+description = "Denies the keys_safety_number command without any pre-configured scope."
+commands.deny = ["keys_safety_number"]

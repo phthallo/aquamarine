@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-key-token"
+description = "Enables the keys_key_token command without any pre-configured scope."
+commands.allow = ["keys_key_token"]
+
+[[permission]]
+identifier = "deny-keys-key-token"
+description = "Denies the keys_key_token command without any pre-configured scope."
+commands.deny = ["keys_key_token"]
