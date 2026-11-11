@@ -799,8 +799,11 @@ describe("extension tabs", () => {
     // Script in the frame that clicks for itself, with no press by the person.
     (navigator as any).userActivation.isActive = false;
     root.querySelector<HTMLElement>("[data-go]")!.click();
+    pageBox.value = "hom";
+    pageBox.dispatchEvent(new Event("input"));
     await settle();
     expect(sent.slice(1)).toEqual([["go", "new"]]);
+    expect(root.querySelectorAll(".ext-combo-list li")).toHaveLength(0);
     frame.destroy();
   });
 

@@ -170,6 +170,8 @@ export interface FrameHandlers {
 const str = (v: unknown, max = 2000) => (typeof v === "string" && v.length <= max ? v : null);
 const strings = (v: unknown, count: number, max: number) =>
   Array.isArray(v) ? v.slice(0, count).filter((x: unknown): x is string => typeof x === "string" && x.length <= max) : [];
+const SUGGEST_LIMIT = 20;
+const SUGGEST_WINDOW_MS = 5000;
 // A form's fields: what a person could type, not an unbounded object.
 const MAX_ACT_BYTES = 256 * 1024;
 function actData(v: unknown) {
@@ -197,6 +199,7 @@ function confirmOf(v: unknown): FrameConfirm | null {
 // Answers the frame's messages, after checking each one's shape.
 export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   let keys: string[] = [];
+  let asked: number[] = [];
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
     switch (m.t) {
@@ -213,7 +216,13 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "suggest": {
         const kind = str(m.kind, 40);
         if (!kind || !Number.isSafeInteger(m.id)) break;
-        const options = handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200));
+        // Page titles and tags go only to a picker the person is using, and
+        // a frame cannot page through them quickly.
+        const now = Date.now();
+        asked = asked.filter((t) => now - t < SUGGEST_WINDOW_MS);
+        const allowed = activated() && asked.length < SUGGEST_LIMIT;
+        if (allowed) asked.push(now);
+        const options = allowed ? handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200)) : [];
         frame.post({ t: "suggested", id: m.id, options });
         break;
       }

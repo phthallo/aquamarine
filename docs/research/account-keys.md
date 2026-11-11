@@ -109,7 +109,7 @@ Extension code already ran in a worker sandbox (`sandbox.ts`, `relay.js`). The w
 - The frame has its own CSP: `default-src 'none'; script-src 'unsafe-inline' blob:; form-action 'none'`. No network, no images, no fonts, and a form cannot navigate the frame.
 - A load the app did not start by setting `srcdoc` (the iframe moved in the DOM, or the frame navigated itself) resets `srcdoc` to the frame's own document first. The message port is handed over only on a load the app started.
 - The host sends the already-cleaned HTML and a style snapshot over a `MessageChannel`. `frame.js` draws charts, pickers and menus and reports clicks, form sends and key presses.
-- `connectFrame` checks the shape and size of every message. Strings, lists and form data have length and count caps (form data: 256 KB as JSON; `exclude` lists: 500 items; `keys`: 200 items). Navigating (`go`), opening a note (`note`), opening a link (`url`), running a command, sending an action (`act`) and forwarding a shortcut with Ctrl, Meta or Alt (`keydown`) are honoured only while `navigator.userActivation.isActive`. A webview without that API refuses them. Escape needs no activation.
+- `connectFrame` checks the shape and size of every message. Strings, lists and form data have length and count caps (form data: 256 KB as JSON; `exclude` lists: 500 items; `keys`: 200 items). Navigating (`go`), opening a note (`note`), opening a link (`url`), running a command, sending an action (`act`) and forwarding a shortcut with Ctrl, Meta or Alt (`keydown`) are honoured only while `navigator.userActivation.isActive`. A webview without that API refuses them. Escape needs no activation. Picker suggestions (`suggest`, page titles and tags) also need activation and are limited to 20 per 5 seconds per frame; a refused request gets an empty list.
 - The theme arrives as a snapshot: the app stylesheet, the theme sheets and, if the preference `custom_css_in_extensions` is on, the person's custom CSS. The preference defaults to off.
 - Keys: a frame can forward a key press only if it has a modifier (while activated) or is Escape. In the frame, the webview's own action for a forwarded Ctrl or Meta combination (print, find, reload) is blocked, except editing keys (copy, paste, select, arrows, delete). The frame's context menu is blocked outside text fields, because its reload and back items would navigate the frame.
 
@@ -160,7 +160,6 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 | Frame theme ignores the live token preview | A frame shows the saved theme, not the unsaved one while the person edits tokens in settings. | Send a restyle on the preview event |
 | The whole app stylesheet (about 150 KB) goes to each frame | Memory and message cost per view and widget; it also gives frame content the app's class names and CSS. | A smaller stylesheet for extension HTML |
 | Auto-height not confirmed in a real browser | Passed in jsdom. A headless Chromium render showed themed content, but resizing to fit was not confirmed. | Check in the desktop webview |
-| `suggest` exposes page titles and tags to frame content | Limited by the frame CSP (no network). `suggest` itself is not checked for activation. | Return only results for the focused picker; limit rate |
 
 ### Tests
 
