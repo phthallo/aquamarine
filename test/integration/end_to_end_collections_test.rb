@@ -413,6 +413,12 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     @account.memberships.find_by!(user: other).destroy!
     assert_empty CollectionKey.where(identity_key_id: them.id, account: @account)
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_equal [ { "extension_id" => "recipes", "collection" => "recipes" } ], json["collections_to_rekey"]
+    move_to_new_key("recipes")
+    assert_response :success, response.body
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_equal [], json["collections_to_rekey"]
   end
 
   test "a new key version carries keys of a disabled extension, and is not asked for keys another member signed" do

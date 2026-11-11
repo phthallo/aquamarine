@@ -26,7 +26,10 @@ interface Held { extension_id: string; collection: string; key_version: number }
 interface Holder extends Device { public_key: string | null; token_certificate: string | null; token_signer_id: string | null }
 interface Person { id: string; identity_id: string; collection_keys: Held[] }
 interface MemberToken { public_key: string; certificate: string | null; signer_id: string | null; collection_keys: Held[] }
-interface KeyIndex { public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[]; member_tokens?: MemberToken[] }
+interface KeyIndex {
+  public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[]; member_tokens?: MemberToken[];
+  collections_to_rekey?: { extension_id: string; collection: string }[];
+}
 
 // The store: its API client, its storage and the open workspace.
 export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void }
@@ -37,7 +40,7 @@ const PAGE = 500;
 
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
 
-interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean }
+interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: [string, string][] }
 
 export class CollectionKeys {
   private owner: KeyOwner;
@@ -48,6 +51,7 @@ export class CollectionKeys {
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
   private devicePair: Promise<DeviceKey | null> | null = null;
+  private rekeying = false;
   // What the backend made of the account key; null until something needs it.
   status: KeyStatus | null = null;
   identity: IdentityIndex | null = null;
@@ -86,6 +90,7 @@ export class CollectionKeys {
         this.identity = state.identity;
         this.lostDeviceKey = state.lostDeviceKey;
         this.held = new Set((state.status?.held || []).map((k) => this.id(k.extension_id, k.collection, k.key_version)));
+        if (state.toRekey.length) void this.rekeyAfterLeave(state.toRekey);
       }, (e) => {
         if (this.loading !== loading) return this.loading ?? undefined;
         this.loading = null;
@@ -102,7 +107,7 @@ export class CollectionKeys {
     const api = this.api;
     const list = await api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
-    const none = { installs, status: null, identity: null, lostDeviceKey: false };
+    const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [] };
     if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) return none;
     if (!account) throw new Error("no workspace is open");
     let index = await api.get<KeyIndex>("/collection_keys");
@@ -124,7 +129,29 @@ export class CollectionKeys {
     const status = await this.backend.load(account, identity, index);
     // Best effort: the next load tries again.
     if (status.countersign.length) await api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
-    return { installs, status, identity, lostDeviceKey: false };
+    const toRekey = (index.collections_to_rekey ?? []).map((c): [string, string] => [c.extension_id, c.collection]);
+    return { installs, status, identity, lostDeviceKey: false, toRekey };
+  }
+
+  // After a member leaves, the first desktop that holds the whole account
+  // key moves each collection they held to a new key. Best effort: another
+  // desktop may get there first, and a failure is retried on the next load.
+  private async rekeyAfterLeave(collections: [string, string][]) {
+    if (this.rekeying || !this.backend.desktop || !this.status?.full) return;
+    this.rekeying = true;
+    const moved: string[] = [];
+    try {
+      for (const [extensionId, collection] of collections) {
+        if (!this.holds(extensionId, collection)) continue;
+        try {
+          await this.moveToNewKey(extensionId, collection);
+          moved.push(collection);
+        } catch { /* retried on the next load */ }
+      }
+    } finally {
+      this.rekeying = false;
+    }
+    if (moved.length) note(`A member left the workspace, so ${moved.join(", ")} moved to a new key they do not have.`);
   }
 
   // With nothing encrypted, a keychain that cannot be read only means there

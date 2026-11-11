@@ -54,6 +54,7 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
       install.redact_ai_history(collection) if version == 1
       CollectionKey.where(account: account).for_collection(install.extension_id, collection).where("key_version < ?", version).delete_all
       revoked.destroy_all
+      account.update_columns(collections_to_rekey: account.collections_to_rekey - [ { "extension_id" => install.extension_id, "collection" => collection } ])
       render json: serialize(install)
     end
   rescue CollectionKeyGrants::Invalid => e

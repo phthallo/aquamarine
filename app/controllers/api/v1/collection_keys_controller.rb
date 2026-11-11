@@ -9,7 +9,8 @@
 #                                 and the tokens that carry keys, each with
 #                                 the key versions it holds, and other
 #                                 members' tokens that hold this
-#                                 workspace's keys, for a re-key
+#                                 workspace's keys, for a re-key, and the
+#                                 collections to re-key since a member left
 #   PUT  /collection_keys/device  register this session's public key, once
 #   POST /collection_keys         add wrapped keys for key holders
 class Api::V1::CollectionKeysController < Api::V1::BaseController
@@ -26,7 +27,8 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
       keys: own.map { grant_json(_1) },
       holders: tokens.map { |s| serialize(s) },
       people: people.map { |p| p.slice(:id, :identity_id, :encryption_public_key).merge(collection_keys: held_by(p)) },
-      member_tokens: member_tokens(key, own)
+      member_tokens: member_tokens(key, own),
+      collections_to_rekey: account.collections_to_rekey
     }
   end
 

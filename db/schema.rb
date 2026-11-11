@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -23,6 +23,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_140000) do
     t.datetime "updated_at", null: false
     t.string "ai_api_key"
     t.string "onboarding_step"
+    t.jsonb "collections_to_rekey", default: [], null: false
   end
 
   create_table "ai_actions", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|

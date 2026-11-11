@@ -26,6 +26,7 @@ export function fakeServer(options = {}) {
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     grants: /** @type {any[]} */ ([]),
     devicePublicKey: /** @type {string | null} */ (null),
+    collectionsToRekey: /** @type {{ extension_id: string, collection: string }[]} */ ([]),
     // GET /identity_key; null until a test plays a desktop that set one up.
     identity: /** @type {any} */ (null),
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
@@ -389,7 +390,7 @@ export function fakeServer(options = {}) {
       return json(Object.keys(state.extensions).map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
     }
     if (path === "/collection_keys" && method === "GET") {
-      return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1" || g.identity_key_id), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }], people: [] });
+      return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1" || g.identity_key_id), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }], people: [], collections_to_rekey: state.collectionsToRekey });
     }
     if (path === "/identity_key" && method === "GET") {
       return json(state.identity ?? { identity_id: "me", keys: [], grant: null, recovery_grant: null, devices: [], members: [], collection_keys: [] });
@@ -409,6 +410,7 @@ export function fakeServer(options = {}) {
       }
       state.encrypted[extensionId] = { ...state.encrypted[extensionId], [collection]: body.key_version };
       state.grants.push(...body.grants);
+      state.collectionsToRekey = state.collectionsToRekey.filter((c) => c.extension_id !== extensionId || c.collection !== collection);
       return json({ extension_id: extensionId, encrypted_collections: state.encrypted[extensionId] });
     }
     const extension = path.match(/^\/extensions\/([^/]+)$/);

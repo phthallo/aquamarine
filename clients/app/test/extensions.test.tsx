@@ -477,8 +477,9 @@ describe("end-to-end encrypted collections", () => {
   // tests); here only which device key the app registers.
   describe("in the desktop app", () => {
     // Stands in for src-tauri/src/device_key.rs, and for keys_load with no
-    // account key set up. `fail` makes every command reject with that kind.
-    function fakeKeychain(fail?: "locked") {
+    // account key set up, or with `status`. `fail` makes every command
+    // reject with that kind.
+    function fakeKeychain(fail?: "locked", status?: object) {
       let held: { publicKey: string; privateKey: CryptoKey } | null = null;
       mockIPC(async (cmd, args: any) => {
         if (fail) throw { kind: fail, message: fail };
@@ -496,8 +497,9 @@ describe("end-to-end encrypted collections", () => {
         }
         if (cmd === "keys_forget") return null;
         if (cmd === "keys_load") {
-          return { state: "none", full: false, device_public_key: held?.publicKey ?? null, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [] };
+          return { state: "none", full: false, device_public_key: held?.publicKey ?? null, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [], ...status };
         }
+        if (cmd === "keys_rekey") return { key_version: args.currentVersion + 1, records: [], grants: [], uncertified_tokens: [] };
         throw new Error(`unexpected ${cmd}`);
       });
       return { publicKey: () => held?.publicKey ?? null };
@@ -514,6 +516,16 @@ describe("end-to-end encrypted collections", () => {
       await keysFor(store).ready(true, true);
       expect(server.state.devicePublicKey).toBe(keychain.publicKey());
       expect(store.read("collection_device_key")).toBeNull();
+    });
+
+    it("moves a collection a member who left held to a new key", async () => {
+      fakeKeychain(undefined, { state: "approved", full: true, held: [{ extension_id: "probe", collection: "notes", key_version: 1 }] });
+      const { server, store } = await running("", [], NOTES);
+      server.state.encrypted.probe = { notes: 1 };
+      server.state.collectionsToRekey = [{ extension_id: "probe", collection: "notes" }];
+      await keysFor(store).ready(true, true);
+      await vi.waitFor(() => expect(server.state.encrypted.probe.notes).toBe(2));
+      expect(server.state.collectionsToRekey).toEqual([]);
     });
 
     it("makes no key elsewhere when the keychain is locked", async () => {
