@@ -156,7 +156,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   # Makes a token the way the app does and returns [session, aqm_ token].
-  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now, expect: :created)
+  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now, expect: :created, headers: @desktop)
     holder = Holder.new
     secret = SecureRandom.random_bytes(32)
     private_key = CollectionCrypto.encrypt(CollectionCrypto.token_key(secret, holder.public_key), holder.pkey.private_to_der, "token|#{holder.public_key}")
@@ -164,7 +164,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
       version = @account.extension_installs.find_by!(extension_id: extension_id).key_version(collection)
       holder.wrap(@keys.fetch([ extension_id, collection ]), extension_id, collection, version)
     end
-    post "/api/v1/settings/devices", headers: @desktop, params: { name: "Claude", scopes: scopes, key_token: {
+    post "/api/v1/settings/devices", headers: headers, params: { name: "Claude", scopes: scopes, key_token: {
       secret_digest: CollectionCrypto.digest(secret), public_key: holder.public_key, encrypted_private_key: private_key,
       expires_at: expires_at.iso8601, grants: grants } }.to_json
     assert_response expect, response.body
@@ -519,6 +519,25 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(kept_token)
     assert_equal [ "Banana nut bread" ], json.map { _1.dig("data", "name") }
     assert_equal [ 2 ], CollectionKey.where(account: @account).distinct.pluck(:key_version)
+  end
+
+  test "a re-key in a shared workspace keeps another member's token working" do
+    other_identity, other, = create_workspace("other@example.com")
+    @account.add_member(other, role: :member)
+    session, headers, holder = device_for(other_identity, "Their desktop")
+    them = set_up_key(other_identity, session, holder, headers)
+    post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
+    move_to_new_key("recipes", people: { them.id => them.enc })
+    theirs, their_token, their_holder = key_token([ %w[recipes recipes] ], headers: headers)
+
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_equal [ theirs.id ], json["member_tokens"].map { _1["id"] }
+    move_to_new_key("recipes", people: { them.id => them.enc })
+    assert_response :unprocessable_entity, "leaving their token out is refused"
+    move_to_new_key("recipes", people: { them.id => them.enc }, tokens: { theirs.id => their_holder })
+    assert_response :success, response.body
+    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(their_token)
+    assert_equal [ "Banana nut bread" ], json.map { _1.dig("data", "name") }
   end
 
   test "re-encrypting refuses records that changed since the device read them" do

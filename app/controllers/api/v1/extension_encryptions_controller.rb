@@ -42,7 +42,9 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
       tokens = current ? previous_tokens(install, collection, current).where.not(id: revoked.select(:id)) : Session.none
 
       install.update!(encrypted_collections: install.encrypted_collections.merge(collection => version))
-      grants = CollectionKeyGrants.new(account, Current.identity).add!(Array(params.require(:grants)))
+      # Another member's token gets the new key only if it held the old one.
+      holders = Session.where(identity_id: Current.identity.id).or(Session.where(id: tokens.select(:id)))
+      grants = CollectionKeyGrants.new(account, Current.identity).add!(Array(params.require(:grants)), sessions: holders)
       missing = people.where.not(id: grants.map(&:identity_key_id)).map { _1.identity.user&.name || _1.identity.email_address } +
         tokens.where.not(id: grants.map(&:session_id)).map { _1.name || "a token" }
       raise CollectionKeyGrants::Invalid, "the new key must be wrapped for #{missing.join(', ')} too" if missing.any?
@@ -70,10 +72,8 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     IdentityKey.current.where(id: held(install, collection, version).select(:identity_key_id), identity_id: account.users.select(:identity_id))
   end
 
-  # Only the signed-in person's own tokens: a device cannot wrap a key for
-  # another member's token, which that member grants again after a re-key.
   def previous_tokens(install, collection, version)
-    Current.identity.sessions.where(id: held(install, collection, version).select(:session_id)).where.not(secret_digest: nil)
+    CollectionKeyGrants.member_tokens(account).where(id: held(install, collection, version).select(:session_id))
   end
 
   # Every member's current identity key; raises when a member has none.

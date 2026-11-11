@@ -7,7 +7,9 @@
 #                                 own, and its account key's once the device
 #                                 is approved), the members' account keys
 #                                 and the tokens that carry keys, each with
-#                                 the key versions it holds
+#                                 the key versions it holds, and other
+#                                 members' tokens that hold this
+#                                 workspace's keys, for a re-key
 #   PUT  /collection_keys/device  register this session's public key, once
 #   POST /collection_keys         add wrapped keys for key holders
 class Api::V1::CollectionKeysController < Api::V1::BaseController
@@ -23,7 +25,10 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
       identity_key_id: approved ? key.id : nil,
       keys: own.map { grant_json(_1) },
       holders: tokens.map { |s| serialize(s) },
-      people: people.map { |p| p.slice(:id, :identity_id, :encryption_public_key).merge(collection_keys: held_by(p)) }
+      people: people.map { |p| p.slice(:id, :identity_id, :encryption_public_key).merge(collection_keys: held_by(p)) },
+      member_tokens: CollectionKeyGrants.member_tokens(account).where.not(identity_id: Current.identity.id).includes(:collection_keys).map { |s|
+        { id: s.id, public_key: s.public_key, collection_keys: s.collection_keys.select { _1.account_id == account.id }.map { _1.slice(:extension_id, :collection, :key_version) } }
+      }
     }
   end
 

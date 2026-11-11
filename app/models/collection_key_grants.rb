@@ -17,6 +17,14 @@ class CollectionKeyGrants
     key.present? && key.grants.where(session: session).exists? && keys.where(identity_key: key).exists?
   end
 
+  # Key tokens of the workspace's members, the signed-in person's included,
+  # that hold one of its keys. A re-key wraps the new key for those that
+  # held the old one, so another member's token keeps working.
+  def self.member_tokens(account)
+    Session.where(identity_id: account.users.select(:identity_id), id: CollectionKey.where(account: account).select(:session_id))
+      .where.not(secret_digest: nil).where.not(public_key: nil)
+  end
+
   # With `granter`, every grant must be for a key that session holds: the
   # server cannot check a wrapped key, so otherwise a session without the
   # key could make a holder of its own and receive the next re-key. A key
