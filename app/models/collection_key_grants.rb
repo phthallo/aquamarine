@@ -45,12 +45,12 @@ class CollectionKeyGrants
     raise Invalid, "each grant must be an object" unless attrs.is_a?(Hash)
     attrs = attrs.stringify_keys.slice(*FIELDS)
     holder = holder_for(attrs, sessions)
-    install = @account.extension_installs.find_by(extension_id: attrs["extension_id"]) or raise Invalid, "unknown extension #{attrs['extension_id']}"
-    raise Invalid, "#{install.extension_id}'s #{attrs['collection']} is not end-to-end encrypted" unless install.encrypted?(attrs["collection"])
-    unless attrs["key_version"].to_i == install.key_version(attrs["collection"])
-      raise Invalid, "key version must be #{install.key_version(attrs['collection'])}, the collection's current key"
+    extension_id, collection = attrs["extension_id"].to_s, attrs["collection"].to_s
+    current = current_version(extension_id, collection)
+    unless attrs["key_version"].to_i == current
+      raise Invalid, "key version must be #{current}, the collection's current key"
     end
-    if @granter && !self.class.holds?(@granter, @account, install.extension_id, attrs["collection"].to_s, attrs["key_version"].to_i)
+    if @granter && !self.class.holds?(@granter, @account, extension_id, collection, current)
       raise Invalid, "this device can only pass on keys it holds"
     end
     CollectionKey.new(attrs.except("session_id", "identity_key_id").merge(holder).merge("account" => @account))
@@ -58,10 +58,20 @@ class CollectionKeyGrants
 
   private
 
+  # A disabled extension has no install but keeps its records and keys, so
+  # its newest stored key stays current.
+  def current_version(extension_id, collection)
+    install = @account.extension_installs.find_by(extension_id: extension_id)
+    version = install ? install.key_version(collection) : CollectionKey.where(account: @account).for_collection(extension_id, collection).maximum(:key_version)
+    version or raise Invalid, "#{extension_id}'s #{collection} is not end-to-end encrypted"
+  end
+
   def holder_for(attrs, sessions)
     if attrs["identity_key_id"].present?
       raise Invalid, "a key has exactly one holder" if attrs["session_id"].present?
-      key = IdentityKey.current.find_by(id: attrs["identity_key_id"]) or raise Invalid, "unknown or retired account key #{attrs['identity_key_id']}"
+      # Shared lock: a concurrent reset or rotation cannot retire the key
+      # between this check and the insert.
+      key = IdentityKey.current.lock("FOR SHARE").find_by(id: attrs["identity_key_id"]) or raise Invalid, "unknown or retired account key #{attrs['identity_key_id']}"
       raise Invalid, "that account key's owner is not a member of this workspace" unless @account.users.exists?(identity_id: key.identity_id)
       return { "identity_key" => key, "signer" => @signer }
     end

@@ -46,8 +46,8 @@ class Account < ApplicationRecord
     users.exists?(user.id)
   end
 
-  # Locked so it cannot interleave with turning on end-to-end encryption,
-  # which is refused in a workspace with more than one member.
+  # Locked so no member joins between a re-key's check of who must get the
+  # new key and its commit.
   def add_member(user, role: :member)
     with_lock { memberships.find_or_create_by!(user: user) { |m| m.role = role } }
   end

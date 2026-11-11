@@ -359,6 +359,11 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
   test "a key made from scratch needs a recovery check, and a reset drops the keys wrapped to the old one" do
     move_to_new_key("recipes")
+    _, laptop_headers, = device_for(@identity, "Laptop")
+    delete "/api/v1/identity_key", headers: laptop_headers
+    assert_response :unprocessable_entity, "a device without the key cannot reset it while one that holds it is signed in"
+    assert_nil IdentityKey.find(@me.id).retired_at
+
     delete "/api/v1/identity_key", headers: @desktop
     assert_response :no_content
     assert_empty CollectionKey.where(identity_key_id: @me.id)
@@ -406,6 +411,31 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     @account.memberships.find_by!(user: other).destroy!
     assert_empty CollectionKey.where(identity_key_id: them.id, account: @account)
+  end
+
+  test "a new key version carries keys of a disabled extension, and is not asked for keys another member signed" do
+    other_identity, other, = create_workspace("other@example.com")
+    @account.add_member(other, role: :member)
+    session, headers, holder = device_for(other_identity, "Their desktop")
+    them = set_up_key(other_identity, session, holder, headers)
+    move_to_new_key("recipes", people: { them.id => them.enc })
+    assert_response :success, response.body
+
+    rotate = ->(person, next_person, session_record, holder_record, request_headers, collection_keys) {
+      put "/api/v1/identity_key/rotate", headers: request_headers,
+        params: { key: next_person.key_fields(2, previous: person), grants: [ next_person.grant(session_record, holder_record, 2) ],
+          recovery_grant: next_person.recovery_grant(2), collection_keys: collection_keys }.to_json
+    }
+    # Their grant carries my signature, which their devices do not open.
+    rotate.call(them, Person.new(other_identity), session, holder, headers, [])
+    assert_response :success, response.body
+
+    delete "/api/v1/extensions/recipes", headers: @desktop
+    assert_response :no_content
+    mine = Person.new(@identity)
+    rotate.call(@me, mine, @app_session, @device, @desktop,
+      [ mine.signed(mine.enc.wrap(@keys[%w[recipes recipes]], "recipes", "recipes", 1), mine.enc.public_key, @account.id).merge("account_id" => @account.id) ])
+    assert_response :success, response.body
   end
 
   test "a key wrapped to an account key without its granter's signature is refused" do

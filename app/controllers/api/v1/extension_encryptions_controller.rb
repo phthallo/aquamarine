@@ -67,11 +67,13 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
   end
 
   def previous_people(install, collection, version)
-    IdentityKey.current.where(id: held(install, collection, version).select(:identity_key_id))
+    IdentityKey.current.where(id: held(install, collection, version).select(:identity_key_id), identity_id: account.users.select(:identity_id))
   end
 
+  # Only the signed-in person's own tokens: a device cannot wrap a key for
+  # another member's token, which that member grants again after a re-key.
   def previous_tokens(install, collection, version)
-    Session.where(id: held(install, collection, version).select(:session_id)).where.not(secret_digest: nil)
+    Current.identity.sessions.where(id: held(install, collection, version).select(:session_id)).where.not(secret_digest: nil)
   end
 
   # Every member's current identity key; raises when a member has none.

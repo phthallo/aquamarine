@@ -29,7 +29,7 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
       keys: identity.identity_keys.order(:version).map { key_json(_1) },
       grant: current&.grants&.find_by(session: Current.session)&.then { grant_json(_1) },
       recovery_grant: current&.recovery_grant&.then { grant_json(_1) },
-      devices: devices.map { device_json(_1, current) },
+      devices: devices.map { device_json(_1, approvals) },
       members: members.map { member_json(_1) },
       collection_keys: current ? current.collection_keys.map { collection_key_json(_1) } : []
     }
@@ -55,6 +55,11 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
   def destroy
     identity.with_lock do
       key = identity.identity_key or return head(:no_content)
+      # Any signed-in device could otherwise throw away a key the person
+      # still holds on another device.
+      if !key.full_grant_for?(Current.session) && key.grants.where.not(session_id: nil).where.not(wrapped_signing_key: nil).exists?
+        raise CollectionKeyGrants::Invalid, "a device that holds the account key is still signed in; reset from it, or sign it out first"
+      end
       retire(key)
     end
     head :no_content
@@ -66,9 +71,13 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
       require_full_grant(old)
       revoked = identity.sessions.where(id: Array(params[:revoke_session_ids]))
       raise CollectionKeyGrants::Invalid, "the session making this change cannot revoke itself" if revoked.include?(Current.session)
-      held = old.collection_keys.to_a
+      # A device opens only keys its own account key signed, so only those
+      # can be asked of it again.
+      held = old.collection_keys.where(signer_id: old.id).to_a
       signed = old.signatures_made.to_a
-      retire(old, keep_signatures: true)
+      # Its collection keys stay until the new ones are in: a disabled
+      # extension's current key version is read from them.
+      retire(old, keep_signatures: true, keep_collection_keys: true)
       key = identity.identity_keys.create!(key_params.merge(version: old.version + 1, recovery_check: nil))
       add_grants(key, Array(params.require(:grants)).map { grant_params(_1) })
       add_recovery_grant(key)
@@ -77,8 +86,11 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
       missing = held.reject { |h| added.any? { |a| a.slice(:account_id, :extension_id, :collection, :key_version) == h.slice(:account_id, :extension_id, :collection, :key_version) } }
       missing.select! { |h| h.account.extension_installs.find_by(extension_id: h.extension_id)&.key_version(h.collection) == h.key_version }
       raise CollectionKeyGrants::Invalid, "the new key must also hold #{missing.map { "#{_1.extension_id}'s #{_1.collection}" }.uniq.join(', ')}" if missing.any?
-      add_signatures(key, params[:signatures])
-      IdentityKeySignature.where(id: signed.map(&:id)).delete_all
+      old.collection_keys.delete_all
+      resigned = add_signatures(key, params[:signatures]).map(&:subject_id)
+      # Members of other workspaces were not listed to the device, so the old
+      # key's signatures on them stay until the device signs them again.
+      IdentityKeySignature.where(id: signed.select { resigned.include?(_1.subject_id) }.map(&:id)).delete_all
       revoked.destroy_all
       render json: key_json(key)
     end
@@ -87,19 +99,27 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
   end
 
   def grants
-    key = identity.identity_key or raise CollectionKeyGrants::Invalid, "there is no account key"
-    created = ActiveRecord::Base.transaction { add_grants(key, Array(params.require(:grants)).map { grant_params(_1) }) }
+    created = identity.with_lock do
+      key = identity.identity_key or raise CollectionKeyGrants::Invalid, "there is no account key"
+      add_grants(key, Array(params.require(:grants)).map { grant_params(_1) })
+    end
     render json: created.map { grant_json(_1) }, status: :created
   rescue ActiveRecord::RecordInvalid => e
     render json: { error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_entity
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: "that device is already approved" }, status: :unprocessable_entity
   end
 
   def signatures
-    key = identity.identity_key or raise CollectionKeyGrants::Invalid, "there is no account key"
-    made = ActiveRecord::Base.transaction { add_signatures(key, params.require(:signatures)) }
+    made = identity.with_lock do
+      key = identity.identity_key or raise CollectionKeyGrants::Invalid, "there is no account key"
+      add_signatures(key, params.require(:signatures))
+    end
     render json: made.map { _1.slice(:id, :signer_id, :subject_id, :signature) }, status: :created
   rescue ActiveRecord::RecordInvalid => e
     render json: { error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_entity
+  rescue ActiveRecord::RecordNotUnique
+    render json: { error: "that key was signed at the same time; reload and try again" }, status: :unprocessable_entity
   end
 
   private
@@ -129,10 +149,10 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
     account.users.where.not(identity_id: identity.id).includes(identity: :identity_keys).order(:created_at)
   end
 
-  def retire(key, keep_signatures: false)
+  def retire(key, keep_signatures: false, keep_collection_keys: false)
     key.update!(retired_at: Time.current)
     key.grants.delete_all
-    key.collection_keys.delete_all
+    key.collection_keys.delete_all unless keep_collection_keys
     key.signatures_made.delete_all unless keep_signatures
   end
 
@@ -189,8 +209,12 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
     grant.slice(:id, :identity_key_id, :session_id, :ephemeral_public_key, :wrapped_key, :wrapped_signing_key, :certificate)
   end
 
-  def device_json(session_record, key)
-    grant = key && key.grants.find_by(session: session_record)
+  def approvals
+    @approvals ||= (key = identity.identity_key) ? key.grants.where.not(session_id: nil).index_by(&:session_id) : {}
+  end
+
+  def device_json(session_record, approvals)
+    grant = approvals[session_record.id]
     session_record.slice(:id, :kind, :name, :user_agent, :public_key, :created_at, :last_used_at)
       .merge(current: session_record == Current.session, approved: grant.present?, signing: !!grant&.signing?, certificate: grant&.certificate)
   end
@@ -199,10 +223,13 @@ class Api::V1::IdentityKeysController < Api::V1::BaseController
   # keys made on it, so a device can follow rotations from a key it trusts.
   def member_json(user)
     theirs = user.identity.identity_keys.sort_by(&:version)
-    mine = identity.identity_keys.pluck(:id)
     { identity_id: user.identity_id, name: user.name, email_address: user.identity.email_address,
       keys: theirs.map { key_json(_1) },
-      signatures: IdentityKeySignature.where(signer_id: mine, subject_id: theirs.map(&:id)).map { _1.slice(:signer_id, :subject_id, :signature) } }
+      signatures: theirs.flat_map { signatures_by_me.fetch(_1.id, []) }.map { _1.slice(:signer_id, :subject_id, :signature) } }
+  end
+
+  def signatures_by_me
+    @signatures_by_me ||= IdentityKeySignature.where(signer_id: identity.identity_keys.select(:id)).group_by(&:subject_id)
   end
 
   def collection_key_json(grant)
