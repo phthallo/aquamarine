@@ -11,6 +11,7 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
 import { keysFor } from "../src/collection_keys";
 import * as cc from "../src/collection_crypto";
+import { person, identityKey, identityIndex, grant } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
@@ -402,17 +403,41 @@ function submitted(html: string, op: string) {
 describe("end-to-end encrypted collections", () => {
   const NOTES = { collections: { notes: { schema: { type: "object" } } } };
 
+  // Plays a desktop that set up the account key, approved this browser and
+  // encrypted the probe's notes, which hold `rows`. The person then
+  // confirms the approval here.
+  async function encryptedNotes(server: ReturnType<typeof fakeServer>, store: Store, rows: Record<string, unknown>[]) {
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    const collectionKey = cc.randomBytes(32);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", "probe", "notes", collectionKey, key, me, key.id));
+    server.state.encrypted.probe = { notes: 1 };
+    const ids: string[] = [];
+    for (const data of rows) {
+      const id = crypto.randomUUID();
+      const ciphertext = await cc.encrypt(collectionKey, JSON.stringify(data), cc.recordAad("a1", "probe", "notes", id, 1));
+      server.state.records.push({ id, extension_id: "probe", collection: "notes", ciphertext, key_version: 1 });
+      ids.push(id);
+    }
+    await keys.ready(true);
+    expect(keys.status?.state).toBe("confirm");
+    await keys.trustApproval();
+    return ids;
+  }
+
   it("sends an encrypted collection's records only as ciphertext and searches them on the device", async () => {
     const { call, server, store } = await running("", [], NOTES);
-    const plum = (await call("records.create", "notes", { text: "Plum crumble" })) as { id: string };
-    await keysFor(store).moveToNewKey("probe", "notes");
-    const from = server.state.requests.length - 1;
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
+    const from = server.state.requests.length;
 
     const lemon = (await call("records.create", "notes", { text: "Lemon drizzle", tags: ["cake"] })) as { id: string };
-    expect(await call("records.update", "notes", plum.id, { text: null, done: true })).toMatchObject({ data: { done: true } });
+    expect(await call("records.update", "notes", plum, { text: null, done: true })).toMatchObject({ data: { done: true } });
     expect((await call("records.list", "notes", { query: "LEMON" })) as unknown[]).toMatchObject([{ id: lemon.id, data: { text: "Lemon drizzle" } }]);
     expect((await call("records.list", "notes", { filter: { tags: ["cake"] } })) as unknown[]).toHaveLength(1);
-    expect(await call("records.get", "notes", plum.id)).toMatchObject({ data: { done: true } });
+    expect(await call("records.get", "notes", plum)).toMatchObject({ data: { done: true } });
 
     const sent = JSON.stringify(server.state.requests.slice(from).map((r: any) => r.body)) + JSON.stringify(server.state.records);
     for (const word of ["Plum", "Lemon", "cake", "done"]) expect(sent).not.toContain(word);
@@ -421,8 +446,7 @@ describe("end-to-end encrypted collections", () => {
 
   it("cannot read an encrypted collection on a device that holds no key for it", async () => {
     const { call, server, store } = await running("", [], NOTES);
-    await call("records.create", "notes", { text: "Plum crumble" });
-    await keysFor(store).moveToNewKey("probe", "notes");
+    await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
     server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
     await keysFor(store).ready(true);
     await expect(call("records.list", "notes")).rejects.toThrow(/no key for probe's notes/);
@@ -438,10 +462,12 @@ describe("end-to-end encrypted collections", () => {
     expect(store.read("collection_device_key")).toBeNull();
   });
 
+  // Opening records on the desktop is the Rust side's (src-tauri/src/keys
+  // tests); here only which device key the app registers.
   describe("in the desktop app", () => {
-    // Stands in for src-tauri/src/device_key.rs. `fail` makes every command
-    // reject with that error kind.
-    function fakeKeychain(fail?: "locked" | "unavailable") {
+    // Stands in for src-tauri/src/device_key.rs, and for keys_load with no
+    // account key set up. `fail` makes every command reject with that kind.
+    function fakeKeychain(fail?: "locked") {
       let held: { publicKey: string; privateKey: CryptoKey } | null = null;
       mockIPC(async (cmd, args: any) => {
         if (fail) throw { kind: fail, message: fail };
@@ -457,7 +483,9 @@ describe("end-to-end encrypted collections", () => {
           held = { publicKey, privateKey: await cc.importPrivateKey(pkcs8) };
           return publicKey;
         }
-        if (cmd === "device_key_derive") return cc.encode(await cc.deriveWith(held!.privateKey)(args.peer));
+        if (cmd === "keys_load") {
+          return { state: "none", full: false, device_public_key: held?.publicKey ?? null, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [] };
+        }
         throw new Error(`unexpected ${cmd}`);
       });
       return { publicKey: () => held?.publicKey ?? null };
@@ -468,15 +496,12 @@ describe("end-to-end encrypted collections", () => {
       delete window.__TAURI_INTERNALS__;
     });
 
-    it("keeps its key in the keychain and opens an encrypted collection with it", async () => {
+    it("registers the key the keychain holds", async () => {
       const keychain = fakeKeychain();
-      const { call, server, store } = await running("", [], NOTES);
-      await call("records.create", "notes", { text: "Plum crumble" });
-      await keysFor(store).moveToNewKey("probe", "notes");
+      const { server, store } = await running("", [], NOTES);
+      await keysFor(store).ready(true, true);
       expect(server.state.devicePublicKey).toBe(keychain.publicKey());
-      await keysFor(store).ready(true);
-      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
-      expect(keysFor(store).keychainUnavailable).toBe(false);
+      expect(store.read("collection_device_key")).toBeNull();
     });
 
     it("makes no key elsewhere when the keychain is locked", async () => {
@@ -486,30 +511,16 @@ describe("end-to-end encrypted collections", () => {
       expect(server.state.devicePublicKey).toBeNull();
     });
 
-    it("keeps its key in app storage and says so when the system has no keychain", async () => {
-      fakeKeychain("unavailable");
-      const { call, server, store } = await running("", [], NOTES);
-      await call("records.create", "notes", { text: "Plum crumble" });
-      await keysFor(store).moveToNewKey("probe", "notes");
-      await keysFor(store).ready(true);
-      expect(server.state.devicePublicKey).toBeTruthy();
-      expect(keysFor(store).keychainUnavailable).toBe(true);
-      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
-    });
-
-    it("opens its keys with an old localStorage key when the keychain already holds another", async () => {
+    it("moves a key an earlier version kept in localStorage into the keychain", async () => {
       const keychain = fakeKeychain();
-      const { call, server, store } = await running("", [], NOTES);
-      await keysFor(store).ready(true, true);
+      const { server, store } = await running("", [], NOTES);
       const legacy = await cc.generateKeyPair(true);
       store.write("collection_device_key", JSON.stringify({ publicKey: legacy.publicKey, privateKey: cc.encode(await cc.exportPrivateKey(legacy.privateKey)) }));
       server.state.devicePublicKey = legacy.publicKey;
-      await call("records.create", "notes", { text: "Plum crumble" });
-      await keysFor(store).moveToNewKey("probe", "notes");
-      await keysFor(store).ready(true);
-      expect(keychain.publicKey()).not.toBe(legacy.publicKey);
+      await keysFor(store).ready(true, true);
+      expect(keychain.publicKey()).toBe(legacy.publicKey);
       expect(keysFor(store).lostDeviceKey).toBe(false);
-      expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
+      expect(store.read("collection_device_key")).toBeNull();
     });
   });
 
@@ -518,9 +529,7 @@ describe("end-to-end encrypted collections", () => {
     const legacy = await cc.generateKeyPair(true);
     store.write("collection_device_key", JSON.stringify({ publicKey: legacy.publicKey, privateKey: cc.encode(await cc.exportPrivateKey(legacy.privateKey)) }));
     server.state.devicePublicKey = legacy.publicKey;
-    await call("records.create", "notes", { text: "Plum crumble" });
-    await keysFor(store).moveToNewKey("probe", "notes");
-    await keysFor(store).ready(true);
+    await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
     expect(keysFor(store).lostDeviceKey).toBe(false);
     expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
   });

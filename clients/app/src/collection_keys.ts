@@ -103,7 +103,11 @@ export class CollectionKeys {
       await this.api.put("/collection_keys/device", { public_key: device.publicKey });
       index = await this.index();
     }
-    if (index.public_key !== device.publicKey) return { ...none, lostDeviceKey: true };
+    if (index.public_key !== device.publicKey) {
+      // Keys opened before stay closed too.
+      await this.backend.forget();
+      return { ...none, lostDeviceKey: true };
+    }
     const identity = await this.api.get<IdentityIndex>("/identity_key");
     const status = await this.backend.load(this.accountId(), identity, index);
     // Best effort: the next load tries again.

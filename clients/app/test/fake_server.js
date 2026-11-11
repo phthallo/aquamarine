@@ -26,6 +26,8 @@ export function fakeServer(options = {}) {
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     grants: /** @type {any[]} */ ([]),
     devicePublicKey: /** @type {string | null} */ (null),
+    // GET /identity_key; null until a test plays a desktop that set one up.
+    identity: /** @type {any} */ (null),
     requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
@@ -387,7 +389,10 @@ export function fakeServer(options = {}) {
       return json(Object.keys(state.extensions).map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
     }
     if (path === "/collection_keys" && method === "GET") {
-      return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1"), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }] });
+      return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1" || g.identity_key_id), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }], people: [] });
+    }
+    if (path === "/identity_key" && method === "GET") {
+      return json(state.identity ?? { identity_id: "me", keys: [], grant: null, recovery_grant: null, devices: [], members: [], collection_keys: [] });
     }
     if (path === "/collection_keys/device" && method === "PUT") {
       if (state.devicePublicKey && state.devicePublicKey !== body.public_key) return json({ error: "this session already has a public key" }, 409);
