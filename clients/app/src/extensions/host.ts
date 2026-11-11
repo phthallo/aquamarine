@@ -22,6 +22,7 @@ import type { Page, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
+import { referenceLabel } from "../references";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -37,6 +38,7 @@ const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
 const FOLDER = ".aquamarine/extensions";
 const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
+const REFERENCE_LIMIT = 8;
 
 export type Source = "index" | "folder";
 
@@ -51,6 +53,8 @@ export interface Installed {
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
+export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
+export interface ReferenceMatch { id: string; title: string; subtitle: string | null }
 // What a view's action may answer: a path in the same view to open, and a
 // status line, optionally with a button that runs another action.
 export interface ViewResult { go?: string; toast?: string | { text?: string; undo?: { action?: string; value?: unknown; label?: string } } }
@@ -592,6 +596,48 @@ export class ExtensionHost extends EventTarget {
       return { path: VIEW_PATH.test(go) ? go : path, toast: viewToast(result?.toast) };
     } finally {
       ext.commandsRunning--;
+    }
+  }
+
+  // References -----------------------------------------------------------------
+
+  // What running extensions let notes refer to, in the order they started.
+  references(): ReferenceEntry[] {
+    return [...this.running.values()].flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
+  }
+
+  // The claim a reference link belongs to: the one whose prefix starts its
+  // label, else the extension's first.
+  referenceFor(extensionId: string, label: string): ReferenceEntry | null {
+    const claims = this.references().filter((r) => r.extensionId === extensionId);
+    return claims.find((r) => label.startsWith(r.prefix)) || claims[0] || null;
+  }
+
+  // Records whose text matches `query`, for the picker. The host reads them
+  // as the extension, so an encrypted collection is searched on the device.
+  async findReferences(entry: ReferenceEntry, query: string): Promise<ReferenceMatch[]> {
+    const ext = this.running.get(entry.extensionId);
+    if (!ext) return [];
+    const rows = await HANDLERS["records.list"].call(this, ext, [entry.collection, { query: query.trim() || undefined, limit: REFERENCE_LIMIT }]) as StoredRecord[];
+    const text = (data: Record<string, unknown> | undefined, key: string | null) => (key && typeof data?.[key] === "string" ? (data[key] as string).trim() : "");
+    return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      const title = text(row.data, entry.title);
+      return title ? [{ id: row.id, title, subtitle: text(row.data, entry.subtitle) || null }] : [];
+    });
+  }
+
+  // The current label of the record a note refers to, or null when it cannot
+  // be read: the extension is off, the record is gone, or its key is locked.
+  async currentReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
+    const entry = this.referenceFor(extensionId, label);
+    const ext = this.running.get(extensionId);
+    if (!entry || !ext) return null;
+    try {
+      const row = await HANDLERS["records.get"].call(this, ext, [entry.collection, recordId]) as StoredRecord | null;
+      const title = row?.data?.[entry.title];
+      return typeof title === "string" && title.trim() ? referenceLabel(entry.prefix, title.trim()) : null;
+    } catch {
+      return null;
     }
   }
 

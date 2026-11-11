@@ -15,6 +15,8 @@ class Publication < ApplicationRecord
   RESERVED = %w[p docs api mcp session profile accounts integrations up client assets].freeze
 
   LINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/
+  # A note's reference to an extension's record; visitors see its label.
+  REFERENCE = /\[((?:[^\]\\\n]|\\.)+)\]\(aquamarine:[a-z0-9-]+\/[\w-]+\)/
   # Links and comments inside code are kept as typed, so anything matched as
   # code must also be code to the renderer, or private text is sent raw.
   # Only fences that open a block and close no later than CommonMark's are
@@ -348,8 +350,11 @@ class Publication < ApplicationRecord
   end
 
   def view_body(source, hrefs)
-    source.gsub(Regexp.union(Publication.code(source), LINK)) do |match|
+    source.gsub(Regexp.union(Publication.code(source), REFERENCE, LINK)) do |match|
       next match if match.match?(/\A[`~]/)
+      if (reference = match.match(/\A#{REFERENCE}\z/))
+        next %(<span class="link-off">#{ERB::Util.html_escape(reference[1].gsub(/\\(.)/, '\1'))}</span>)
+      end
       embed, target, label = match.match(LINK).captures
       target = target.strip
       text = label.to_s.strip.presence || target

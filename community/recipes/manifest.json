@@ -1,7 +1,7 @@
 {
   "id": "recipes",
   "name": "Recipes",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minAppVersion": "0.1.0",
   "description": "A Recipes tab: steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. MCP clients can import recipes they read online.",
   "author": "Aquamarine",
@@ -74,5 +74,8 @@
     { "name": "list", "collection": "recipes", "action": "list", "description": "List saved recipes, newest first; `query` matches any text in a recipe." },
     { "name": "get", "collection": "recipes", "action": "get", "description": "One saved recipe." },
     { "name": "update", "collection": "recipes", "action": "update", "description": "Change fields of a saved recipe; a field sent replaces the old one." }
+  ],
+  "references": [
+    { "prefix": "%", "collection": "recipes", "title": "name", "subtitle": "description", "view": "recipes" }
   ]
 }

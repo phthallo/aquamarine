@@ -1,5 +1,6 @@
 import { marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
+import { parseReference } from "./references";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // #tags and > [!type] callouts on top of GitHub Markdown. The server renders
@@ -94,7 +95,9 @@ marked.use({
   gfm: true,
   breaks: false,
   renderer: {
-    link({ href, text }: Tokens.Link) {
+    link({ href, text, tokens }: Tokens.Link) {
+      const ref = parseReference(href);
+      if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
       if (!href.startsWith("wiki:")) return false;
       const title = decodeURIComponent(href.slice(5));
       return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
@@ -120,7 +123,7 @@ marked.use({
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 export function render(source: string, { exists = () => true }: { exists?: (title: string) => boolean } = {}) {
-  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout"] });
+  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout", "data-ref"] });
   return html.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
     exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
 }

@@ -12,7 +12,7 @@
     "name": "Recipes",
     "description": "A Recipes tab with steps, ingredients grouped by kind, scaling by servings, a table view, and filters and sorting. MCP clients can import recipes from the web.",
     "author": "Aquamarine",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "url": "recipes/"
   },
   {
@@ -20,7 +20,7 @@
     "name": "People",
     "description": "A People tab for birthdays, how you met, who knows whom, gift ideas, money owed and when you last talked.",
     "author": "Aquamarine",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "url": "people/"
   }
 ]

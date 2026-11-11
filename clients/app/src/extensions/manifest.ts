@@ -1,5 +1,6 @@
 // An extension's manifest.json, checked before anything of it runs.
 import spec from "./spec.json";
+import { PREFIXES } from "../references";
 
 declare const __APP_VERSION__: string;
 export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
@@ -18,6 +19,9 @@ export interface Manifest {
   // Declared data, registered with the server, which checks it in full.
   collections: Record<string, { description?: string; schema: Record<string, unknown> }>;
   tools: { name: string; collection: string; action: string; description: string }[];
+  // Records notes can refer to: typing `prefix` in a note picks one by the
+  // `title` field; opening it goes to `view` at the record's id.
+  references: { prefix: string; collection: string; title: string; subtitle: string | null; view: string }[];
 }
 
 const NAME = /^[a-z][a-z0-9_]{0,30}$/;
@@ -73,7 +77,22 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   for (const tool of tools) {
     if (!tool || !NAME.test(String(tool.name)) || !Object.hasOwn(collections, String(tool.collection))) throw new Error(`manifest.json tool ${JSON.stringify(tool?.name)} must name a declared collection`);
   }
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools };
+  const rawReferences = m.references ?? [];
+  if (!Array.isArray(rawReferences)) throw new Error('manifest.json "references" must be a list');
+  const references = rawReferences.map((r: Record<string, unknown> | null) => {
+    const prefix = String(r?.prefix ?? "");
+    if (prefix.length !== 1 || !PREFIXES.includes(prefix)) throw new Error(`manifest.json reference prefix must be one of ${PREFIXES.split("").join(" ")}`);
+    if (!Object.hasOwn(collections, String(r!.collection))) throw new Error(`manifest.json reference ${prefix} must name a declared collection`);
+    const field = (key: string, required: boolean) => {
+      const value = r![key];
+      if (value == null && !required) return null;
+      if (typeof value !== "string" || !NAME.test(value)) throw new Error(`manifest.json reference ${prefix} needs "${key}" naming a field`);
+      return value;
+    };
+    return { prefix, collection: String(r!.collection), title: field("title", true)!, subtitle: field("subtitle", false), view: field("view", true)! };
+  });
+  if (new Set(references.map((r) => r.prefix)).size < references.length) throw new Error("manifest.json claims one reference prefix twice");
+  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references };
 }
 
 export interface IndexEntry {

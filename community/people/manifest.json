@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: how you met, relationships, important dates with reminders, life events, gift ideas, money owed, notes and a log of when you last talked.",
   "author": "Aquamarine",
@@ -163,5 +163,8 @@
     { "name": "add_debt", "collection": "debts", "action": "create", "description": "Record money a person owes you (they_owe) or you owe them (you_owe)." },
     { "name": "debts", "collection": "debts", "action": "list", "description": "Money owed either way. Filter with { \"person_id\": \"<id>\" } for one person's." },
     { "name": "settle_debt", "collection": "debts", "action": "update", "description": "Mark a debt paid back with { \"settled\": true }." }
+  ],
+  "references": [
+    { "prefix": "@", "collection": "people", "title": "name", "subtitle": "nickname", "view": "people" }
   ]
 }

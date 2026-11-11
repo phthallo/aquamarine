@@ -15,7 +15,10 @@ import { person, identityKey, identityIndex, grant } from "./account_key_fixture
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { sanitizeView } from "../src/extensions/view";
+import { sanitizeView, viewRoute } from "../src/extensions/view";
+import { pageScreen } from "../src/screens/pages";
+import type { Nav } from "../src/screens/shell";
+import { EditorView } from "@codemirror/view";
 import { prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
@@ -74,6 +77,15 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...MANIFEST, main: "../../main.js" })).toThrow(/main/);
     expect(() => validateIndex({ not: "a list" })).toThrow(/list/);
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
+  });
+
+  it("refuses a reference claim the editor could not offer", () => {
+    const base = { ...MANIFEST, collections: { people: { schema: { type: "object" } } } };
+    const claim = { prefix: "@", collection: "people", title: "name", view: "people" };
+    expect(validateManifest({ ...base, references: [claim] }).references).toEqual([{ ...claim, subtitle: null }]);
+    expect(() => validateManifest({ ...base, references: [{ ...claim, prefix: "#" }] })).toThrow(/prefix/);
+    expect(() => validateManifest({ ...base, references: [{ ...claim, collection: "pets" }] })).toThrow(/declared collection/);
+    expect(() => validateManifest({ ...base, references: [claim, claim] })).toThrow(/prefix twice/);
   });
 
   // test/models/extension_docs_test.rb checks the list against the server's.
@@ -882,6 +894,56 @@ describe("extension tabs", () => {
     expect(el.querySelector("a")!.getAttribute("data-url")).toBe("https://ok");
     expect(el.querySelector("img, script")).toBeNull();
     expect(el.querySelector("[data-go]")!.hasAttribute("data-other")).toBe(false);
+  });
+});
+
+describe("note references", () => {
+  it("inserts the record picked after @ and opens it from read mode", async () => {
+    const references = [{ prefix: "@", collection: "people", title: "name", view: "people" }];
+    const { call, store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references });
+    const tart = (await call("records.create", "people", { name: "Lemon Tart" })) as { id: string };
+    await call("records.create", "people", { name: "Plum" });
+    server.state.pages.push({ id: "n1", title: "Met", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const screen = pageScreen(store, nav, "n1");
+    document.body.append(screen.el);
+    const cycle = async () => {
+      screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+      await settle();
+    };
+    await settle();
+    await cycle();
+    await cycle();
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+    const view = EditorView.findFromDOM(screen.el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
+    // jsdom does no layout; the picker places itself under the cursor.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: "Lunch with @le" }, selection: { anchor: 14 } });
+    await vi.waitFor(() => expect([...document.querySelectorAll(".ref-picker .ref-option")].map((o) => o.textContent)).toEqual(["@Lemon Tart"]));
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(view.state.doc.toString()).toBe(`Lunch with [@Lemon Tart](aquamarine:probe/${tart.id}) `);
+    expect(document.querySelector(".ref-picker")).toBeNull();
+
+    await call("records.update", "people", tart.id, { name: "Lemon Meringue" });
+    await cycle();
+    await vi.waitFor(() => expect(screen.el.querySelector("a.ref")?.textContent).toBe("@Lemon Meringue"));
+    screen.el.querySelector<HTMLAnchorElement>("a.ref")!.click();
+    expect(nav.go).toHaveBeenCalledWith(viewRoute("probe", "people", tart.id));
+    screen.dispose!();
+  });
+
+  it("shows a reference whose record cannot be read as not available", async () => {
+    const { store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }] });
+    server.state.pages.push({ id: "n1", title: "Met", body: "Lunch with [@Anna](aquamarine:probe/gone) and [@Bo](aquamarine:unknown/x1)", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const screen = pageScreen(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["Not available", "Not available"]));
+    screen.dispose!();
   });
 });
 

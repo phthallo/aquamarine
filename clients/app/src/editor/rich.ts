@@ -210,7 +210,9 @@ export interface RichOptions {
   onChange: (doc: Node) => void;
   onSelection: (view: EditorView) => void;
   onLinkKey: (view: EditorView) => void;
-  onOpen: (link: { wiki?: string; href?: string }) => void;
+  onOpen: (link: { wiki?: string; href?: string; text?: string }) => void;
+  // Runs before the editor's own keys; true when it handled the key.
+  onKey?: (event: KeyboardEvent) => boolean;
 }
 
 class TaskView implements NodeView {
@@ -307,6 +309,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       raw: (node) => new RawView(node, options.renderRaw)
     },
     handleKeyDown(v, event) {
+      if (options.onKey?.(event)) return true;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "k") {
         event.preventDefault();
         options.onLinkKey(v);
@@ -319,7 +322,7 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
       const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], a[href]");
       if (!el) return false;
       if (el.dataset.wiki != null) options.onOpen({ wiki: el.dataset.wiki });
-      else options.onOpen({ href: el.getAttribute("href") || "" });
+      else options.onOpen({ href: el.getAttribute("href") || "", text: el.textContent || "" });
       return true;
     },
     dispatchTransaction(tr) {

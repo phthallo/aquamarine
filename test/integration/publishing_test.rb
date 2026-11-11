@@ -40,7 +40,7 @@ class PublishingTest < ActionDispatch::IntegrationTest
     secret = @account.pages.create!(title: "Secret plan", body: "private")
     open = @account.pages.create!(title: "Open notes", body: "public")
     page = @account.pages.create!(title: "Index", body: <<~MD)
-      See [[Secret plan|the plan]] and [[Open notes]].
+      See [[Secret plan|the plan]] and [[Open notes]] with [@Anna \\[A\\]](aquamarine:people/rec-42).
 
       ![[Secret plan]]
 
@@ -53,6 +53,8 @@ class PublishingTest < ActionDispatch::IntegrationTest
 
     assert_includes view["body"], "[Open notes](#{open_path})"
     assert_includes view["body"], %(<span class="link-off">the plan</span>)
+    assert_includes view["body"], %(<span class="link-off">@Anna [A]</span>)
+    assert_not_includes response.body, "rec-42"
     assert_includes view["body"], "Embedded page not shared"
     assert_includes view["body"], "Image not available"
     assert_not_includes response.body, "Secret plan"
