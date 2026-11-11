@@ -19,7 +19,7 @@ import { sanitizeView, viewRoute } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
-import { prepareHtml, suggestions } from "../src/extensions/enhance";
+import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import spec from "../src/extensions/spec.json";
@@ -624,6 +624,19 @@ describe("end-to-end encrypted note bodies", () => {
     expect(server.state.requests.at(-1)!.body.body).toContain("Dinner with [[Bob|B]]");
   });
 
+  it("finds mentions in encrypted bodies on this device and never sends which records a note refers to", async () => {
+    const { server, store, id } = await encryptedPage("Lunch with [@Anna](aquamarine:people/r1)");
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await store.loadPage(id);
+    expect((await host.mentioning("people", "r1")).map((p) => p.id)).toEqual([id]);
+    expect(await host.mentioning("people", "r2")).toEqual([]);
+
+    const from = server.state.requests.length;
+    await store.updatePage(id, { body: "Dinner with [@Bo](aquamarine:people/r9)" });
+    await store.flush();
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("r9");
+  });
+
   it("keeps a body it has no key for locked, and sends no plain text in its place", async () => {
     const { server, store, id } = await encryptedPage("Lunch with Anna");
     server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
@@ -934,6 +947,24 @@ describe("note references", () => {
     screen.el.querySelector<HTMLAnchorElement>("a.ref")!.click();
     expect(nav.go).toHaveBeenCalledWith(viewRoute("probe", "people", tart.id));
     screen.dispose!();
+  });
+
+  it("lists the notes that mention a record in the extension's view without the extension reading them", async () => {
+    const { host, store, server, call } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.mentions(path, { empty: "Nobody yet" }) });
+    `, []);
+    server.state.pages.push(
+      { id: "n1", title: "Lunch <3", body: "with [@Anna](aquamarine:probe/r1)", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n2", title: "Other", body: "with [@Anna](aquamarine:people/r1)", updated_at: "2026-11-01T10:00:00Z" }
+    );
+    const shown = async (path: string) => {
+      const el = document.createElement("div");
+      el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", path)), store), store, "probe");
+      return el;
+    };
+    expect([...(await shown("r1")).querySelectorAll("button[data-note]")].map((b) => `${b.getAttribute("data-note")}:${b.textContent}`)).toEqual(["n1:Lunch <3"]);
+    expect((await shown("r2")).textContent).toBe("Nobody yet");
+    await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
   });
 
   it("shows a reference whose record cannot be read as not available", async () => {

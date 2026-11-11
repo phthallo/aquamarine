@@ -54,6 +54,7 @@ in order. Records have the shape the REST API answers.
 | `notes.list()` | `read:notes` | Note[] without bodies | Every active page of the workspace, newest first. |
 | `notes.get(id)` | `read:notes` | Note with body | One page, loading its body when the app has not yet. |
 | `notes.search(query)` | `read:notes` | Note[] | Pages whose title or synced body contains the query. |
+| `notes.mentioning(recordId)` | `read:notes` | Note[] without bodies | Notes that refer to one of the extension's records through a prefix it claims, newest first. To only show them, use `ui.mentions`, which needs no scope. |
 | `notes.create({ title, body })` | `write:notes` | Note | Makes a page on the server. |
 | `notes.update(id, { title, body, tag_names })` | `write:notes` | Note | Changes a page on the server. |
 
@@ -127,6 +128,7 @@ in order. Records have the shape the REST API answers.
 | `aquamarine.ui.progress` | `value, max, { label, text }` | A progress bar with "value / max" or `text` beside it. |
 | `aquamarine.ui.checklist` | `items, { action, label(item), checked(item), value(item) }` | Checkboxes that call `action(name, { value, item })` when ticked or unticked. |
 | `aquamarine.ui.note` | `id, title` | A link that opens one of the workspace's pages. |
+| `aquamarine.ui.mentions` | `recordId, { empty }` | The notes that refer to one of the extension's records, as links. The app fills the list in, so it needs no scope and the extension never sees the notes; `empty` is shown when there are none. |
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
 | `aquamarine.ui.sortable` | `items, { action, label(item), value(item) }` | A list the person reorders by dragging or with Alt+Up and Alt+Down; `action` gets `{ order }`, the items' values in their new order. |

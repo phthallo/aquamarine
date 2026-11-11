@@ -3,6 +3,7 @@
 // the suggestions its pickers ask for. The frame never reads the store.
 import type { Store } from "../store";
 import { drawIcons } from "./icons";
+import { hostFor } from "./host";
 
 export const PAGE_ID = /^[\w-]+$/;
 const SUGGESTIONS = 8;
@@ -32,6 +33,25 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
       .map((t) => ({ value: t, label: t }));
   }
   return [];
+}
+
+const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// Fills in what only the app can read for an extension's view: the notes
+// that mention a record. The extension never sees what goes in.
+export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
+  const host = store && hostFor(store);
+  if (!host || !html.includes("data-mentions")) return html;
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-mentions]")].map(async (el) => {
+    const recordId = el.dataset.mentions || "";
+    const pages = PAGE_ID.test(recordId) ? await host.mentioning(extensionId, recordId).catch(() => null) : [];
+    if (pages == null) el.innerHTML = `<p class="ext-empty">Mentions are not available right now.</p>`;
+    else if (!pages.length) el.innerHTML = `<p class="ext-empty">${escapeText(el.dataset.empty || "")}</p>`;
+    else el.innerHTML = `<ul class="ext-mention-list">${pages.map((p) => `<li><button type="button" class="ext-note" data-note="${escapeText(p.id)}">${escapeText(p.title || "Untitled")}</button></li>`).join("")}</ul>`;
+  }));
+  return root.innerHTML;
 }
 
 // Cleaned HTML with the named icons drawn in and each note picker's

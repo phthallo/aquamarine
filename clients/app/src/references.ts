@@ -15,6 +15,12 @@ export function parseReference(href: string): Reference | null {
   return m ? { extensionId: m[1], recordId: m[2] } : null;
 }
 
+// "<extension>/<record id>" for each record a note refers to, as the
+// server keeps them (app/models/page.rb RECORD_REF).
+export function referencesIn(markdown: string) {
+  return [...new Set([...markdown.matchAll(/\]\(aquamarine:([a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/g)].map((m) => m[1]))];
+}
+
 export function referenceHref(extensionId: string, recordId: string) {
   return `aquamarine:${extensionId}/${recordId}`;
 }

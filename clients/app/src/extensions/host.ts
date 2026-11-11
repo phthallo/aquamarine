@@ -22,7 +22,7 @@ import type { Page, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
-import { referenceLabel } from "../references";
+import { referenceLabel, referencesIn } from "../references";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -628,6 +628,16 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // Notes that refer to an extension's record: the server finds them in the
+  // bodies it can read, this device in the encrypted bodies it decrypted.
+  async mentioning(extensionId: string, recordId: string): Promise<Page[]> {
+    const ref = `${extensionId}/${recordId}`;
+    const found = await this.store.api.pagesReferring(ref);
+    const seen = new Set(found.map((p) => p.id));
+    const local = this.store.pageList.filter((p) => !seen.has(p.id) && !p.archived_at && typeof p.body === "string" && referencesIn(p.body).includes(ref));
+    return [...local, ...found].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+  }
+
   // The current label of the record a note refers to, or null when it cannot
   // be read: the extension is off, the record is gone, or its key is locked.
   async currentReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
@@ -708,6 +718,7 @@ const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
   "notes.get"(ext, [pageId]) { return this.fetchPage(ext, id(pageId)); },
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
+  async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body"], "note");
     const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "");

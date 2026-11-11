@@ -1206,6 +1206,7 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-time { font-variant-numeric: tabular-nums; }
 .ext-note { display: inline; border: 0; background: var(--accent-soft); padding: 0 4px; border-radius: 3px; font: inherit; color: var(--ink); cursor: pointer; }
 .ext-note:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 
 .ext-table { overflow-x: auto; margin: 0 0 12px; }
 .ext-table table { width: 100%; border-collapse: collapse; font-size: 14px; }

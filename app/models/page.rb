@@ -7,6 +7,9 @@ class Page < ApplicationRecord
   seals :pages, :body
 
   WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/
+  # A reference to an extension's record, kept as "<extension>/<record id>".
+  RECORD_REF = /\]\(aquamarine:([a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/
+  RECORD_REFS_LIMIT = 500
   # Obsidian tags: letters, digits, _, - and / with at least one non-digit.
   TAG = %r{(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)}
   FRONTMATTER = /\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\z)/m
@@ -57,6 +60,13 @@ class Page < ApplicationRecord
   # A device that seals the body parses it itself and sends what these
   # columns hold.
   before_validation :apply_frontmatter, if: -> { body_changed? && !client_sealed? }
+  before_validation -> { self.record_refs = Page.record_refs_in(body) }, if: -> { body_changed? && !client_sealed? }
+
+  scope :referring_to, ->(ref) { where("? = ANY(record_refs)", ref) }
+
+  def self.record_refs_in(text)
+    text.to_s.scan(RECORD_REF).flatten.uniq.first(RECORD_REFS_LIMIT)
+  end
   after_save :refresh_links, if: -> { saved_change_to_body? || saved_change_to_link_titles? }
 
   DAILY_FOLDER = "Daily notes"
@@ -128,8 +138,11 @@ class Page < ApplicationRecord
 
   # Keeps the derived columns of a body a device sealed: the device parsed
   # the links, frontmatter and inline tags before encrypting it.
+  # References to extension records are not sent: devices find them in the
+  # bodies they decrypt, so the server never learns which notes share one.
   def assign_sealed_body(ciphertext, version, links: [], aliases: [], category: nil, date: nil, tag_names: nil)
     assign_ciphertext(ciphertext, version)
+    self.record_refs = []
     self.link_titles = Array(links).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(500)
     self.aliases = Array(aliases).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(50)
     self.category = category.to_s.presence

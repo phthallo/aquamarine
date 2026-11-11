@@ -13,7 +13,7 @@ import { hostFor, type ViewToast } from "./host";
 import { openExternal } from "../platform";
 import { confirm } from "../screens/confirm";
 import { note } from "../notify";
-import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
+import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 
@@ -23,7 +23,7 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse"
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -68,7 +68,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const n = ++generation;
     if (!h || !entry()) return;
     h.renderView(props.extensionId, props.viewId, props.path, size()).then(
-      (markup) => { if (n === generation) { setHtml(prepareHtml(sanitizeView(markup), props.store)); setError(null); } },
+      (markup) => fillHostParts(prepareHtml(sanitizeView(markup), props.store), props.store, props.extensionId),
+    ).then(
+      (markup) => { if (n === generation) { setHtml(markup); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }

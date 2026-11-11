@@ -186,6 +186,8 @@ export class Api {
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   // Archived pages come too, so the pages screen can restore them.
   pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
+  // Notes that refer to an extension's record, "<extension>/<record id>".
+  pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
   async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page") {
     const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) };

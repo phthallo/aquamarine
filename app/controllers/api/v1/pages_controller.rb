@@ -6,7 +6,9 @@ class Api::V1::PagesController < Api::V1::BaseController
   def index
     scope = params[:archived].present? ? account.pages : account.pages.active
     scope = scope.includes(:tags, :publication)
-    records = if params[:q].present?
+    records = if params[:reference].present?
+      scope.notes.referring_to(params[:reference].to_s).recent.limit(200)
+    elsif params[:q].present?
       scope.notes.search(params[:q]).recent.limit(200)
     else
       scope.where.not(kind: "page").to_a + scope.notes.recent.limit(200)

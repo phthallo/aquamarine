@@ -283,6 +283,12 @@ export function noteLink(id, title) {
   return html`<button type="button" class="ext-note" data-note="${id}">${title || "Untitled"}</button>`;
 }
 
+// The notes that refer to one of the extension's records. The app fills the
+// list in, so the extension needs no scope and never sees the notes.
+export function mentions(recordId, { empty = "No notes mention this yet." } = {}) {
+  return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"></div>`;
+}
+
 export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
   if (typeof action !== "string") throw new Error("a confirm button needs an action");
   return html`<button type="button" class="${danger ? "btn-danger" : "btn"}${small ? " small" : ""}" data-action="${action}"${raw(attr("data-value", value) + attr("data-confirm", message || `${label}?`) + attr("data-confirm-body", body) + attr("data-confirm-label", confirm || label))}>${label}</button>`;
@@ -678,7 +684,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton
+    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions
   });
   return { api, act };
 }

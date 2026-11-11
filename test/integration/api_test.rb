@@ -153,6 +153,15 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_empty json
   end
 
+  test "pages list the notes that refer to an extension's record" do
+    as_account(@account) do
+      @account.pages.create!(title: "Lunch", body: "with [@Anna](aquamarine:people/r1)")
+      @account.pages.create!(title: "Other", body: "with [@Anna](aquamarine:crm/r1)")
+    end
+    get api_v1_pages_path, headers: @headers, params: { reference: "people/r1" }
+    assert_equal [ "Lunch" ], json.map { _1["title"] }
+  end
+
   test "projects are created, edited, reordered, archived and deleted" do
     post api_v1_projects_path, headers: @headers, params: { name: "Work", color: "teal", keyword: " Work " }
     assert_response :created
