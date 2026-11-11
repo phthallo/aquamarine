@@ -134,7 +134,7 @@ export class DeviceKeys {
         if (!all) break;
       } catch (e) {
         if (!(e instanceof KeychainError)) throw e;
-        if (e.kind === "locked") throw new Error(LOCKED);
+        if (e.kind === "locked") throw new Error(e.message || LOCKED);
         if (e.kind === "unavailable") this.keychainUnavailable = true;
         else if (!pass.includes(e.kind)) throw e;
       }

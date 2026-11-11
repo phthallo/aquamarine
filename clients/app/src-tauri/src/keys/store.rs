@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -104,12 +106,41 @@ fn retried<T>(call: impl Fn() -> std::result::Result<T, keyring::Error>) -> std:
     result
 }
 
+// A locked keychain asks to be unlocked, and the call waits for that. Some
+// desktops never show the prompt, so the call would wait forever.
+const KEYCHAIN_WAIT: Duration = Duration::from_secs(45);
+const UNANSWERED: &str = "The system keychain is locked and did not ask for its password. Unlock it (on Linux, the \"Login\" keyring in your passwords app, or with gnome-keyring-daemon --unlock), then try again.";
+// Set while a call that ran past KEYCHAIN_WAIT is still waiting; later
+// calls fail at once instead of queueing behind it.
+static WAITING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn within_deadline<T: Send + 'static>(
+    wait: Duration,
+    call: impl FnOnce() -> std::result::Result<T, keyring::Error> + Send + 'static,
+) -> std::result::Result<T, keyring::Error> {
+    if WAITING.load(Ordering::Relaxed) {
+        return Err(keyring::Error::NoStorageAccess(UNANSWERED.into()));
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(call());
+        WAITING.store(false, Ordering::Relaxed);
+    });
+    rx.recv_timeout(wait).unwrap_or_else(|_| {
+        WAITING.store(true, Ordering::Relaxed);
+        // The call may have answered between the timeout and the store above.
+        rx.try_recv().inspect(|_| WAITING.store(false, Ordering::Relaxed)).unwrap_or_else(|_| Err(keyring::Error::NoStorageAccess(UNANSWERED.into())))
+    })
+}
+
 impl Keychain for System<'_> {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
-        retried(|| keyring::Entry::new(&self.0.config().identifier, &account(name))?.get_secret())
+        let (service, user) = (self.0.config().identifier.clone(), account(name));
+        within_deadline(KEYCHAIN_WAIT, move || retried(|| keyring::Entry::new(&service, &user)?.get_secret()))
     }
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
-        retried(|| keyring::Entry::new(&self.0.config().identifier, &account(name))?.set_secret(bytes))
+        let (service, user, bytes) = (self.0.config().identifier.clone(), account(name), Zeroizing::new(bytes.to_vec()));
+        within_deadline(KEYCHAIN_WAIT, move || retried(|| keyring::Entry::new(&service, &user)?.set_secret(&bytes)))
     }
     fn installed(&self) -> bool {
         secret_service_installed()
@@ -213,6 +244,7 @@ fn erase(file: &Path) {
 
 fn keychain_error(e: keyring::Error) -> Error {
     match e {
+        keyring::Error::NoStorageAccess(e) if e.to_string() == UNANSWERED => Error { kind: "locked", message: UNANSWERED.into() },
         keyring::Error::NoStorageAccess(_) => Error {
             kind: "locked",
             message: "The system keychain did not give access to this device's keys. Unlock it and try again.".into(),

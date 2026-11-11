@@ -28,6 +28,12 @@ export function AccountKey(props: { store: Store }) {
     try { await keys().ready(true); return true; } catch (e) { return e instanceof Error ? e.message : "Could not reach the server"; }
   });
   const run = async (action: () => Promise<unknown>) => { if (await attempt(action)) refetch(); };
+  // Reading the keychain waits, with no time limit, for the system to unlock it.
+  const [waiting, setWaiting] = createSignal(false);
+  async function start() {
+    const slow = setTimeout(() => setWaiting(true), 1500);
+    try { await run(() => keys().ready(true, true)); } finally { clearTimeout(slow); setWaiting(false); }
+  }
 
   const status = () => (loaded() === true ? keys().status : null);
   const full = () => keys().desktop && status()?.state === "approved" && status()!.full;
@@ -104,8 +110,11 @@ export function AccountKey(props: { store: Store }) {
         </Match>
         <Match when={!status() || status()!.state === "no_device_key"}>
           <Row label="End-to-end encryption on this device" hint="Makes this device's key and checks for your account key.">
-            <Button size="sm" variant="outline" onClick={() => run(() => keys().ready(true, true))}>Start</Button>
+            <Button size="sm" variant="outline" disabled={waiting()} onClick={start}>Start</Button>
           </Row>
+          <Show when={waiting()}>
+            <p class="muted">Waiting for the system keychain. Unlock it if it asks for your password. If no window appears, unlock the keychain yourself (on Linux, the "Login" keyring in your passwords app), then press Start again.</p>
+          </Show>
         </Match>
         <Match when={status()?.state === "none"}>
           <Show when={keys().desktop} fallback={<p class="muted">Set up the account key in the desktop app first.</p>}>

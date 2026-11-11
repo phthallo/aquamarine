@@ -359,6 +359,30 @@ fn without_a_keychain_secrets_go_to_the_file_and_move_in_once_there_is_one() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// A locked keychain whose unlock prompt never appears.
+#[test]
+fn a_keychain_call_that_never_answers_reads_as_locked_and_does_not_queue_the_next() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let short = Duration::from_millis(50);
+    let (release, released) = mpsc::channel::<()>();
+    let stuck = store::within_deadline(short, move || {
+        released.recv().ok();
+        Ok(1)
+    });
+    assert!(matches!(stuck, Err(keyring::Error::NoStorageAccess(_))));
+    let started = std::time::Instant::now();
+    assert!(store::within_deadline(Duration::from_secs(5), || Ok(2)).is_err());
+    assert!(started.elapsed() < Duration::from_secs(1), "a later call waited behind the stuck one");
+
+    release.send(()).unwrap();
+    let again = (0..50).find_map(|_| {
+        std::thread::sleep(short);
+        store::within_deadline(Duration::from_secs(5), || Ok(3)).ok()
+    });
+    assert_eq!(again, Some(3), "once unlocked, the keychain is used again");
+}
+
 // account_keys.test.ts checks the same value.
 #[test]
 fn digits_match_the_web_app() {

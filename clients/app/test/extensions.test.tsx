@@ -483,7 +483,8 @@ describe("end-to-end encrypted collections", () => {
     function fakeKeychain(fail?: "locked", status?: object) {
       let held: { publicKey: string; privateKey: CryptoKey } | null = null;
       mockIPC(async (cmd, args: any) => {
-        if (fail) throw { kind: fail, message: fail };
+        // The text src-tauri/src/keys/store.rs sends.
+        if (fail) throw { kind: fail, message: "The system keychain did not give access to this device's keys. Unlock it and try again." };
         if (cmd === "device_key_public") return held?.publicKey ?? null;
         if (cmd === "device_key_create") {
           held ??= await cc.generateKeyPair();
