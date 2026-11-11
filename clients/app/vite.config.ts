@@ -43,14 +43,16 @@ export default defineConfig({
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
   server: { port: 1420, strictPort: true, fs: { allow: [repo] } },
   // published.html is the public page Rails serves at /p/:slug; site.html
-  // carries the script tags of the home and docs pages.
+  // carries the script tags of the home and docs pages; recovery.html is the
+  // desktop's recovery code window.
   build: {
     target: ["es2022", "safari16"],
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL("./index.html", import.meta.url)),
         published: fileURLToPath(new URL("./published.html", import.meta.url)),
-        site: fileURLToPath(new URL("./site.html", import.meta.url))
+        site: fileURLToPath(new URL("./site.html", import.meta.url)),
+        recovery: fileURLToPath(new URL("./recovery.html", import.meta.url))
       }
     }
   },

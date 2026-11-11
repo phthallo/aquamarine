@@ -30,6 +30,7 @@ pub fn run() {
             keys::keys_verify_member,
             keys::keys_safety_number,
             keys::keys_recover,
+            keys::keys_recovery_code,
             keys::keys_open,
             keys::keys_seal,
             keys::keys_rekey,

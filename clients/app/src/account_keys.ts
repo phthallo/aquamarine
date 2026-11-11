@@ -115,7 +115,8 @@ export interface KeyBackend {
   rotate(revoke: string[]): Promise<RotateBody>;
   verifyMember(identityId: string): Promise<{ subject_id: string; signature: string }>;
   safetyNumber(identityId: string): Promise<string>;
-  recover(code: string): Promise<IdentityGrant>;
+  // Asks for the recovery code in a window of its own.
+  recover(): Promise<IdentityGrant>;
   rekey(args: RekeyArgs): Promise<RekeyBody>;
   share(accountId: string, identityKeyId: string): Promise<SignedGrant[]>;
   keyToken(accountId: string, collections: [string, string, number][]): Promise<KeyTokenBody>;
@@ -151,7 +152,7 @@ export function desktopBackend(): KeyBackend {
     rotate: (revoke) => invoke("keys_rotate", { revoke }),
     verifyMember: (identityId) => invoke("keys_verify_member", { identityId }),
     safetyNumber: (identityId) => invoke("keys_safety_number", { identityId }),
-    recover: (code) => invoke("keys_recover", { code }),
+    recover: () => invoke("keys_recover"),
     rekey: (a) => invoke("keys_rekey", {
       accountId: a.accountId, extensionId: a.extensionId, collection: a.collection, currentVersion: a.currentVersion,
       records: a.records, people: a.people, tokens: a.tokens

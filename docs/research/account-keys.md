@@ -30,9 +30,9 @@ How it works:
 - **Collection keys.** Wrapped to the account key's encryption public key, with a signature by the granter's account key.
 - **Rotation.** A new version is signed by the previous version's signing key. It is made when a device is revoked. Only devices the old key certified get the new one. The desktop re-wraps the collection keys it can open and that this person's account key signed, and re-signs the member verifications it holds. The server keeps keys of disabled extensions, because their current key version is read from them. The old collection keys are deleted only after the check that the new key holds every key that is still current. The old key's signatures on other people are deleted only for those the device signed again. The device then re-keys each encrypted collection through the existing re-key endpoint.
 - **Reset.** A key made from scratch (first key, or after every device is gone) must carry a `recovery_check` and has no rotation signature. Devices do not follow a new root; they ask the person to approve it again. `DELETE /identity_key` is refused with 422 when this session has no full device grant and another session does. That session must reset, or be signed out first.
-- **Recovery.** `keys_recover` checks the code against the root key's `recovery_check`, checks that the current key follows from that root by signatures, opens the recovery copy, and wraps the key to the current device.
+- **Recovery.** `keys_recover` takes no code. It opens a separate `recovery` window and waits for the code from it (see part 3). It checks the code against the root key's `recovery_check`, checks that the current key follows from that root by signatures, opens the recovery copy, and wraps the key to the current device.
 - **Members.** A member's collection keys are wrapped to that member's account key, using keys this device has verified (part 2).
-- **Re-key.** The new key is wrapped for this person's account key, for every current member's account key that held the old version, and for every member's key token that held the old version, except revoked tokens. `GET /collection_keys` lists other members' tokens as `member_tokens` (id, public key, held versions). The server refuses a re-key that leaves out a person or token that held the old version. A member's token gets the new key only if it held the old one.
+- **Re-key.** The new key is wrapped for this person's account key, for every current member's account key that held the old version, and for every member's key token that held the old version, except revoked tokens. `GET /collection_keys` lists other members' tokens as `member_tokens` (id, public key, held versions). It is empty unless the session holds the full account key, and each token lists only the collection key versions that this session also holds. The server refuses a re-key that leaves out a person or token that held the old version. A member's token gets the new key only if it held the old one.
 - **Legacy grants.** A grant wrapped to a device's own public key with no signature (from before account keys) is read-only. The device opens it but `keys_seal` refuses to encrypt new records with it. The Rust core takes such a grant only while no account key is open. Once a device trusts an account key (the web build: has a pin), it takes no unsigned key wrapped to it. The old migration step (`migrate`) is gone. A collection moves off a legacy key by a re-key.
 
 Main files:
@@ -64,11 +64,11 @@ What is stored where:
 
 | Secret | Location |
 | --- | --- |
-| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`) |
+| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`). Each call tries the keychain again. A `<name>.in-keychain` marker file beside the fallback file records that a secret was stored in or read from the keychain. If the keychain then stops responding, reads and writes return a "locked" error and do not use the file. Without the marker they fall back to the file. An explicit "no entry" from a working keychain reads as no key |
 | Pin of the trusted account key | Same store |
 | Account key private halves | Not stored locally. Wrapped to the device on the server, opened in Rust on each load, kept in memory |
 | Collection keys | Memory only. Opened from grants on each load. Sign-out calls `forgetKeys`, which drops every opened key and the loaded state (`keys_forget`). A re-key does not hold its new key; the next load opens it from its grant |
-| Recovery code | Shown once in a native dialog after the key is stored. Never stored |
+| Recovery code | Shown once in a native dialog after the key is stored. Never stored. When entered for recovery, it is typed in the separate `recovery` window, sent over a channel to Rust and held in `Zeroizing`. The main webview never sees it |
 
 Native dialogs (`ask` in `keys/mod.rs`) appear for:
 
@@ -78,11 +78,13 @@ Native dialogs (`ask` in `keys/mod.rs`) appear for:
 - making a new account key after a reset (`keys_create` when keys already exist)
 - showing the recovery code (`keys_commit`)
 
+Entering the recovery code uses a window of its own, not a dialog (`keys_recover`, `recovery.html`). Closing that window cancels the recovery with a "declined" error.
+
 The first account key, rotation and revoke (`keys_rotate`), re-key, sharing with a verified member and making a key token do not ask. Their protection is that the webview must already be the legitimate caller (see holes).
 
 Every server value is checked in Rust before use: grants need a trusted signer, devices need a certificate, a newly stored key must equal what the device made (`keys_commit`), and `keys_rekey` and `keys_share` only accept member keys already in the trusted set.
 
-ACL: `src-tauri/build.rs` lists the app's commands, so each needs a permission. `capabilities/keys.json` grants those permissions to the `main` window only, and only when it loads local files (`"local": true`). A frame or another window cannot call them.
+ACL: `src-tauri/build.rs` lists the app's commands, so each needs a permission. `capabilities/keys.json` grants those permissions to the `main` window only, and only when it loads local files (`"local": true`). A frame or another window cannot call them. `capabilities/recovery.json` gives the `recovery` window only `keys_recovery_code` and closing itself, and `keys_recovery_code` also checks the window label.
 
 ## 4. Untrusted content out of the main webview
 
@@ -125,12 +127,11 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 | Hole | Impact | Possible fix |
 | --- | --- | --- |
 | Public keys of key-token holders are not verified | During a re-key the device wraps the new key for every token the server lists, including other members' tokens (`member_tokens`). A modified server can add its own public key and receive the new key. The server's check only makes sure no token that held the old version is left out. | Pin token public keys on the device that made the token and wrap only to those |
-| Any member's desktop can see other members' token ids and public keys in that workspace | `member_tokens` in `GET /collection_keys` lists them for a re-key. They are not secrets, but they show who holds keys. | List them only during a re-key, or only to members who may re-key |
-| A transient keychain failure can stick until restart | A platform failure from the keychain sets a process-wide flag (`NO_KEYCHAIN`). After that the app uses the key file until it is restarted, even if the keychain comes back. | Clear the flag on a later successful keychain call, or retry |
-| Passphrase text typed in dialogs cannot be zeroed in JS memory | The recovery code and other text typed in the webview live in JS strings until garbage collection. Rust zeroes its own copy (`recovery_keys`). | A native input dialog |
+| A full-key desktop of any member still sees other members' token ids and public keys | `member_tokens` in `GET /collection_keys` is empty unless the session holds the full account key, and lists only collection key versions that session also holds. The ids and public keys are not secrets, but they show who holds keys. | List them only during a re-key |
+| An install that stored a secret in the keychain before the marker file has no marker until its first successful read | Until then, a keychain that does not respond makes the app fall back to the file, as before: it can read as no key, or make a new device key. | Write the marker on first start |
+| The recovery code is a JS string in the recovery window until its page is torn down | The code is typed in a separate window with a minimal capability, and Rust holds it in `Zeroizing`. The main webview never sees it. The string in the recovery window lives until that page is torn down, and the system webview may share a process between windows. | A native input dialog |
 | The web app trusts only grants its own key signed | Keys shared by a verified member stay unreadable in a browser until a desktop countersigns them (`status.countersign`). Not a leak, but a missing feature that looks like a failure. | Desktop countersigns on its next load (partly done); show the reason in the web UI |
 | Legacy unsigned grants can still be opened | A device with no trusted account key opens unsigned grants wrapped to its own public key. The server can wrap a key of its own to that public key, so these keys are read-only: nothing new is sealed with them (`keys_seal` refuses). Once the device trusts an account key it takes no unsigned grant. | Remove the legacy path after a deadline |
-| Recovery code is typed into the webview | A compromised webview can capture it and rebuild the account key. It is only needed on recovery. | A native input dialog for the code |
 | Web pin lives in `localStorage` | Script from the same origin can overwrite it and make the browser trust a different account key. The desktop keeps the pin in the keychain or file. | Store the pin in IndexedDB with a non-extractable key signature; or require a desktop to confirm browser pins |
 | The Tauri ACL has not been checked at runtime | The permission list was built and compiled, but no run confirmed that a non-main window or a frame gets a denial and that the main window still works. A wrong identifier would break the app or leave commands open. | Run the app and call a command from a second window and from a frame |
 | User activation in a frame for WebKitGTK | `navigator.userActivation` may not carry from the frame to the parent window on Linux. If not, links, commands and actions from frames are refused. | Check on the target platforms; if it fails, relay a trusted pointer event from the frame |
@@ -172,6 +173,6 @@ Not verified:
 - User activation from a frame to its parent in WebKitGTK
 - Frame auto-height in a real browser
 - Native dialogs on any OS (not launched)
-- Keychain behaviour with a locked keychain or no Secret Service, beyond reading the code
+- A real locked keychain or missing Secret Service. The fallback rules in `store.rs` are tested against a fake keychain that fails on demand.
 - Rust signature verified by Ruby
 - Whether the two flaky tests failed before this branch

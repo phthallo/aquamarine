@@ -63,6 +63,54 @@ pub struct Keys(Mutex<Inner>);
 
 pub fn init(app: &AppHandle) {
     app.manage(Keys::default());
+    app.manage(RecoveryEntry::default());
+}
+
+const RECOVERY_WINDOW: &str = "recovery";
+
+// Where the recovery window hands the code it was given to `keys_recover`.
+#[derive(Default)]
+pub struct RecoveryEntry(Mutex<Option<std::sync::mpsc::SyncSender<Zeroizing<String>>>>);
+
+// The code is typed into a window of its own whose capability allows only
+// `keys_recovery_code`, so the main webview never holds it.
+fn ask_recovery_code(app: &AppHandle) -> Result<Zeroizing<String>> {
+    if let Some(window) = app.get_webview_window(RECOVERY_WINDOW) {
+        let _ = window.set_focus();
+        return Err(Error::other("the recovery code window is already open"));
+    }
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    *app.state::<RecoveryEntry>().0.lock().map_err(Error::other)? = Some(sender);
+    let window = tauri::WebviewWindowBuilder::new(app, RECOVERY_WINDOW, tauri::WebviewUrl::App("recovery.html".into()))
+        .title("Recovery code")
+        .inner_size(440.0, 200.0)
+        .resizable(false)
+        .focused(true)
+        .build()
+        .map_err(Error::other)?;
+    let handle = app.clone();
+    // Closing the window drops the sender, which ends the wait below.
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            if let Ok(mut entry) = handle.state::<RecoveryEntry>().0.lock() {
+                entry.take();
+            }
+        }
+    });
+    let code = receiver.recv().map_err(|_| Error { kind: "declined", message: "No recovery code was entered.".into() });
+    let _ = window.destroy();
+    code
+}
+
+// Called only by the recovery window (capabilities/recovery.json).
+#[tauri::command]
+pub fn keys_recovery_code(window: tauri::WebviewWindow, entry: State<RecoveryEntry>, code: String) -> Result<()> {
+    let code = Zeroizing::new(code);
+    if window.label() != RECOVERY_WINDOW {
+        return Err(Error::other("only the recovery code window can send the code"));
+    }
+    let sender = entry.0.lock().map_err(Error::other)?.take().ok_or_else(|| Error::other("no recovery is waiting for a code"))?;
+    sender.send(code).map_err(|_| Error::other("the recovery was cancelled"))
 }
 
 fn lock(state: &Keys) -> Result<MutexGuard<'_, Inner>> {
@@ -619,12 +667,12 @@ pub fn keys_safety_number(state: State<Keys>, identity_id: String) -> Result<Str
     Ok(trust::safety_number(mine, theirs))
 }
 
-// Opens the account key with the recovery code: checks the code against
-// the key's root, then answers a grant for this device for POST
-// /identity_key/grants.
+// Opens the account key with the recovery code, asked for in its own
+// window: checks the code against the key's root, then answers a grant for
+// this device for POST /identity_key/grants.
 #[tauri::command(async)]
-pub fn keys_recover(app: AppHandle, state: State<Keys>, code: String) -> Result<IdentityGrant> {
-    let code = Zeroizing::new(code);
+pub fn keys_recover(app: AppHandle, state: State<Keys>) -> Result<IdentityGrant> {
+    let code = ask_recovery_code(&app)?;
     let device_public_key = crypto::public_key_of(&device(&app)?);
     let (recovery, check) = crypto::recovery_keys(&code)?;
     let recovery_public_key = crypto::public_key_of(&recovery);

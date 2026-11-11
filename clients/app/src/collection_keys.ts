@@ -309,9 +309,9 @@ export class CollectionKeys {
     await this.ready(true);
   }
 
-  async recover(code: string) {
+  async recover() {
     await this.ready(true, true);
-    const grant = await this.backend.recover(code);
+    const grant = await this.backend.recover();
     await this.api.post("/identity_key/grants", { grants: [grant] });
     await this.ready(true);
   }

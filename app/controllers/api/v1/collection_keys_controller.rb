@@ -26,9 +26,7 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
       keys: own.map { grant_json(_1) },
       holders: tokens.map { |s| serialize(s) },
       people: people.map { |p| p.slice(:id, :identity_id, :encryption_public_key).merge(collection_keys: held_by(p)) },
-      member_tokens: CollectionKeyGrants.member_tokens(account).where.not(identity_id: Current.identity.id).includes(:collection_keys).map { |s|
-        { id: s.id, public_key: s.public_key, collection_keys: s.collection_keys.select { _1.account_id == account.id }.map { _1.slice(:extension_id, :collection, :key_version) } }
-      }
+      member_tokens: member_tokens(key, own)
     }
   end
 
@@ -78,6 +76,18 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
 
   def grant_json(grant)
     grant.slice(:id, :session_id, :identity_key_id, :extension_id, :collection, :key_version, :ephemeral_public_key, :wrapped_key, :signer_id, :signature)
+  end
+
+  # Other members' tokens, only to a device that can re-key (it holds the
+  # whole account key), and only with the collection key versions it holds
+  # too: a re-key needs nothing more.
+  def member_tokens(key, own)
+    return [] unless key&.full_grant_for?(Current.session)
+    mine = own.map { _1.slice(:extension_id, :collection, :key_version) }
+    CollectionKeyGrants.member_tokens(account).where.not(identity_id: Current.identity.id).includes(:collection_keys).filter_map do |s|
+      held = s.collection_keys.select { _1.account_id == account.id }.map { _1.slice(:extension_id, :collection, :key_version) } & mine
+      { id: s.id, public_key: s.public_key, collection_keys: held } if held.any?
+    end
   end
 
   def held_by(identity_key)

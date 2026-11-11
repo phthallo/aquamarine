@@ -532,6 +532,9 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/collection_keys", headers: @desktop
     assert_equal [ theirs.id ], json["member_tokens"].map { _1["id"] }
+    _, unapproved, = device_for(@identity, "New laptop")
+    get "/api/v1/collection_keys", headers: unapproved
+    assert_equal [], json["member_tokens"], "only a device that can re-key sees other members' tokens"
     move_to_new_key("recipes", people: { them.id => them.enc })
     assert_response :unprocessable_entity, "leaving their token out is refused"
     move_to_new_key("recipes", people: { them.id => them.enc }, tokens: { theirs.id => their_holder })

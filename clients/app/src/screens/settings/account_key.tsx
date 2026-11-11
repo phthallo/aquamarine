@@ -13,7 +13,6 @@ import { Row } from "./row";
 // and writes with what an approved desktop gave it.
 export function AccountKey(props: { store: Store }) {
   const keys = () => keysFor(props.store);
-  const [code, setCode] = createSignal("");
   const [numbers, setNumbers] = createSignal<Record<string, string>>({});
   // The device key is made only once the person starts, since reading the
   // keychain can prompt.
@@ -84,11 +83,8 @@ export function AccountKey(props: { store: Store }) {
             <Button size="sm" variant="outline" onClick={() => refetch()}>Check again</Button>
           </Row>
           <Show when={keys().desktop}>
-            <Row label="Use the recovery code" hint="If no other device holds the key.">
-              <form class="row" onSubmit={(e) => { e.preventDefault(); run(async () => { await keys().recover(code()); setCode(""); }); }}>
-                <input type="text" value={code()} placeholder="XXXX-XXXX-…" autocomplete="off" spellcheck={false} onInput={(e) => setCode(e.currentTarget.value)} />
-                <Button size="sm" type="submit">Recover</Button>
-              </form>
+            <Row label="Use the recovery code" hint="If no other device holds the key. The code is typed into a separate window.">
+              <Button size="sm" onClick={() => run(() => keys().recover())}>Enter recovery code</Button>
             </Row>
             <Row label="Replace the account key" hint="Only when the key and its recovery code are both lost.">
               <Button size="sm" variant="destructive" onClick={startOver}>Replace</Button>

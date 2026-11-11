@@ -232,6 +232,54 @@ fn both_people_see_the_same_safety_number() {
 }
 
 // The web app computes pairing codes in TypeScript; clients/app/test/
+struct FlakyKeychain {
+    secrets: std::cell::RefCell<HashMap<String, Vec<u8>>>,
+    down: std::cell::Cell<bool>,
+}
+
+impl store::Keychain for FlakyKeychain {
+    fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
+        if self.down.get() {
+            return Err(keyring::Error::PlatformFailure("no reply from the secret service".into()));
+        }
+        self.secrets.borrow().get(name).cloned().ok_or(keyring::Error::NoEntry)
+    }
+    fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
+        if self.down.get() {
+            return Err(keyring::Error::PlatformFailure("no reply from the secret service".into()));
+        }
+        self.secrets.borrow_mut().insert(name.to_string(), bytes.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn a_keychain_that_fails_once_does_not_read_as_no_key() {
+    let dir = std::env::temp_dir().join(format!("aquamarine-store-flaky-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let keychain = FlakyKeychain { secrets: Default::default(), down: Default::default() };
+    store::write_to(&keychain, &dir, "device_key", b"secret").unwrap();
+
+    keychain.down.set(true);
+    assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap_err().kind, "locked");
+    assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
+
+    keychain.down.set(false);
+    assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn without_a_keychain_secrets_go_to_the_file() {
+    let dir = std::env::temp_dir().join(format!("aquamarine-store-none-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let keychain = FlakyKeychain { secrets: Default::default(), down: std::cell::Cell::new(true) };
+    assert!(store::read_from(&keychain, &dir, "device_key").unwrap().is_none());
+    store::write_to(&keychain, &dir, "device_key", b"secret").unwrap();
+    assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // account_keys.test.ts checks the same value.
 #[test]
 fn digits_match_the_web_app() {

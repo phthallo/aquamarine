@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "keys_verify_member",
     "keys_safety_number",
     "keys_recover",
+    "keys_recovery_code",
     "keys_open",
     "keys_seal",
     "keys_rekey",
