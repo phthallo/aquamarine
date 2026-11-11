@@ -80,13 +80,13 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
 
   # Other members' tokens, only to a device that can re-key (it holds the
   # whole account key), and only with the collection key versions it holds
-  # too: a re-key needs nothing more.
+  # too. Listed by public key alone: a re-key names them by it.
   def member_tokens(key, own)
     return [] unless key&.full_grant_for?(Current.session)
     mine = own.map { _1.slice(:extension_id, :collection, :key_version) }
     CollectionKeyGrants.member_tokens(account).where.not(identity_id: Current.identity.id).includes(:collection_keys).filter_map do |s|
       held = s.collection_keys.select { _1.account_id == account.id }.map { _1.slice(:extension_id, :collection, :key_version) } & mine
-      { id: s.id, public_key: s.public_key, collection_keys: held } if held.any?
+      { public_key: s.public_key, collection_keys: held } if held.any?
     end
   end
 

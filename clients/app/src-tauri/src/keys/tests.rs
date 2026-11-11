@@ -263,9 +263,25 @@ fn a_keychain_that_fails_once_does_not_read_as_no_key() {
     keychain.down.set(true);
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap_err().kind, "locked");
     assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
+    // A pin stored in the same keychain must not read as missing either.
+    assert_eq!(store::read_from(&keychain, &dir, "identity_pin_a").unwrap_err().kind, "locked");
 
     keychain.down.set(false);
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_install_from_before_the_marker_is_covered_after_one_read() {
+    let dir = std::env::temp_dir().join(format!("aquamarine-store-old-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let keychain = FlakyKeychain { secrets: Default::default(), down: Default::default() };
+    keychain.secrets.borrow_mut().insert("device_key".into(), b"secret".to_vec());
+    keychain.secrets.borrow_mut().insert("identity_pin_a".into(), b"pin".to_vec());
+    store::read_from(&keychain, &dir, "device_key").unwrap();
+
+    keychain.down.set(true);
+    assert_eq!(store::read_from(&keychain, &dir, "identity_pin_a").unwrap_err().kind, "locked");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -5,7 +5,7 @@
 class CollectionKeyGrants
   class Invalid < StandardError; end
 
-  FIELDS = %w[session_id identity_key_id extension_id collection key_version ephemeral_public_key wrapped_key signature].freeze
+  FIELDS = %w[session_id token_public_key identity_key_id extension_id collection key_version ephemeral_public_key wrapped_key signature].freeze
 
   # Whether `session` can open a collection key: through its person's
   # current identity key, or through a key it holds itself (a token, or a
@@ -61,7 +61,7 @@ class CollectionKeyGrants
     if @granter && !self.class.holds?(@granter, @account, extension_id, collection, current)
       raise Invalid, "this device can only pass on keys it holds"
     end
-    CollectionKey.new(attrs.except("session_id", "identity_key_id").merge(holder).merge("account" => @account))
+    CollectionKey.new(attrs.except("session_id", "token_public_key", "identity_key_id").merge(holder).merge("account" => @account))
   end
 
   private
@@ -83,7 +83,15 @@ class CollectionKeyGrants
       raise Invalid, "that account key's owner is not a member of this workspace" unless @account.users.exists?(identity_id: key.identity_id)
       return { "identity_key" => key, "signer" => @signer }
     end
-    session = sessions.find_by(id: attrs["session_id"]) or raise Invalid, "unknown key holder #{attrs['session_id']}"
+    raise Invalid, "a key has exactly one holder" if attrs["session_id"].present? && attrs["token_public_key"].present?
+    # Another member's token is named by its public key, so devices never
+    # learn its id.
+    session = if attrs["token_public_key"].present?
+      sessions.where.not(identity_id: @identity.id).find_by(public_key: attrs["token_public_key"].to_s)
+    else
+      sessions.where(identity_id: @identity.id).find_by(id: attrs["session_id"])
+    end
+    session or raise Invalid, "unknown key holder #{attrs['session_id'] || 'token'}"
     raise Invalid, "only a token that carries keys can hold them itself; devices hold them through the account key" unless session.key_token?
     raise Invalid, "a token bound to another workspace cannot hold this workspace's keys" if session.account_id && session.account_id != @account.id
     { "session" => session }

@@ -81,7 +81,12 @@ fn ask_recovery_code(app: &AppHandle) -> Result<Zeroizing<String>> {
     }
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     *app.state::<RecoveryEntry>().0.lock().map_err(Error::other)? = Some(sender);
+    // Incognito, with its own data folder, so the window runs in a web
+    // process of its own that ends when it closes, and keeps nothing typed.
+    let data = app.path().app_cache_dir().map_err(Error::other)?.join("recovery-webview");
     let window = tauri::WebviewWindowBuilder::new(app, RECOVERY_WINDOW, tauri::WebviewUrl::App("recovery.html".into()))
+        .incognito(true)
+        .data_directory(data)
         .title("Recovery code")
         .inner_size(440.0, 200.0)
         .resizable(false)
@@ -209,6 +214,7 @@ fn signed_grant(secret: &[u8], holder: &IdentityKey, signer: &SecretKey, account
         id: None,
         identity_key_id: Some(holder.id.clone()),
         session_id: None,
+        token_public_key: None,
         account_id: Some(account_id.to_string()),
         extension_id: extension_id.to_string(),
         collection: collection.to_string(),
@@ -763,7 +769,8 @@ pub struct Row {
 
 #[derive(Deserialize)]
 pub struct TokenHolder {
-    id: String,
+    // None for another member's token, which the server lists without an id.
+    id: Option<String>,
     public_key: String,
 }
 
@@ -837,7 +844,8 @@ pub fn keys_rekey(
         grants.push(CollectionGrant {
             id: None,
             identity_key_id: None,
-            session_id: Some(token.id.clone()),
+            session_id: token.id.clone(),
+            token_public_key: token.id.is_none().then(|| token.public_key.clone()),
             account_id: None,
             extension_id: extension_id.clone(),
             collection: collection.clone(),
@@ -910,6 +918,7 @@ pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(
                 id: None,
                 identity_key_id: None,
                 session_id: None,
+                token_public_key: None,
                 account_id: None,
                 extension_id: extension_id.clone(),
                 collection: collection.clone(),

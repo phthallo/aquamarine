@@ -66,6 +66,10 @@ pub struct CollectionGrant {
     pub identity_key_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    // Names another member's token by its public key; the server finds the
+    // token, so its id never reaches this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     pub extension_id: String,

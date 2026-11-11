@@ -91,7 +91,8 @@ export interface RekeyArgs {
   currentVersion: number | null;
   records: { id: string; updated_at: string; data?: unknown; ciphertext?: string; key_version?: number }[];
   people: string[];
-  tokens: { id: string; public_key: string }[];
+  // `id` is null for another member's token, which the server names by its public key.
+  tokens: { id: string | null; public_key: string }[];
 }
 
 export interface RekeyBody { key_version: number; records: { id: string; updated_at: string; ciphertext: string }[]; grants: SignedGrant[] }

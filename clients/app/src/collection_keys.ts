@@ -24,7 +24,7 @@ interface Install { extension_id: string; encrypted_collections: Record<string, 
 interface Held { extension_id: string; collection: string; key_version: number }
 interface Holder extends Device { public_key: string | null }
 interface Person { id: string; identity_id: string; collection_keys: Held[] }
-interface MemberToken { id: string; public_key: string; collection_keys: Held[] }
+interface MemberToken { public_key: string; collection_keys: Held[] }
 interface KeyIndex { public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[]; member_tokens?: MemberToken[] }
 
 // The store: its API client, its storage and the open workspace.
@@ -237,8 +237,10 @@ export class CollectionKeys {
     const index = await this.index();
     const holds = (keys: Held[] = []) => current != null && keys.some((k) => k.extension_id === extensionId && k.collection === collection && k.key_version === current);
     const people = current == null ? index.people.map((p) => p.id) : index.people.filter((p) => holds(p.collection_keys)).map((p) => p.id);
-    const tokens = [...index.holders.filter((h) => h.carries_keys && h.public_key), ...(index.member_tokens ?? [])]
-      .filter((h) => !revoke.includes(h.id) && holds(h.collection_keys)).map((h) => ({ id: h.id, public_key: h.public_key! }));
+    const tokens = [
+      ...index.holders.filter((h) => h.carries_keys && h.public_key && !revoke.includes(h.id) && holds(h.collection_keys)).map((h) => ({ id: h.id, public_key: h.public_key! })),
+      ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys)).map((t) => ({ id: null, public_key: t.public_key }))
+    ];
     const records = (await this.readAll(this.api, extensionId, collection)).map((r) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version }));
     const body = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
     await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...body, revoke_session_ids: revoke });

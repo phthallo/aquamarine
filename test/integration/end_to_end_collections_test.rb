@@ -137,7 +137,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   # app enables encryption or re-keys, wrapping the key for the signed-in
   # person's identity key, `people` (identity key id => holder) and
   # `tokens` (session id => holder).
-  def move_to_new_key(collection, extension_id: "recipes", people: {}, tokens: {}, revoke: [], headers: @desktop)
+  def move_to_new_key(collection, extension_id: "recipes", people: {}, tokens: {}, member_tokens: [], revoke: [], headers: @desktop)
     get "/api/v1/extensions/#{extension_id}/records/#{collection}", headers: @desktop
     rows = json
     old_key = @keys[[ extension_id, collection ]]
@@ -148,7 +148,8 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
       { id: row["id"], updated_at: row["updated_at"], ciphertext: CollectionCrypto.encrypt(key, data.to_json, record_aad(row["id"], collection, version, extension_id: extension_id)) }
     end
     grants = { @me.id => @me.enc }.merge(people).map { |id, holder| @me.signed(holder.wrap(key, extension_id, collection, version), holder.public_key, @account.id).merge("identity_key_id" => id) } +
-      tokens.map { |id, holder| holder.wrap(key, extension_id, collection, version).merge("session_id" => id) }
+      tokens.map { |id, holder| holder.wrap(key, extension_id, collection, version).merge("session_id" => id) } +
+      member_tokens.map { |holder| holder.wrap(key, extension_id, collection, version).merge("token_public_key" => holder.public_key) }
     put "/api/v1/extensions/#{extension_id}/encryption/#{collection}", headers: headers,
       params: { key_version: version, records: records, grants: grants, revoke_session_ids: revoke }.to_json
     @keys[[ extension_id, collection ]] = key if response.successful?
@@ -531,13 +532,16 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     theirs, their_token, their_holder = key_token([ %w[recipes recipes] ], headers: headers)
 
     get "/api/v1/collection_keys", headers: @desktop
-    assert_equal [ theirs.id ], json["member_tokens"].map { _1["id"] }
+    assert_equal [ { "public_key" => their_holder.public_key, "collection_keys" => [ { "extension_id" => "recipes", "collection" => "recipes", "key_version" => 1 } ] } ], json["member_tokens"]
+    refute_includes response.body, theirs.id
     _, unapproved, = device_for(@identity, "New laptop")
     get "/api/v1/collection_keys", headers: unapproved
     assert_equal [], json["member_tokens"], "only a device that can re-key sees other members' tokens"
     move_to_new_key("recipes", people: { them.id => them.enc })
     assert_response :unprocessable_entity, "leaving their token out is refused"
     move_to_new_key("recipes", people: { them.id => them.enc }, tokens: { theirs.id => their_holder })
+    assert_response :unprocessable_entity, "another member's token is named by its public key, not its id"
+    move_to_new_key("recipes", people: { them.id => them.enc }, member_tokens: [ their_holder ])
     assert_response :success, response.body
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(their_token)
     assert_equal [ "Banana nut bread" ], json.map { _1.dig("data", "name") }

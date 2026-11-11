@@ -63,12 +63,25 @@ pub(crate) trait Keychain {
 
 struct System<'a>(&'a str);
 
+// A Secret Service that is starting up or restarting fails for a moment.
+fn retried<T>(call: impl Fn() -> std::result::Result<T, keyring::Error>) -> std::result::Result<T, keyring::Error> {
+    let mut result = call();
+    for _ in 0..3 {
+        if !matches!(result, Err(keyring::Error::PlatformFailure(_))) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        result = call();
+    }
+    result
+}
+
 impl Keychain for System<'_> {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
-        keyring::Entry::new(self.0, &account(name))?.get_secret()
+        retried(|| keyring::Entry::new(self.0, &account(name))?.get_secret())
     }
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
-        keyring::Entry::new(self.0, &account(name))?.set_secret(bytes)
+        retried(|| keyring::Entry::new(self.0, &account(name))?.set_secret(bytes))
     }
 }
 
@@ -90,17 +103,27 @@ fn not_responding() -> Error {
     Error { kind: "locked", message: "The system keychain is not responding, and this device's keys are in it. Try again.".into() }
 }
 
-// A marker file beside the fallback file records that the secret went into
-// the keychain. Without it, a keychain that fails once would read as "no
-// key here", and the app would make a new device key or trust an account
-// key without its pin.
-fn marker(dir: &Path, name: &str) -> PathBuf {
-    dir.join(format!("{}.in-keychain", account(name)))
+// A marker file records that this install keeps its secrets in the
+// keychain. Without it, a keychain that fails would read as "no key here",
+// and the app would make a new device key or trust an account key without
+// its pin. An install from before the marker gets it on its first
+// keychain read; `prime` makes that read at startup.
+fn marker(dir: &Path) -> PathBuf {
+    dir.join(account("in-keychain"))
 }
 
-fn mark(dir: &Path, name: &str) -> Result<()> {
-    let path = marker(dir, name);
+fn mark(dir: &Path) -> Result<()> {
+    let path = marker(dir);
     if path.exists() { Ok(()) } else { fs::write(path, b"").map_err(Error::other) }
+}
+
+// Reads `name` once in the background so the marker is set before the app
+// relies on it.
+pub fn prime(app: &AppHandle, name: &'static str) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = read(&app, name);
+    });
 }
 
 pub(crate) fn read_from(keychain: &impl Keychain, dir: &Path, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
@@ -108,12 +131,12 @@ pub(crate) fn read_from(keychain: &impl Keychain, dir: &Path, name: &str) -> Res
         Ok(bytes) => {
             let bytes = Zeroizing::new(bytes);
             NO_KEYCHAIN.store(false, Ordering::Relaxed);
-            mark(dir, name)?;
+            mark(dir)?;
             return Ok(Some(bytes));
         }
         // A run without a keychain may have left it in the file.
         Err(keyring::Error::NoEntry) => {}
-        Err(keyring::Error::PlatformFailure(_)) if marker(dir, name).exists() => return Err(not_responding()),
+        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() => return Err(not_responding()),
         Err(keyring::Error::PlatformFailure(_)) => NO_KEYCHAIN.store(true, Ordering::Relaxed),
         Err(e) => return Err(keychain_error(e)),
     }
@@ -138,11 +161,11 @@ pub(crate) fn write_to(keychain: &impl Keychain, dir: &Path, name: &str, bytes: 
     match keychain.set(name, bytes) {
         Ok(()) => {
             NO_KEYCHAIN.store(false, Ordering::Relaxed);
-            return mark(dir, name);
+            return mark(dir);
         }
-        // Once a secret is in the keychain, a failing keychain does not move
-        // it to the file.
-        Err(keyring::Error::PlatformFailure(_)) if marker(dir, name).exists() => return Err(not_responding()),
+        // Once secrets are in the keychain, a failing keychain does not move
+        // them to the file.
+        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() => return Err(not_responding()),
         Err(keyring::Error::PlatformFailure(_)) => NO_KEYCHAIN.store(true, Ordering::Relaxed),
         Err(e) => return Err(keychain_error(e)),
     }

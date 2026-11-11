@@ -32,7 +32,7 @@ How it works:
 - **Reset.** A key made from scratch (first key, or after every device is gone) must carry a `recovery_check` and has no rotation signature. Devices do not follow a new root; they ask the person to approve it again. `DELETE /identity_key` is refused with 422 when this session has no full device grant and another session does. That session must reset, or be signed out first.
 - **Recovery.** `keys_recover` takes no code. It opens a separate `recovery` window and waits for the code from it (see part 3). It checks the code against the root key's `recovery_check`, checks that the current key follows from that root by signatures, opens the recovery copy, and wraps the key to the current device.
 - **Members.** A member's collection keys are wrapped to that member's account key, using keys this device has verified (part 2).
-- **Re-key.** The new key is wrapped for this person's account key, for every current member's account key that held the old version, and for every member's key token that held the old version, except revoked tokens. `GET /collection_keys` lists other members' tokens as `member_tokens` (id, public key, held versions). It is empty unless the session holds the full account key, and each token lists only the collection key versions that this session also holds. The server refuses a re-key that leaves out a person or token that held the old version. A member's token gets the new key only if it held the old one.
+- **Re-key.** The new key is wrapped for this person's account key, for every current member's account key that held the old version, and for every member's key token that held the old version, except revoked tokens. `GET /collection_keys` lists other members' tokens as `member_tokens`: only `public_key` and `collection_keys` (held versions), with no id. It is empty unless the session holds the full account key, and each token lists only the collection key versions that this session also holds. A re-key grant names another member's token with `token_public_key`, and the server finds the token among the previous holders. A `session_id` in a grant must be one of the signed-in person's own sessions. A grant names a holder by one of the two, never both. The server refuses a re-key that leaves out a person or token that held the old version. A member's token gets the new key only if it held the old one.
 - **Legacy grants.** A grant wrapped to a device's own public key with no signature (from before account keys) is read-only. The device opens it but `keys_seal` refuses to encrypt new records with it. The Rust core takes such a grant only while no account key is open. Once a device trusts an account key (the web build: has a pin), it takes no unsigned key wrapped to it. The old migration step (`migrate`) is gone. A collection moves off a legacy key by a re-key.
 
 Main files:
@@ -64,11 +64,11 @@ What is stored where:
 
 | Secret | Location |
 | --- | --- |
-| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`). Each call tries the keychain again. A `<name>.in-keychain` marker file beside the fallback file records that a secret was stored in or read from the keychain. If the keychain then stops responding, reads and writes return a "locked" error and do not use the file. Without the marker they fall back to the file. An explicit "no entry" from a working keychain reads as no key |
+| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`). Each call tries the keychain again, and retries up to 3 more times, 300 ms apart, on `PlatformFailure`. One `in-keychain` marker file per install (not one per secret) is set on any successful keychain read or write. With the marker, a failing keychain gives a "locked" error for every name, pins included, and the file is not used. Without the marker, reads and writes fall back to the file. `store::prime` reads the device key in a background thread at startup, so an install from before the marker gets it on launch. An explicit "no entry" from a working keychain reads as no key |
 | Pin of the trusted account key | Same store |
 | Account key private halves | Not stored locally. Wrapped to the device on the server, opened in Rust on each load, kept in memory |
 | Collection keys | Memory only. Opened from grants on each load. Sign-out calls `forgetKeys`, which drops every opened key and the loaded state (`keys_forget`). A re-key does not hold its new key; the next load opens it from its grant |
-| Recovery code | Shown once in a native dialog after the key is stored. Never stored. When entered for recovery, it is typed in the separate `recovery` window, sent over a channel to Rust and held in `Zeroizing`. The main webview never sees it |
+| Recovery code | Shown once in a native dialog after the key is stored. Never stored. When entered for recovery, it is typed in the separate `recovery` window, sent over a channel to Rust and held in `Zeroizing`. The main webview never sees it. The window is incognito with its own data directory (see below) |
 
 Native dialogs (`ask` in `keys/mod.rs`) appear for:
 
@@ -78,7 +78,7 @@ Native dialogs (`ask` in `keys/mod.rs`) appear for:
 - making a new account key after a reset (`keys_create` when keys already exist)
 - showing the recovery code (`keys_commit`)
 
-Entering the recovery code uses a window of its own, not a dialog (`keys_recover`, `recovery.html`). Closing that window cancels the recovery with a "declined" error.
+Entering the recovery code uses a window of its own, not a dialog (`keys_recover`, `recovery.html`). Closing that window cancels the recovery with a "declined" error. The window is built with `incognito(true)` and its own `data_directory`, so it gets a separate web context and a process that ends when the window closes, and nothing typed is stored. On Linux, wry makes an ephemeral WebKit context for incognito. This was not checked in a running app.
 
 The first account key, rotation and revoke (`keys_rotate`), re-key, sharing with a verified member and making a key token do not ask. Their protection is that the webview must already be the legitimate caller (see holes).
 
@@ -127,9 +127,9 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 | Hole | Impact | Possible fix |
 | --- | --- | --- |
 | Public keys of key-token holders are not verified | During a re-key the device wraps the new key for every token the server lists, including other members' tokens (`member_tokens`). A modified server can add its own public key and receive the new key. The server's check only makes sure no token that held the old version is left out. | Pin token public keys on the device that made the token and wrap only to those |
-| A full-key desktop of any member still sees other members' token ids and public keys | `member_tokens` in `GET /collection_keys` is empty unless the session holds the full account key, and lists only collection key versions that session also holds. The ids and public keys are not secrets, but they show who holds keys. | List them only during a re-key |
-| An install that stored a secret in the keychain before the marker file has no marker until its first successful read | Until then, a keychain that does not respond makes the app fall back to the file, as before: it can read as no key, or make a new device key. | Write the marker on first start |
-| The recovery code is a JS string in the recovery window until its page is torn down | The code is typed in a separate window with a minimal capability, and Rust holds it in `Zeroizing`. The main webview never sees it. The string in the recovery window lives until that page is torn down, and the system webview may share a process between windows. | A native input dialog |
+| A full-key desktop of any member still sees the public keys of other members' tokens | `member_tokens` in `GET /collection_keys` has no ids. It is empty unless the session holds the full account key, and lists only collection key versions that session also holds. The desktop needs the public keys to wrap the new key. They are not secrets, but they show who holds keys. | List them only during a re-key |
+| An older install whose keychain fails for the whole first launch after the update | The `in-keychain` marker is set on the first successful keychain read or write, and `prime` makes that read at startup with up to 3 retries. If the keychain fails through all of them, there is no marker yet and the app falls back to the file: it can read as no key, or make a new device key. | A native prompt before using the file on an install that may have used the keychain |
+| The recovery code is freed, not zeroed, in the Rust process, and a fake prompt can phish it | The code travels as a JSON IPC payload in the Rust process, and that copy is freed, not zeroed. A compromised main window can also show the person a fake recovery prompt. | Zero the payload; a native input dialog |
 | The web app trusts only grants its own key signed | Keys shared by a verified member stay unreadable in a browser until a desktop countersigns them (`status.countersign`). Not a leak, but a missing feature that looks like a failure. | Desktop countersigns on its next load (partly done); show the reason in the web UI |
 | Legacy unsigned grants can still be opened | A device with no trusted account key opens unsigned grants wrapped to its own public key. The server can wrap a key of its own to that public key, so these keys are read-only: nothing new is sealed with them (`keys_seal` refuses). Once the device trusts an account key it takes no unsigned grant. | Remove the legacy path after a deadline |
 | Web pin lives in `localStorage` | Script from the same origin can overwrite it and make the browser trust a different account key. The desktop keeps the pin in the keychain or file. | Store the pin in IndexedDB with a non-extractable key signature; or require a desktop to confirm browser pins |
@@ -163,7 +163,7 @@ Run:
 | --- | --- |
 | Rails integration tests, `test/integration/end_to_end_collections_test.rb` (20 tests) | Cover device registration, certificates, rotation, recovery check, shared workspaces, signed grants, member removal, re-keys with other members' tokens |
 | Client vitest, including `account_keys.test.ts` and the host tests for frames | Pass apart from the two flaky tests above |
-| Rust unit tests, `keys/tests.rs` (9 tests) | Ruby-made values read in Rust; a Ruby-written record opened through a signed account-key grant, as `keys_open` does; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web |
+| Rust unit tests, `keys/tests.rs` (12 tests) | Ruby-made values read in Rust; a Ruby-written record opened through a signed account-key grant, as `keys_open` does; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web; keychain fallback with a fake keychain that fails on demand |
 | Headless Chromium render of a frame | Themed content shown |
 | Desktop `vite build` | Compiles. The Rust build was checked with the ACL commit, not after the frame CSP change |
 
@@ -173,6 +173,7 @@ Not verified:
 - User activation from a frame to its parent in WebKitGTK
 - Frame auto-height in a real browser
 - Native dialogs on any OS (not launched)
+- That the recovery window gets a separate web context and process, and keeps nothing typed (incognito and `data_directory`, not run)
 - A real locked keychain or missing Secret Service. The fallback rules in `store.rs` are tested against a fake keychain that fails on demand.
 - Rust signature verified by Ruby
 - Whether the two flaky tests failed before this branch

@@ -98,4 +98,5 @@ pub(crate) fn secret(app: &AppHandle) -> Result<Option<SecretKey>> {
 
 pub fn init(app: &AppHandle) {
     app.manage(DeviceKey::default());
+    store::prime(app, NAME);
 }
