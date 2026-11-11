@@ -1,6 +1,6 @@
 import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { Store } from "../../store";
-import { keysFor } from "../../collection_keys";
+import { keysFor, LOST_DEVICE_KEY } from "../../collection_keys";
 import type { KeyDevice, Member } from "../../account_keys";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
@@ -57,11 +57,14 @@ export function AccountKey(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Account key</h2>
+      <Show when={status()?.no_keychain}>
+        <p class="muted">This computer has no system keychain, so this device keeps its keys in a file in the app's data folder. Anyone with a copy of the disk can read them. Install a keychain such as GNOME Keyring or KWallet and reopen Aquamarine to move them there.</p>
+      </Show>
       <Switch>
         <Match when={loaded.loading}><p class="muted">Loading</p></Match>
         <Match when={loaded() !== true}><p class="muted">{String(loaded() || "Could not reach the server")}</p></Match>
         <Match when={keys().lostDeviceKey}>
-          <p class="muted">This session's registered key is not on this device. Sign in again to use encryption here.</p>
+          <p class="muted">{LOST_DEVICE_KEY}</p>
         </Match>
         <Match when={!status() || status()!.state === "no_device_key"}>
           <Row label="End-to-end encryption on this device" hint="Makes this device's key and checks for your account key.">
@@ -108,9 +111,6 @@ export function AccountKey(props: { store: Store }) {
               ? "This device can read and write encrypted collections. Approving devices needs one that holds the whole key."
               : "This browser can read and write encrypted collections. Approving devices and sharing keys needs the desktop app."}
           </p>
-          <Show when={keys().keychainUnavailable}>
-            <p class="muted">This system has no keychain, so this device keeps its keys in app storage, where a copy of the disk can read them.</p>
-          </Show>
           <Show when={(status()?.skipped || 0) > 0}>
             <p class="muted">{status()!.skipped} keys the server sent were not signed by a key this device trusts and were ignored.</p>
           </Show>

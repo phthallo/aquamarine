@@ -59,9 +59,37 @@ fn account(name: &str) -> String {
 pub(crate) trait Keychain {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error>;
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error>;
+    // False only when the system has no keychain service at all, which is
+    // the one case where secrets may go to the file.
+    fn installed(&self) -> bool;
+    // Asks the person, once per install, before the first secret goes to
+    // the file.
+    fn allow_file(&self) -> Result<()>;
 }
 
-struct System<'a>(&'a str);
+// macOS and Windows always have one. On Linux, a Secret Service either
+// runs or can be started by D-Bus; a reply that does not settle it counts
+// as installed.
+#[cfg(target_os = "linux")]
+fn secret_service_installed() -> bool {
+    use dbus::blocking::Connection;
+    const SERVICE: &str = "org.freedesktop.secrets";
+    let Ok(bus) = Connection::new_session() else { return false };
+    let proxy = bus.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", std::time::Duration::from_secs(2));
+    let owned: std::result::Result<(bool,), _> = proxy.method_call("org.freedesktop.DBus", "NameHasOwner", (SERVICE,));
+    let startable: std::result::Result<(Vec<String>,), _> = proxy.method_call("org.freedesktop.DBus", "ListActivatableNames", ());
+    match (owned, startable) {
+        (Ok((false,)), Ok((names,))) => names.iter().any(|n| n == SERVICE),
+        _ => true,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn secret_service_installed() -> bool {
+    true
+}
+
+struct System<'a>(&'a AppHandle);
 
 // A Secret Service that is starting up or restarting fails for a moment.
 fn retried<T>(call: impl Fn() -> std::result::Result<T, keyring::Error>) -> std::result::Result<T, keyring::Error> {
@@ -78,10 +106,21 @@ fn retried<T>(call: impl Fn() -> std::result::Result<T, keyring::Error>) -> std:
 
 impl Keychain for System<'_> {
     fn get(&self, name: &str) -> std::result::Result<Vec<u8>, keyring::Error> {
-        retried(|| keyring::Entry::new(self.0, &account(name))?.get_secret())
+        retried(|| keyring::Entry::new(&self.0.config().identifier, &account(name))?.get_secret())
     }
     fn set(&self, name: &str, bytes: &[u8]) -> std::result::Result<(), keyring::Error> {
-        retried(|| keyring::Entry::new(self.0, &account(name))?.set_secret(bytes))
+        retried(|| keyring::Entry::new(&self.0.config().identifier, &account(name))?.set_secret(bytes))
+    }
+    fn installed(&self) -> bool {
+        secret_service_installed()
+    }
+    fn allow_file(&self) -> Result<()> {
+        super::ask(
+            self.0,
+            "No system keychain",
+            "This computer has no system keychain, such as GNOME Keyring or KWallet. Aquamarine can keep this device's encryption keys in a file in its data folder instead. Anyone with a copy of this disk or a backup of that folder can read them.\n\nTo keep them out of a file, cancel, install a keychain and open Aquamarine again.".into(),
+            "Keep keys in a file",
+        )
     }
 }
 
@@ -92,11 +131,11 @@ fn dir(app: &AppHandle) -> Result<PathBuf> {
 }
 
 pub fn read(app: &AppHandle, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
-    read_from(&System(&app.config().identifier), &dir(app)?, name)
+    read_from(&System(app), &dir(app)?, name)
 }
 
 pub fn write(app: &AppHandle, name: &str, bytes: &[u8]) -> Result<()> {
-    write_to(&System(&app.config().identifier), &dir(app)?, name, bytes)
+    write_to(&System(app), &dir(app)?, name, bytes)
 }
 
 fn not_responding() -> Error {
@@ -127,23 +166,48 @@ pub fn prime(app: &AppHandle, name: &'static str) {
 }
 
 pub(crate) fn read_from(keychain: &impl Keychain, dir: &Path, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let file = dir.join(account(name));
     match keychain.get(name) {
         Ok(bytes) => {
             let bytes = Zeroizing::new(bytes);
             NO_KEYCHAIN.store(false, Ordering::Relaxed);
             mark(dir)?;
-            return Ok(Some(bytes));
+            Ok(Some(bytes))
         }
-        // A run without a keychain may have left it in the file.
-        Err(keyring::Error::NoEntry) => {}
-        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() => return Err(not_responding()),
-        Err(keyring::Error::PlatformFailure(_)) => NO_KEYCHAIN.store(true, Ordering::Relaxed),
-        Err(e) => return Err(keychain_error(e)),
+        // A run without a keychain may have left it in the file; it moves
+        // into the keychain now that there is one.
+        Err(keyring::Error::NoEntry) => {
+            NO_KEYCHAIN.store(false, Ordering::Relaxed);
+            mark(dir)?;
+            let Some(bytes) = read_file(&file)? else { return Ok(None) };
+            if keychain.set(name, &bytes).is_ok() {
+                erase(&file);
+            }
+            Ok(Some(bytes))
+        }
+        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() || keychain.installed() => Err(not_responding()),
+        Err(keyring::Error::PlatformFailure(_)) => {
+            NO_KEYCHAIN.store(true, Ordering::Relaxed);
+            read_file(&file)
+        }
+        Err(e) => Err(keychain_error(e)),
     }
-    match fs::read(dir.join(account(name))) {
+}
+
+fn read_file(file: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    match fs::read(file) {
         Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Error::other(e)),
+    }
+}
+
+// Overwrites before removing; on a copy-on-write or flash disk the old
+// blocks may survive anyway.
+fn erase(file: &Path) {
+    if let Ok(meta) = fs::metadata(file) {
+        let _ = fs::write(file, vec![0u8; meta.len() as usize]);
+        let _ = fs::remove_file(file);
     }
 }
 
@@ -161,13 +225,22 @@ pub(crate) fn write_to(keychain: &impl Keychain, dir: &Path, name: &str, bytes: 
     match keychain.set(name, bytes) {
         Ok(()) => {
             NO_KEYCHAIN.store(false, Ordering::Relaxed);
+            erase(&dir.join(account(name)));
             return mark(dir);
         }
-        // Once secrets are in the keychain, a failing keychain does not move
-        // them to the file.
-        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() => return Err(not_responding()),
+        // Secrets go to the file only on a system without a keychain, never
+        // because one failed.
+        Err(keyring::Error::PlatformFailure(_)) if marker(dir).exists() || keychain.installed() => return Err(not_responding()),
         Err(keyring::Error::PlatformFailure(_)) => NO_KEYCHAIN.store(true, Ordering::Relaxed),
         Err(e) => return Err(keychain_error(e)),
+    }
+    let allowed = dir.join(account("file-allowed"));
+    if !allowed.exists() {
+        keychain.allow_file().map_err(|e| Error {
+            kind: e.kind,
+            message: "Encryption stays off on this device until it has a system keychain, or you allow keeping its keys in a file.".into(),
+        })?;
+        fs::write(&allowed, b"").map_err(Error::other)?;
     }
     let path = dir.join(account(name));
     let tmp = path.with_extension("tmp");

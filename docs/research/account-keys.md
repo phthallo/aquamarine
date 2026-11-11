@@ -64,7 +64,7 @@ What is stored where:
 
 | Secret | Location |
 | --- | --- |
-| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`). Each call tries the keychain again, and retries up to 3 more times, 300 ms apart, on `PlatformFailure`. One `in-keychain` marker file per install (not one per secret) is set on any successful keychain read or write. With the marker, a failing keychain gives a "locked" error for every name, pins included, and the file is not used. Without the marker, reads and writes fall back to the file. `store::prime` reads the device key in a background thread at startup, so an install from before the marker gets it on launch. An explicit "no entry" from a working keychain reads as no key |
+| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain service at all (`keys/store.rs`, `device_key.rs`). Each call tries the keychain again, and retries up to 3 more times, 300 ms apart, on `PlatformFailure`. One `in-keychain` marker file per install (not one per secret) is set on any successful keychain read or write. The file is used only when the keychain fails, there is no marker and the system has no keychain service. On Linux that means D-Bus shows `org.freedesktop.secrets` is neither running nor startable; if the D-Bus reply does not settle it, the keychain counts as installed. macOS and Windows always count as having one. A keychain that is installed but failing gives a "locked" error for every name, pins included, with or without the marker, and the file is not used. The marker also covers a Secret Service that D-Bus cannot start, such as a password manager that is not running: after the marker is set, that reads as "locked". Before the first secret goes to the file, a native dialog asks the person. Cancelling keeps encryption off on this device, and the answer is remembered in a `file-allowed` file. Once a keychain answers, secrets in the file move into it, and the file is overwritten with zeros and removed. On a copy-on-write or flash disk the old blocks may survive. `store::prime` reads the device key in a background thread at startup, so an install from before the marker gets it on launch. An explicit "no entry" from a working keychain reads as no key unless the file holds one |
 | Pin of the trusted account key | Same store |
 | Account key private halves | Not stored locally. Wrapped to the device on the server, opened in Rust on each load, kept in memory |
 | Collection keys | Memory only. Opened from grants on each load. Sign-out calls `forgetKeys`, which drops every opened key and the loaded state (`keys_forget`). A re-key does not hold its new key; the next load opens it from its grant |
@@ -77,10 +77,22 @@ Native dialogs (`ask` in `keys/mod.rs`) appear for:
 - verifying a member (`keys_verify_member`)
 - making a new account key after a reset (`keys_create` when keys already exist)
 - showing the recovery code (`keys_commit`)
+- keeping keys in a file on a system with no keychain, before the first secret is written there (`store::allow_file`)
+
+Settings shows a notice about the missing keychain in every state once keys have loaded, not only after approval.
+
+The client never makes a new device key when the server already has a public key for this session and the device holds none (`collection_keys.ts`). A key store that cannot be reached right now reads as empty, and a new key would sit beside the real one. It shows the lost-key message, which mentions starting or unlocking a keychain app.
 
 Entering the recovery code uses a window of its own, not a dialog (`keys_recover`, `recovery.html`). Closing that window cancels the recovery with a "declined" error. The window is built with `incognito(true)` and its own `data_directory`, so it gets a separate web context and a process that ends when the window closes, and nothing typed is stored. On Linux, wry makes an ephemeral WebKit context for incognito. This was not checked in a running app.
 
 The first account key, rotation and revoke (`keys_rotate`), re-key, sharing with a verified member and making a key token do not ask. Their protection is that the webview must already be the legitimate caller (see holes).
+
+Memory (`src-tauri/src/memory.rs`, called first in `run`):
+
+- On Linux with glibc, `mallopt(M_PERTURB)` overwrites freed heap blocks in the app process. That covers Rust and WebKitGTK's UI-process copies, including the recovery code's IPC payload.
+- Release builds also set `PR_SET_DUMPABLE=0`: no core dumps, and other processes of the same user cannot ptrace the app or read its memory. Debug builds skip it so a debugger works.
+- Elsewhere, a global allocator wipes Rust's own freed memory. The system webview's buffers on macOS and Windows are not wiped.
+- Neither change has been checked in a running app.
 
 Every server value is checked in Rust before use: grants need a trusted signer, devices need a certificate, a newly stored key must equal what the device made (`keys_commit`), and `keys_rekey` and `keys_share` only accept member keys already in the trusted set.
 
@@ -88,7 +100,7 @@ ACL: `src-tauri/build.rs` lists the app's commands, so each needs a permission. 
 
 ## 4. Untrusted content out of the main webview
 
-Extension code already ran in a worker sandbox (`sandbox.ts`, `relay.js`). This branch moves its output out of the main DOM:
+Extension code already ran in a worker sandbox (`sandbox.ts`, `relay.js`). The worker runtime is scoped inside the bootstrap function, so an extension's top-level names cannot collide with it or reach it. This branch moves its output out of the main DOM:
 
 - `frame_host.ts` creates an `<iframe sandbox="allow-scripts allow-forms" srcdoc=...>`. The origin is opaque, so the frame has no access to the app's DOM, storage or Tauri IPC. `allow-forms` is there only so a form's submit event fires.
 - The frame has its own CSP: `default-src 'none'; script-src 'unsafe-inline' blob:; form-action 'none'`. No network, no images, no fonts, and a form cannot navigate the frame.
@@ -128,8 +140,8 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 | --- | --- | --- |
 | Public keys of key-token holders are not verified | During a re-key the device wraps the new key for every token the server lists, including other members' tokens (`member_tokens`). A modified server can add its own public key and receive the new key. The server's check only makes sure no token that held the old version is left out. | Pin token public keys on the device that made the token and wrap only to those |
 | A full-key desktop of any member still sees the public keys of other members' tokens | `member_tokens` in `GET /collection_keys` has no ids. It is empty unless the session holds the full account key, and lists only collection key versions that session also holds. The desktop needs the public keys to wrap the new key. They are not secrets, but they show who holds keys. | List them only during a re-key |
-| An older install whose keychain fails for the whole first launch after the update | The `in-keychain` marker is set on the first successful keychain read or write, and `prime` makes that read at startup with up to 3 retries. If the keychain fails through all of them, there is no marker yet and the app falls back to the file: it can read as no key, or make a new device key. | A native prompt before using the file on an install that may have used the keychain |
-| The recovery code is freed, not zeroed, in the Rust process, and a fake prompt can phish it | The code travels as a JSON IPC payload in the Rust process, and that copy is freed, not zeroed. A compromised main window can also show the person a fake recovery prompt. | Zero the payload; a native input dialog |
+| An older install whose keychain app is not running on its first launch after the update | The keychain app is one D-Bus cannot start, and there is no `in-keychain` marker yet. The app shows the lost-key message and makes no new key, so this is not a security hole. It is a failure until the person starts or unlocks the keychain app and reopens Aquamarine. | Nothing more needed |
+| The recovery code can be read from the system webview's own copies on macOS and Windows, and a fake prompt can phish it | The system webview there frees its copies of the IPC payload without wiping them. A compromised main window can also show the person a fake recovery prompt. Same root as the `keys_open` high hole. | A native input dialog; fix the main webview hole |
 | The web app trusts only grants its own key signed | Keys shared by a verified member stay unreadable in a browser until a desktop countersigns them (`status.countersign`). Not a leak, but a missing feature that looks like a failure. | Desktop countersigns on its next load (partly done); show the reason in the web UI |
 | Legacy unsigned grants can still be opened | A device with no trusted account key opens unsigned grants wrapped to its own public key. The server can wrap a key of its own to that public key, so these keys are read-only: nothing new is sealed with them (`keys_seal` refuses). Once the device trusts an account key it takes no unsigned grant. | Remove the legacy path after a deadline |
 | Web pin lives in `localStorage` | Script from the same origin can overwrite it and make the browser trust a different account key. The desktop keeps the pin in the keychain or file. | Store the pin in IndexedDB with a non-extractable key signature; or require a desktop to confirm browser pins |
@@ -152,8 +164,7 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 
 ### Tests
 
-- `palette.test.tsx` is flaky.
-- `theme.test.ts` fails only in a full single-worker run, because another file leaves an extra `<style>` element in `head`. It was not confirmed whether this predates the branch.
+A shared `test/setup.ts` clears the jsdom document after each test, so one file's DOM does not leak into the next.
 
 ## Verification
 
@@ -162,7 +173,7 @@ Run:
 | Check | Result |
 | --- | --- |
 | Rails integration tests, `test/integration/end_to_end_collections_test.rb` (20 tests) | Cover device registration, certificates, rotation, recovery check, shared workspaces, signed grants, member removal, re-keys with other members' tokens |
-| Client vitest, including `account_keys.test.ts` and the host tests for frames | Pass apart from the two flaky tests above |
+| Client vitest, including `account_keys.test.ts` and the host tests for frames | Full client run: 278/278, twice |
 | Rust unit tests, `keys/tests.rs` (12 tests) | Ruby-made values read in Rust; a Ruby-written record opened through a signed account-key grant, as `keys_open` does; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web; keychain fallback with a fake keychain that fails on demand |
 | Headless Chromium render of a frame | Themed content shown |
 | Desktop `vite build` | Compiles. The Rust build was checked with the ACL commit, not after the frame CSP change |
@@ -174,6 +185,7 @@ Not verified:
 - Frame auto-height in a real browser
 - Native dialogs on any OS (not launched)
 - That the recovery window gets a separate web context and process, and keeps nothing typed (incognito and `data_directory`, not run)
-- A real locked keychain or missing Secret Service. The fallback rules in `store.rs` are tested against a fake keychain that fails on demand.
+- A real locked keychain or missing Secret Service, and the D-Bus check itself. The fallback rules in `store.rs` are tested against a fake keychain that fails on demand.
+- The file-fallback dialog, on any OS
+- `mallopt(M_PERTURB)`, `PR_SET_DUMPABLE=0` and the wiping allocator in a running app
 - Rust signature verified by Ruby
-- Whether the two flaky tests failed before this branch

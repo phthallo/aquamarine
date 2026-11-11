@@ -29,6 +29,10 @@ sha2 = "0.10"
 zeroize = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
+libc = "0.2"
+
 [profile.dev]
 # Fewer codegen units per crate keeps the build within the machine's memory.
 codegen-units = 4

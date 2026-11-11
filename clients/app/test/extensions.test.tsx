@@ -494,6 +494,7 @@ describe("end-to-end encrypted collections", () => {
           held = { publicKey, privateKey: await cc.importPrivateKey(pkcs8) };
           return publicKey;
         }
+        if (cmd === "keys_forget") return null;
         if (cmd === "keys_load") {
           return { state: "none", full: false, device_public_key: held?.publicKey ?? null, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [] };
         }
@@ -520,6 +521,16 @@ describe("end-to-end encrypted collections", () => {
       const { server, store } = await running("", [], NOTES);
       await expect(keysFor(store).ready(true, true)).rejects.toThrow(/Unlock it and try again/);
       expect(server.state.devicePublicKey).toBeNull();
+    });
+
+    // The keychain app holding the key may just not be running.
+    it("makes no second key when the server has one for this session and the keychain holds none", async () => {
+      const keychain = fakeKeychain();
+      const { server, store } = await running("", [], NOTES);
+      server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
+      await keysFor(store).ready(true, true);
+      expect(keychain.publicKey()).toBeNull();
+      expect(keysFor(store).lostDeviceKey).toBe(true);
     });
 
     it("moves a key an earlier version kept in localStorage into the keychain", async () => {

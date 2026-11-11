@@ -34,6 +34,8 @@ export interface KeyOwner { api: Api; accountId: string | null; read(key: string
 const LEGACY_DEVICE_KEY = "collection_device_key";
 const PAGE = 500;
 
+export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
+
 interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean }
 
 export class CollectionKeys {
@@ -44,7 +46,7 @@ export class CollectionKeys {
   private installs: Map<string, Install> | null = null;
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
-  private devicePair: Promise<DeviceKey> | null = null;
+  private devicePair: Promise<DeviceKey | null> | null = null;
   // What the backend made of the account key; null until something needs it.
   status: KeyStatus | null = null;
   identity: IdentityIndex | null = null;
@@ -54,7 +56,7 @@ export class CollectionKeys {
 
   constructor(owner: KeyOwner) {
     this.owner = owner;
-    this.backend = inTauri() ? desktopBackend() : webBackend(owner, () => this.deviceKey(null));
+    this.backend = inTauri() ? desktopBackend() : webBackend(owner, async () => (await this.deviceKey(null))!);
   }
 
   private get api() { return this.owner.api; }
@@ -104,6 +106,10 @@ export class CollectionKeys {
     if (!account) throw new Error("no workspace is open");
     let index = await api.get<KeyIndex>("/collection_keys");
     const device = await this.deviceKey(index.public_key);
+    if (!device) {
+      await this.backend.forget();
+      return { ...none, lostDeviceKey: true };
+    }
     if (!index.public_key) {
       await api.put("/collection_keys/device", { public_key: device.publicKey });
       index = await api.get<KeyIndex>("/collection_keys");
@@ -120,10 +126,6 @@ export class CollectionKeys {
     return { installs, status, identity, lostDeviceKey: false };
   }
 
-  // True when this desktop has no system keychain, so its keys sit in a
-  // file in the app's data folder.
-  get keychainUnavailable() { return !!this.status?.no_keychain; }
-
   // With nothing encrypted, a keychain that cannot be read only means there
   // is no key to load.
   private async hasDeviceKey() {
@@ -135,15 +137,19 @@ export class CollectionKeys {
   // server has for this session: of the keys the device holds, that one is
   // used. Shared so two loads at once cannot each make a key and register
   // the losing one.
-  private deviceKey(serverKey: string | null): Promise<DeviceKey> {
+  private deviceKey(serverKey: string | null): Promise<DeviceKey | null> {
     this.devicePair ??= this.readOrMakeDeviceKey(serverKey).finally(() => { this.devicePair = null; });
     return this.devicePair;
   }
 
-  private async readOrMakeDeviceKey(serverKey: string | null): Promise<DeviceKey> {
+  // Null when the server has a key for this session and the device holds
+  // none: a key store that cannot be reached right now reads as empty, and
+  // a new key would sit beside the real one.
+  private async readOrMakeDeviceKey(serverKey: string | null): Promise<DeviceKey | null> {
     const legacy = this.owner.read(LEGACY_DEVICE_KEY);
     if (legacy) return this.migrate(legacy);
     const held = await this.deviceKeys.keys();
+    if (!held.length && serverKey) return null;
     return held.find((k) => k.publicKey === serverKey) ?? held[0] ?? this.deviceKeys.create();
   }
 
@@ -222,7 +228,7 @@ export class CollectionKeys {
 
   private async ensureApproved() {
     await this.ready(true, true);
-    if (this.lostDeviceKey) throw new Error("this session's registered key is not on this device; sign in again to use encryption here");
+    if (this.lostDeviceKey) throw new Error(LOST_DEVICE_KEY);
     if (this.status?.state !== "approved") throw new Error("set up or approve your account key in Settings first");
   }
 

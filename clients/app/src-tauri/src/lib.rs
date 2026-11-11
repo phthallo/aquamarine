@@ -5,9 +5,11 @@
 // keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
+mod memory;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    memory::harden();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())

@@ -231,10 +231,19 @@ fn both_people_see_the_same_safety_number() {
     assert_ne!(trust::safety_number(&mine, &theirs), trust::safety_number(&mine, &Person::new().key("b", 1, None)));
 }
 
-// The web app computes pairing codes in TypeScript; clients/app/test/
+#[derive(Default)]
 struct FlakyKeychain {
     secrets: std::cell::RefCell<HashMap<String, Vec<u8>>>,
     down: std::cell::Cell<bool>,
+    missing: std::cell::Cell<bool>,
+    refuse_file: std::cell::Cell<bool>,
+}
+
+fn store_dir(test: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("aquamarine-store-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 impl store::Keychain for FlakyKeychain {
@@ -251,20 +260,39 @@ impl store::Keychain for FlakyKeychain {
         self.secrets.borrow_mut().insert(name.to_string(), bytes.to_vec());
         Ok(())
     }
+    fn installed(&self) -> bool {
+        !self.missing.get()
+    }
+    fn allow_file(&self) -> store::Result<()> {
+        if self.refuse_file.get() { Err(store::Error { kind: "declined", message: "cancelled".into() }) } else { Ok(()) }
+    }
 }
 
+// An install from before the marker never had one written.
 #[test]
-fn a_keychain_that_fails_once_does_not_read_as_no_key() {
-    let dir = std::env::temp_dir().join(format!("aquamarine-store-flaky-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let keychain = FlakyKeychain { secrets: Default::default(), down: Default::default() };
+fn an_installed_keychain_that_fails_does_not_read_as_no_key() {
+    let dir = store_dir("installed");
+    let keychain = FlakyKeychain { down: true.into(), ..Default::default() };
+    assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap_err().kind, "locked");
+    assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A Secret Service that D-Bus cannot start, such as a password manager
+// that is not running, reads as not installed.
+#[test]
+fn a_keychain_this_install_used_does_not_read_as_no_key_once_gone() {
+    let dir = store_dir("used");
+    let keychain = FlakyKeychain::default();
+    keychain.secrets.borrow_mut().insert("identity_pin_a".into(), b"pin".to_vec());
     store::write_to(&keychain, &dir, "device_key", b"secret").unwrap();
 
     keychain.down.set(true);
+    keychain.missing.set(true);
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap_err().kind, "locked");
-    assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
-    // A pin stored in the same keychain must not read as missing either.
     assert_eq!(store::read_from(&keychain, &dir, "identity_pin_a").unwrap_err().kind, "locked");
+    assert_eq!(store::write_to(&keychain, &dir, "device_key", b"other").unwrap_err().kind, "locked");
 
     keychain.down.set(false);
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
@@ -272,27 +300,21 @@ fn a_keychain_that_fails_once_does_not_read_as_no_key() {
 }
 
 #[test]
-fn an_install_from_before_the_marker_is_covered_after_one_read() {
-    let dir = std::env::temp_dir().join(format!("aquamarine-store-old-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let keychain = FlakyKeychain { secrets: Default::default(), down: Default::default() };
-    keychain.secrets.borrow_mut().insert("device_key".into(), b"secret".to_vec());
-    keychain.secrets.borrow_mut().insert("identity_pin_a".into(), b"pin".to_vec());
-    store::read_from(&keychain, &dir, "device_key").unwrap();
-
-    keychain.down.set(true);
-    assert_eq!(store::read_from(&keychain, &dir, "identity_pin_a").unwrap_err().kind, "locked");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn without_a_keychain_secrets_go_to_the_file() {
-    let dir = std::env::temp_dir().join(format!("aquamarine-store-none-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let keychain = FlakyKeychain { secrets: Default::default(), down: std::cell::Cell::new(true) };
+fn without_a_keychain_secrets_go_to_the_file_and_move_in_once_there_is_one() {
+    let dir = store_dir("none");
+    let keychain = FlakyKeychain { down: true.into(), missing: true.into(), refuse_file: true.into(), ..Default::default() };
     assert!(store::read_from(&keychain, &dir, "device_key").unwrap().is_none());
+    assert_eq!(store::write_to(&keychain, &dir, "device_key", b"secret").unwrap_err().kind, "declined");
+    assert!(store::read_from(&keychain, &dir, "device_key").unwrap().is_none());
+    keychain.refuse_file.set(false);
     store::write_to(&keychain, &dir, "device_key", b"secret").unwrap();
     assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
+
+    keychain.down.set(false);
+    keychain.missing.set(false);
+    assert_eq!(store::read_from(&keychain, &dir, "device_key").unwrap().unwrap().as_slice(), b"secret");
+    assert_eq!(keychain.secrets.borrow().get("device_key").unwrap(), b"secret");
+    assert!(!dir.join("device_key_dev").exists() && !dir.join("device_key").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

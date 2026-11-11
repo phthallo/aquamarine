@@ -88,9 +88,11 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "dbus",
  "hkdf",
  "hmac",
  "keyring",
+ "libc",
  "p256",
  "rand_core",
  "serde",
