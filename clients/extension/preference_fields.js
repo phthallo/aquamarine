@@ -25,7 +25,8 @@ export const PREFERENCE_GROUPS = [
       { key: "density", label: "Density", type: "segment", options: [["comfortable", "Comfortable"], ["compact", "Compact"]] },
       { key: "start_page", label: "Start page", type: "select", options: [["today", "Today"], ["tasks", "Tasks"], ["calendar", "Calendar"], ["pages", "Pages"], ["routines", "Routines"]] },
       { key: "task_view", label: "Task view", type: "select", options: [["list", "List"], ["kanban", "Kanban"], ["grid", "Grid"], ["planner", "Planner"], ["skyline", "Skyline"], ["stream", "Stream"], ["workload", "Workload"], ["matrix", "Matrix"], ["calendar", "Calendar"]] },
-      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." }
+      { key: "custom_css", label: "Custom CSS", type: "css", hint: "Tokens: --bg, --surface, --ink, --accent, --radius, --font." },
+      { key: "custom_css_in_extensions", label: "Apply custom CSS to extension views and widgets", type: "check", hint: "Extension tabs and widgets always follow the theme. Turn on to restyle them with your CSS too." }
     ]
   },
   {

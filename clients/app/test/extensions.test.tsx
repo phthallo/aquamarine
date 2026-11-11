@@ -15,7 +15,8 @@ import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/exten
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView } from "../src/extensions/view";
-import { drawCharts, enhancePickers, enhanceReorder, shortcutTarget } from "../src/extensions/enhance";
+import { prepareHtml, suggestions } from "../src/extensions/enhance";
+import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
 import spec from "../src/extensions/spec.json";
 
@@ -715,37 +716,43 @@ describe("extension tabs", () => {
         \${chart({ type: "bar", label: "Books", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }] })}
         <button data-go="new" data-key="n">New</button>\` });
     `, []);
-    const root = document.createElement("div");
-    document.body.append(root);
-    root.innerHTML = sanitizeView(await host.renderView("probe", "v", ""));
-    const moves: [string, string[]][] = [];
-    enhancePickers(root, store);
-    enhanceReorder(root, (action, order) => moves.push([action, order]));
-    drawCharts(root);
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const sent: unknown[][] = [];
+    connectFrame(frame, {
+      go: (path) => sent.push(["go", path]), note: () => {}, url: () => {}, command: () => {},
+      act: (action, data) => sent.push([action, data]),
+      suggest: (kind, text, exclude) => suggestions(store, kind, text, exclude)
+    });
+    frame.post({ t: "render", html: prepareHtml(sanitizeView(await host.renderView("probe", "v", "")), store) });
+    await settle();
+    const root = frame.el.querySelector<HTMLElement>(".ext-html")!;
 
     const [pageBox, tagBox] = root.querySelectorAll<HTMLInputElement>("form input[role=combobox]");
     pageBox.value = "hom";
     pageBox.dispatchEvent(new Event("input"));
+    await settle();
     pageBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     tagBox.value = "#reading";
     tagBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    const sent = new FormData(root.querySelector("form")!);
+    const form = new FormData(root.querySelector("form")!);
     expect(pageBox.value).toBe("Home");
-    expect(sent.get("page")).toBe("p1");
-    expect(sent.getAll("tags[]")).toEqual(["<b>", "reading"]);
+    expect(form.get("page")).toBe("p1");
+    expect(form.getAll("tags[]")).toEqual(["<b>", "reading"]);
 
     const b = root.querySelectorAll<HTMLElement>("[data-reorder] li")[1];
     b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
-    expect(moves).toEqual([["reorder", ["b", "a", "c"]]]);
+    await settle();
+    expect(sent).toEqual([["reorder", { order: ["b", "a", "c"] }]]);
 
     expect(root.querySelectorAll("[data-chart] svg path.mark")).toHaveLength(2);
     expect(root.querySelector("[data-chart] table")!.textContent).toBe("Sep3Oct5");
 
-    expect(shortcutTarget(root, new KeyboardEvent("keydown", { key: "n" }))!.dataset.go).toBe("new");
-    const typing = new KeyboardEvent("keydown", { key: "n" });
-    Object.defineProperty(typing, "target", { value: tagBox });
-    expect(shortcutTarget(root, typing)).toBeNull();
-    root.remove();
+    tagBox.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+    await settle();
+    expect(sent.slice(1)).toEqual([["go", "new"]]);
+    frame.destroy();
   });
 
   it("cleans a view's HTML down to the forms and tables extensions build with", () => {

@@ -1,7 +1,16 @@
 onmessage = function (e) {
-  if (e.source !== parent || !e.data || e.data.t !== "boot" || !e.ports[0]) return;
-  onmessage = null;
+  if (e.source !== parent || !e.data || !e.ports[0]) return;
   var port = e.ports[0];
+  if (e.data.t === "view") {
+    onmessage = null;
+    window.framePort = port;
+    var script = document.createElement("script");
+    script.src = URL.createObjectURL(new Blob([e.data.source], { type: "text/javascript" }));
+    document.head.appendChild(script);
+    return;
+  }
+  if (e.data.t !== "boot") return;
+  onmessage = null;
   try {
     var url = URL.createObjectURL(new Blob([e.data.source], { type: "text/javascript" }));
     var worker = new Worker(url);

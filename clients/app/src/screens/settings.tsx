@@ -53,7 +53,7 @@ function Control(props: { store: Store; field: PreferenceField }) {
 
 // Custom CSS sits on the Theme tab, after the colours it overrides. Theme
 // and accent are set there by the presets and the colour overrides.
-const onThemeTab = (field: PreferenceField) => field.type === "css";
+export const onThemeTab = (field: PreferenceField) => field.type === "css" || field.key === "custom_css_in_extensions";
 const setByTheme = (field: PreferenceField) => field.key === "theme" || field.key === "accent";
 
 function Fields(props: { store: Store; group: string; only?: (field: PreferenceField) => boolean; hint?: string }) {
@@ -61,7 +61,7 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
   return (
     <div class="group">
       <For each={fields()}>{(field) => (
-        <Row label={field.label} hint={props.hint ?? field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
+        <Row label={field.label} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
       )}</For>
     </div>
   );

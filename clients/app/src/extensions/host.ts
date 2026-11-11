@@ -14,6 +14,7 @@
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
+import { sandboxedFrame, type FrameFactory } from "./frame_host";
 import { Api } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
@@ -96,6 +97,7 @@ export interface HostOptions {
   fs?: LocalFs | null;
   fetch?: typeof globalThis.fetch;
   sandbox?: SandboxFactory;
+  frame?: FrameFactory;
 }
 
 // Handlers reach the host's private helpers, so `this` is typed loosely.
@@ -132,6 +134,7 @@ export class ExtensionHost extends EventTarget {
   fs: LocalFs | null;
   fetchFn: typeof globalThis.fetch;
   makeSandbox: SandboxFactory;
+  makeFrame: FrameFactory;
   installed = new Map<string, Installed>();
   running = new Map<string, Running>();
   errors = new Map<string, string>();
@@ -142,12 +145,13 @@ export class ExtensionHost extends EventTarget {
   open: ((route: string) => void) | null = null;
   private changeQueued = false;
 
-  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox }: HostOptions = {}) {
+  constructor(store: Store, { fs = null, fetch: fetchFn, sandbox = workerSandbox, frame = sandboxedFrame }: HostOptions = {}) {
     super();
     this.store = store;
     this.fs = fs;
     this.fetchFn = fetchFn || store.fetchFn || globalThis.fetch.bind(globalThis);
     this.makeSandbox = sandbox;
+    this.makeFrame = frame;
     HOSTS.set(store, this);
     store.subscribe(() => this.storeChanged());
   }

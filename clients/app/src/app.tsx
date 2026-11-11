@@ -5,6 +5,7 @@ import { Setup, SignIn, Profile, Workspaces } from "./screens/gate";
 import { Onboarding, WorkspaceFolder } from "./screens/onboarding";
 import { Shell } from "./screens/shell";
 import { applyTheme, LOOK_KEYS } from "./theme";
+import { setFrameLook } from "./extensions/frame_host";
 
 // Which screen the app is on follows the store's state, in the order a new
 // install walks through it: server, sign-in, profile, workspace, its folder
@@ -27,9 +28,12 @@ export function App(props: { store: Store }) {
   // when the look changes, not on every store change.
   const look = createMemo(() => {
     const prefs = store().preferences;
-    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css]);
+    return JSON.stringify([...LOOK_KEYS.map((k) => prefs[k]), prefs.theme_tokens, prefs.theme_style, prefs.custom_css, prefs.custom_css_in_extensions]);
   });
-  createEffect(on(look, () => applyTheme(document, props.store.preferences)));
+  createEffect(on(look, () => {
+    applyTheme(document, props.store.preferences);
+    setFrameLook(props.store.preferences);
+  }));
 
   // Dialogs the old screens open on the body outlive their screen.
   createEffect(on(screen, () => {

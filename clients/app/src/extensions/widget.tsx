@@ -1,14 +1,14 @@
-// A pane for an extension's widget: HTML from the sandbox, cleaned before
-// it reaches the page. Nothing that loads a remote resource survives, so a
-// widget cannot leak what it read through an image address.
+// A pane for an extension's widget: HTML from the sandbox, cleaned, then
+// shown in a sandboxed frame. Nothing that loads a remote resource
+// survives, so a widget cannot leak what it read through an image address.
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { useStore } from "../solid";
 import type { WidgetProps } from "../screens/widgets";
 import { hostFor } from "./host";
 import { openExternal } from "../platform";
-import { drawCharts, watchCharts, enhanceMenus, noteTarget } from "./enhance";
-import { drawIcons } from "./icons";
+import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
+import { connectFrame, type Frame } from "./frame_host";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "form", "input", "textarea", "select"],
@@ -23,7 +23,7 @@ export function sanitizeWidget(html: string) {
 
 export function ExtensionWidget(props: WidgetProps) {
   const store = useStore(props.store);
-  const [html, setHtml] = createSignal("");
+  const [html, setHtml] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const parts = () => props.config.kind.split(":");
   let generation = 0;
@@ -33,50 +33,35 @@ export function ExtensionWidget(props: WidgetProps) {
     const n = ++generation;
     if (!host) return;
     host.render(extensionId, kind, props.view(), props.size()).then(
-      (markup) => { if (n === generation) { setHtml(sanitizeWidget(markup)); setError(null); } },
+      (markup) => { if (n === generation) { setHtml(prepareHtml(sanitizeWidget(markup), props.store)); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }));
-  let body: HTMLDivElement | undefined;
-  let unwatch = () => {};
-  createEffect(on(html, () => {
-    const root = body?.querySelector<HTMLElement>(".ext-html");
-    unwatch();
-    if (!root) return;
-    drawCharts(root);
-    drawIcons(root);
-    enhanceMenus(root);
-    unwatch = watchCharts(root);
-  }));
-  onCleanup(() => unwatch());
 
-  function click(e: MouseEvent) {
-    const target = e.target as HTMLElement;
-    const page = noteTarget(target);
-    if (page) {
-      e.preventDefault();
-      if (page.id) props.nav.go(`page/${page.id}`);
-      return;
+  let slot: HTMLDivElement | undefined;
+  let frame: Frame | null = null;
+  createEffect(on(html, (markup) => {
+    const host = hostFor(props.store);
+    if (markup === null || !host) return;
+    if (!frame) {
+      frame = host.makeFrame("widget");
+      frame.el.setAttribute("title", "Extension widget");
+      connectFrame(frame, {
+        note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
+        url: (url) => openExternal(url),
+        command: (name) => { hostFor(props.store)?.runCommand(parts()[1], name).catch((err) => setError(err.message)); },
+        suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude)
+      });
     }
-    const command = target.closest("[data-command]");
-    if (command) {
-      e.preventDefault();
-      const [, extensionId] = parts();
-      hostFor(props.store)?.runCommand(extensionId, command.getAttribute("data-command")!).catch((err) => setError(err.message));
-      return;
-    }
-    const link = target.closest("a");
-    if (link) {
-      e.preventDefault();
-      if (/^https?:\/\//.test(link.href)) openExternal(link.href);
-    }
-  }
-  const block = (e: Event) => e.preventDefault();
+    if (slot && frame.el.parentElement !== slot) slot.append(frame.el);
+    frame.post({ t: "render", html: markup });
+  }));
+  onCleanup(() => frame?.destroy());
+
   return (
-    <div ref={body} class="widget-body ext" onClick={click} onAuxClick={block} onDragStart={block}>
-      <Show when={!error()} fallback={<div class="empty">{error()}</div>}>
-        <div class="ext-html" innerHTML={html()} />
-      </Show>
+    <div class="widget-body ext-frame-host">
+      <Show when={error()}><div class="empty">{error()}</div></Show>
+      <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" hidden={!!error()} />
     </div>
   );
 }

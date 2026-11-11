@@ -185,16 +185,23 @@ function setSheets(doc: Document, css: [id: string, text: string][]) {
   }
 }
 
-// Puts the preferences' look on the document, with the custom CSS after
-// the token overrides.
-export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
-  const root = doc.documentElement;
-  for (const key of LOOK_KEYS) root.dataset[key] = String(prefs[key] || LOOK_DEFAULTS[key]);
-  setSheets(doc, [
+// The preferences' look: the root element's data attributes and the theme
+// sheets, with the custom CSS after the token overrides. Extension frames
+// get the custom CSS only when the person turned that on.
+export function themeLook(prefs: Record<string, unknown>, custom = true) {
+  const dataset = Object.fromEntries(LOOK_KEYS.map((key) => [key, String(prefs[key] || LOOK_DEFAULTS[key])]));
+  const sheets: [id: string, text: string][] = [
     ["theme-tokens", tokenCss(cleanSchemeTokens(prefs.theme_tokens))],
     ["preset-css", presetCss(prefs.theme_style)],
-    ["custom-css", String(prefs.custom_css || "")]
-  ]);
+    ["custom-css", custom ? String(prefs.custom_css || "") : ""]
+  ];
+  return { dataset, sheets };
+}
+
+export function applyTheme(doc: Document, prefs: Record<string, unknown>) {
+  const { dataset, sheets } = themeLook(prefs);
+  Object.assign(doc.documentElement.dataset, dataset);
+  setSheets(doc, sheets);
   applyFavicon(doc);
 }
 
