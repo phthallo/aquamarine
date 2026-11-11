@@ -1,11 +1,11 @@
 {
   "id": "people",
   "name": "People",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "minAppVersion": "0.1.0",
-  "description": "A People tab for the people in your life: how you met, relationships, important dates with reminders, life events, gift ideas, money owed, notes and a log of when you last talked.",
+  "description": "A People tab for the people in your life: photos, ways to reach them, how you met, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "author": "Aquamarine",
-  "scopes": ["write:tasks"],
+  "scopes": ["write:tasks", "read:calendar", "write:calendar"],
   "main": "main.js",
   "collections": {
     "people": {
@@ -22,9 +22,39 @@
           "how_met": { "type": "string", "maxLength": 2000 },
           "company": { "type": "string", "maxLength": 120 },
           "job": { "type": "string", "maxLength": 120 },
-          "email": { "type": "string", "maxLength": 200 },
-          "phone": { "type": "string", "maxLength": 60 },
-          "address": { "type": "string", "maxLength": 500 },
+          "photo": { "type": "string", "maxLength": 200, "description": "Handle of the portrait from files.put" },
+          "email": { "type": "string", "maxLength": 200, "description": "Replaced by contacts; moved there on the next edit" },
+          "phone": { "type": "string", "maxLength": 60, "description": "Replaced by contacts; moved there on the next edit" },
+          "address": { "type": "string", "maxLength": 500, "description": "Replaced by contacts; moved there on the next edit" },
+          "contacts": {
+            "type": "array",
+            "maxItems": 30,
+            "description": "Emails, phone numbers and addresses",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "value"],
+              "properties": {
+                "type": { "enum": ["email", "phone", "address"] },
+                "label": { "type": "string", "maxLength": 40, "description": "Such as home, work or mobile" },
+                "value": { "type": "string", "minLength": 1, "maxLength": 500 }
+              }
+            }
+          },
+          "socials": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["network", "handle"],
+              "properties": {
+                "network": { "enum": ["instagram", "x", "bluesky", "mastodon", "threads", "facebook", "linkedin", "tiktok", "github", "whatsapp", "signal", "telegram", "discord", "website", "other"] },
+                "handle": { "type": "string", "minLength": 1, "maxLength": 300, "description": "A username, phone number or link" },
+                "label": { "type": "string", "maxLength": 40, "description": "Names an `other` network" }
+              }
+            }
+          },
           "tags": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 40 } },
           "notes": { "type": "string", "maxLength": 20000, "description": "Markdown" },
           "relationships": {
@@ -62,7 +92,7 @@
           "links": {
             "type": "array",
             "maxItems": 20,
-            "description": "Other ways to reach them, such as WhatsApp, Instagram or a website",
+            "description": "Replaced by socials; moved there on the next edit",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -145,13 +175,15 @@
           "person_ids": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string" } },
           "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
           "kind": { "enum": ["talked", "call", "message", "met", "meal", "trip", "email", "gift"] },
-          "summary": { "type": "string", "maxLength": 5000 }
+          "summary": { "type": "string", "maxLength": 5000 },
+          "time": { "type": "string", "pattern": "^\\d{2}:\\d{2}$", "description": "HH:MM, for a hangout at a set time" },
+          "event_id": { "type": "string", "maxLength": 64, "description": "The calendar event for a planned hangout" }
         }
       }
     }
   },
   "tools": [
-    { "name": "add", "collection": "people", "action": "create", "description": "Add a person. Dates are YYYY-MM-DD, or --MM-DD without a year." },
+    { "name": "add", "collection": "people", "action": "create", "description": "Add a person. Dates are YYYY-MM-DD, or --MM-DD without a year. Put emails, phone numbers and addresses in `contacts`, and usernames in `socials`." },
     { "name": "find", "collection": "people", "action": "list", "description": "Find people; `query` matches a name, company, note or any other text." },
     { "name": "get", "collection": "people", "action": "get", "description": "One person." },
     { "name": "update", "collection": "people", "action": "update", "description": "Change fields of a person; a field sent replaces the old one, so send the whole list when changing relationships or dates." },

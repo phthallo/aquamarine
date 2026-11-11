@@ -1192,9 +1192,12 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-repeat + .ext-repeat { padding-top: 10px; border-top: 1px solid var(--line); }
 .ext-form input[type="number"], .recipe-scaler input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 .ext-form input[type="number"]::-webkit-inner-spin-button, .recipe-scaler input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.ext-date-input { display: flex; gap: 6px; max-width: 440px; }
-.ext-date-input select { flex: 2 1 0; min-width: 0; }
-.ext-date-input input { flex: 1 1 0; min-width: 0; }
+.ext-date-input { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; max-width: 440px; }
+.ext-date-input input[type="date"] { flex: 0 1 180px; min-width: 0; }
+.ext-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); white-space: nowrap; cursor: pointer; }
+.ext-check input { width: auto; margin: 0; }
+.ext-photo-field { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.ext-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ext-field.ext-inline-field { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
 .ext-inline-field input[type="number"] { width: 80px; }
 .ext-field abbr { text-decoration: none; color: var(--danger); }
@@ -1227,6 +1230,14 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-table .end { text-align: right; font-variant-numeric: tabular-nums; }
 .ext-table tr[data-go] { cursor: pointer; }
 .ext-table tbody tr:hover { background: var(--surface); }
+.ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; cursor: pointer; }
+.ext-tabs > button:hover { color: var(--ink); }
+.ext-tabs > button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--link); font-weight: 600; }
+.ext-tabs .count { color: var(--ink-3); font-weight: 400; font-size: 12px; }
+.ext-avatar { position: relative; }
+.ext-avatar .ext-image { position: absolute; inset: 0; }
+.ext-avatar .ext-image.round img { width: 100%; height: 100%; }
 
 .ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 16px; }
 .ext-stat { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }

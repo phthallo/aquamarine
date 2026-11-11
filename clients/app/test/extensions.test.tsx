@@ -735,14 +735,43 @@ describe("extension tabs", () => {
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
     const { host, server, store } = await community("people");
     const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
-    const ada = await act("save", { full_name: "Ada", birthday_month: ["12"], birthday_day: ["10"], birthday_year: [""] }, "new");
-    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"] }, "new");
-    await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, ada);
-    await act("log", { kind: "met", date: "2026-11-02" }, grace);
+    const ada = await act("save", {
+      full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
+      contact_type: ["email"], contact_label: ["work"], contact_value: ["ada@example.test"],
+      social_network: ["mastodon"], social_handle: ["@ada@example.social"], social_label: [""]
+    }, "new");
+    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["parent"] }, "new");
+    const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
+    expect(adaData()).toMatchObject({ birthday: "--12-10", contacts: [{ type: "email", label: "work", value: "ada@example.test" }] });
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("a portrait"));
+    expect(server.state.events).toEqual([expect.objectContaining({ title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada })]);
 
-    const page = await host.renderView("people", "people", ada);
+    const overview = await host.renderView("people", "people", ada);
+    expect(overview).toContain(`data-image="${adaData().photo}"`);
+    expect(overview).toContain('data-url="mailto:ada@example.test"');
+    expect(overview).toContain('data-url="https://example.social/@ada"');
+    expect(overview).toMatch(/Grace<\/strong><span class="muted">child</);
+
+    await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, `${ada}/timeline`);
+    await act("log", { kind: "met", date: "2026-11-02" }, grace);
+    await act("log", { kind: "meal", date: "2099-01-02", time: "19:30", calendar: "1" }, `${grace}/timeline`);
+    const meal = server.state.events.find((e: any) => e.title === "Meal with Grace")!;
+    expect(meal).toMatchObject({ all_day: false, record_id: grace });
+    const planned = server.state.records.find((r: any) => r.data.kind === "meal")!;
+    expect(planned.data.event_id).toBe(meal.id);
+    await act("forget", { value: planned.id }, `${grace}/timeline`);
+    expect(server.state.events.map((e: any) => e.title)).toEqual(["Ada's birthday"]);
+
+    const page = await host.renderView("people", "people", `${ada}/timeline`);
     expect(page).toContain("Looms");
     expect(page.match(/data-action="forget"/g)).toHaveLength(1);
+
+    server.state.records.find((r: any) => r.id === grace)!.data.email = "grace@example.test";
+    expect(await host.renderView("people", "people", `${grace}/edit`)).toContain('value="grace@example.test"');
+    await act("save", { full_name: "Grace", contact_type: ["email"], contact_label: [""], contact_value: ["grace@example.test"], rel_person: [ada], rel_kind: ["parent"] }, `${grace}/edit`);
+    const graceData = server.state.records.find((r: any) => r.id === grace)!.data;
+    expect(graceData.email).toBeUndefined();
+    expect(graceData.contacts).toEqual([{ type: "email", value: "grace@example.test" }]);
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
@@ -764,12 +793,11 @@ describe("extension tabs", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(await host.renderView("people", "people", ada)).toContain("They owe you 17.50");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("They owe you 17.50");
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
-    const settled = await host.renderView("people", "people", ada);
-    expect(settled).toContain("You owe them 12.50");
-    expect(settled).not.toContain("Mark given");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("You owe them 12.50");
+    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
 
     const list = () => host.renderView("people", "people", "");
     const order = (html: string) => [ada, grace].sort((a, b) => html.lastIndexOf(`data-go="${a}"`) - html.lastIndexOf(`data-go="${b}"`));
@@ -789,6 +817,8 @@ describe("extension tabs", () => {
 
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
     expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
+    expect(server.state.events).toEqual([]);
+    expect(server.state.files).toEqual([]);
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {

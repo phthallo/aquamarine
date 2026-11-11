@@ -18,9 +18,9 @@
   {
     "id": "people",
     "name": "People",
-    "description": "A People tab for birthdays, how you met, who knows whom, gift ideas, money owed and when you last talked.",
+    "description": "A People tab with photos, ways to reach them, birthdays on your calendar, hangouts, who knows whom, gift ideas, money owed and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "1.3.0",
+    "version": "2.0.0",
     "url": "people/"
   }
 ]

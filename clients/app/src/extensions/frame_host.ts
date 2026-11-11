@@ -222,7 +222,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
     switch (m.t) {
       case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path); break; }
       case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
-      case "url": { const url = str(m.url); if (url && /^https?:\/\//.test(url) && activated()) handlers.url(url); break; }
+      case "url": { const url = str(m.url); if (url && /^(https?:\/\/|mailto:|tel:)/.test(url) && activated()) handlers.url(url); break; }
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }
       case "act": {
         const action = str(m.action, 200);

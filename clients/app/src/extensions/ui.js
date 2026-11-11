@@ -298,6 +298,13 @@ export function imageInput(name, { label = "Choose a photo" } = {}) {
   return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn small">${label}</span></label>`;
 }
 
+// A row of tabs, each going to a path of the view; `current` is the path
+// of the tab shown.
+export function tabs(items, current, { label = "Sections" } = {}) {
+  if (!Array.isArray(items)) throw new Error("ui.tabs needs a list of { label, go }");
+  return html`<nav class="ext-tabs" aria-label="${label}">${items.map((t) => html`<button type="button" data-go="${t.go ?? ""}"${raw(attr("aria-current", (t.go ?? "") === (current ?? "") ? "page" : null))}>${t.label}${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`)}</nav>`;
+}
+
 export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
   if (typeof action !== "string") throw new Error("a confirm button needs an action");
   return html`<button type="button" class="${danger ? "btn-danger" : "btn"}${small ? " small" : ""}" data-action="${action}"${raw(attr("data-value", value) + attr("data-confirm", message || `${label}?`) + attr("data-confirm-body", body) + attr("data-confirm-label", confirm || label))}>${label}</button>`;
@@ -693,7 +700,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput
+    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
   });
   return { api, act };
 }
