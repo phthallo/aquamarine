@@ -11,7 +11,9 @@ import { runFrame } from "./frame.js";
 import { RELAY, type Port } from "./sandbox";
 import { themeLook } from "../theme";
 
-export type FrameKind = "view" | "widget";
+// A "card" is a widget on a Today card, which has no height of its own and
+// grows to its content like a view.
+export type FrameKind = "view" | "widget" | "card";
 
 export interface Frame extends Port {
   el: HTMLElement;
@@ -20,17 +22,28 @@ export interface Frame extends Port {
 
 export type FrameFactory = (kind: FrameKind) => Frame;
 
-export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:";
+// Forms are allowed in the sandbox only so their submit event fires;
+// form-action keeps them from navigating the frame.
+export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:; form-action 'none'";
 
 // The classes the app's stylesheet gives extension HTML, around its root.
-const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget-body ext" };
+const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget-body ext", card: "widget-body ext" };
 
 // The frame's document is the content's only box: a view grows to its
 // content and the app sizes the frame to match; a widget fills its pane.
+const GROWS = "html, body { height: auto; min-height: 0; overflow: hidden; margin: 0; background: transparent; }";
 const FRAME_CSS: Record<FrameKind, string> = {
-  view: "html, body { height: auto; min-height: 0; overflow: hidden; margin: 0; background: transparent; }",
-  widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }"
+  view: GROWS,
+  widget: "html, body { height: 100%; overflow: hidden; margin: 0; background: transparent; } body > .widget-body { height: 100%; box-sizing: border-box; overflow: auto; }",
+  card: `${GROWS} body > .widget-body { padding: 0; overflow: visible; }`
 };
+
+// The size attributes of the tile holding `el` (see ui/responsive.ts), for
+// the frame's stylesheet, which cannot see the app's elements.
+function tileOf(el: HTMLElement) {
+  const tile = el.closest<HTMLElement>("[data-tile]");
+  return { t: "tile", tile: tile?.dataset.tile ?? "full", short: tile?.dataset.tileShort != null, wide: tile?.dataset.tileWide != null };
+}
 
 const SCRIPT = [
   frameSource.replace(/^export /gm, ""),
@@ -75,24 +88,35 @@ export function setFrameLook(prefs: Record<string, unknown>) {
 
 export function sandboxedFrame(kind: FrameKind): Frame {
   const iframe = document.createElement("iframe");
-  iframe.setAttribute("sandbox", "allow-scripts");
+  // Without allow-forms Chromium drops a form's submit event.
+  iframe.setAttribute("sandbox", "allow-scripts allow-forms");
   iframe.className = `ext-frame ${kind}`;
-  iframe.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><div class="${WRAP[kind]}"><div class="ext-html"></div></div></body>`;
+  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${VIEW_POLICY}"><script>${RELAY}</script><body><div class="${WRAP[kind]}"><div class="ext-html"></div></div></body>`;
   let toHost: ((m: any) => void) | null = null;
   let channel: MessageChannel | null = null;
   let lastRender: unknown = null;
-  // Moving the iframe in the DOM reloads it, so each load starts the frame
-  // again and gets the last look and HTML back.
+  let fresh = true;
+  iframe.srcdoc = doc;
   const send = (m: unknown) => channel?.port1.postMessage(m);
+  const retile = () => send(tileOf(iframe));
+  // Moving the iframe in the DOM reloads it, so each load starts the frame
+  // again and gets the last look and HTML back. A load the app did not
+  // start by setting srcdoc (a move, or the frame navigating itself) gets
+  // the frame's own document again first, so the port only goes to that.
   iframe.addEventListener("load", () => {
     channel?.port1.close();
+    channel = null;
+    if (!fresh) { fresh = true; iframe.srcdoc = doc; return; }
+    fresh = false;
     channel = new MessageChannel();
     channel.port1.onmessage = (e) => toHost?.(e.data);
     iframe.contentWindow?.postMessage({ t: "view", source: SCRIPT }, "*", [channel.port2]);
     const style = styleMessage(kind);
     if (style) send(style);
+    retile();
     if (lastRender) send(lastRender);
   });
+  document.addEventListener("tilechange", retile);
   const frame: Frame = {
     el: iframe,
     post: (m) => {
@@ -102,7 +126,7 @@ export function sandboxedFrame(kind: FrameKind): Frame {
       send(m);
     },
     onMessage: (fn) => { toHost = fn; },
-    destroy: () => { live.delete(frame); channel?.port1.close(); channel = null; toHost = null; iframe.remove(); }
+    destroy: () => { live.delete(frame); document.removeEventListener("tilechange", retile); channel?.port1.close(); channel = null; toHost = null; iframe.remove(); }
   };
   live.add(frame);
   return frame;
@@ -144,6 +168,14 @@ export interface FrameHandlers {
 }
 
 const str = (v: unknown, max = 2000) => (typeof v === "string" && v.length <= max ? v : null);
+const strings = (v: unknown, count: number, max: number) =>
+  Array.isArray(v) ? v.slice(0, count).filter((x: unknown): x is string => typeof x === "string" && x.length <= max) : [];
+// A form's fields: what a person could type, not an unbounded object.
+const MAX_ACT_BYTES = 256 * 1024;
+function actData(v: unknown) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  try { return JSON.stringify(v).length <= MAX_ACT_BYTES ? v as Record<string, unknown> : null; } catch { return null; }
+}
 
 // Outside tests, the app acts on a frame's request to open a link, run a
 // command or send an action only right after the person pressed something:
@@ -175,25 +207,26 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }
       case "act": {
         const action = str(m.action, 200);
-        const data = m.data && typeof m.data === "object" && !Array.isArray(m.data) ? m.data as Record<string, unknown> : null;
+        const data = actData(m.data);
         if (action && data && activated()) handlers.act?.(action, data, confirmOf(m.confirm));
         break;
       }
       case "suggest": {
-        const exclude = Array.isArray(m.exclude) ? m.exclude.filter((x: unknown) => typeof x === "string") : [];
-        const options = handlers.suggest(String(m.kind), str(m.text, 200) ?? "", exclude);
+        const kind = str(m.kind, 40);
+        if (!kind || !Number.isSafeInteger(m.id)) break;
+        const options = handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200));
         frame.post({ t: "suggested", id: m.id, options });
         break;
       }
-      case "keys": keys = Array.isArray(m.keys) ? m.keys.filter((k: unknown): k is string => typeof k === "string") : []; break;
+      case "keys": keys = strings(m.keys, 200, 20); break;
       // Never 0: browsers skip rendering for a cross-origin frame with no
       // visible area, which holds back the resize observer that grows it.
       case "height": if (Number.isFinite(m.px)) handlers.height?.(Math.max(1, Math.min(m.px, 100_000))); break;
       case "keydown":
         // Only shortcuts the app could act on: with a modifier, or Escape.
-        if (typeof m.key === "string" && (m.ctrl || m.meta || m.alt || m.key === "Escape")) {
+        if (str(m.key, 40) && (m.ctrl || m.meta || m.alt || m.key === "Escape")) {
           frame.el.dispatchEvent(new KeyboardEvent("keydown", {
-            key: m.key, code: String(m.code || ""), ctrlKey: !!m.ctrl, metaKey: !!m.meta, altKey: !!m.alt, shiftKey: !!m.shift, bubbles: true, cancelable: true
+            key: m.key, code: str(m.code, 40) ?? "", ctrlKey: !!m.ctrl, metaKey: !!m.meta, altKey: !!m.alt, shiftKey: !!m.shift, bubbles: true, cancelable: true
           }));
         }
         break;

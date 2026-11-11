@@ -44,13 +44,15 @@ export function ExtensionWidget(props: WidgetProps) {
     const host = hostFor(props.store);
     if (markup === null || !host) return;
     if (!frame) {
-      frame = host.makeFrame("widget");
+      const card = !!slot?.closest(".card-body");
+      frame = host.makeFrame(card ? "card" : "widget");
       frame.el.setAttribute("title", "Extension widget");
       connectFrame(frame, {
         note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
         url: (url) => openExternal(url),
         command: (name) => { hostFor(props.store)?.runCommand(parts()[1], name).catch((err) => setError(err.message)); },
-        suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude)
+        suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
+        height: (px) => { if (card && frame) frame.el.style.height = `${px}px`; }
       });
     }
     if (slot && frame.el.parentElement !== slot) slot.append(frame.el);

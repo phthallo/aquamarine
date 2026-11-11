@@ -456,6 +456,9 @@ function confirmOf(el) {
   };
 }
 
+// Combinations that edit or select text, left to the frame.
+var EDITING = /^([acvxyz]|arrow(left|right|up|down)|backspace|delete|home|end)$/i;
+
 // Runs the frame: `root` holds the extension's HTML, `port` reaches the
 // app, `keys` gets key presses. `own` is true in a real frame, where this
 // script also styles the document and reports its height.
@@ -502,6 +505,12 @@ export function runFrame(root, port, keys, own) {
     if (!m || typeof m !== "object") return;
     if (m.t === "render") render(String(m.html));
     else if (m.t === "style") { style(m); measure(); }
+    else if (m.t === "tile" && own) {
+      var data = doc.documentElement.dataset;
+      data.tile = m.tile === "compact" || m.tile === "medium" ? m.tile : "full";
+      if (m.short) data.tileShort = ""; else delete data.tileShort;
+      if (m.wide) data.tileWide = ""; else delete data.tileWide;
+    }
     else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
     else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
   });
@@ -546,7 +555,12 @@ export function runFrame(root, port, keys, own) {
     if (e.defaultPrevented) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape") {
       // The app's own shortcuts still work while the frame has the keyboard.
-      if (own) port.post({ t: "keydown", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
+      if (own) {
+        port.post({ t: "keydown", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
+        // The webview's own action for the combination (print, find, reload)
+        // would run in the frame as well. Ctrl+Alt is AltGr on some layouts.
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !EDITING.test(e.key)) e.preventDefault();
+      }
       return;
     }
     if (typing(e.target)) return;
@@ -557,6 +571,8 @@ export function runFrame(root, port, keys, own) {
   });
 
   if (own) {
+    // The webview's menu offers reload and back, which would navigate the frame.
+    doc.addEventListener("contextmenu", (e) => { if (!typing(e.target)) e.preventDefault(); });
     doc.addEventListener("toggle", measure, true);
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
     new doc.defaultView.MutationObserver(measure).observe(root, { childList: true, subtree: true, attributes: true });
