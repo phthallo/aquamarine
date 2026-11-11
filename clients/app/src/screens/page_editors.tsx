@@ -7,7 +7,7 @@ import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdow
 import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
 import { createSource, syncSource } from "../editor/source";
 import { render, splitFrontmatter } from "../markdown";
-import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
+import { parseReference, referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { referencePicker, type ReferenceSource } from "./reference_picker";
 import "prosemirror-view/style/prosemirror.css";
 
@@ -55,8 +55,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
-    const link = schema.marks.link.create({ href: referenceHref(claim.extensionId, match.id) });
-    const tr = view.state.tr.replaceWith(from, to, schema.text(referenceLabel(claim.prefix, match.title), [link]));
+    const label = referenceLabel(claim.prefix, match.title);
+    const raw = referenceMarkdown(claim.prefix, match.title, claim.extensionId, match.id);
+    const tr = view.state.tr.replaceWith(from, to, schema.nodes.reference.create({ raw, href: referenceHref(claim.extensionId, match.id), label }));
     view.dispatch(tr.insertText(" ", tr.mapping.map(to)).scrollIntoView());
     view.focus();
   });
@@ -121,7 +122,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onSelection: place,
       onLinkKey: openLink,
       onOpen: props.onOpen,
-      onKey: picker.key
+      onKey: picker.key,
+      referenceLabel: (href, saved) => {
+        const ref = parseReference(href);
+        return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve(saved);
+      }
     });
     view.dom.addEventListener("blur", (e) => {
       picker.close();

@@ -213,6 +213,28 @@ export interface RichOptions {
   onOpen: (link: { wiki?: string; href?: string; text?: string }) => void;
   // Runs before the editor's own keys; true when it handled the key.
   onKey?: (event: KeyboardEvent) => boolean;
+  // The current name of a referenced record, or null when it cannot be read.
+  referenceLabel?: (href: string, saved: string) => Promise<string | null>;
+}
+
+class ReferenceView implements NodeView {
+  dom: HTMLAnchorElement;
+  constructor(node: Node, label: RichOptions["referenceLabel"]) {
+    const { href, label: saved } = node.attrs as { href: string; label: string };
+    this.dom = document.createElement("a");
+    this.dom.className = "ref";
+    this.dom.contentEditable = "false";
+    this.dom.dataset.ref = href.replace(/^aquamarine:/, "");
+    this.dom.dataset.label = saved;
+    this.dom.textContent = saved;
+    label?.(href, saved).then((shown) => {
+      if (!this.dom.isConnected) return;
+      this.dom.textContent = shown ?? "Not available";
+      this.dom.classList.toggle("missing", shown == null);
+      this.dom.title = shown == null ? `${saved} cannot be read right now` : "";
+    });
+  }
+  ignoreMutation() { return true; }
 }
 
 class TaskView implements NodeView {
@@ -306,7 +328,8 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     state,
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
-      raw: (node) => new RawView(node, options.renderRaw)
+      raw: (node) => new RawView(node, options.renderRaw),
+      reference: (node) => new ReferenceView(node, options.referenceLabel)
     },
     handleKeyDown(v, event) {
       if (options.onKey?.(event)) return true;
@@ -319,9 +342,10 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     handleClickOn(_v, _pos, _node, _nodePos, event) {
       if (!(event.ctrlKey || event.metaKey)) return false;
-      const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], a[href]");
+      const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-ref], a[href]");
       if (!el) return false;
       if (el.dataset.wiki != null) options.onOpen({ wiki: el.dataset.wiki });
+      else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
       else options.onOpen({ href: el.getAttribute("href") || "", text: el.textContent || "" });
       return true;
     },

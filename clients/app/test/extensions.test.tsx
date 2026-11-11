@@ -947,6 +947,9 @@ describe("note references", () => {
     await vi.waitFor(() => expect(screen.el.querySelector("a.ref")?.textContent).toBe("@Lemon Meringue"));
     screen.el.querySelector<HTMLAnchorElement>("a.ref")!.click();
     expect(nav.go).toHaveBeenCalledWith(viewRoute("probe", "people", tart.id));
+
+    await cycle();
+    await vi.waitFor(() => expect(screen.el.querySelector(".rich a.ref")?.textContent).toBe("@Lemon Meringue"));
     screen.dispose!();
   });
 

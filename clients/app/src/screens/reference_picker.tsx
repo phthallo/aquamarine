@@ -8,6 +8,8 @@ import { typedReference } from "../references";
 export interface ReferenceSource {
   claims(): ReferenceEntry[];
   find(claim: ReferenceEntry, query: string): Promise<ReferenceMatch[]>;
+  // The record's current name, or null when it cannot be read.
+  label(extensionId: string, recordId: string, saved: string): Promise<string | null>;
 }
 
 // Where the typed prefix is: `from` is its position in the editor, `before`

@@ -373,7 +373,7 @@ function PageEditor(props: PageViewProps) {
 function Editor(props: { store: Store; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
   const store = useStore(props.store);
   const host = hostFor(props.store);
-  const references: ReferenceSource | null = host && { claims: () => host.references(), find: (claim, query) => host.findReferences(claim, query) };
+  const references: ReferenceSource | null = host && { claims: () => host.references(), find: (claim, query) => host.findReferences(claim, query), label: (extensionId, recordId, saved) => host.currentReferenceLabel(extensionId, recordId, saved) };
   const initial = properties(props.body);
   const [tags, setTags] = createSignal(splitTags(initial.tags || "").join(", "));
   const [category, setCategory] = createSignal(initial.category || "");
