@@ -86,7 +86,7 @@ class Api::V1::CollectionKeysController < Api::V1::BaseController
     mine = own.map { _1.slice(:extension_id, :collection, :key_version) }
     CollectionKeyGrants.member_tokens(account).where.not(identity_id: Current.identity.id).includes(:collection_keys).filter_map do |s|
       held = s.collection_keys.select { _1.account_id == account.id }.map { _1.slice(:extension_id, :collection, :key_version) } & mine
-      { public_key: s.public_key, collection_keys: held } if held.any?
+      { public_key: s.public_key, certificate: s.token_certificate, signer_id: s.token_signer_id, collection_keys: held } if held.any?
     end
   end
 

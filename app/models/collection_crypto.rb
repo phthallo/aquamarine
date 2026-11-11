@@ -83,6 +83,10 @@ module CollectionCrypto
     [ "verify", identity_id, version, encryption_public_key, signing_public_key ].join("|")
   end
 
+  def key_token_message(account_id:, public_key:)
+    [ "key-token", account_id, public_key ].join("|")
+  end
+
   def collection_grant_message(account_id:, extension_id:, collection:, key_version:, public_key:, ephemeral_public_key:, wrapped_key:)
     [ "collection-key", account_id, extension_id, collection, key_version, public_key, ephemeral_public_key, wrapped_key ].join("|")
   end

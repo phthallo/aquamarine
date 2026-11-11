@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -530,6 +530,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_130000) do
     t.string "last_used_ip"
     t.text "public_key"
     t.text "encrypted_private_key"
+    t.text "token_certificate"
+    t.uuid "token_signer_id"
     t.index ["account_id"], name: "index_sessions_on_account_id"
     t.index ["identity_id"], name: "index_sessions_on_identity_id"
     t.index ["token"], name: "index_sessions_on_token", unique: true
@@ -674,6 +676,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_130000) do
   add_foreign_key "routine_steps", "pages", on_delete: :nullify
   add_foreign_key "sessions", "accounts", on_delete: :cascade
   add_foreign_key "sessions", "identities"
+  add_foreign_key "sessions", "identity_keys", column: "token_signer_id", on_delete: :nullify
   add_foreign_key "users", "identities"
   add_foreign_key "web_search_providers", "users"
 end

@@ -37,6 +37,10 @@ pub fn record_aad(account_id: &str, extension_id: &str, collection: &str, record
     format!("record|{account_id}|{extension_id}|{collection}|{record_id}|{version}")
 }
 
+pub fn key_token(account_id: &str, public_key: &str) -> String {
+    format!("key-token|{account_id}|{public_key}")
+}
+
 pub fn token_aad(public_key: &str) -> String {
     format!("token|{public_key}")
 }

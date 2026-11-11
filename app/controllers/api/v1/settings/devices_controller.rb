@@ -42,7 +42,8 @@ class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
     raise CollectionKeyGrants::Invalid, "each grant must be an object" unless grants.all? { _1.respond_to?(:to_unsafe_h) }
     ActiveRecord::Base.transaction do
       device = Current.identity.sessions.create!(kind: "device", name: params[:name].presence || "MCP client", scopes: scopes, account: Current.account,
-        secret_digest: key[:secret_digest], public_key: key[:public_key], encrypted_private_key: key[:encrypted_private_key], expires_at: key[:expires_at])
+        secret_digest: key[:secret_digest], public_key: key[:public_key], encrypted_private_key: key[:encrypted_private_key], expires_at: key[:expires_at],
+        token_certificate: key[:certificate], token_signer_id: key[:signer_id])
       CollectionKeyGrants.new(Current.account, Current.identity, granter: Current.session).add!(grants.map { _1.to_unsafe_h.merge("session_id" => device.id) })
       render json: serialize(device.reload), status: :created
     end

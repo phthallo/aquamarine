@@ -47,7 +47,7 @@ module Api::V1::Serializer
     when Tag then record.slice(:id, :name, :color)
     when Notification then record.slice(:id, :kind, :title, :body, :path, :read_at, :created_at)
     when Session
-      record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :last_used_ip, :created_at, :expires_at, :scopes, :extension_id, :public_key)
+      record.slice(:id, :kind, :name, :user_agent, :ip_address, :last_used_at, :last_used_ip, :created_at, :expires_at, :scopes, :extension_id, :public_key, :token_certificate, :token_signer_id)
         .merge(current: record == Current.session, carries_keys: record.key_token?,
           collection_keys: record.collection_keys.select { _1.account_id == Current.account&.id }.map { _1.slice(:extension_id, :collection, :key_version) })
     when Passkey then record.slice(:id, :name, :created_at)

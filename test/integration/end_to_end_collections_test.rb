@@ -157,8 +157,9 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   # Makes a token the way the app does and returns [session, aqm_ token].
-  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now, expect: :created, headers: @desktop)
+  def key_token(collections, scopes: %w[read:extensions write:extensions], expires_at: 30.days.from_now, expect: :created, headers: @desktop, signer: @me)
     holder = Holder.new
+    certificate = signer.sign(CollectionCrypto.key_token_message(account_id: @account.id, public_key: holder.public_key))
     secret = SecureRandom.random_bytes(32)
     private_key = CollectionCrypto.encrypt(CollectionCrypto.token_key(secret, holder.public_key), holder.pkey.private_to_der, "token|#{holder.public_key}")
     grants = collections.map do |extension_id, collection|
@@ -167,7 +168,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     end
     post "/api/v1/settings/devices", headers: headers, params: { name: "Claude", scopes: scopes, key_token: {
       secret_digest: CollectionCrypto.digest(secret), public_key: holder.public_key, encrypted_private_key: private_key,
-      expires_at: expires_at.iso8601, grants: grants } }.to_json
+      expires_at: expires_at.iso8601, certificate: certificate, signer_id: signer.id, grants: grants } }.to_json
     assert_response expect, response.body
     return unless expect == :created
     session = Session.find(json["id"])
@@ -508,15 +509,18 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     move_to_new_key("recipes")
     leaked, leaked_token, = key_token([ %w[recipes recipes] ])
     kept, kept_token, kept_holder = key_token([ %w[recipes recipes] ])
+    _, old_token, = key_token([ %w[recipes recipes] ]).tap { |s, *| s.update_columns(token_certificate: nil, token_signer_id: nil) }
 
     move_to_new_key("recipes", revoke: [ leaked.id ])
     assert_response :unprocessable_entity, "a remaining token must get the new key"
     assert_match "Claude", json["error"]
 
     move_to_new_key("recipes", tokens: { kept.id => kept_holder }, revoke: [ leaked.id ])
-    assert_response :success, response.body
-    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(leaked_token)
-    assert_response :unauthorized
+    assert_response :success, "a token from before certificates may be left out: #{response.body}"
+    [ leaked_token, old_token ].each do |token|
+      get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token)
+      assert_includes [ 401, 403 ], response.status
+    end
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(kept_token)
     assert_equal [ "Banana nut bread" ], json.map { _1.dig("data", "name") }
     assert_equal [ 2 ], CollectionKey.where(account: @account).distinct.pluck(:key_version)
@@ -529,10 +533,11 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     them = set_up_key(other_identity, session, holder, headers)
     post "/api/v1/extensions/recipes/records/recipes", params: { data: BREAD }.to_json, headers: @desktop
     move_to_new_key("recipes", people: { them.id => them.enc })
-    theirs, their_token, their_holder = key_token([ %w[recipes recipes] ], headers: headers)
+    key_token([ %w[recipes recipes] ], headers: headers, expect: :unprocessable_entity)
+    theirs, their_token, their_holder = key_token([ %w[recipes recipes] ], headers: headers, signer: them)
 
     get "/api/v1/collection_keys", headers: @desktop
-    assert_equal [ { "public_key" => their_holder.public_key, "collection_keys" => [ { "extension_id" => "recipes", "collection" => "recipes", "key_version" => 1 } ] } ], json["member_tokens"]
+    assert_equal [ { "public_key" => their_holder.public_key, "certificate" => theirs.token_certificate, "signer_id" => them.id, "collection_keys" => [ { "extension_id" => "recipes", "collection" => "recipes", "key_version" => 1 } ] } ], json["member_tokens"]
     refute_includes response.body, theirs.id
     _, unapproved, = device_for(@identity, "New laptop")
     get "/api/v1/collection_keys", headers: unapproved

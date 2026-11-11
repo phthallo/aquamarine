@@ -72,8 +72,10 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     IdentityKey.current.where(id: held(install, collection, version).select(:identity_key_id), identity_id: account.users.select(:identity_id))
   end
 
+  # A token from before certificates is left out: the device re-keying
+  # cannot tell it from one the server added, so it does not wrap to it.
   def previous_tokens(install, collection, version)
-    CollectionKeyGrants.member_tokens(account).where(id: held(install, collection, version).select(:session_id))
+    CollectionKeyGrants.member_tokens(account).where(id: held(install, collection, version).select(:session_id)).where.not(token_certificate: nil)
   end
 
   # Every member's current identity key; raises when a member has none.

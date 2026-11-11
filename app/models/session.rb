@@ -12,6 +12,9 @@ class Session < ApplicationRecord
   belongs_to :identity
   # Set on scoped tokens: they work in that workspace only.
   belongs_to :account, optional: true
+  # The account key that signed a key token's public key, so a device
+  # re-keying a collection can tell the token from one the server added.
+  belongs_to :token_signer, class_name: "IdentityKey", optional: true
   has_many :collection_keys, dependent: :delete_all
   has_secure_token length: 36
 
@@ -20,6 +23,8 @@ class Session < ApplicationRecord
   validates :kind, inclusion: { in: KINDS }
   validate :scopes_are_known
   validate :key_token_is_complete, if: :key_token?
+  # Tokens from before certificates stay valid until they expire.
+  validate :key_token_is_certified, if: -> { key_token? && new_record? }
   validate :public_key_is_valid, if: -> { public_key.present? && !key_token? }
 
   before_create :set_request_details
@@ -132,6 +137,13 @@ class Session < ApplicationRecord
     # A day of slack for the device's clock.
     elsif expires_at <= Time.current || expires_at > (KEY_TOKEN_LIFETIME + 1.day).from_now
       errors.add(:expires_at, "must be within the next #{KEY_TOKEN_LIFETIME.in_days.to_i} days")
+    end
+  end
+
+  def key_token_is_certified
+    unless token_signer && token_signer.identity_id == identity_id && token_signer.retired_at.nil? &&
+        token_signer.signed?(token_certificate, CollectionCrypto.key_token_message(account_id: account_id, public_key: public_key))
+      errors.add(:token_certificate, "does not verify with your account key")
     end
   end
 

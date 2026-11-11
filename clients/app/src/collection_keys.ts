@@ -6,8 +6,9 @@ import type { Api } from "./api";
 import type { Device } from "./types";
 import * as cc from "./collection_crypto";
 import { deviceKeys, type DeviceKey } from "./device_key";
-import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant } from "./account_keys";
+import { desktopBackend, webBackend, type IdentityIndex, type IdentityKey, type KeyBackend, type KeyStatus, type SignedGrant, type TokenHolder } from "./account_keys";
 import { inTauri } from "./platform";
+import { note } from "./notify";
 
 export interface StoredRecord {
   id: string;
@@ -22,9 +23,9 @@ export interface StoredRecord {
 
 interface Install { extension_id: string; encrypted_collections: Record<string, number> }
 interface Held { extension_id: string; collection: string; key_version: number }
-interface Holder extends Device { public_key: string | null }
+interface Holder extends Device { public_key: string | null; token_certificate: string | null; token_signer_id: string | null }
 interface Person { id: string; identity_id: string; collection_keys: Held[] }
-interface MemberToken { public_key: string; collection_keys: Held[] }
+interface MemberToken { public_key: string; certificate: string | null; signer_id: string | null; collection_keys: Held[] }
 interface KeyIndex { public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[]; member_tokens?: MemberToken[] }
 
 // The store: its API client, its storage and the open workspace.
@@ -243,14 +244,17 @@ export class CollectionKeys {
     const index = await this.index();
     const holds = (keys: Held[] = []) => current != null && keys.some((k) => k.extension_id === extensionId && k.collection === collection && k.key_version === current);
     const people = current == null ? index.people.map((p) => p.id) : index.people.filter((p) => holds(p.collection_keys)).map((p) => p.id);
-    const tokens = [
-      ...index.holders.filter((h) => h.carries_keys && h.public_key && !revoke.includes(h.id) && holds(h.collection_keys)).map((h) => ({ id: h.id, public_key: h.public_key! })),
-      ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys)).map((t) => ({ id: null, public_key: t.public_key }))
+    const tokens: TokenHolder[] = [
+      ...index.holders.filter((h) => h.carries_keys && h.public_key && !revoke.includes(h.id) && holds(h.collection_keys))
+        .map((h) => ({ id: h.id, public_key: h.public_key!, certificate: h.token_certificate, signer_id: h.token_signer_id })),
+      ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys))
+        .map((t) => ({ id: null, public_key: t.public_key, certificate: t.certificate, signer_id: t.signer_id }))
     ];
     const records = (await this.readAll(this.api, extensionId, collection)).map((r) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version }));
-    const body = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
+    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
     await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...body, revoke_session_ids: revoke });
     await this.ready(true);
+    if (left.length) note(`${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.`);
   }
 
   // Makes a token that carries the keys of `collections` and answers it as
@@ -267,7 +271,7 @@ export class CollectionKeys {
     const device = await this.api.post<Device>("/settings/devices", {
       name, scopes, key_token: {
         secret_digest: parts.secret_digest, public_key: parts.public_key, encrypted_private_key: parts.encrypted_private_key,
-        expires_at: expiresAt.toISOString(), grants: parts.grants
+        expires_at: expiresAt.toISOString(), certificate: parts.certificate, signer_id: parts.signer_id, grants: parts.grants
       }
     });
     return { device, token: cc.keyToken(device.id, parts.secret) };

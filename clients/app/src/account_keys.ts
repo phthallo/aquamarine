@@ -92,16 +92,22 @@ export interface RekeyArgs {
   records: { id: string; updated_at: string; data?: unknown; ciphertext?: string; key_version?: number }[];
   people: string[];
   // `id` is null for another member's token, which the server names by its public key.
-  tokens: { id: string | null; public_key: string }[];
+  tokens: TokenHolder[];
 }
 
-export interface RekeyBody { key_version: number; records: { id: string; updated_at: string; ciphertext: string }[]; grants: SignedGrant[] }
+// `certificate` is null for a token from before certificates.
+export interface TokenHolder { id: string | null; public_key: string; certificate: string | null; signer_id: string | null }
+
+export interface RekeyBody {
+  key_version: number; records: { id: string; updated_at: string; ciphertext: string }[]; grants: SignedGrant[];
+  uncertified_tokens: string[];
+}
 export interface CreateBody { key: IdentityKey; grant: IdentityGrant; recovery_grant: IdentityGrant }
 export interface RotateBody {
   key: IdentityKey; grants: IdentityGrant[]; recovery_grant: IdentityGrant; collection_keys: SignedGrant[];
   signatures: { subject_id: string; signature: string }[]; revoke_session_ids: string[];
 }
-export interface KeyTokenBody { secret: string; secret_digest: string; public_key: string; encrypted_private_key: string; grants: cc.Grant[] }
+export interface KeyTokenBody { secret: string; secret_digest: string; public_key: string; encrypted_private_key: string; certificate: string; signer_id: string; grants: cc.Grant[] }
 
 export interface KeyBackend {
   desktop: boolean;

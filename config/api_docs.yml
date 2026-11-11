@@ -115,7 +115,7 @@ settings/passkeys#update: "Renames a passkey."
 settings/passkeys#destroy: "Removes a passkey."
 
 settings/devices#index: "Every session of the signed-in identity: devices, extensions and browsers."
-settings/devices#create: "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at` and `grants`) it makes a token that carries collection keys; the device builds that token as `aqm_<id>.<secret>` and the response has no token."
+settings/devices#create: "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys; the device builds that token as `aqm_<id>.<secret>` and the response has no token."
 settings/devices#destroy: "Signs a session out. The session making the request uses `DELETE /session` instead."
 
 extensions#index: "The extensions registered in the workspace, with the collections and tools each declares."
@@ -130,7 +130,7 @@ extension_records#destroy: "Deletes a record."
 
 extension_encryptions#update: "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
 
-collection_keys#index: "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`), each with the key versions it holds. The app's own sessions only."
+collection_keys#index: "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). The app's own sessions only."
 collection_keys#create: "Adds wrapped keys from `grants`, each with `identity_key_id` (a member's account key) or `session_id` (a token that carries keys), `extension_id`, `collection`, `key_version`, `ephemeral_public_key` and `wrapped_key`. The app's own sessions only."
 identity_keys#show: "The signed-in person's account key: every version, this device's grant, the recovery grant, their devices with approval state, the workspace's other members' keys with the signatures made on them, and the collection keys wrapped to the current key. The app's own sessions only."
 identity_keys#create: "Creates the account key from `key`, `grant` (this device's, with its certificate), `recovery_grant` and optional `collection_keys` moved from this device. Refused while a current key exists."

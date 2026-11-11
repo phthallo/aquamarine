@@ -207,6 +207,31 @@ fn opens_records_the_server_wrote_through_signed_collection_grants() {
 }
 
 #[test]
+fn a_new_key_goes_only_to_tokens_a_trusted_key_signed() {
+    let (me, member, server) = (Person::new(), Person::new(), Person::new());
+    let (mine, theirs, its) = (me.key("me", 1, None), member.key("them", 1, None), server.key("server", 1, None));
+    let token = |signer: &Person, key: &IdentityKey, certified: bool| {
+        let public_key = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        TokenHolder {
+            id: None,
+            certificate: certified.then(|| crypto::sign(&signer.signing, &messages::key_token("a-1", &public_key))),
+            signer_id: Some(key.id.clone()),
+            public_key,
+        }
+    };
+    let tokens = [token(&me, &mine, true), token(&member, &theirs, true), token(&server, &its, true), token(&me, &mine, false)];
+    let inner = Inner {
+        unlocked: Some(Unlocked { key: mine.clone(), encryption: me.encryption.clone(), signing: Some(me.signing.clone()) }),
+        trusted: vec![mine.clone(), theirs],
+        ..Inner::default()
+    };
+    let body = rekey(&inner, "a-1", "recipes", "recipes", None, &[], &[], &tokens).unwrap();
+    let wrapped_to: Vec<_> = body.grants.iter().filter_map(|g| g.token_public_key.clone()).collect();
+    assert_eq!(wrapped_to, vec![tokens[0].public_key.clone(), tokens[1].public_key.clone()]);
+    assert_eq!(body.uncertified_tokens, vec![tokens[2].public_key.clone(), tokens[3].public_key.clone()]);
+}
+
+#[test]
 fn a_device_grant_opens_only_for_its_key() {
     let (me, other) = (Person::new(), Person::new());
     let key = me.key("me", 1, None);

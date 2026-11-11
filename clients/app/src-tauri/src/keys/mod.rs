@@ -772,6 +772,20 @@ pub struct TokenHolder {
     // None for another member's token, which the server lists without an id.
     id: Option<String>,
     public_key: String,
+    // Signed by the account key of the desktop that made the token; None
+    // for a token from before certificates.
+    certificate: Option<String>,
+    signer_id: Option<String>,
+}
+
+// True when a key this device trusts signed `token` for the workspace, so
+// the server did not add it.
+fn certified(token: &TokenHolder, account_id: &str, trusted: &[IdentityKey]) -> bool {
+    let (Some(certificate), Some(signer_id)) = (token.certificate.as_deref(), token.signer_id.as_deref()) else { return false };
+    trusted
+        .iter()
+        .find(|k| k.id == signer_id)
+        .is_some_and(|k| crypto::verify(&k.signing_public_key, certificate, &messages::key_token(account_id, &token.public_key)))
 }
 
 #[derive(Serialize)]
@@ -786,6 +800,9 @@ pub struct RekeyBody {
     key_version: u32,
     records: Vec<Rekeyed>,
     grants: Vec<CollectionGrant>,
+    // Public keys of tokens left without the new key: no trusted key
+    // signed them.
+    uncertified_tokens: Vec<String>,
 }
 
 // Moves a collection to a new key (or turns its encryption on) for PUT
@@ -804,9 +821,24 @@ pub fn keys_rekey(
     tokens: Vec<TokenHolder>,
 ) -> Result<RekeyBody> {
     let inner = lock(&state)?;
-    let (unlocked, signing) = signer_of(&inner)?;
+    rekey(&inner, &account_id, &extension_id, &collection, current_version, &records, &people, &tokens)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rekey(
+    inner: &Inner,
+    account_id: &str,
+    extension_id: &str,
+    collection: &str,
+    current_version: Option<u32>,
+    records: &[Row],
+    people: &[String],
+    tokens: &[TokenHolder],
+) -> Result<RekeyBody> {
+    let (account_id, extension_id, collection) = (account_id.to_string(), extension_id.to_string(), collection.to_string());
+    let (unlocked, signing) = signer_of(inner)?;
     let mut holders = vec![&unlocked.key];
-    for id in &people {
+    for id in people {
         if *id == unlocked.key.id {
             continue;
         }
@@ -823,10 +855,10 @@ pub fn keys_rekey(
     }
     let key = crypto::random::<{ crypto::KEY_BYTES }>();
     let mut out = Vec::with_capacity(records.len());
-    for row in &records {
+    for row in records {
         let plain = match (&row.ciphertext, row.key_version) {
             (Some(ciphertext), Some(v)) => {
-                let old = held(&inner, &account_id, &extension_id, &collection, v)?;
+                let old = held(inner, &account_id, &extension_id, &collection, v)?;
                 crypto::decrypt(old, ciphertext, &messages::record_aad(&account_id, &extension_id, &collection, &row.id, v))?
             }
             _ => Zeroizing::new(serde_json::to_vec(row.data.as_ref().unwrap_or(&serde_json::json!({}))).map_err(Error::other)?),
@@ -838,7 +870,12 @@ pub fn keys_rekey(
         .iter()
         .map(|h| signed_grant(key.as_ref(), h, signing, &account_id, &extension_id, &collection, version))
         .collect::<Result<Vec<_>>>()?;
-    for token in &tokens {
+    let mut uncertified_tokens = vec![];
+    for token in tokens {
+        if !certified(token, &account_id, &inner.trusted) {
+            uncertified_tokens.push(token.public_key.clone());
+            continue;
+        }
         let aad = messages::collection_grant_aad(&token.public_key, &extension_id, &collection, version);
         let (ephemeral_public_key, wrapped_key) = crypto::wrap(key.as_ref(), &token.public_key, &aad)?;
         grants.push(CollectionGrant {
@@ -861,7 +898,7 @@ pub fn keys_rekey(
     }
     // Not held until the server takes the change and the next load opens
     // its grant.
-    Ok(RekeyBody { key_version: version, records: out, grants })
+    Ok(RekeyBody { key_version: version, records: out, grants, uncertified_tokens })
 }
 
 // Every key this device holds in the workspace, wrapped to verified member
@@ -895,6 +932,8 @@ pub struct KeyTokenBody {
     secret_digest: String,
     public_key: String,
     encrypted_private_key: String,
+    certificate: String,
+    signer_id: String,
     grants: Vec<CollectionGrant>,
 }
 
@@ -903,10 +942,11 @@ pub struct KeyTokenBody {
 #[tauri::command(async)]
 pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(String, String, u32)>) -> Result<KeyTokenBody> {
     let inner = lock(&state)?;
-    signer_of(&inner)?;
+    let (unlocked, signing) = signer_of(&inner)?;
     let secret = crypto::random::<32>();
     let pair = SecretKey::random(&mut OsRng);
     let public_key = crypto::public_key_of(&pair);
+    let certificate = crypto::sign(signing, &messages::key_token(&account_id, &public_key));
     let encrypted_private_key = crypto::encrypt(crypto::token_key(secret.as_ref(), &public_key).as_ref(), &crypto::pkcs8(&pair), &messages::token_aad(&public_key))?;
     let grants = collections
         .iter()
@@ -935,6 +975,8 @@ pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(
         secret_digest: crypto::sha256_hex(secret.as_ref()),
         public_key,
         encrypted_private_key,
+        certificate,
+        signer_id: unlocked.key.id.clone(),
         grants,
     })
 }
