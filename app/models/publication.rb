@@ -109,7 +109,10 @@ class Publication < ApplicationRecord
 
   # publish! for the API and MCP: links the check finds unreachable need
   # `confirm`, or LinksNeedConfirming is raised with the list.
+  # A sealed page this request did not open publishes only with the body the
+  # caller decrypted, so its public copy never goes blank.
   def self.publish_checked!(page, by:, confirm:, display: nil, access: {})
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted" unless page.readable? || page.body_changed?
     items = check(page)
     raise LinksNeedConfirming, items if items.any? { _1[:blocking] } && !ActiveModel::Type::Boolean.new.cast(confirm)
     publish!(page, by: by, display: display, access: access)

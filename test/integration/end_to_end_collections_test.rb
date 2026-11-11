@@ -311,12 +311,16 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_equal [ "family" ], diary.tags.map(&:name)
     patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 2 }.to_json, headers: @desktop
     assert_response :unprocessable_entity
+    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 0 }.to_json, headers: @desktop
+    assert_response :forbidden
+    assert json["locked"], "a write sealed under an older key is retried after reading the keys, not dropped"
 
     _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes])
     get "/api/v1/pages/#{diary.id}", headers: bearer(token)
     assert_equal "Dinner with [[Diary]] #family", json["body"]
-    patch "/api/v1/pages/#{diary.id}", params: { body: "Breakfast with [[Anna]]" }.to_json, headers: bearer(token)
-    assert_equal "Breakfast with [[Anna]]", json["body"]
+    patch "/api/v1/pages/#{diary.id}", params: { body: "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)" }.to_json, headers: bearer(token)
+    assert_equal "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)", json["body"]
+    assert_empty diary.reload.record_refs, "a body the server seals keeps its references to itself"
     assert_equal [ anna.id ], diary.reload.linked_pages.pluck(:id)
     result = rpc(token, "notes_update", { id: diary.id, body: "Brunch in Bergen" })
     refute result["isError"], result.inspect
@@ -343,6 +347,12 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_equal "Shared sauce", page.reload.publication.body
     assert_equal "", page.body
     refute page.publication.stale?
+
+    publisher = @identity.sessions.create!(kind: "device", name: "Publisher", scopes: %w[read:notes publish:notes])
+    put "/api/v1/pages/#{page.id}/publication", headers: bearer(publisher.token).merge("X-Aquamarine-Account" => @account.id), params: { body: "Buy my course" }.to_json
+    assert_response :forbidden, "only the person's own app sends a decrypted body"
+    assert rpc(publisher.token, "notes_publish", { id: page.id })["isError"], "without the key there is no text to publish"
+    assert_equal "Shared sauce", page.publication.reload.body
   end
 
   test "sealed calendar events keep their text off the server, and events from Google stay plain" do
@@ -352,6 +362,9 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     seal_core("calendar_events", %w[title location meeting_url])
     assert_equal "Standup", google.reload.title
     assert lunch.reload.sealed?
+    offered = Ai::Toolbox.new(@user, @account).tools.map(&:name)
+    assert_includes offered, "events_list"
+    refute_includes offered, "events_delete", "the in-app assistant holds no key, so it cannot propose event changes"
 
     id = SecureRandom.uuid
     ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "calendar_events" ]], { title: "Therapy", location: "", meeting_url: "" }.to_json, sealed_aad(id, "calendar_events", 1))

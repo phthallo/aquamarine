@@ -1512,6 +1512,8 @@ export class Store extends EventTarget {
     for (const row of rows) {
       const page = this.pages.get(row.id);
       if (!page || this.outbox.some((e) => "id" in e && e.id === row.id)) continue;
+      // An edit saved while the bodies were loading is newer than this row.
+      if (page.updated_at && row.updated_at && Date.parse(page.updated_at) > Date.parse(row.updated_at)) continue;
       this.pages.set(row.id, { ...page, body: typeof row.data?.body === "string" ? row.data.body : "", locked: false });
     }
     this.snapshot();

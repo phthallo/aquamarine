@@ -43,10 +43,13 @@ class Api::V1::PublicationsController < Api::V1::BaseController
   # Publishing a sealed page makes its text public on purpose, so the device
   # sends the body it decrypted. It is used for the check and the snapshot
   # and never saved to the page: a save without the key raises Locked.
+  # Only the person's own app may send it; a scoped token could otherwise
+  # publish any text as the page.
   def set_page
     @page = account.pages.find(params[:page_id])
     return if @page.readable? || !(action_name == "check" || (action_name == "update" && request.put?))
     raise ExtensionRecord::Locked, "this page is end-to-end encrypted; send the body to publish it" unless params[:body].is_a?(String)
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted; publish it from the app" unless Current.session&.full?
     @page.body = params[:body]
   end
 end

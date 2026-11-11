@@ -111,6 +111,9 @@ module Sealed
   def ciphertext_is_acceptable
     current = core_key_version
     return errors.add(:ciphertext, "is only for end-to-end encrypted #{sealed_collection.tr('_', ' ')}") unless sealable? && current
+    # An older key means another device moved to a new one; Locked tells the
+    # device to read the keys again and seal its write once more.
+    raise ExtensionRecord::Locked, "sealed under key #{key_version}; the current key is #{current}" if key_version.to_i < current
     return errors.add(:key_version, "must be #{current}, the current key") unless key_version == current
     return errors.add(:ciphertext, "is larger than #{MAX_CIPHERTEXT_BYTES / 1.megabyte} MB") if ciphertext.bytesize > MAX_CIPHERTEXT_BYTES
     errors.add(:ciphertext, "is not an encrypted value") unless CollectionCrypto.well_formed?(ciphertext)

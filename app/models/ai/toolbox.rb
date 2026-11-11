@@ -55,7 +55,10 @@ class Ai::Toolbox
   end
 
   def tools
-    @tools ||= workspace_tools + search_tools + remote_tools
+    # Without a key ring the assistant cannot write encrypted notes or events:
+    # a proposal would keep their text in plain form, and applying it raises
+    # Locked.
+    @tools ||= workspace_tools.reject { Current.key_ring.nil? && sealed_core_write?(_1.name) } + search_tools + remote_tools
   end
 
   def definitions
@@ -111,6 +114,17 @@ class Ai::Toolbox
       end
       tools
     end
+  end
+
+  # Tools whose arguments or undo snapshot hold a note's body or an event's text.
+  SEALED_TEXT_TOOLS = {
+    "notes_create" => "pages", "notes_update" => "pages", "notes_publish" => "pages",
+    "events_create" => "calendar_events", "events_update" => "calendar_events", "events_delete" => "calendar_events"
+  }.freeze
+
+  def sealed_core_write?(name)
+    collection = SEALED_TEXT_TOOLS[name]
+    collection.present? && @account.core_install&.encrypted?(collection)
   end
 
   # The user's web search API, when they set one up. Searching only reads,

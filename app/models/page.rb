@@ -60,7 +60,9 @@ class Page < ApplicationRecord
   # A device that seals the body parses it itself and sends what these
   # columns hold.
   before_validation :apply_frontmatter, if: -> { body_changed? && !client_sealed? }
-  before_validation -> { self.record_refs = Page.record_refs_in(body) }, if: -> { body_changed? && !client_sealed? }
+  # A sealed body keeps none, so the server never learns which notes share
+  # a reference; devices find them in the bodies they decrypt.
+  before_validation -> { self.record_refs = sealed? || sealing? ? [] : Page.record_refs_in(body) }, if: -> { body_changed? || ciphertext_changed? }
 
   # Containment, so the GIN index on record_refs is used.
   scope :referring_to, ->(ref) { where("record_refs @> ARRAY[?]::varchar[]", ref) }
@@ -139,11 +141,8 @@ class Page < ApplicationRecord
 
   # Keeps the derived columns of a body a device sealed: the device parsed
   # the links, frontmatter and inline tags before encrypting it.
-  # References to extension records are not sent: devices find them in the
-  # bodies they decrypt, so the server never learns which notes share one.
   def assign_sealed_body(ciphertext, version, links: [], aliases: [], category: nil, date: nil, tag_names: nil)
     assign_ciphertext(ciphertext, version)
-    self.record_refs = []
     self.link_titles = Array(links).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(500)
     self.aliases = Array(aliases).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(50)
     self.category = category.to_s.presence

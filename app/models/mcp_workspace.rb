@@ -201,7 +201,7 @@ class McpWorkspace
     when "notes_list"
       scope = @account.pages.active.includes(:tags)
       scope = scope.search(args[:query]) if args[:query].present?
-      scope.recent.limit((args[:limit] || 50).to_i.clamp(1, 200)).map { serialize(_1).except(:body) }
+      scope.recent.limit((args[:limit] || 50).to_i.clamp(1, 200)).map { serialize(_1).except(:body, :ciphertext) }
     when "notes_get" then serialize(@account.pages.find(args[:id]))
     when "notes_create" then serialize(@account.pages.create!(page_attrs(args)))
     when "notes_update"
@@ -223,8 +223,8 @@ class McpWorkspace
       attrs = { parent_id: parent_id }
       attrs[:position] = args[:position] if args[:position]
       page.update!(attrs)
-      serialize(page).except(:body)
-    when "notes_archive" then serialize(@account.pages.find(args[:id]).tap(&:archive!)).except(:body)
+      serialize(page).except(:body, :ciphertext)
+    when "notes_archive" then serialize(@account.pages.find(args[:id]).tap(&:archive!)).except(:body, :ciphertext)
     when "events_list"
       from = args[:from].present? ? Date.parse(args[:from]) : Time.zone.today
       to = args[:to].present? ? Date.parse(args[:to]) : from + 13
@@ -337,7 +337,7 @@ class McpWorkspace
 
   def search(query)
     {
-      pages: allowed?("read:notes") ? @account.pages.active.includes(:tags).search(query).recent.limit(20).map { serialize(_1).except(:body) } : [],
+      pages: allowed?("read:notes") ? @account.pages.active.includes(:tags).search(query).recent.limit(20).map { serialize(_1).except(:body, :ciphertext) } : [],
       tasks: allowed?("read:tasks") ? @account.tasks.includes(:tags).search(query).order(status: :asc, updated_at: :desc).limit(20).map { serialize(_1) } : [],
       projects: allowed?("read:projects") ? @account.projects.active.where("name ILIKE ?", "%#{Project.sanitize_sql_like(query)}%").map { serialize(_1) } : [],
       routines: allowed?("read:routines") ? @account.routines.active.where("name ILIKE ?", "%#{Routine.sanitize_sql_like(query)}%").map { serialize(_1) } : []
