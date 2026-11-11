@@ -36,7 +36,7 @@ export function fakeServer(options = {}) {
   };
   const me = {
     user: { id: "u1", name: "Ada" },
-    account: { id: "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     cursor: state.cursor
   };
