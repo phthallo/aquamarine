@@ -24,6 +24,7 @@ export function fakeServer(options = {}) {
     extensions: /** @type {Record<string, any>} */ ({}),
     records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, ciphertext?: string, key_version?: number }[]} */ (options.records || []),
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
+    files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
     grants: /** @type {any[]} */ ([]),
     devicePublicKey: /** @type {string | null} */ (null),
     collectionsToRekey: /** @type {{ extension_id: string, collection: string }[]} */ ([]),
@@ -472,6 +473,21 @@ export function fakeServer(options = {}) {
       }
       if (method === "DELETE") {
         state.records = state.records.filter((r) => r !== record);
+        return json(null, 204);
+      }
+    }
+    const files = path.match(/^\/extensions\/([^/]+)\/files(?:\/([^/]+))?$/);
+    if (files) {
+      const [, extensionId, fileId] = files;
+      if (!fileId && method === "POST") {
+        state.files.push({ id: body.id, extension_id: extensionId, ciphertext: body.ciphertext });
+        return json({ id: body.id }, 201);
+      }
+      const file = state.files.find((f) => f.id === fileId && f.extension_id === extensionId);
+      if (!file) return json({ error: "Not found" }, 404);
+      if (method === "GET") return json(file);
+      if (method === "DELETE") {
+        state.files = state.files.filter((f) => f !== file);
         return json(null, 204);
       }
     }

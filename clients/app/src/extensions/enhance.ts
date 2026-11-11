@@ -41,9 +41,14 @@ const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 // that mention a record. The extension never sees what goes in.
 export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
   const host = store && hostFor(store);
-  if (!host || !html.includes("data-mentions")) return html;
+  if (!host || !(html.includes("data-mentions") || html.includes("data-image"))) return html;
   const root = document.createElement("div");
   root.innerHTML = html;
+  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-image]")].map(async (el) => {
+    const url = await host.image(extensionId, el.dataset.image || "").catch(() => null);
+    if (url) el.innerHTML = `<img src="${escapeText(url)}" alt="${escapeText(el.dataset.alt || "")}">`;
+    else el.remove();
+  }));
   await Promise.all([...root.querySelectorAll<HTMLElement>("[data-mentions]")].map(async (el) => {
     const recordId = el.dataset.mentions || "";
     const pages = PAGE_ID.test(recordId) ? await host.mentioning(extensionId, recordId).catch(() => null) : [];

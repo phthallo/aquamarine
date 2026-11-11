@@ -23,6 +23,7 @@ import { keysFor, search, type CollectionKeys, type StoredRecord } from "../coll
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
 import { referenceLabel, referencesIn } from "../references";
+import * as cc from "../collection_crypto";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -628,6 +629,15 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // One of an extension's images as a data: URL, for the app to draw where
+  // the view placed `ui.image`.
+  async image(extensionId: string, handle: string): Promise<string> {
+    const hit = cached(extensionId, handle);
+    if (hit) return hit;
+    const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
+    return remember(extensionId, handle, await openImage(extensionId, handle, row.ciphertext));
+  }
+
   // Notes that refer to an extension's record: the server finds them in the
   // bodies it can read, this device in the encrypted bodies it decrypted.
   async mentioning(extensionId: string, recordId: string): Promise<Page[]> {
@@ -831,7 +841,23 @@ const HANDLERS: Record<string, Handler> = {
     const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version });
     return withData(row, merged);
   },
-  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); }
+  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); },
+  async "files.put"(ext, [image]) {
+    const sealed = await sealImage(ext.manifest.id, image);
+    await ext.api.post(filesPath(ext), { id: sealed.fileId, ciphertext: sealed.ciphertext });
+    remember(ext.manifest.id, sealed.handle, image as string);
+    return sealed.handle;
+  },
+  async "files.get"(ext, [handle]) {
+    const hit = cached(ext.manifest.id, handle);
+    if (hit) return hit;
+    const row = await ext.api.get<{ ciphertext: string }>(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
+    return remember(ext.manifest.id, handle as string, await openImage(ext.manifest.id, handle, row.ciphertext));
+  },
+  async "files.delete"(ext, [handle]) {
+    await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
+    IMAGE_CACHE.delete(`${ext.manifest.id} ${handle}`);
+  }
 };
 
 // A toast is plain text the app shows itself; its button can only run one
@@ -848,6 +874,58 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
 
 function withData({ ciphertext: _c, key_version: _k, ...row }: StoredRecord, data: Record<string, unknown>) {
   return { ...row, data };
+}
+
+// Files: images only, each encrypted under a key of its own that lives in
+// the extension's record as part of the handle (`<fileId>#<key>`).
+const IMAGE_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+const IMAGE_TYPE = /^image\/(?:png|jpeg|webp|gif)$/;
+const FILE_HANDLE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})$/i;
+const MAX_FILE_BYTES = 1024 * 1024;
+const fileAad = (extensionId: string, fileId: string) => `file|${extensionId}|${fileId}`;
+const filesPath = (ext: Running) => `/extensions/${ext.manifest.id}/files`;
+
+function fileHandle(value: unknown) {
+  const m = typeof value === "string" ? FILE_HANDLE.exec(value) : null;
+  if (!m) throw new Error("not a file handle from files.put");
+  return { fileId: m[1].toLowerCase(), key: cc.decode(m[2]) };
+}
+
+async function sealImage(extensionId: string, image: unknown) {
+  const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
+  if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
+  const body = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  if (body.length > MAX_FILE_BYTES) throw new Error("the image is larger than 1 MB");
+  const head = new TextEncoder().encode(`${m[1]}\n`);
+  const plain = new Uint8Array(head.length + body.length);
+  plain.set(head);
+  plain.set(body, head.length);
+  const fileId = crypto.randomUUID();
+  const key = cc.randomBytes(cc.KEY_BYTES);
+  return { fileId, handle: `${fileId}#${cc.encode(key)}`, ciphertext: await cc.encrypt(key, plain, fileAad(extensionId, fileId)) };
+}
+
+async function openImage(extensionId: string, handle: unknown, ciphertext: string) {
+  const { fileId, key } = fileHandle(handle);
+  const plain = await cc.decryptBytes(key, ciphertext, fileAad(extensionId, fileId));
+  const split = plain.indexOf(10);
+  const type = new TextDecoder().decode(plain.subarray(0, Math.max(split, 0)));
+  if (split < 0 || !IMAGE_TYPE.test(type)) throw new Error("the file is not an image");
+  let s = "";
+  for (let i = split + 1; i < plain.length; i += 0x8000) s += String.fromCharCode(...plain.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(s)}`;
+}
+
+// Opened images by extension and handle: a view draws again after every
+// action. Keyed by extension too, so a handle copied into another extension
+// does not skip the server's check.
+const IMAGE_CACHE = new Map<string, string>();
+const IMAGE_CACHE_SIZE = 100;
+const cached = (extensionId: string, handle: unknown) => IMAGE_CACHE.get(`${extensionId} ${handle}`);
+function remember(extensionId: string, handle: string, url: string) {
+  IMAGE_CACHE.set(`${extensionId} ${handle}`, url);
+  if (IMAGE_CACHE.size > IMAGE_CACHE_SIZE) IMAGE_CACHE.delete(IMAGE_CACHE.keys().next().value!);
+  return url;
 }
 
 // Only the extension's own declared collections, so a name never reaches

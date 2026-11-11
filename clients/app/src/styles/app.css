@@ -1207,6 +1207,12 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-note { display: inline; border: 0; background: var(--accent-soft); padding: 0 4px; border-radius: 3px; font: inherit; color: var(--ink); cursor: pointer; }
 .ext-note:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ext-image { display: block; }
+.ext-image img { display: block; max-width: 100%; border-radius: 8px; }
+.ext-image.round img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
+.ext-image-input { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.ext-image-input input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.ext-image-input img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
 
 .ext-table { overflow-x: auto; margin: 0 0 12px; }
 .ext-table table { width: 100%; border-collapse: collapse; font-size: 14px; }

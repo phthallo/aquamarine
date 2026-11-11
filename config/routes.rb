@@ -131,6 +131,11 @@ Rails.application.routes.draw do
           patch ":id", action: :update
           delete ":id", action: :destroy
         end
+        scope "extensions/:extension_id/files", controller: :extension_files do
+          post "/", action: :create
+          get ":id", action: :show
+          delete ":id", action: :destroy
+        end
       end
       namespace :ai do
         resource :settings, only: %i[show update]

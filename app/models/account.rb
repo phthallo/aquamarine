@@ -28,6 +28,7 @@ class Account < ApplicationRecord
   has_many :publishing_domains, dependent: :destroy
   has_many :extension_installs, dependent: :destroy
   has_many :extension_records, dependent: :delete_all
+  has_many :extension_files, dependent: :delete_all
   has_many :ai_runs, dependent: :destroy
   has_many :ai_actions, dependent: :delete_all
 

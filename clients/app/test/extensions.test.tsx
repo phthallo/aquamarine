@@ -967,6 +967,27 @@ describe("note references", () => {
     await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
   });
 
+  it("stores an image only as ciphertext and draws it where the view placed it", async () => {
+    const { host, store, server, call } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.image(path.replace("/", "#"), { alt: "Anna" }) + aquamarine.ui.imageInput("photo") });
+    `, []);
+    const photo = `data:image/png;base64,${btoa("not really a png")}`;
+    const handle = await call("files.put", photo) as string;
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("not really a png"));
+    expect(await call("files.get", handle)).toBe(photo);
+    await expect(call("files.put", "data:text/html;base64,PGI+")).rejects.toThrow(/PNG, JPEG/);
+
+    const el = document.createElement("div");
+    el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", handle.replace("#", "/"))), store), store, "probe");
+    expect(el.querySelector("img")!.getAttribute("src")).toBe(photo);
+    expect(el.querySelector("img")!.getAttribute("alt")).toBe("Anna");
+    expect(el.querySelector("input[type=file][data-image-input]")).not.toBeNull();
+    expect(el.querySelector<HTMLInputElement>("input[type=hidden]")!.name).toBe("photo");
+
+    await call("files.delete", handle);
+    expect(server.state.files).toEqual([]);
+  });
+
   it("shows a reference whose record cannot be read as not available", async () => {
     const { store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }] });
     server.state.pages.push({ id: "n1", title: "Met", body: "Lunch with [@Anna](aquamarine:probe/gone) and [@Bo](aquamarine:unknown/x1)", updated_at: "2026-11-01T10:00:00Z" });

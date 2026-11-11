@@ -109,6 +109,14 @@ in order. Records have the shape the REST API answers.
 | `records.update(collection, id, data)` | none | Record | Merges `data` into the record; a field set to null is removed. |
 | `records.delete(collection, id)` | none |  | Deletes one of the extension's records. |
 
+### `aquamarine.files`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `files.put(image)` | none | handle | Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF of at most 1 MB. The app encrypts it under a key of its own and returns a handle holding that key: keep the handle in a record, and the image is as private as the record. `ui.imageInput` sends images already resized. |
+| `files.get(handle)` | none | data: URL | One of the extension's images. To only show it, use `ui.image`. |
+| `files.delete(handle)` | none |  | Deletes an image. Images are not deleted with the record that holds their handle, so delete them first. |
+
 ### Registrations
 
 | Call | Arguments | Description |
@@ -129,6 +137,8 @@ in order. Records have the shape the REST API answers.
 | `aquamarine.ui.checklist` | `items, { action, label(item), checked(item), value(item) }` | Checkboxes that call `action(name, { value, item })` when ticked or unticked. |
 | `aquamarine.ui.note` | `id, title` | A link that opens one of the workspace's pages. |
 | `aquamarine.ui.mentions` | `recordId, { empty }` | The notes that refer to one of the extension's records, as links. The app fills the list in, so it needs no scope and the extension never sees the notes; `empty` is shown when there are none. |
+| `aquamarine.ui.image` | `handle, { alt, round }` | An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. Shows nothing when the handle is empty or the image cannot be opened. |
+| `aquamarine.ui.imageInput` | `name, { label }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. |
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |
 | `aquamarine.ui.sortable` | `items, { action, label(item), value(item) }` | A list the person reorders by dragging or with Alt+Up and Alt+Down; `action` gets `{ order }`, the items' values in their new order. |

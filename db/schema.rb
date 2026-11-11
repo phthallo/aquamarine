@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_180000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -158,6 +158,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_170000) do
     t.datetime "updated_at", null: false
     t.text "secondary_token"
     t.index ["account_id", "provider"], name: "index_connections_on_account_id_and_provider", unique: true
+  end
+
+  create_table "extension_files", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "extension_id", null: false
+    t.text "ciphertext", null: false
+    t.integer "byte_size", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "extension_id"], name: "index_extension_files_on_account_id_and_extension_id"
   end
 
   create_table "extension_installs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -659,6 +669,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_170000) do
   add_foreign_key "collection_keys", "identity_keys", column: "signer_id", on_delete: :nullify
   add_foreign_key "collection_keys", "identity_keys", on_delete: :cascade
   add_foreign_key "collection_keys", "sessions", on_delete: :cascade
+  add_foreign_key "extension_files", "accounts"
   add_foreign_key "extension_installs", "accounts"
   add_foreign_key "extension_records", "accounts"
   add_foreign_key "identity_key_grants", "identity_keys", on_delete: :cascade

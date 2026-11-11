@@ -9,8 +9,8 @@
 # what the ciphertext is bound to), and searches on its own device. A
 # key-carrying token without this collection's key is refused.
 class Api::V1::ExtensionRecordsController < Api::V1::BaseController
-  skip_before_action :require_scope
-  before_action :require_record_scope, :set_install, :require_collection_key
+  include ExtensionDataAccess
+  before_action :set_install, :require_collection_key
 
   rescue_from ExtensionRecord::Locked do |e|
     render json: { error: e.message }, status: :forbidden
@@ -68,16 +68,6 @@ class Api::V1::ExtensionRecordsController < Api::V1::BaseController
   private
 
   UUID = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
-
-  def require_record_scope
-    session_record = Current.session
-    return if session_record.nil? || session_record.full?
-    return if session_record.kind == "extension" && session_record.extension_id == params[:extension_id]
-    return render(json: { error: "an extension's token reaches only its own records" }, status: :forbidden) if session_record.kind == "extension"
-
-    scope = request.get? || request.head? ? "read:extensions" : "write:extensions"
-    render json: { error: "scope #{scope} required", scopes: [ scope ] }, status: :forbidden unless session_record.allows?(scope)
-  end
 
   def set_install
     @install = account.extension_installs.find_by!(extension_id: params[:extension_id])

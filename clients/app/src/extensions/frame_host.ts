@@ -23,8 +23,9 @@ export interface Frame extends Port {
 export type FrameFactory = (kind: FrameKind) => Frame;
 
 // Forms are allowed in the sandbox only so their submit event fires;
-// form-action keeps them from navigating the frame.
-export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:; form-action 'none'";
+// form-action keeps them from navigating the frame. Images are only the
+// data: URLs the app opened itself or a photo shrunk in the frame.
+export const VIEW_POLICY = "default-src 'none'; script-src 'unsafe-inline' blob:; img-src data:; form-action 'none'";
 
 // The classes the app's stylesheet gives extension HTML, around its root.
 const WRAP: Record<FrameKind, string> = { view: "ext-view-body", widget: "widget-body ext", card: "widget-body ext" };

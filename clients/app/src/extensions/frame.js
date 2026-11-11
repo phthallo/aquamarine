@@ -359,6 +359,56 @@ function enhancePickers(root, suggest) {
   });
 }
 
+// Photos -----------------------------------------------------------------------
+
+// A form sends at most 256 KB, so a chosen photo is drawn smaller until it
+// fits, then sent as a JPEG data: URL in the hidden field beside it.
+var PHOTO_SIDE = 1024;
+var PHOTO_MAX = 200 * 1024;
+
+function shrinkPhoto(file, doc) {
+  return doc.defaultView.createImageBitmap(file).then((bitmap) => {
+    var side = PHOTO_SIDE;
+    var quality = 0.85;
+    for (var i = 0; i < 6; i++) {
+      var scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+      var canvas = doc.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      var url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= PHOTO_MAX) return url;
+      side = Math.round(side * 0.75);
+      quality = Math.max(0.6, quality - 0.1);
+    }
+    throw new Error("photo too large");
+  });
+}
+
+function enhancePhotoInputs(root) {
+  root.querySelectorAll("input[type=file][data-image-input]").forEach((input) => {
+    var label = input.parentElement;
+    var hidden = label && label.querySelector("input[type=hidden]");
+    var caption = label && label.querySelector("span");
+    if (!hidden || !caption) return;
+    var doc = root.ownerDocument;
+    input.addEventListener("change", () => {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      shrinkPhoto(file, doc).then((url) => {
+        hidden.value = url;
+        var preview = label.querySelector("img") || doc.createElement("img");
+        preview.src = url;
+        preview.alt = "";
+        label.insertBefore(preview, label.firstChild);
+      }, () => {
+        hidden.value = "";
+        caption.textContent = "That photo could not be read";
+      });
+    });
+  });
+}
+
 // Reordering -------------------------------------------------------------------
 
 var order = (list) => [...list.children].map((li) => li.dataset.value || "");
@@ -494,6 +544,7 @@ export function runFrame(root, port, keys, own) {
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
+    enhancePhotoInputs(root);
     enhanceReorder(root, (action, order) => port.post({ t: "act", action, data: { order } }));
     observer = watchCharts(root);
     // The app clicks these when the key is pressed while it has the keyboard.

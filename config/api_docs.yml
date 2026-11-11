@@ -129,6 +129,10 @@ extension_records#create: "Creates a record from the `data` object and answers 2
 extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
 extension_records#destroy: "Deletes a record."
 
+extension_files#create: "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. Needs `write:extensions`, unless the token is the extension's own."
+extension_files#show: "One file's `ciphertext`."
+extension_files#destroy: "Deletes a file."
+
 extension_encryptions#core_records: "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. The app's own sessions only."
 extension_encryptions#update: "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
 

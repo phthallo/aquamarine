@@ -41,7 +41,10 @@
     { "name": "records.get", "scope": null, "args": "collection, id", "returns": "Record", "description": "One of the extension's records." },
     { "name": "records.create", "scope": null, "args": "collection, data", "returns": "Record", "description": "Stores a record; the server checks `data` against the collection's schema." },
     { "name": "records.update", "scope": null, "args": "collection, id, data", "returns": "Record", "description": "Merges `data` into the record; a field set to null is removed." },
-    { "name": "records.delete", "scope": null, "args": "collection, id", "returns": "", "description": "Deletes one of the extension's records." }
+    { "name": "records.delete", "scope": null, "args": "collection, id", "returns": "", "description": "Deletes one of the extension's records." },
+    { "name": "files.put", "scope": null, "args": "image", "returns": "handle", "description": "Stores an image, given as a base64 `data:` URL of a PNG, JPEG, WebP or GIF of at most 1 MB. The app encrypts it under a key of its own and returns a handle holding that key: keep the handle in a record, and the image is as private as the record. `ui.imageInput` sends images already resized." },
+    { "name": "files.get", "scope": null, "args": "handle", "returns": "data: URL", "description": "One of the extension's images. To only show it, use `ui.image`." },
+    { "name": "files.delete", "scope": null, "args": "handle", "returns": "", "description": "Deletes an image. Images are not deleted with the record that holds their handle, so delete them first." }
   ],
   "registrations": [
     { "name": "widgets.register", "args": "{ kind, name, render }", "description": "Adds a widget to the tray. `render({ view, note, size })` returns HTML; it runs again when the workspace or the active tab changes, and when `size`, the size class of the widget's pane (`compact`, `medium` or `full`), changes. `view` is what the active tab shows when the extension holds `read:workspace`, else an empty route. `note` is the open page when the extension holds `read:notes`. Elements with `data-command=\"<id>\"` run that command when clicked." },
@@ -60,6 +63,8 @@
     { "name": "ui.checklist", "args": "items, { action, label(item), checked(item), value(item) }", "description": "Checkboxes that call `action(name, { value, item })` when ticked or unticked." },
     { "name": "ui.note", "args": "id, title", "description": "A link that opens one of the workspace's pages." },
     { "name": "ui.mentions", "args": "recordId, { empty }", "description": "The notes that refer to one of the extension's records, as links. The app fills the list in, so it needs no scope and the extension never sees the notes; `empty` is shown when there are none." },
+    { "name": "ui.image", "args": "handle, { alt, round }", "description": "An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. Shows nothing when the handle is empty or the image cannot be opened." },
+    { "name": "ui.imageInput", "args": "name, { label }", "description": "A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen." },
     { "name": "ui.notePicker", "args": "name, pageId, { placeholder, required }", "description": "A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given." },
     { "name": "ui.tagPicker", "args": "name, tags, { placeholder }", "description": "A form field for tags, suggesting the workspace's own; it sends `name[]`, a list." },
     { "name": "ui.sortable", "args": "items, { action, label(item), value(item) }", "description": "A list the person reorders by dragging or with Alt+Up and Alt+Down; `action` gets `{ order }`, the items' values in their new order." },

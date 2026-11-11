@@ -289,6 +289,15 @@ export function mentions(recordId, { empty = "No notes mention this yet." } = {}
   return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"></div>`;
 }
 
+export function image(handle, { alt = "", round = false } = {}) {
+  if (!handle) return html``;
+  return html`<span class="ext-image${round ? " round" : ""}" data-image="${handle}" data-alt="${alt}"></span>`;
+}
+
+export function imageInput(name, { label = "Choose a photo" } = {}) {
+  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn small">${label}</span></label>`;
+}
+
 export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
   if (typeof action !== "string") throw new Error("a confirm button needs an action");
   return html`<button type="button" class="${danger ? "btn-danger" : "btn"}${small ? " small" : ""}" data-action="${action}"${raw(attr("data-value", value) + attr("data-confirm", message || `${label}?`) + attr("data-confirm-body", body) + attr("data-confirm-label", confirm || label))}>${label}</button>`;
@@ -684,7 +693,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions
+    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput
   });
   return { api, act };
 }
