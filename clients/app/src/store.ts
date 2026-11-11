@@ -3,6 +3,7 @@ import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSessio
 import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
+import { forgetKeys } from "./collection_keys";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -342,6 +343,7 @@ export class Store extends EventTarget {
     this.me = null;
     this.accounts = [];
     this.clearRecords();
+    forgetKeys(this)?.catch(() => {});
   }
 
   switchWorkspace(id: string) {

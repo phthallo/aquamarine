@@ -25,6 +25,14 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
     if (ok && await attempt(() => keys().moveToNewKey(state.id, collection))) refetch();
   }
 
+  async function rekey(state: ExtensionState, collection: string) {
+    const ok = await confirm(`Move ${state.manifest.name}'s ${collection} to a new key?`, {
+      body: "Records are re-encrypted on this device. Everyone who holds the current key gets the new one; a device or token signed out since then does not.",
+      action: "Move to a new key"
+    });
+    if (ok && await attempt(() => keys().moveToNewKey(state.id, collection))) refetch();
+  }
+
   const hint = (id: string, collection: string) => {
     if (loaded.loading) return "Loading";
     const state = loaded();
@@ -41,6 +49,9 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
         <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
           <Show when={loaded() === true && keys().desktop && !keys().encrypted(state.id, collection)}>
             <Button size="sm" variant="outline" onClick={() => encrypt(state, collection)}>Encrypt end to end</Button>
+          </Show>
+          <Show when={loaded() === true && keys().desktop && keys().encrypted(state.id, collection) && keys().holds(state.id, collection)}>
+            <Button size="sm" variant="outline" onClick={() => rekey(state, collection)}>Move to a new key</Button>
           </Show>
         </Row>
       )}</For>

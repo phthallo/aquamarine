@@ -79,7 +79,6 @@ export interface KeyStatus {
   skipped: number;
   members: { identity_id: string; identity_key_id: string | null; verified: boolean }[];
   countersign: { id: string; signature: string }[];
-  migrate: SignedGrant[];
   no_keychain?: boolean;
 }
 
@@ -109,7 +108,8 @@ export interface KeyBackend {
   open(accountId: string, records: Sealed[]): Promise<(string | null)[]>;
   seal(accountId: string, extensionId: string, collection: string, id: string, version: number, json: string): Promise<string>;
   trustApproval(): Promise<void>;
-  create(): Promise<CreateBody>;
+  // `replace`: the server still has a current key that this device gives up.
+  create(replace: boolean): Promise<CreateBody>;
   commit(key: IdentityKey): Promise<void>;
   approve(deviceId: string, full: boolean): Promise<IdentityGrant>;
   rotate(revoke: string[]): Promise<RotateBody>;
@@ -145,7 +145,7 @@ export function desktopBackend(): KeyBackend {
     open: (accountId, records) => invoke("keys_open", { accountId, records }),
     seal: (accountId, extensionId, collection, id, keyVersion, json) => invoke("keys_seal", { accountId, extensionId, collection, id, keyVersion, json }),
     trustApproval: () => invoke("keys_trust_approval"),
-    create: () => invoke("keys_create"),
+    create: (replace) => invoke("keys_create", { replace }),
     commit: (key) => invoke("keys_commit", { key }),
     approve: (deviceId, full) => invoke("keys_approve", { deviceId, full }),
     rotate: (revoke) => invoke("keys_rotate", { revoke }),
@@ -200,7 +200,10 @@ const DESKTOP_ONLY = "Only the desktop app can do this: it holds the whole accou
 
 // The browser's backend: reads and writes records with keys it was given.
 export function webBackend(storage: { read(key: string): string | null; write(key: string, value: unknown): void }, device: () => Promise<DeviceKey>): KeyBackend {
-  const keys = new Map<string, Uint8Array>();
+  let keys = new Map<string, Uint8Array>();
+  // Opened from unsigned grants wrapped to this browser, from before account
+  // keys. The server may have chosen them, so nothing new is sealed with them.
+  let legacy = new Set<string>();
   let awaiting: IdentityKey | null = null;
   const slot = (accountId: string, extensionId: string, collection: string, version: number) => `${accountId}|${extensionId}|${collection}|${version}`;
   const pinName = (identityId: string) => `identity_pin:${identityId}`;
@@ -219,9 +222,12 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
     desktop: false,
     async load(accountId, identity, collections) {
       const dev = await device();
-      const status: KeyStatus = { state: "none", full: false, device_public_key: dev.publicKey, pairing_code: null, held: [], skipped: 0, members: [], countersign: [], migrate: [] };
+      const status: KeyStatus = { state: "none", full: false, device_public_key: dev.publicKey, pairing_code: null, held: [], skipped: 0, members: [], countersign: [] };
       awaiting = null;
-      for (const id of [...keys.keys()]) if (id.startsWith(`${accountId}|`)) { keys.get(id)!.fill(0); keys.delete(id); }
+      // Filled apart and swapped in at the end, so reads during a load and a
+      // load that fails keep the keys from before.
+      const next = new Map<string, Uint8Array>();
+      const nextLegacy = new Set<string>();
       const current = identity.keys.find((k) => !k.retired_at);
       let encryption: cc.Derive | null = null;
       if (current) {
@@ -259,22 +265,35 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
                 opened = await cc.unwrap(encryption, current.encryption_public_key, g);
               }
             }
-            if (opened) keys.set(slot(accountId, g.extension_id, g.collection, g.key_version), opened);
+            if (opened) next.set(slot(accountId, g.extension_id, g.collection, g.key_version), opened);
             else status.skipped++;
           } catch {
             status.skipped++;
           }
         }
-      } else {
+      } else if (!readPin(identity.identity_id)) {
         // No account key yet: keys wrapped to this browser itself still open.
+        // Once this browser trusted an account key, the server dropping it
+        // does not bring back unsigned keys.
         for (const g of collections.keys) {
           try {
-            if (g.session_id) keys.set(slot(accountId, g.extension_id, g.collection, g.key_version), await cc.unwrap(dev.derive!, dev.publicKey, g));
+            if (g.session_id) {
+              const id = slot(accountId, g.extension_id, g.collection, g.key_version);
+              next.set(id, await cc.unwrap(dev.derive!, dev.publicKey, g));
+              nextLegacy.add(id);
+            }
           } catch {
             status.skipped++;
           }
         }
       }
+      for (const [id, k] of keys) {
+        if (id.startsWith(`${accountId}|`)) k.fill(0);
+        else next.set(id, k);
+      }
+      for (const id of legacy) if (!id.startsWith(`${accountId}|`)) nextLegacy.add(id);
+      keys = next;
+      legacy = nextLegacy;
       status.held = [...keys.keys()].filter((id) => id.startsWith(`${accountId}|`)).map((id) => {
         const [account_id, extension_id, collection, version] = id.split("|");
         return { account_id, extension_id, collection, key_version: Number(version) };
@@ -292,6 +311,9 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
       }));
     },
     async seal(accountId, extensionId, collection, id, version, json) {
+      if (legacy.has(slot(accountId, extensionId, collection, version))) {
+        throw new KeyError("untrusted", `${extensionId}'s ${collection} still uses a key from before account keys; move it to a new key on a desktop first`);
+      }
       return cc.encrypt(key(accountId, extensionId, collection, version), json, cc.recordAad(accountId, extensionId, collection, id, version));
     },
     async trustApproval() {
@@ -311,6 +333,8 @@ export function webBackend(storage: { read(key: string): string | null; write(ke
     async forget() {
       for (const k of keys.values()) k.fill(0);
       keys.clear();
+      legacy.clear();
+      awaiting = null;
     }
   };
 }

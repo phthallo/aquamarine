@@ -82,7 +82,8 @@ pub fn read(app: &AppHandle, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
     if !keychain_unavailable() {
         match entry(app, name).and_then(|e| e.get_secret()) {
             Ok(bytes) => return Ok(Some(Zeroizing::new(bytes))),
-            Err(keyring::Error::NoEntry) => return Ok(None),
+            // A run without a keychain may have left it in the file.
+            Err(keyring::Error::NoEntry) => {}
             Err(e) => {
                 if let Some(e) = keychain_error(e) {
                     return Err(e);

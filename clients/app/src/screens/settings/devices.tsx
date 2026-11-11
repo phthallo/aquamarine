@@ -75,7 +75,9 @@ export function Devices(props: { store: Store }) {
   }
 
   async function signOut(d: Device) {
-    if (!(await confirm(`Sign out ${label(d)}?`, { action: "Sign out", danger: true }))) return;
+    const keyDevice = keys().identity?.devices.some((x) => x.id === d.id && x.approved);
+    const body = keyDevice ? "This device was approved for the account key and may still hold it. To cut it off from encrypted data, revoke it under Account key instead." : undefined;
+    if (!(await confirm(`Sign out ${label(d)}?`, { body, action: "Sign out", danger: true }))) return;
     if (await attempt(() => api().deleteDevice(d.id))) setDevices(devices().filter((x) => x.id !== d.id));
   }
 
@@ -89,10 +91,12 @@ export function Devices(props: { store: Store }) {
       action: "Revoke and re-key", danger: true
     });
     if (!ok) return;
+    // The token is signed out with the last one, so a failure part way
+    // leaves it listed here to try again.
     await attempt(async () => {
-      for (const pair of held) {
+      for (const [i, pair] of held.entries()) {
         const [ext, c] = pair.split("/");
-        await keys().moveToNewKey(ext, c, [d.id]);
+        await keys().moveToNewKey(ext, c, i === held.length - 1 ? [d.id] : []);
       }
     });
     load();

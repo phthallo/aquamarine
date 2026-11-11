@@ -153,16 +153,31 @@ fn opens_records_the_server_wrote_through_signed_collection_grants() {
         signer_id: Some(mine.id.clone()),
         ..signed_grant(&collection_key, &mine, &signer.signing, "a-1", "recipes", collection, 2).unwrap()
     };
-    let grants = CollectionIndex { keys: vec![grant(&me, "recipes"), grant(&stranger, "drafts")] };
+    // Unsigned and wrapped straight to this device, as before account keys;
+    // anyone holding the device's public key can make one.
+    let device = SecretKey::random(&mut OsRng);
+    let device_public_key = crypto::public_key_of(&device);
+    let aad = messages::collection_grant_aad(&device_public_key, "recipes", "legacy", 2);
+    let (ephemeral_public_key, wrapped_key) = crypto::wrap(&collection_key, &device_public_key, &aad).unwrap();
+    let legacy = CollectionGrant {
+        identity_key_id: None,
+        session_id: Some("s-1".into()),
+        signer_id: None,
+        signature: None,
+        collection: "legacy".into(),
+        ephemeral_public_key,
+        wrapped_key,
+        ..grant(&me, "legacy")
+    };
+    let grants = CollectionIndex { keys: vec![grant(&me, "recipes"), grant(&stranger, "drafts"), legacy] };
     let mut inner = Inner {
         unlocked: Some(Unlocked { key: mine.clone(), encryption: me.encryption.clone(), signing: Some(me.signing.clone()) }),
         trusted: vec![mine.clone()],
         ..Inner::default()
     };
-    let device = SecretKey::random(&mut OsRng);
     let mut status = Status::new("approved");
-    open_collection_keys(&mut inner, &mut status, "a-1", &grants, &device, &crypto::public_key_of(&device)).unwrap();
-    assert_eq!(status.skipped, 1, "the grant an untrusted key signed");
+    open_collection_keys(&mut inner, &mut status, "a-1", &grants, &device, &device_public_key).unwrap();
+    assert_eq!(status.skipped, 2, "the grant an untrusted key signed and the unsigned one");
 
     let sealed = |id: &str, collection: &str| Sealed {
         id: id.into(),

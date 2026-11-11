@@ -453,6 +453,17 @@ describe("end-to-end encrypted collections", () => {
     expect(JSON.stringify(server.state.records)).not.toContain("Plum");
   });
 
+  it("drops the keys it opened on sign-out", async () => {
+    const { server, store } = await running("", [], NOTES);
+    await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
+    const keys = keysFor(store);
+    expect(keys.holds("probe", "notes")).toBe(true);
+    store.dropSession();
+    await Promise.resolve();
+    expect(keys.holds("probe", "notes", 1)).toBe(false);
+    expect(keys.status).toBeNull();
+  });
+
   it("registers one device key when two screens load the keys at once, and keeps no private key in localStorage", async () => {
     const { server, store } = await running("", [], NOTES);
     const keys = keysFor(store);

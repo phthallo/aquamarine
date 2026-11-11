@@ -158,7 +158,16 @@ pub fn token_key(secret: &[u8], public_key: &str) -> Zeroizing<[u8; KEY_BYTES]> 
 // The recovery key pair and the HMAC key for recovery_check, from a
 // recovery code. Neither is stored: the code is the only copy.
 pub fn recovery_keys(code: &str) -> Result<(SecretKey, Zeroizing<[u8; KEY_BYTES]>)> {
-    let normal: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
+    // The alphabet has no O, so a typed O can only mean 0.
+    let normal: Zeroizing<String> = Zeroizing::new(
+        code.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| match c.to_ascii_uppercase() {
+                'O' => '0',
+                c => c,
+            })
+            .collect(),
+    );
     if normal.len() != RECOVERY_CHARS {
         return Err("a recovery code has 32 letters and digits".into());
     }

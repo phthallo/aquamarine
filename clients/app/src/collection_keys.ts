@@ -74,7 +74,7 @@ export class CollectionKeys {
     const account = this.owner.accountId;
     if (reload || needDevice || !this.loading || this.loadedFor !== account) {
       this.loadedFor = account;
-      const loading: Promise<void> = this.load(needDevice).then((state) => {
+      const loading: Promise<void> = this.load(needDevice, account).then((state) => {
         // A later call started another load; its result wins.
         if (this.loading !== loading) return this.loading ?? undefined;
         this.installs = state.installs;
@@ -92,27 +92,30 @@ export class CollectionKeys {
     return this.loading;
   }
 
-  private async load(needDevice: boolean): Promise<Loaded> {
-    const list = await this.api.get<Install[]>("/extensions");
+  // Uses the workspace and API it started with, even if they change while
+  // it runs; ready() then discards the result.
+  private async load(needDevice: boolean, account: string | null): Promise<Loaded> {
+    const api = this.api;
+    const list = await api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
     const none = { installs, status: null, identity: null, lostDeviceKey: false };
     if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) return none;
-    let index = await this.index();
+    if (!account) throw new Error("no workspace is open");
+    let index = await api.get<KeyIndex>("/collection_keys");
     const device = await this.deviceKey(index.public_key);
     if (!index.public_key) {
-      await this.api.put("/collection_keys/device", { public_key: device.publicKey });
-      index = await this.index();
+      await api.put("/collection_keys/device", { public_key: device.publicKey });
+      index = await api.get<KeyIndex>("/collection_keys");
     }
     if (index.public_key !== device.publicKey) {
       // Keys opened before stay closed too.
       await this.backend.forget();
       return { ...none, lostDeviceKey: true };
     }
-    const identity = await this.api.get<IdentityIndex>("/identity_key");
-    const status = await this.backend.load(this.accountId(), identity, index);
+    const identity = await api.get<IdentityIndex>("/identity_key");
+    const status = await this.backend.load(account, identity, index);
     // Best effort: the next load tries again.
-    if (status.countersign.length) await this.api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
-    if (status.migrate.length) await this.api.post("/collection_keys", { grants: status.migrate }).catch(() => {});
+    if (status.countersign.length) await api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
     return { installs, status, identity, lostDeviceKey: false };
   }
 
@@ -174,6 +177,10 @@ export class CollectionKeys {
   // Records as the server sent them, with `data` in place of `ciphertext`.
   async openAll(rows: StoredRecord[]): Promise<StoredRecord[]> {
     const sealed = rows.filter((r) => r.ciphertext != null);
+    // Another device moved a collection to a newer key since the last load.
+    if (sealed.some((r) => !this.holds(r.extension_id, r.collection, r.key_version) && r.key_version! > (this.version(r.extension_id, r.collection) ?? 0))) {
+      await this.ready(true);
+    }
     const plain = sealed.length
       ? await this.backend.open(this.accountId(), sealed.map((r) => ({ id: r.id, extension_id: r.extension_id, collection: r.collection, key_version: r.key_version!, ciphertext: r.ciphertext! })))
       : [];
@@ -267,8 +274,9 @@ export class CollectionKeys {
   // wrapped to the old key is lost. The recovery code is shown natively too.
   async setUpAccountKey() {
     await this.ready(true, true);
-    const body = await this.backend.create();
-    if (this.identity?.keys.some((k) => !k.retired_at)) await this.api.delete("/identity_key");
+    const replace = !!this.identity?.keys.some((k) => !k.retired_at);
+    const body = await this.backend.create(replace);
+    if (replace) await this.api.delete("/identity_key");
     await this.backend.commit(await this.api.post<IdentityKey>("/identity_key", body));
     await this.ready(true);
   }
@@ -323,7 +331,17 @@ export class CollectionKeys {
     return grants.length;
   }
 
-  async forget() { await this.backend.forget(); }
+  // Drops every key and what was loaded, on sign-out.
+  async forget() {
+    this.loading = null;
+    this.loadedFor = null;
+    this.held = new Set();
+    this.installs = null;
+    this.status = null;
+    this.identity = null;
+    this.lostDeviceKey = false;
+    await this.backend.forget();
+  }
 }
 
 // Record search for a collection the server cannot read, matching
@@ -361,4 +379,8 @@ export function keysFor(owner: KeyOwner) {
     KEYCHAINS.set(owner, keys);
   }
   return keys;
+}
+
+export function forgetKeys(owner: object) {
+  return KEYCHAINS.get(owner)?.forget();
 }

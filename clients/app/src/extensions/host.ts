@@ -19,7 +19,7 @@ import { Api } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { Page, Task } from "../types";
-import { keysFor, search, type StoredRecord } from "../collection_keys";
+import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
 
@@ -628,6 +628,16 @@ export class ExtensionHost extends EventTarget {
     return keys.encrypted(ext.manifest.id, String(name)) ? keys : null;
   }
 
+  // For rows that came back sealed on the plain path: another device turned
+  // encryption on since the list loaded, or loading the keys failed. Throws
+  // the loading error rather than handing the extension empty records.
+  private async sealedKeys(ext: Running, name: unknown) {
+    const keys = keysFor(this.store);
+    await keys.ready(true);
+    if (!keys.encrypted(ext.manifest.id, String(name))) throw new Error(`${ext.manifest.id}'s ${String(name)} are encrypted, but the server did not say so`);
+    return keys;
+  }
+
   // Storage helpers ----------------------------------------------------------
 
   private list(key: string): string[] {
@@ -721,24 +731,24 @@ const HANDLERS: Record<string, Handler> = {
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
+    const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), {
+      query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"),
+      limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
+    });
     const keys = await this.collectionKeys(ext, name);
-    if (keys) {
-      const rows = await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name)));
-      return search(rows, {
-        query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"),
-        limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
-      });
-    }
+    if (keys) return onDevice(keys);
     const query: Record<string, string> = {};
     if (typeof o.query === "string" && o.query) query.query = o.query;
     if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
     if (typeof o.limit === "number") query.limit = String(o.limit);
     if (typeof o.offset === "number") query.offset = String(o.offset);
-    return ext.api.get(path, query);
+    const rows = await ext.api.get<StoredRecord[]>(path, query);
+    if (Array.isArray(rows) && rows.some((r) => r?.ciphertext != null)) return onDevice(await this.sealedKeys(ext, name));
+    return rows;
   },
   async "records.get"(ext, [name, recordId]) {
     const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`);
-    const keys = await this.collectionKeys(ext, name);
+    const keys = await this.collectionKeys(ext, name) ?? (row?.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   },
   async "records.create"(ext, [name, data]) {
