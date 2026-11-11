@@ -379,6 +379,9 @@ class ApiTest < ActionDispatch::IntegrationTest
 
     get api_v1_calendar_events_path, headers: people, params: { record_id: "r1" }
     assert_equal [ birthday ], json.map { _1["id"] }
+    post api_v1_calendar_events_path, headers: people, params: { title: "Lunch with Anna", starts_at: "2026-03-20T12:00:00Z", ends_at: "2026-03-20T13:00:00Z", record_id: "r1" }
+    get api_v1_calendar_events_path, headers: people, params: { id: birthday }
+    assert_equal [ birthday ], json.map { _1["id"] }
     mine = as_account(@account) { @account.calendar_events.create!(title: "Dentist", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine") }
     patch api_v1_calendar_event_path(mine), headers: people, params: { title: "Moved" }
     assert_response :not_found

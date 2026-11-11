@@ -45,7 +45,8 @@ export async function fillHostParts(html: string, store: Store | null, extension
   const root = document.createElement("div");
   root.innerHTML = html;
   await Promise.all([...root.querySelectorAll<HTMLElement>("[data-image]")].map(async (el) => {
-    const url = await host.image(extensionId, el.dataset.image || "").catch(() => null);
+    const size = Math.min(512, Number(el.dataset.imageSize) || 0);
+    const url = await host.image(extensionId, el.dataset.image || "", size > 0 ? size : undefined).catch(() => null);
     if (url) el.innerHTML = `<img src="${escapeText(url)}" alt="${escapeText(el.dataset.alt || "")}">`;
     else el.remove();
   }));

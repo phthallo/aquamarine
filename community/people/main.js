@@ -109,8 +109,10 @@ function initials(name) {
 }
 
 // The initials stay underneath, for when the photo cannot be opened.
+const AVATAR_PX = { "": 32, small: 26, large: 56 };
+
 function avatar(p, size = "") {
-  const photo = p.photo ? aquamarine.ui.image(p.photo, { round: true }) : "";
+  const photo = p.photo ? aquamarine.ui.image(p.photo, { round: true, size: AVATAR_PX[size] }) : "";
   return `<span class="ext-avatar${size ? ` ${size}` : ""}" aria-hidden="true">${escape(initials(p.name))}${photo}</span>`;
 }
 
@@ -585,10 +587,17 @@ function editPage(record, everyone, draft) {
       `<div><button class="btn small" name="op" value="date_add">Add a date</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Notes</h2>` +
-      `<label class="ext-field"><span class="sr-only">Notes</span><textarea name="notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>` +
+      `<label class="ext-field"><textarea name="notes" aria-label="Notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>` +
     `</section>` +
     `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
   `</form>`;
+}
+
+// Where a note or calendar event still links to someone who was deleted.
+function deletedPage() {
+  return `<button type="button" class="ext-back" data-go="">People</button>` +
+    `<header><h1>This person was deleted</h1></header>` +
+    `<p class="muted">Notes and calendar events that linked to them still show their name.</p>`;
 }
 
 function deletePage(record) {
@@ -710,7 +719,11 @@ aquamarine.views.register({
       }
       const everyone = await aquamarine.records.list(PEOPLE);
       if (id === "new") return editPage(null, everyone, drafts.get(path));
-      const record = await aquamarine.records.get(PEOPLE, id);
+      const record = await aquamarine.records.get(PEOPLE, id).catch((e) => {
+        if (e.message === "not found") return null;
+        throw e;
+      });
+      if (!record) return deletedPage();
       if (sub === "edit") return editPage(record, everyone, drafts.get(path));
       if (sub === "delete") return deletePage(record);
       const tab = TAB_PATHS.has(sub) ? sub : "";
@@ -770,6 +783,8 @@ aquamarine.views.register({
       for (const entry of await aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } })) {
         const rest = entry.data.person_ids.filter((p) => p !== id);
         await (rest.length ? aquamarine.records.update(INTERACTIONS, entry.id, { person_ids: rest }) : aquamarine.records.delete(INTERACTIONS, entry.id));
+        // A hangout others were at stays on the calendar, opening one of them.
+        if (rest.length && entry.data.event_id) await aquamarine.calendar.update(entry.data.event_id, { record_id: rest[0] }).catch(() => {});
       }
       for (const collection of [GIFTS, DEBTS]) {
         for (const entry of await forPerson(collection, id)) await aquamarine.records.delete(collection, entry.id);

@@ -143,7 +143,8 @@ export function fakeServer(options = {}) {
     }
     if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
       const record = u.searchParams.get("record_id");
-      return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record)));
+      const only = u.searchParams.get("id");
+      return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only)));
     }
     if (path === "/calendar_events" && method === "POST") {
       const event = { ...body, id: `e${state.events.length + 1}`, source: "aquamarine" };

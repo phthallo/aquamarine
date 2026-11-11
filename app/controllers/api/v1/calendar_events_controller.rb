@@ -7,6 +7,7 @@ class Api::V1::CalendarEventsController < Api::V1::BaseController
     if (extension_id = token_extension_id || params[:extension_id].presence)
       events = account.calendar_events.where(extension_id: extension_id).includes(:tags).order(starts_at: :desc)
       events = events.where(record_id: params[:record_id].to_s) if params[:record_id].present?
+      events = events.where(id: params[:id].to_s) if params[:id].to_s.match?(Api::V1::ExtensionRecordsController::UUID)
       return render json: events.limit(LIMIT).map { serialize(_1) }
     end
     return render json: { error: "tag or extension_id is required" }, status: :bad_request if params[:tag].blank?

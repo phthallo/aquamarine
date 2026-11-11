@@ -12,9 +12,10 @@ export const EVENT_FIELDS = ["title", "location", "meeting_url"] as const;
 type Row = Record<string, any>;
 
 // Which collection a sealed object from the API belongs to. Extension
-// records carry `extension_id` and are opened by the extension host.
+// records carry `collection` and are opened by the extension host; calendar
+// events carry `extension_id` too, so that cannot tell them apart.
 function collectionOf(row: Row): "pages" | "calendar_events" | null {
-  if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "extension_id" in row) return null;
+  if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "collection" in row) return null;
   if ("starts_at" in row) return "calendar_events";
   if ("links" in row || "kind" in row) return "pages";
   return null;

@@ -462,7 +462,15 @@ aquamarine.views.register({
         return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone);
       }
       if (id === "new") return editPage(null, drafts.get(path));
-      const record = await aquamarine.records.get(COLLECTION, id);
+      const record = await aquamarine.records.get(COLLECTION, id).catch((e) => {
+        if (e.message === "not found") return null;
+        throw e;
+      });
+      if (!record) {
+        return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
+          `<header><h1>This recipe was deleted</h1></header>` +
+          `<p class="muted">Notes that linked to it still show its name.</p>`;
+      }
       if (sub === "edit") return editPage(record, drafts.get(path));
       if (sub === "delete") return deletePage(record);
       return recipePage(record);

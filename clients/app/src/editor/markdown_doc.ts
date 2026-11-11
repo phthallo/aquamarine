@@ -3,6 +3,7 @@ import type Token from "markdown-it/lib/token.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base } from "prosemirror-markdown";
+import { parseReference } from "../references";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its top-level blocks and each block remembers the text it came from; a
@@ -35,7 +36,10 @@ const nodes = base.spec.nodes
       getAttrs: (dom) => {
         const el = dom as HTMLElement;
         const href = `aquamarine:${el.dataset.ref}`;
-        const label = el.dataset.label || el.textContent || "";
+        // Pasted HTML can carry any data-ref; only a real address may be
+        // written back into the Markdown.
+        if (!parseReference(href)) return false;
+        const label = (el.dataset.label || el.textContent || "").replace(/[\n\r]+/g, " ");
         return { raw: `[${label.replace(/[[\]\\]/g, "\\$&")}](${href})`, href, label };
       }
     }]

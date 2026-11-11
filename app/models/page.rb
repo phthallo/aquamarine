@@ -62,7 +62,8 @@ class Page < ApplicationRecord
   before_validation :apply_frontmatter, if: -> { body_changed? && !client_sealed? }
   before_validation -> { self.record_refs = Page.record_refs_in(body) }, if: -> { body_changed? && !client_sealed? }
 
-  scope :referring_to, ->(ref) { where("? = ANY(record_refs)", ref) }
+  # Containment, so the GIN index on record_refs is used.
+  scope :referring_to, ->(ref) { where("record_refs @> ARRAY[?]::varchar[]", ref) }
 
   def self.record_refs_in(text)
     text.to_s.scan(RECORD_REF).flatten.uniq.first(RECORD_REFS_LIMIT)

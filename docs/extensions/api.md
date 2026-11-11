@@ -113,7 +113,7 @@ in order. Records have the shape the REST API answers.
 | Method | Scope | Returns | Description |
 | --- | --- | --- | --- |
 | `records.list(collection, { query, filter, limit, offset })` | none | Record[] | The extension's own records in a collection its manifest declares, newest first. `query` matches any text; `filter` keeps records whose data contains it; `offset` skips that many matches, for the next page. |
-| `records.get(collection, id)` | none | Record | One of the extension's records. |
+| `records.get(collection, id)` | none | Record | One of the extension's records. Fails with the message `not found` when it was deleted, so a view can say so: a note or calendar event can still link to it. |
 | `records.create(collection, data)` | none | Record | Stores a record; the server checks `data` against the collection's schema. |
 | `records.update(collection, id, data)` | none | Record | Merges `data` into the record; a field set to null is removed. |
 | `records.delete(collection, id)` | none |  | Deletes one of the extension's records. |
@@ -147,7 +147,7 @@ in order. Records have the shape the REST API answers.
 | `aquamarine.ui.note` | `id, title` | A link that opens one of the workspace's pages. |
 | `aquamarine.ui.mentions` | `recordId, { empty }` | The notes that refer to one of the extension's records, as links. The app fills the list in, so it needs no scope and the extension never sees the notes; `empty` is shown when there are none. |
 | `aquamarine.ui.tabs` | `[{ label, go, count }], current, { label }` | A row of tabs that go to paths of the view, for splitting one record's page into sections; the tab whose `go` equals `current` is marked as the one shown. |
-| `aquamarine.ui.image` | `handle, { alt, round }` | An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. Shows nothing when the handle is empty or the image cannot be opened. |
+| `aquamarine.ui.image` | `handle, { alt, round, size }` | An image from `files.put`, which the app opens and draws; `round` crops it to a small circle, for a portrait. `size`, in pixels, makes the app keep a thumbnail that small instead of the whole image: use it in lists. Shows nothing when the handle is empty or the image cannot be opened. |
 | `aquamarine.ui.imageInput` | `name, { label }` | A form field for choosing a photo. The app shrinks it to at most 1024 pixels a side and sends it as a JPEG `data:` URL, ready for `files.put`; nothing is sent when no photo was chosen. |
 | `aquamarine.ui.notePicker` | `name, pageId, { placeholder, required }` | A form field for choosing a page by title; it sends the page's id. The extension sees only the page it is given. |
 | `aquamarine.ui.tagPicker` | `name, tags, { placeholder }` | A form field for tags, suggesting the workspace's own; it sends `name[]`, a list. |

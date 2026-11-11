@@ -9,7 +9,8 @@ import { createHash } from "node:crypto";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
-import { keysFor } from "../src/collection_keys";
+import { keysFor, CORE } from "../src/collection_keys";
+import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
 import { person, identityKey, identityIndex, grant } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
@@ -442,6 +443,23 @@ describe("end-to-end encrypted collections", () => {
     return ids;
   }
 
+  it("opens a sealed calendar event, which carries extension_id like extension records do", async () => {
+    const { server, store } = await running("", [], NOTES);
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    const eventKey = cc.randomBytes(32);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", CORE, "calendar_events", eventKey, key, me, key.id));
+    await keys.ready(true);
+    await keys.trustApproval();
+    const id = crypto.randomUUID();
+    const ciphertext = await cc.encrypt(eventKey, JSON.stringify({ title: "Therapy", location: "Oslo", meeting_url: "" }), cc.recordAad("a1", CORE, "calendar_events", id, 1));
+    const served = { id, starts_at: "2026-11-10T10:00:00Z", extension_id: null, record_id: null, title: null, location: null, meeting_url: null, ciphertext, key_version: 1 };
+    expect(await new Sealing(store).open({ days: [{ events: [served] }] })).toMatchObject({ days: [{ events: [{ title: "Therapy", location: "Oslo" }] }] });
+  });
+
   it("sends an encrypted collection's records only as ciphertext and searches them on the device", async () => {
     const { call, server, store } = await running("", [], NOTES);
     const [plum] = await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
@@ -826,10 +844,13 @@ describe("extension tabs", () => {
     expect(archived).toContain(`data-go="${grace}"`);
     expect(archived).not.toContain(`data-go="${ada}"`);
 
+    await act("log", { kind: "trip", date: "2099-02-01", calendar: "1" }, ada);
+    server.state.records.find((r: any) => r.data.kind === "trip")!.data.person_ids = [ada, grace];
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
-    expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
-    expect(server.state.events).toEqual([]);
+    expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met", "trip"]);
+    expect(server.state.events).toEqual([expect.objectContaining({ record_id: grace, starts_at: expect.stringContaining("2099-0") })]);
     expect(server.state.files).toEqual([]);
+    expect(await host.renderView("people", "people", ada)).toContain("This person was deleted");
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {

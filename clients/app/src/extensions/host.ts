@@ -15,7 +15,7 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api } from "../api";
+import { Api, ApiError } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { CalendarEvent, Page, Task } from "../types";
@@ -631,11 +631,20 @@ export class ExtensionHost extends EventTarget {
 
   // One of an extension's images as a data: URL, for the app to draw where
   // the view placed `ui.image`.
-  async image(extensionId: string, handle: string): Promise<string> {
-    const hit = cached(extensionId, handle);
+  // With `size`, a thumbnail that small is kept instead of the whole image,
+  // so a long list holds small pictures.
+  async image(extensionId: string, handle: string, size?: number): Promise<string> {
+    const thumbKey = `${extensionId} ${handle} ${size}`;
+    const hit = size ? THUMB_CACHE.get(thumbKey) : cached(extensionId, handle);
     if (hit) return hit;
-    const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
-    return remember(extensionId, handle, await openImage(extensionId, handle, row.ciphertext));
+    let full = cached(extensionId, handle);
+    if (!full) {
+      const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
+      full = await openImage(extensionId, handle, row.ciphertext);
+      if (!size) return remember(extensionId, handle, full);
+    }
+    const thumb = await thumbnail(full, size!);
+    return thumb === full ? full : keep(THUMB_CACHE, THUMB_CACHE_SIZE, thumbKey, thumb);
   }
 
   // Notes that refer to an extension's record: the server finds them in the
@@ -767,7 +776,7 @@ const HANDLERS: Record<string, Handler> = {
   // extension to its own events.
   async "calendar.list"(ext, [options]) {
     const o = options == null ? {} : obj(options, "options");
-    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? undefined : id(o.record_id));
+    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? {} : { record_id: id(o.record_id) });
   },
   async "calendar.create"(ext, [attrs]) {
     const a = eventAttrs(attrs);
@@ -840,7 +849,9 @@ const HANDLERS: Record<string, Handler> = {
     return rows;
   },
   async "records.get"(ext, [name, recordId]) {
-    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`);
+    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`).catch((e) => {
+      throw e instanceof ApiError && e.status === 404 ? new Error("not found") : e;
+    });
     const keys = await this.collectionKeys(ext, name) ?? (row?.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   },
@@ -877,7 +888,7 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "files.delete"(ext, [handle]) {
     await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
-    IMAGE_CACHE.delete(`${ext.manifest.id} ${handle}`);
+    forgetImage(ext.manifest.id, handle);
   }
 };
 
@@ -907,7 +918,8 @@ function eventAttrs(attrs: unknown) {
 
 async function ownEvent(store: Store, ext: Running, eventId: unknown) {
   const wanted = str(eventId, "id");
-  const event = (await store.api.extensionEvents(ext.manifest.id)).find((e) => e.id === wanted);
+  // By id, since the list of all of an extension's events stops at 200.
+  const event = (await store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
   if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
   return event;
 }
@@ -957,11 +969,43 @@ async function openImage(extensionId: string, handle: unknown, ciphertext: strin
 // does not skip the server's check.
 const IMAGE_CACHE = new Map<string, string>();
 const IMAGE_CACHE_SIZE = 100;
+// Thumbnails are a few kilobytes each, so a whole list of them fits.
+const THUMB_CACHE = new Map<string, string>();
+const THUMB_CACHE_SIZE = 2000;
 const cached = (extensionId: string, handle: unknown) => IMAGE_CACHE.get(`${extensionId} ${handle}`);
 function remember(extensionId: string, handle: string, url: string) {
-  IMAGE_CACHE.set(`${extensionId} ${handle}`, url);
-  if (IMAGE_CACHE.size > IMAGE_CACHE_SIZE) IMAGE_CACHE.delete(IMAGE_CACHE.keys().next().value!);
+  return keep(IMAGE_CACHE, IMAGE_CACHE_SIZE, `${extensionId} ${handle}`, url);
+}
+function keep(cache: Map<string, string>, limit: number, key: string, url: string) {
+  cache.set(key, url);
+  if (cache.size > limit) cache.delete(cache.keys().next().value!);
   return url;
+}
+function forgetImage(extensionId: string, handle: unknown) {
+  IMAGE_CACHE.delete(`${extensionId} ${handle}`);
+  for (const key of THUMB_CACHE.keys()) if (key.startsWith(`${extensionId} ${handle} `)) THUMB_CACHE.delete(key);
+}
+
+// The shorter side is drawn at twice `size`, sharp on high-density screens
+// and when cropped to a circle; the whole image is used when it cannot be
+// drawn.
+async function thumbnail(url: string, size: number) {
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, (size * 2) / Math.min(img.naturalWidth, img.naturalHeight));
+    if (scale === 1) return url;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return url;
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } catch {
+    return url;
+  }
 }
 
 // Only the extension's own declared collections, so a name never reaches

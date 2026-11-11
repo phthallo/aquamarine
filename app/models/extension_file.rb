@@ -1,8 +1,8 @@
 # A file an extension stores, such as a person's photo. The device encrypts
-# it under a key of its own and keeps that key in the extension's record, so
-# the server holds only ciphertext whether or not the collection is end-to-end
-# encrypted, and moving a collection to a new key re-encrypts the record
-# without touching its files.
+# it under a key of its own and keeps that key in the extension's record, so a
+# file is exactly as private as that record: unreadable to the server only
+# when the collection is end-to-end encrypted. Moving a collection to a new
+# key re-encrypts the record without touching its files.
 class ExtensionFile < ApplicationRecord
   include AccountScoped
 

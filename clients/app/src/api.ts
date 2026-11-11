@@ -166,8 +166,11 @@ export class Api {
     return this.patch<CalendarEvent>(`/calendar_events/${id}`, this.sealing ? await this.sealing.event(id, attrs, external) : attrs);
   }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
-  extensionEvents(extensionId: string, recordId?: string) {
-    return this.get<CalendarEvent[]>("/calendar_events", recordId ? { extension_id: extensionId, record_id: recordId } : { extension_id: extensionId });
+  extensionEvents(extensionId: string, only: { record_id?: string; id?: string } = {}) {
+    const query: Record<string, string> = { extension_id: extensionId };
+    if (only.record_id) query.record_id = only.record_id;
+    if (only.id) query.id = only.id;
+    return this.get<CalendarEvent[]>("/calendar_events", query);
   }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
   search(q: string) { return this.get<SearchResults>("/search", { q }); }

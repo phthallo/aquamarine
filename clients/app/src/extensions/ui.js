@@ -289,9 +289,10 @@ export function mentions(recordId, { empty = "No notes mention this yet." } = {}
   return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"></div>`;
 }
 
-export function image(handle, { alt = "", round = false } = {}) {
+export function image(handle, { alt = "", round = false, size = 0 } = {}) {
   if (!handle) return html``;
-  return html`<span class="ext-image${round ? " round" : ""}" data-image="${handle}" data-alt="${alt}"></span>`;
+  const px = Math.round(Number(size));
+  return html`<span class="ext-image${round ? " round" : ""}" data-image="${handle}" data-alt="${alt}"${raw(attr("data-image-size", px > 0 ? px : null))}></span>`;
 }
 
 export function imageInput(name, { label = "Choose a photo" } = {}) {
