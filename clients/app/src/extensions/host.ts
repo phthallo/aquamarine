@@ -338,7 +338,9 @@ export class ExtensionHost extends EventTarget {
 
   // Index pages and extension files are fetched without the user's token.
   private async fetchOk(url: string) {
-    const response = await this.fetchFn(url, { headers: { Accept: "application/json, text/javascript" } });
+    // Static hosts often send no Cache-Control, and the web view would then
+    // keep offering a stale index and never show an update.
+    const response = await this.fetchFn(url, { cache: "no-cache", headers: { Accept: "application/json, text/javascript" } });
     if (!response.ok) throw new Error(`${url} answered ${response.status}`);
     return response;
   }
