@@ -207,6 +207,7 @@ function listPage(recipes, everyone) {
     const time = minutesText(totalMinutes(d));
     const keywords = (d.keywords || []).slice(0, 3);
     return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
+      (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
       `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
       `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button></li>`;
@@ -248,6 +249,7 @@ function recipePage(record) {
   const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
   return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
     `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
     ((d.keywords || []).length ? `<ul class="ext-chips">${d.keywords.map((k) => `<li>${escape(k)}</li>`).join("")}</ul>` : "") +
     `<div class="recipe-bar">${facts || scaler ? `<dl class="recipe-facts">${facts}${scaler}</dl>` : ""}` +
@@ -258,6 +260,7 @@ function recipePage(record) {
     `</div>` +
     source +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
+    `<section class="section"><h2>Mentioned in</h2>${aquamarine.ui.mentions(record.id, { empty: "No notes mention this recipe yet. Type % in a note to link it." })}</section>` +
     `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
 }
 
@@ -337,6 +340,7 @@ function stepFieldset(step, i, steps, inputs) {
 
 function editPage(record, draft) {
   const d = draft || (record ? record.data : {});
+  const photo = record?.data.photo;
   const steps = d.steps && d.steps.length ? d.steps : [{ instruction: "" }];
   const { inputs } = inputsOf(steps);
   const field = (name, label, value, type = "text", extra = "") =>
@@ -347,6 +351,12 @@ function editPage(record, draft) {
     `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1><div class="actions"><button type="button" class="btn small" data-go="${cancel}">Cancel</button><button class="btn-primary small" name="op" value="save">Save</button></div></header>` +
     (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
     `<section class="ext-form-section">` +
+      `<div class="ext-photo-field">` +
+        (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
+        aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
+        (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
+        (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+      `</div>` +
       field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
       `<label class="ext-field"><span>Description</span><textarea name="description" rows="2" maxlength="2000">${escape(d.description || "")}</textarea></label>` +
       `<div class="ext-row">` +
@@ -431,7 +441,9 @@ function formToDraft(f) {
     cook_minutes: int(f.cook_minutes),
     source_url: String(f.source_url || "").trim() || null,
     keywords: String(f.keywords || "").split(",").map((k) => k.trim()).filter(Boolean),
-    steps: formSteps(f)
+    steps: formSteps(f),
+    photo_pending: [f.photo, f.photo_pending].flat().map((v) => String(v || "")).find((v) => v.startsWith("data:image/")) || null,
+    remove_photo: [f.remove_photo].flat().some(Boolean)
   };
 }
 
@@ -468,7 +480,12 @@ aquamarine.views.register({
     if (name === "clear") { search = ""; keyword = ""; maxMinutes = 0; return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
-    if (name === "delete") { await aquamarine.records.delete(COLLECTION, id); return { go: "" }; }
+    if (name === "delete") {
+      const { photo } = (await aquamarine.records.get(COLLECTION, id)).data;
+      if (photo) await aquamarine.files.delete(photo).catch(() => {});
+      await aquamarine.records.delete(COLLECTION, id);
+      return { go: "" };
+    }
     if (name === "save") {
       const draft = formToDraft(data);
       const [op, index] = String(data.op || "save").split(":");
@@ -483,10 +500,22 @@ aquamarine.views.register({
       else if (steps.some((s) => !s.instruction)) problem = "Every step needs an instruction.";
       else if (!steps.length) problem = "Add at least one step.";
       if (problem) { drafts.set(path, draft); return; }
+      const { photo_pending, remove_photo, ...fields } = draft;
+      const recipe = { ...fields, steps: compactUses(moveEmpty(draft.steps)) };
+      const before = id === "new" ? null : (await aquamarine.records.get(COLLECTION, id)).data;
+      try {
+        if (photo_pending) recipe.photo = await aquamarine.files.put(photo_pending);
+        else if (remove_photo && before?.photo) recipe.photo = null;
+      } catch {
+        drafts.set(path, { ...draft, photo_pending: null });
+        problem = "That photo could not be saved. Try a smaller one, or save without it.";
+        return;
+      }
       drafts.delete(path);
-      const recipe = { ...draft, steps: compactUses(moveEmpty(draft.steps)) };
       if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe))).id };
       await aquamarine.records.update(COLLECTION, id, recipe);
+      // Only once the recipe no longer points at it.
+      if (before?.photo && recipe.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       servingsFor.delete(id);
       return { go: id };
     }

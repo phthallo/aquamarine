@@ -686,8 +686,19 @@ describe("extension tabs", () => {
 
     await host.viewAction("recipes", "recipes", "servings", { value: "2" }, id);
     expect(await host.renderView("recipes", "recipes", id)).toContain("4 eggs");
+
+    const form = submitted(await host.renderView("recipes", "recipes", `${id}/edit`), "save");
+    await host.viewAction("recipes", "recipes", "save", { ...form, photo: `data:image/jpeg;base64,${btoa("a loaf")}` }, `${id}/edit`);
+    const photo = server.state.records[0].data.photo;
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("a loaf"));
+    expect(await host.renderView("recipes", "recipes", "")).toContain(`data-image="${photo}"`);
+    const page = await host.renderView("recipes", "recipes", id);
+    expect(page).toContain(`data-image="${photo}"`);
+    expect(page).toContain(`data-mentions="${id}"`);
+
     expect((await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).path).toBe("");
     expect(server.state.records).toEqual([]);
+    expect(server.state.files).toEqual([]);
 
     await host.uninstall("recipes");
     expect(server.state.extensions.recipes).toBeUndefined();

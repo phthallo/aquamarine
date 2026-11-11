@@ -1324,6 +1324,10 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-steps .ext-chips > li { font-size: 12px; }
 .recipe-table-wrap { overflow-x: auto; margin-top: 12px; }
 /* Mid tones that keep 3:1 against both the light and the dark background. */
+.recipe-photo { margin: 0 0 16px; }
+.recipe-photo img { width: 100%; max-height: 360px; object-fit: cover; }
+.recipe-thumb { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: 8px; background: var(--surface-2); }
+.recipe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 0; }
 .recipe-cat-produce { --cat: #3f9a5a; }
 .recipe-cat-protein { --cat: #c4554d; }
 .recipe-cat-dairy { --cat: #4a86c8; }
