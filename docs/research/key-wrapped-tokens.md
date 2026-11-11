@@ -117,6 +117,30 @@ The secret still protects everything. Without it the token's private key cannot 
 | Encrypted collections' tools hidden when the request has no key ring (the in-app assistant) | A proposed write storing record text in plain form in `ai_actions` | `app/models/ai/toolbox.rb` |
 | `data` and `arguments` parameters filtered from logs | Record contents in the request log | `config/initializers/filter_parameter_logging.rb` |
 
+## Notes and calendar events
+
+Page bodies and calendar event text can be end-to-end encrypted with the same machinery. Code: `app/models/concerns/sealed.rb`, `app/controllers/api/v1/extension_encryptions_controller.rb`, `clients/app/src/sealing.ts`, `clients/app/src/markdown.ts` (`derivedFields`), `clients/app/src/store.ts`.
+
+- A reserved core install with the extension id `aquamarine` (`Sealed::CORE`) holds the encryption state for two collections: `pages` (field `body`) and `calendar_events` (fields `title`, `location`, `meeting_url`, sealed together). Extensions cannot use the id `aquamarine`.
+- Crypto is the same as for extension collections: one collection key per collection, AES-256-GCM `v1.` ciphertext, AAD `record|account|aquamarine|collection|id|version`. The id is in the AAD, so the device picks the UUID for new pages and events.
+- A sealed row has blank plain columns. `ciphertext` and `key_version` hold the sealed fields as JSON. Page titles stay plain (see Not built). Events that come from Google Calendar stay plain.
+- The device also sends links, tags, aliases, category and date parsed from the body (`derivedFields` mirrors `Page#apply_frontmatter`), so backlinks, tag filters and daily notes keep working on the server.
+- A request whose token carries keys (a key token) opens rows in memory, for MCP and AI. Without the key, changing a sealed field returns 403 `{locked: true}`.
+- The client retries a write once after reloading keys, for the case where another device turned encryption on. A write it cannot seal gets the same treatment, so the outbox moves on.
+- Turn it on, or move to a new key, in Settings > Account key > "Notes and calendar". The desktop reads every row with `GET /extensions/aquamarine/encryption/:collection/records` (500 per page, plain `data` or ciphertext) and sends the sealed set with `PUT /extensions/aquamarine/encryption/:collection`.
+- A device with no key shows the note as locked: a read-only notice, and only the title can be changed.
+
+Work the device now does instead of the server:
+
+| Feature | How it works now |
+| --- | --- |
+| Search | The server matches titles. The device matches decrypted bodies loaded after a refresh. |
+| Publishing and the publish link check | The device sends the decrypted body. The check is a POST because the body is too long for a query string. |
+| Duplicate | Done on the device. |
+| Daily-note template fill | Done on the device. |
+
+After turning it on, old plaintext can remain in dead Postgres tuples and in the WAL until they are vacuumed. Run `VACUUM FULL pages, calendar_events`. Backups taken before enabling still hold plaintext.
+
 ## Holes
 
 | Hole | Severity | Why | Possible fix |
@@ -136,6 +160,9 @@ The secret still protects everything. Without it the token's private key cannot 
 | Reverse proxies or load balancers that log Authorization headers | Medium | They would capture tokens. Outside the app's control. | Configure proxies not to log the header; document it. |
 | Old database backups | Low to medium | An old backup holds old-version ciphertext. Someone with an old key, such as a revoked token's secret plus a backup that still holds its encrypted private key and grants, can read records as they were then. | Backup retention limits; rotate after a leak. |
 | In-app AI on encrypted collections | Low | The assistant does not see encrypted collections' tools. Runs that called them are redacted on enable, but a prompt the user typed is kept, and a run still in progress at that moment can save its transcript after the redaction. | Redact again when such a run finishes. |
+| Page titles, tags, links and aliases readable by the server | Medium | Only the body is sealed. Titles stay plain, and the device sends tags, links, aliases, category and date so the server can build backlinks and filters. | Scope B: encrypted titles (see Not built). |
+| Published pages are plaintext on the server | Low (by design) | Publishing a page copies its decrypted body to the server so others can read it. | Warn on publish; unpublish removes the copy. |
+| Extensions with notes or calendar scopes see decrypted text | Medium | An extension granted those scopes reads the text through the app, which decrypts on the device. | Grant those scopes sparingly; review installed extensions. |
 | Unknown session id vs wrong secret timing | Low | A database lookup versus a digest compare reveals whether an id exists. Ids are random UUIDs and throttling limits attempts. | Do a dummy digest compare on a miss. |
 | Throttle store | Low | The limit uses `Rails.cache`, which is solid_cache (shared across processes) in production. A deploy without a shared cache would count per process. | Keep a shared cache store in production. |
 | Last-used IP behind a misconfigured proxy | Low | `request.remote_ip` is the proxy's IP. | Configure trusted proxies. |
@@ -149,6 +176,7 @@ The secret still protects everything. Without it the token's private key cannot 
 - Device recovery key or key escrow.
 - Client-side schema validation for device writes.
 - Alerts when a token is used from a new IP.
+- Scope B for notes: encrypted page titles, with wikilink resolution, daily notes, import and the publish check moved onto the device.
 
 ## Verification
 
