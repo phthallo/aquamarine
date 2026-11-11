@@ -21,4 +21,14 @@ class CollectionCryptoTest < ActiveSupport::TestCase
 
     assert_raises(CollectionCrypto::Error) { c.decrypt(key, VECTOR["record"], VECTOR["record_aad"].sub("|r1|", "|r2|")) }
   end
+
+  # Made by the desktop's Rust key core (src-tauri/src/keys/tests.rs).
+  test "a grant signed by the desktop verifies" do
+    rust = JSON.parse(Rails.root.join("test/fixtures/files/collection_crypto_vectors.json").read)["rust"]
+    message = CollectionCrypto.collection_grant_message(**rust.slice("account_id", "extension_id", "collection", "key_version",
+      "public_key", "ephemeral_public_key", "wrapped_key").symbolize_keys)
+    assert_equal rust["message"], message
+    assert CollectionCrypto.verify(rust["signing_public_key"], rust["signature"], message)
+    assert_not CollectionCrypto.verify(rust["signing_public_key"], rust["signature"], message.sub("|2|", "|3|"))
+  end
 end

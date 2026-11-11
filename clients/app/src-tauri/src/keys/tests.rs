@@ -36,6 +36,22 @@ fn reads_what_the_server_side_crypto_wrote() {
     assert_eq!(crypto::encode(crypto::token_key(&secret, &ruby("holder_public_key")).as_ref()), ruby("token_key"));
 }
 
+// The "rust" vector; test/models/collection_crypto_test.rb verifies its
+// signature. ECDSA here is deterministic, so the bytes must not change.
+const SHARED: &str = include_str!("../../../../../test/fixtures/files/collection_crypto_vectors.json");
+
+#[test]
+fn signs_a_grant_the_way_the_server_verifies_it() {
+    let vectors: Value = serde_json::from_str(SHARED).unwrap();
+    let rust = |field: &str| vectors["rust"][field].as_str().unwrap_or_default().to_string();
+    let signer = crypto::from_pkcs8(&crypto::decode(&ruby("holder_pkcs8")).unwrap()).unwrap();
+    let message = messages::collection_grant("a-1", "recipes", "recipes", 2, &ruby("holder_public_key"), &ruby("ephemeral_public_key"), &ruby("wrapped_key"));
+    let signature = crypto::sign(&signer, &message);
+    assert_eq!(crypto::public_key_of(&signer), rust("signing_public_key"));
+    assert_eq!(message, rust("message"));
+    assert_eq!(signature, rust("signature"));
+}
+
 struct Person {
     encryption: SecretKey,
     signing: SecretKey,

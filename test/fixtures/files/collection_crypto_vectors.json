@@ -32,5 +32,17 @@
       "ephemeral_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDkvTI4Lmih_7nI3ZqvSN3GfhiMfH_qNCuTy2kMKXGd4FybBFnWDkT6A0GddFzwGayc5QYJDthn11n3s2doxKiQ",
       "wrapped_key": "v1.gWANkaLra2xhRPlK.c0i8MytRveMqBcotcvYEWlT3RunuH4IPB1kTs0HtBLU6umDqKsmjjET9pBoOfRkT"
     }
+  },
+  "rust": {
+    "signing_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQRul-WP7GvXILnMnohzGIUjAVNNhjOhxQV7rV_kgXV5nIdX1xl9UanImCNH-kJmIMcVDZi-FyPZFmdcC5TEbbg",
+    "account_id": "a-1",
+    "extension_id": "recipes",
+    "collection": "recipes",
+    "key_version": 2,
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQRul-WP7GvXILnMnohzGIUjAVNNhjOhxQV7rV_kgXV5nIdX1xl9UanImCNH-kJmIMcVDZi-FyPZFmdcC5TEbbg",
+    "ephemeral_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVgvQDkb-rupYIyWB3EL6q5cn4UB8Bvq50gOyxxv9lga7yFVB4NfF-hoOMwQXaKBygcBt__M5PpiU5LspGrMi-Q",
+    "wrapped_key": "v1.YaxkzMJeAjDWleq9.NrD4oXYvE92aAuf2cz9Pck8nERShW5ppft4SvUikEjccIa6SFj_5mmRjt-bkEEbB",
+    "message": "collection-key|a-1|recipes|recipes|2|MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQRul-WP7GvXILnMnohzGIUjAVNNhjOhxQV7rV_kgXV5nIdX1xl9UanImCNH-kJmIMcVDZi-FyPZFmdcC5TEbbg|MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVgvQDkb-rupYIyWB3EL6q5cn4UB8Bvq50gOyxxv9lga7yFVB4NfF-hoOMwQXaKBygcBt__M5PpiU5LspGrMi-Q|v1.YaxkzMJeAjDWleq9.NrD4oXYvE92aAuf2cz9Pck8nERShW5ppft4SvUikEjccIa6SFj_5mmRjt-bkEEbB",
+    "signature": "MEUCIQDRC-1QXsCq4fC5qkykydLZSHPMyzhShdMFbicV1LAckgIgeNnMh58tCOC7znRzt85JSdkIWhL884lRBUAPwHa81eI"
   }
 }
