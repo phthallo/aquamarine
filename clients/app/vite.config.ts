@@ -56,5 +56,5 @@ export default defineConfig({
       }
     }
   },
-  test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom" }
+  test: { include: ["test/**/*.test.{js,ts,tsx}"], environment: "jsdom", setupFiles: ["test/setup.ts"] }
 });
