@@ -49,6 +49,8 @@ export interface CalendarEvent {
   meeting_url?: string | null;
   // "aquamarine" for events made here; anything else came from a connected calendar.
   source?: string;
+  // End-to-end encrypted, and this device has no key: the text fields are null.
+  locked?: boolean;
   task_id?: string | null;
   tags?: string[];
   updated_at?: string;
@@ -168,6 +170,8 @@ export interface Page {
   updated_at?: string;
   tags: string[];
   links: string[];
+  // End-to-end encrypted, and this device has no key: `body` is null.
+  locked?: boolean;
   [key: string]: unknown;
 }
 

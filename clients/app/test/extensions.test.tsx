@@ -67,6 +67,7 @@ describe("manifest", () => {
     expect(validateManifest(MANIFEST).description).toBe("");
     expect(validateManifest({ ...MANIFEST, scopes: undefined }).scopes).toEqual([]);
     expect(() => validateManifest({ ...MANIFEST, id: "Has Space" })).toThrow(/id/);
+    expect(() => validateManifest({ ...MANIFEST, id: "aquamarine" })).toThrow(/keeps for itself/);
     expect(() => validateManifest({ ...MANIFEST, version: "1" })).toThrow(/version/);
     expect(() => validateManifest({ ...MANIFEST, minAppVersion: "99.0.0" }, "0.1.0")).toThrow(/needs Aquamarine 99.0.0/);
     expect(() => validateManifest({ ...MANIFEST, scopes: ["read:everything"] })).toThrow(/unknown scope "read:everything"/);
@@ -566,6 +567,60 @@ describe("end-to-end encrypted collections", () => {
     await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
     expect(keysFor(store).lostDeviceKey).toBe(false);
     expect(await call("records.list", "notes")).toMatchObject([{ data: { text: "Plum crumble" } }]);
+  });
+});
+
+describe("end-to-end encrypted note bodies", () => {
+  // Plays a desktop that encrypted the workspace's note bodies and approved
+  // this browser; the one page holds `body`.
+  async function encryptedPage(body: string) {
+    const { server, store } = await workspace();
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    const pagesKey = cc.randomBytes(32);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", "aquamarine", "pages", pagesKey, key, me, key.id));
+    server.state.encrypted.aquamarine = { pages: 1 };
+    const id = crypto.randomUUID();
+    const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ body }), cc.recordAad("a1", "aquamarine", "pages", id, 1));
+    server.state.pages = [{ id, title: "Diary", ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" }];
+    await keys.ready(true);
+    await keys.trustApproval();
+    await store.refresh();
+    return { server, store, id, pagesKey };
+  }
+
+  it("opens a body on this device, sends edits only as ciphertext with what it parsed, and publishes the decrypted text", async () => {
+    const { server, store, id, pagesKey } = await encryptedPage("Lunch with [[Anna]] #friends");
+    expect((await store.loadPage(id)).body).toBe("Lunch with [[Anna]] #friends");
+    const from = server.state.requests.length;
+
+    await store.updatePage(id, { body: "---\naliases: [D]\n---\nDinner with [[Bob|B]] #family `#code`" });
+    await store.flush();
+    const patch = server.state.requests.slice(from).find((r) => r.method === "PATCH")!.body;
+    expect(patch).toMatchObject({ key_version: 1, links: ["Bob"], aliases: ["D"], tag_names: "friends,family" });
+    expect(patch).not.toHaveProperty("body");
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("Dinner");
+    expect(JSON.parse(await cc.decrypt(pagesKey, patch.ciphertext, cc.recordAad("a1", "aquamarine", "pages", id, 1))).body).toContain("Dinner");
+    expect(store.pages.get(id)!.body).toContain("Dinner");
+
+    expect((await store.search("dinner")).pages.map((p) => p.id)).toEqual([id]);
+    await store.publish(id, {}, false);
+    expect(server.state.requests.at(-1)!.body.body).toContain("Dinner with [[Bob|B]]");
+  });
+
+  it("keeps a body it has no key for locked, and sends no plain text in its place", async () => {
+    const { server, store, id } = await encryptedPage("Lunch with Anna");
+    server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
+    await keysFor(store).ready(true);
+    const page = await store.loadPage(id);
+    expect(page).toMatchObject({ body: null, locked: true });
+    const from = server.state.requests.length;
+    await store.updatePage(id, { body: "typed over" });
+    await store.flush();
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("typed over");
   });
 });
 

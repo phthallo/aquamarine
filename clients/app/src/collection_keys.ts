@@ -37,6 +37,8 @@ export interface KeyOwner { api: Api; accountId: string | null; read(key: string
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
 const PAGE = 500;
+// The app's own install: pages and calendar events encrypt under its keys.
+export const CORE = "aquamarine";
 
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
 
@@ -245,8 +247,10 @@ export class CollectionKeys {
   // Every record of a collection as `api` sees it, newest first.
   async readAll(api: Api, extensionId: string, collection: string): Promise<StoredRecord[]> {
     const rows: StoredRecord[] = [];
+    const path = extensionId === CORE ? `/extensions/${CORE}/encryption/${collection}/records` : `/extensions/${extensionId}/records/${collection}`;
     for (let offset = 0; ; offset += PAGE) {
-      const page = await api.get<StoredRecord[]>(`/extensions/${extensionId}/records/${collection}`, { limit: String(PAGE), offset: String(offset) });
+      const page = (await api.get<StoredRecord[]>(path, { limit: String(PAGE), offset: String(offset) }))
+        .map((r) => ({ ...r, extension_id: extensionId, collection }));
       rows.push(...page);
       if (page.length < PAGE) return rows;
     }

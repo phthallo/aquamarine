@@ -269,12 +269,13 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   # Turns on end-to-end encryption for pages or calendar events the way the
   # desktop does: every row's fields encrypted under a new key.
   def seal_core(collection, fields)
-    model = ExtensionInstall::CORE_COLLECTIONS.fetch(collection)
-    rows = model.where(account: @account)
-    rows = rows.where(source: "aquamarine") if model == CalendarEvent
+    get "/api/v1/extensions/#{Sealed::CORE}/encryption/#{collection}/records", headers: @desktop
+    assert_response :success
+    rows = json
+    assert rows.all? { _1["data"].keys.sort == fields.sort }
     key = SecureRandom.random_bytes(32)
     records = rows.map do |row|
-      { id: row.id, updated_at: row.updated_at.iso8601(3), ciphertext: CollectionCrypto.encrypt(key, row.slice(*fields).to_json, sealed_aad(row.id, collection, 1)) }
+      { id: row["id"], updated_at: row["updated_at"], ciphertext: CollectionCrypto.encrypt(key, row["data"].to_json, sealed_aad(row["id"], collection, 1)) }
     end
     grant = @me.signed(@me.enc.wrap(key, Sealed::CORE, collection, 1), @me.enc.public_key, @account.id).merge("identity_key_id" => @me.id)
     put "/api/v1/extensions/#{Sealed::CORE}/encryption/#{collection}", headers: @desktop, params: { key_version: 1, records: records, grants: [ grant ] }.to_json
@@ -334,6 +335,9 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     seal_core("pages", %w[body])
     put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: {}.to_json
     assert_response :forbidden
+    post "/api/v1/pages/#{page.id}/publication/check", headers: @desktop, params: { body: "See [[Nowhere]]" }.to_json
+    assert_response :success
+    assert_match(/Nowhere/, response.body, "the check reads the body the device sent")
     put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: { body: "Shared sauce" }.to_json
     assert_response :success, response.body
     assert_equal "Shared sauce", page.reload.publication.body

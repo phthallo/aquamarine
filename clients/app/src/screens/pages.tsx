@@ -148,7 +148,8 @@ function PageEditor(props: PageViewProps) {
     saving = attempt(async () => {
       const id = serverId();
       if (id) {
-        await props.store.updatePage(id, attrs);
+        // A note this device cannot decrypt can still be renamed.
+        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs);
       } else {
         const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
         created = true;
@@ -187,6 +188,7 @@ function PageEditor(props: PageViewProps) {
     focusEditor();
   }
   function switchTo(next: Mode) {
+    if (next !== "read" && page()?.locked) return;
     setMode(next);
     focusPending = next !== "read";
     queueMicrotask(focusWhenReady);
@@ -321,8 +323,11 @@ function PageEditor(props: PageViewProps) {
           <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
         </span>
       </div>
+      <Show when={page()?.locked}>
+        <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
+      </Show>
       <Show
-        when={mode() !== "read"}
+        when={mode() !== "read" && !page()?.locked}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openWiki={openWiki} />
         }

@@ -4,7 +4,7 @@ import type { AiAction, Device } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { fmtDate, fmtRelative } from "../../format";
-import { keysFor } from "../../collection_keys";
+import { CORE, keysFor } from "../../collection_keys";
 import { confirm } from "../confirm";
 import { Row } from "./row";
 
@@ -66,7 +66,9 @@ export function Devices(props: { store: Store }) {
     const collections = encrypted().filter(([ext, c]) => chosen().includes(`${ext}/${c}`));
     if (!collections.length) return attempt(() => { throw new Error("Choose at least one collection."); });
     const ok = await attempt(async () => {
-      const scopes = writes() ? ["read:extensions", "write:extensions"] : ["read:extensions"];
+      // Pages and calendar events are reached through the notes and calendar scopes.
+      const families = [...new Set(collections.map(([ext, c]) => ext !== CORE ? "extensions" : c === "pages" ? "notes" : "calendar"))];
+      const scopes = families.flatMap((f) => writes() ? [`read:${f}`, `write:${f}`] : [`read:${f}`]);
       const made = await keys().createKeyToken(keyName().trim() || "MCP client", collections, scopes, new Date(Date.now() + days() * 86_400_000));
       setToken(made.token);
       setDevices([made.device, ...devices()]);
@@ -134,7 +136,7 @@ export function Devices(props: { store: Store }) {
               <label class="row">
                 <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
                   onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
-                {ext}/{c}
+                {ext === CORE ? (c === "pages" ? "Note bodies" : "Calendar event text") : `${ext}/${c}`}
               </label>
             )}</For>
             <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>

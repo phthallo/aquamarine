@@ -59,7 +59,8 @@ pages#favorite: "Toggles a page's favourite flag."
 pages#duplicate: "Copies a page with its template placeholders filled in."
 
 publications#show: "The page's publication, including taken-down ones. 404 when the page was never published."
-publications#check: "The pre-publish check: links, embeds and properties that will not work or will show for visitors."
+GET publications#check: "The pre-publish check: links, embeds and properties that will not work or will show for visitors."
+POST publications#check: "The same check for an end-to-end encrypted page, given the decrypted `body` the device would publish."
 PUT publications#update: "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug` and `domain_id`. Answers 409 with the check's items when links would go grey, unless `confirm` is true."
 PATCH publications#update: "Changes `display`, `password`, `expires_at`, `slug` or `domain_id` without taking a new snapshot. The old address redirects to the new one. 422 when the slug is taken."
 publications#destroy: "Unpublishes the page. Answers 409 when other published pages link to it, unless `confirm_takedown` is true."
@@ -128,6 +129,7 @@ extension_records#create: "Creates a record from the `data` object and answers 2
 extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
 extension_records#destroy: "Deletes a record."
 
+extension_encryptions#core_records: "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. The app's own sessions only."
 extension_encryptions#update: "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
 
 collection_keys#index: "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). `collections_to_rekey` lists the collections (`extension_id`, `collection`) a member who left held keys for; a re-key of each removes it. The app's own sessions only."

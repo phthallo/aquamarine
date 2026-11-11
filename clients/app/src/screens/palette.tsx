@@ -106,7 +106,7 @@ export function Palette(props: { store: Store; nav: Nav; commands: () => Palette
     if (q.length < 2 || local().length >= LOCAL_ENOUGH) return;
     timer = setTimeout(async () => {
       try {
-        const r = await s.api.search(q);
+        const r = await s.search(q);
         if (mine !== generation) return;
         setRemote([
           ...r.pages.map((p) => ({ label: p.title, kind: "Page", glyph: p.icon || FileText, run: () => props.nav.page(p.id) })),

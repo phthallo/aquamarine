@@ -1,11 +1,19 @@
 import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { Store } from "../../store";
-import { keysFor, LOST_DEVICE_KEY } from "../../collection_keys";
+import { CORE, keysFor, LOST_DEVICE_KEY } from "../../collection_keys";
 import type { KeyDevice, Member } from "../../account_keys";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { Row } from "./row";
+
+type CoreCollection = "pages" | "calendar_events";
+const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
+  { collection: "pages", label: "Note bodies",
+    body: "Bodies are encrypted on this device; titles stay readable to the server. The server can no longer search inside notes or export them as a zip, and publishing a note sends its text from this device." },
+  { collection: "calendar_events", label: "Calendar event text",
+    body: "Titles, locations and meeting links of events made in Aquamarine are encrypted on this device; times stay readable. Events from connected calendars stay as they are." }
+];
 
 // The account key the end-to-end encrypted collections are wrapped to:
 // setting it up, approving devices, replacing it, and checking other
@@ -47,6 +55,34 @@ export function AccountKey(props: { store: Store }) {
   async function showNumber(m: Member) {
     const n = await keys().safetyNumber(m.identity_id).catch(() => null);
     if (n) setNumbers({ ...numbers(), [m.identity_id]: n });
+  }
+
+  const coreHint = (collection: CoreCollection) => {
+    const version = keys().version(CORE, collection);
+    if (version == null) return "Encrypted on the server";
+    return keys().holds(CORE, collection) ? `End-to-end encrypted, key ${version}` : `End-to-end encrypted, key ${version}; this device has no key`;
+  };
+
+  async function encryptCore(collection: CoreCollection, name: string, body: string) {
+    const ok = await confirm(`Encrypt ${name.toLowerCase()} end to end?`, {
+      body: `${body} Every member's account key gets the key, and MCP clients and the AI assistant need a token that carries it.`,
+      action: "Encrypt"
+    });
+    if (!ok) return;
+    // Queued edits go first: the server refuses plain text once it is on.
+    await props.store.flush();
+    if (await attempt(() => keys().moveToNewKey(CORE, collection))) {
+      refetch();
+      props.store.refresh();
+    }
+  }
+
+  async function rekeyCore(collection: CoreCollection, name: string) {
+    const ok = await confirm(`Move ${name.toLowerCase()} to a new key?`, {
+      body: "Everything is re-encrypted on this device. Everyone who holds the current key gets the new one; a device or token signed out since then does not.",
+      action: "Move to a new key"
+    });
+    if (ok && await attempt(() => keys().moveToNewKey(CORE, collection))) refetch();
   }
 
   async function share(m: Member) {
@@ -128,6 +164,20 @@ export function AccountKey(props: { store: Store }) {
                     <Button size="sm" variant="destructive" onClick={() => revoke(d)}>Revoke</Button>
                   </Show>
                 </div>
+              </Show>
+            </Row>
+          )}</For>
+          <h2 style={{ "margin-top": "16px" }}>Notes and calendar</h2>
+          <For each={CORE_COLLECTIONS}>{({ collection, label: name, body }) => (
+            <Row label={name} hint={coreHint(collection)}>
+              <Show when={full()}>
+                <Show when={keys().encrypted(CORE, collection)} fallback={
+                  <Button size="sm" variant="outline" onClick={() => encryptCore(collection, name, body)}>Encrypt end to end</Button>
+                }>
+                  <Show when={keys().holds(CORE, collection)}>
+                    <Button size="sm" variant="outline" onClick={() => rekeyCore(collection, name)}>Move to a new key</Button>
+                  </Show>
+                </Show>
               </Show>
             </Row>
           )}</For>

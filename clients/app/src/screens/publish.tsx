@@ -85,7 +85,7 @@ function PublishPanel(props: { store: Store; page: Page }) {
     if (!props.page.publication) return undefined;
     try { return await props.store.api.publication(pageId); } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   });
-  const [check, { refetch: recheck }] = createResource(async () => (await props.store.api.publicationCheck(pageId)).items);
+  const [check, { refetch: recheck }] = createResource(async () => (await props.store.publicationCheck(pageId)).items);
   const state = () => stateOf(props.page, full());
   const published = () => state() === "live" || state() === "stale";
 

@@ -83,6 +83,8 @@ Rails.application.routes.draw do
         member { post :archive; post :restore; post :favorite; post :duplicate }
         resource :publication, only: %i[show update destroy] do
           get :check
+          # An end-to-end encrypted page's body is too long for a query string.
+          post :check
         end
       end
       resources :publishing_domains, only: %i[index show create destroy] do
@@ -121,6 +123,7 @@ Rails.application.routes.draw do
         put "extensions/:extension_id", to: "extensions#update"
         delete "extensions/:extension_id", to: "extensions#destroy"
         put "extensions/:extension_id/encryption/:collection", to: "extension_encryptions#update"
+        get "extensions/aquamarine/encryption/:collection/records", to: "extension_encryptions#core_records"
         scope "extensions/:extension_id/records/:collection", controller: :extension_records do
           get "/", action: :index
           post "/", action: :create

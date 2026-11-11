@@ -233,12 +233,14 @@ export function fakeServer(options = {}) {
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
     if (pageMatch && method === "GET") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
-      return json({ ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
+      return json(page.ciphertext ? { ...page, body: null } : { ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
     }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      // An encrypted body replaces the plain one, as Sealed does.
+      if (body.ciphertext) delete page.body;
       Object.assign(page, body);
-      return json(page);
+      return json(page.ciphertext ? { ...page, body: null } : page);
     }
     if (path === "/routines" && method === "GET") return json(state.routines);
     if (path === "/routines" && method === "POST") {
@@ -387,7 +389,8 @@ export function fakeServer(options = {}) {
     // End-to-end encrypted collections, played as the server does: it only
     // stores what devices send and hands out wrapped keys.
     if (path === "/extensions" && method === "GET") {
-      return json(Object.keys(state.extensions).map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
+      const ids = [...new Set([...Object.keys(state.extensions), ...Object.keys(state.encrypted)])];
+      return json(ids.map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
     }
     if (path === "/collection_keys" && method === "GET") {
       return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1" || g.identity_key_id), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }], people: [], collections_to_rekey: state.collectionsToRekey });

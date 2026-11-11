@@ -402,6 +402,9 @@ export class ExtensionHost extends EventTarget {
     const added = manifest.scopes.filter((s) => !granted.includes(s));
     if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
+    // An extension granted notes or calendar access reads and writes them
+    // decrypted, as the app does; the keys never enter its frame.
+    api.sealing = this.store.api.sealing;
     const sandbox = this.makeSandbox(ext.code, {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION

@@ -14,6 +14,20 @@
 # Like CollectionKeysController, only the app's own sessions reach this.
 class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
   class Conflict < StandardError; end
+  PAGE = 500
+
+  # Every page or app calendar event as moveToNewKey reads extension
+  # records: the sealed fields as `data` when plain, else the ciphertext.
+  def core_records
+    install = ExtensionInstall.core_for(account)
+    collection = params[:collection].to_s
+    raise ActiveRecord::RecordNotFound unless install.collection?(collection)
+    rows = install.records(collection).order(:id).limit(PAGE).offset(params[:offset].to_i.clamp(0, nil))
+    render json: rows.map { |row|
+      base = { id: row.id, updated_at: row.updated_at.utc.iso8601(3) }
+      row.sealed? ? base.merge(ciphertext: row.ciphertext, key_version: row.key_version) : base.merge(data: row.slice(*row.sealed_fields))
+    }
+  end
 
   def update
     install = if params[:extension_id] == Sealed::CORE

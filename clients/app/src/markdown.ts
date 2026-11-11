@@ -125,6 +125,27 @@ export function render(source: string, { exists = () => true }: { exists?: (titl
     exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
 }
 
+// Same rule as Page::TAG on the server.
+const TAG = /(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
+
+function list(value: string | undefined) {
+  return (value ?? "").split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+}
+
+// What the server parses from a body (Page#apply_frontmatter), for a body
+// it cannot read because the device encrypted it.
+export function derivedFields(source: string) {
+  const props = properties(source);
+  const links = [...new Set([...source.matchAll(WIKILINK)].map((m) => m[2].trim()).filter(Boolean))];
+  const code = withoutFrontmatter(source).replace(/```[\s\S]*?```|`[^`]*`/g, "");
+  const inline = [...code.matchAll(TAG)].map((m) => m[1]);
+  const tags = [...new Set([...list(props.tags ?? props.tag).map((t) => t.replace(/^#/, "")), ...inline].filter(Boolean))];
+  return {
+    links, tags, aliases: [...new Set(list(props.aliases ?? props.alias))],
+    category: props.category?.replace(/^["']|["']$/g, "") || null, date: props.date?.replace(/^["']|["']$/g, "") || null
+  };
+}
+
 // Titles this page links to, without headings and aliases.
 export function linkTargets(source: string) {
   const out = new Set<string>();
