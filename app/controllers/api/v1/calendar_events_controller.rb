@@ -13,13 +13,21 @@ class Api::V1::CalendarEventsController < Api::V1::BaseController
   end
 
   def create
-    event = account.calendar_events.create!(event_params.merge(source: "aquamarine"))
+    event = account.calendar_events.new(event_params.merge(source: "aquamarine"))
+    if params[:ciphertext].present?
+      raise ActionController::BadRequest, "id must be a UUID" unless params[:id].to_s.match?(Api::V1::ExtensionRecordsController::UUID)
+      event.id = params[:id]
+    end
+    assign_sealed(event)
+    event.save!
     render json: serialize(event), status: :created
   end
 
   def update
     event = account.calendar_events.find(params[:id])
-    event.update!(event_params)
+    event.assign_attributes(event_params)
+    assign_sealed(event)
+    event.save!
     render json: serialize(event)
   end
 
@@ -29,6 +37,13 @@ class Api::V1::CalendarEventsController < Api::V1::BaseController
   end
 
   private
+
+  # Title, location and meeting link the device encrypted together.
+  def assign_sealed(event)
+    return if params[:ciphertext].blank?
+    raise ActionController::BadRequest, "send the text or ciphertext, not both" if (params.keys & %w[title location meeting_url]).any?
+    event.assign_ciphertext(params[:ciphertext], params.require(:key_version))
+  end
 
   def event_params
     permitted = params.permit(:title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :tag_names, tags: [])

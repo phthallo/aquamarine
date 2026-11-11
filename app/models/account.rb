@@ -60,6 +60,13 @@ class Account < ApplicationRecord
     onboarded_at.present?
   end
 
+  # The built-in install whose `encrypted_collections` say whether pages and
+  # calendar events are end-to-end encrypted. Absent until a device turns
+  # encryption on.
+  def core_install
+    extension_installs.find_by(extension_id: Sealed::CORE)
+  end
+
   def connection_for(provider)
     connections.find_by(provider: provider.to_s)
   end

@@ -150,8 +150,11 @@ class Publication < ApplicationRecord
     taken_down_at.nil? && (expires_at.nil? || expires_at.future?)
   end
 
+  # A sealed body the request cannot read is compared by when it changed.
   def stale?
-    page.present? && (page.display_title != title || Publication.strip_comments(page.body) != body)
+    return false if page.nil?
+    return page.display_title != title || page.updated_at > edited_at unless page.readable?
+    page.display_title != title || Publication.strip_comments(page.body) != body
   end
 
   # "" is the app's own host.

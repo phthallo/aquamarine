@@ -3,13 +3,16 @@ class CalendarEvent < ApplicationRecord
   include Tracked
   include Taggable
   include Synced
+  include Sealed
+
+  seals :calendar_events, :title, :location, :meeting_url
 
   SOURCES = %w[aquamarine google].freeze
 
   belongs_to :task, optional: true
   has_many :sync_links, as: :record
 
-  validates :title, presence: true, length: { maximum: 300 }
+  validates :title, presence: true, length: { maximum: 300 }, unless: :sealed?
   validates :source, inclusion: { in: SOURCES }
   validate :ends_after_start
 
@@ -22,6 +25,12 @@ class CalendarEvent < ApplicationRecord
 
   def external?
     source != "aquamarine"
+  end
+
+  # Events from Google stay plain: Google holds their text anyway, and its
+  # sync writes them without a key.
+  def sealable?
+    !external?
   end
 
   private

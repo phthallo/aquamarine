@@ -40,7 +40,13 @@ class Api::V1::PublicationsController < Api::V1::BaseController
     params.permit(:password, :expires_at, :slug, :domain_id)
   end
 
+  # Publishing a sealed page makes its text public on purpose, so the device
+  # sends the body it decrypted. It is used for the check and the snapshot
+  # and never saved to the page: a save without the key raises Locked.
   def set_page
     @page = account.pages.find(params[:page_id])
+    return if @page.readable? || !(action_name == "check" || (action_name == "update" && request.put?))
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted; send the body to publish it" unless params[:body].is_a?(String)
+    @page.body = params[:body]
   end
 end

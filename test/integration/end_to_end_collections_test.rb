@@ -262,7 +262,110 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a key-carrying token reaches nothing but extension records and MCP" do
+  def sealed_aad(id, collection, version)
+    record_aad(id, collection, version, extension_id: Sealed::CORE)
+  end
+
+  # Turns on end-to-end encryption for pages or calendar events the way the
+  # desktop does: every row's fields encrypted under a new key.
+  def seal_core(collection, fields)
+    model = ExtensionInstall::CORE_COLLECTIONS.fetch(collection)
+    rows = model.where(account: @account)
+    rows = rows.where(source: "aquamarine") if model == CalendarEvent
+    key = SecureRandom.random_bytes(32)
+    records = rows.map do |row|
+      { id: row.id, updated_at: row.updated_at.iso8601(3), ciphertext: CollectionCrypto.encrypt(key, row.slice(*fields).to_json, sealed_aad(row.id, collection, 1)) }
+    end
+    grant = @me.signed(@me.enc.wrap(key, Sealed::CORE, collection, 1), @me.enc.public_key, @account.id).merge("identity_key_id" => @me.id)
+    put "/api/v1/extensions/#{Sealed::CORE}/encryption/#{collection}", headers: @desktop, params: { key_version: 1, records: records, grants: [ grant ] }.to_json
+    assert_response :success, response.body
+    @keys[[ Sealed::CORE, collection ]] = key
+  end
+
+  def page_text
+    ActiveRecord::Base.connection.select_rows("SELECT body FROM pages UNION ALL SELECT title || coalesce(location, '') || coalesce(meeting_url, '') FROM calendar_events").flatten.join("\n") + stored_text
+  end
+
+  test "sealed pages: the server stores only ciphertext, a key token reads and writes them, and the app's session cannot write plain text" do
+    diary = @account.pages.create!(title: "Diary", body: "Lunch with [[Anna]] #friends")
+    anna = @account.pages.create!(title: "Anna")
+    refute rpc(@app_session.token, "notes_update", { id: diary.id, body: "Lunch with [[Anna]] #friends, she moved to Oslo" })["isError"]
+    seal_core("pages", %w[body])
+    assert_equal [ anna.id ], diary.reload.linked_pages.pluck(:id), "links parsed before sealing stay"
+    refute_includes page_text, "Oslo", "turning encryption on redacts the undo log"
+
+    get "/api/v1/pages/#{diary.id}", headers: @desktop
+    assert_nil json["body"]
+    assert json["ciphertext"].present?
+    patch "/api/v1/pages/#{diary.id}", params: { body: "plain text" }.to_json, headers: @desktop
+    assert_response :forbidden
+    post "/api/v1/pages/#{diary.id}/duplicate", headers: @desktop
+    assert_response :forbidden
+
+    # The device seals its edit and sends what it parsed.
+    ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "pages" ]], { body: "Dinner with [[Diary]] #family" }.to_json, sealed_aad(diary.id, "pages", 1))
+    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 1, links: [ "Diary" ], tag_names: "family" }.to_json, headers: @desktop
+    assert_response :success, response.body
+    assert_equal [ diary.id ], diary.reload.linked_pages.pluck(:id)
+    assert_equal [ "family" ], diary.tags.map(&:name)
+    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 2 }.to_json, headers: @desktop
+    assert_response :unprocessable_entity
+
+    _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes])
+    get "/api/v1/pages/#{diary.id}", headers: bearer(token)
+    assert_equal "Dinner with [[Diary]] #family", json["body"]
+    patch "/api/v1/pages/#{diary.id}", params: { body: "Breakfast with [[Anna]]" }.to_json, headers: bearer(token)
+    assert_equal "Breakfast with [[Anna]]", json["body"]
+    assert_equal [ anna.id ], diary.reload.linked_pages.pluck(:id)
+    result = rpc(token, "notes_update", { id: diary.id, body: "Brunch in Bergen" })
+    refute result["isError"], result.inspect
+    assert_includes rpc(token, "notes_get", { id: diary.id })["content"].first["text"], "Bergen"
+    get "/api/v1/pages", params: { q: "Bergen" }, headers: @desktop
+    assert_empty json, "the server cannot search a sealed body"
+
+    stored = page_text
+    [ "Dinner", "Breakfast", "Bergen" ].each { refute_includes stored, _1 }
+    get "/api/v1/settings/export", params: { format: "zip" }, headers: @desktop
+    assert_response :forbidden, "a zip of sealed pages would be empty notes"
+  end
+
+  test "publishing a sealed page takes the body the device sends, and leaves the page sealed" do
+    page = @account.pages.create!(title: "Recipe", body: "secret sauce")
+    seal_core("pages", %w[body])
+    put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: {}.to_json
+    assert_response :forbidden
+    put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: { body: "Shared sauce" }.to_json
+    assert_response :success, response.body
+    assert_equal "Shared sauce", page.reload.publication.body
+    assert_equal "", page.body
+    refute page.publication.stale?
+  end
+
+  test "sealed calendar events keep their text off the server, and events from Google stay plain" do
+    starts = 1.day.from_now.change(hour: 12)
+    lunch = @account.calendar_events.create!(title: "Lunch with Anna", location: "Oslo", starts_at: starts, ends_at: starts + 1.hour)
+    google = @account.calendar_events.create!(title: "Standup", source: "google", starts_at: starts, ends_at: starts + 1.hour)
+    seal_core("calendar_events", %w[title location meeting_url])
+    assert_equal "Standup", google.reload.title
+    assert lunch.reload.sealed?
+
+    id = SecureRandom.uuid
+    ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "calendar_events" ]], { title: "Therapy", location: "", meeting_url: "" }.to_json, sealed_aad(id, "calendar_events", 1))
+    post "/api/v1/calendar_events", headers: @desktop,
+      params: { id: id, ciphertext: ciphertext, key_version: 1, starts_at: starts.iso8601, ends_at: (starts + 1.hour).iso8601 }.to_json
+    assert_response :created, response.body
+    assert_nil json["title"]
+    post "/api/v1/calendar_events", headers: @desktop, params: { title: "Plain", starts_at: starts.iso8601, ends_at: (starts + 1.hour).iso8601 }.to_json
+    assert_response :forbidden
+
+    _, token = key_token([ [ Sealed::CORE, "calendar_events" ] ], scopes: %w[read:calendar write:calendar])
+    titles = rpc(token, "events_list", { from: starts.to_date.iso8601, to: (starts.to_date + 1).iso8601 })["content"].first["text"]
+    assert_includes titles, "Therapy"
+    assert_includes titles, "Lunch with Anna"
+    [ "Therapy", "Lunch with Anna", "Oslo" ].each { refute_includes page_text, _1 }
+  end
+
+  test "a key-carrying token reaches nothing but pages, calendar events, extension records and MCP" do
     post "/api/v1/extensions/people/records/people", params: { data: { name: "Ada Lovelace" } }.to_json, headers: @desktop
     assert_response :created
     move_to_new_key("recipes")
@@ -275,7 +378,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized, "web pages do not take key-carrying tokens"
 
     key_token([ %w[recipes recipes] ], scopes: %w[read:extensions write:settings], expect: :unprocessable_entity)
-    assert_match(/scopes must be read:extensions/i, json["error"])
+    assert_match(/scopes must be from read:extensions/i, json["error"])
   end
 
   test "a device the account key never approved cannot grant, re-key or make tokens" do

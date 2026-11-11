@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -96,6 +96,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.string "source", default: "aquamarine", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.text "ciphertext"
+    t.integer "key_version"
     t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"
     t.index ["task_id"], name: "index_calendar_events_on_task_id"
   end
@@ -331,6 +333,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.string "link_titles", default: [], null: false, array: true
     t.string "category"
     t.string "note_date"
+    t.text "ciphertext"
+    t.integer "key_version"
     t.index ["account_id", "parent_id", "position"], name: "index_pages_on_account_id_and_parent_id_and_position"
     t.index ["account_id", "updated_at"], name: "index_pages_on_account_id_and_updated_at"
     t.index ["parent_id"], name: "index_pages_on_parent_id"

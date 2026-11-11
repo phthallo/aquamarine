@@ -12,6 +12,7 @@ module Api::V1::Serializer
       record.slice(:id, :kind, :title, :icon, :body, :parent_id, :position, :template, :favorite, :archived_at, :updated_at)
         .merge(tags: record.tags.map(&:name), links: record.link_titles, category: record.category, date: record.note_date,
           publication: record.publication && publication_summary(record.publication))
+        .merge(sealed_fields(record))
     when Publication
       publication_summary(record).merge(record.slice(:id, :slug, :author_name, :display, :edited_at, :taken_down_at, :takedown_reason, :expires_at, :domain_id))
         .merge(password: record.password_digest.present?)
@@ -22,7 +23,7 @@ module Api::V1::Serializer
                publications: record.publications.map { { title: _1.title, path: _1.path, live: _1.live? } })
     when CalendarEvent
       record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
-        .merge(tags: record.tags.map(&:name))
+        .merge(tags: record.tags.map(&:name)).merge(sealed_fields(record))
     when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome, :auto_extend)
       .merge(task_title: record.task&.title, task_scheduled_at: record.task&.scheduled_at)
     when Routine
@@ -63,6 +64,14 @@ module Api::V1::Serializer
       record.slice(:extension_id, :name, :version, :updated_at, :encrypted_collections).merge(collections: record.collections.keys, tools: record.tool_names)
     else record.respond_to?(:attributes) ? record.attributes : record
     end
+  end
+
+  # A sealed row the request cannot open answers its ciphertext, with its
+  # sealed fields null rather than blank so a client never takes them for
+  # empty text.
+  def sealed_fields(record)
+    return {} if record.readable?
+    record.sealed_fields.to_h { [ _1.to_sym, nil ] }.merge(ciphertext: record.ciphertext, key_version: record.key_version)
   end
 
   # `stale` means the page changed since the snapshot was taken.

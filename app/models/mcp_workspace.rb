@@ -161,7 +161,7 @@ class McpWorkspace
     user = @session.identity.user
     tool = Ai::Toolbox.new(user, @account).workspace_tool(name)
     return run(name, args) unless tool&.write
-    return call_encrypted(name, args, tool, user) if tool.extension&.encrypted?(tool.extension_tool["collection"])
+    return call_encrypted(name, args, tool, user) if tool.extension&.encrypted?(tool.extension_tool["collection"]) || sealed_tool?(name)
 
     args = tool.sent_args(args)
     action = AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
@@ -180,9 +180,16 @@ class McpWorkspace
       id = args[:id] || response.structured_content&.dig(:id) || response.structured_content&.dig("id")
       AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
         tool: name, arguments: { "id" => id }.compact, status: "applied", applied_at: Time.current,
-        summary: "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')} (end-to-end encrypted record)")
+        summary: tool.extension ? "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')} (end-to-end encrypted record)" : "#{name.tr('_', ' ')} (end-to-end encrypted)")
     end
     response
+  end
+
+  # A note or event write while pages or calendar events are end-to-end
+  # encrypted, whose undo snapshot would hold their text in plain.
+  def sealed_tool?(name)
+    collection = name.start_with?("notes_") ? "pages" : name.start_with?("events_") ? "calendar_events" : nil
+    collection && @account.core_install&.encrypted?(collection)
   end
 
   def run(name, args)

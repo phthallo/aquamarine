@@ -1,4 +1,8 @@
 # PUT /extensions/<extension>/encryption/<collection> moves a collection to
+# a new key; `aquamarine/encryption/pages` and `.../calendar_events` do the
+# same for the workspace's pages and its own calendar events (see Sealed).
+#
+# It moves a collection to
 # a new key: the first time, from plain records to end-to-end encryption;
 # after that, a re-key. The device sends every record of the collection
 # encrypted under the new key, with the updated_at it read, and the new key
@@ -12,7 +16,11 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
   class Conflict < StandardError; end
 
   def update
-    install = account.extension_installs.find_by!(extension_id: params[:extension_id])
+    install = if params[:extension_id] == Sealed::CORE
+      ExtensionInstall.core_for(account)
+    else
+      account.extension_installs.find_by!(extension_id: params[:extension_id])
+    end
     collection = params[:collection].to_s
     raise ActiveRecord::RecordNotFound unless install.collection?(collection)
 

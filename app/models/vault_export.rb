@@ -10,6 +10,7 @@ class VaultExport
     used = Hash.new(0)
     Zip::OutputStream.write_buffer do |zip|
       @account.pages.active.notes.includes(:tags).find_each do |page|
+        raise ExtensionRecord::Locked, "pages are end-to-end encrypted; the desktop app's workspace folder holds them as Markdown" unless page.readable?
         path = path_for(page)
         count = (used[path.downcase] += 1)
         path = path.sub(/\.md\z/, " (#{count}).md") if count > 1

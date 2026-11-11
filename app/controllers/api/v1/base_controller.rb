@@ -13,6 +13,10 @@ class Api::V1::BaseController < ActionController::API
     render json: { error: "not found" }, status: :not_found
   end
 
+  rescue_from ExtensionRecord::Locked do |e|
+    render json: { error: e.message, locked: true }, status: :forbidden
+  end
+
   rescue_from Publication::ConfirmationNeeded do |e|
     render json: { error: e.message, **e.details }, status: :conflict
   end
@@ -44,7 +48,7 @@ class Api::V1::BaseController < ActionController::API
     session_record = Current.session
     return if session_record.nil? || session_record.full?
     if session_record.key_token? && !Session::KEY_TOKEN_CONTROLLERS.include?(controller_path)
-      return render(json: { error: "a token that carries keys reaches only extension records" }, status: :forbidden)
+      return render(json: { error: "a token that carries keys reaches only pages, calendar events and extension records" }, status: :forbidden)
     end
 
     required = ApiScope.required(controller_path, read: request.get? || request.head?)

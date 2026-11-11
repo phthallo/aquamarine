@@ -2,6 +2,9 @@ class Page < ApplicationRecord
   include AccountScoped
   include Tracked
   include Taggable
+  include Sealed
+
+  seals :pages, :body
 
   WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/
   # Obsidian tags: letters, digits, _, - and / with at least one non-digit.
@@ -51,8 +54,10 @@ class Page < ApplicationRecord
       .order(Arel.sql(sanitize_sql_array([ "ts_rank(#{vector}, plainto_tsquery('english', ?)) DESC", question ])))
   }
 
-  before_validation :apply_frontmatter, if: :body_changed?
-  after_save :refresh_links, if: :saved_change_to_body?
+  # A device that seals the body parses it itself and sends what these
+  # columns hold.
+  before_validation :apply_frontmatter, if: -> { body_changed? && !client_sealed? }
+  after_save :refresh_links, if: -> { saved_change_to_body? || saved_change_to_link_titles? }
 
   DAILY_FOLDER = "Daily notes"
   DAILY_TEMPLATE = "Daily note"
@@ -117,7 +122,19 @@ class Page < ApplicationRecord
   end
 
   def wikilink_titles
+    return link_titles unless readable?
     body.scan(WIKILINK).flatten.map(&:strip).uniq
+  end
+
+  # Keeps the derived columns of a body a device sealed: the device parsed
+  # the links, frontmatter and inline tags before encrypting it.
+  def assign_sealed_body(ciphertext, version, links: [], aliases: [], category: nil, date: nil, tag_names: nil)
+    assign_ciphertext(ciphertext, version)
+    self.link_titles = Array(links).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(500)
+    self.aliases = Array(aliases).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(50)
+    self.category = category.to_s.presence
+    self.note_date = date.to_s.presence
+    self.tag_names = tag_names unless tag_names.nil?
   end
 
   # The YAML block Obsidian keeps at the top of a note, as a hash.
