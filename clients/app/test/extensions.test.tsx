@@ -819,6 +819,23 @@ describe("sandbox", () => {
     expect(posted).toEqual([{ t: "error", message: expect.stringMatching(/fetch is not a function|fetch is not defined/) }]);
   });
 
+  // community/people declares its own withoutNulls, as the runtime does.
+  it("runs extension code that declares the same top-level names as the runtime, which it cannot reach", () => {
+    const posted: any[] = [];
+    const blobs = new Map<string, string>();
+    const global: Record<string, unknown> = {
+      postMessage: (m: unknown) => posted.push(m),
+      Blob: class { text: string; constructor(parts: string[]) { this.text = parts.join(""); } },
+      URL: { createObjectURL: (b: { text: string }) => { const url = `blob:${blobs.size}`; blobs.set(url, b.text); return url; }, revokeObjectURL: () => {} },
+      importScripts: (url: string) => runInContext(blobs.get(url)!, context)
+    };
+    global.self = global;
+    const context = createContext(global);
+    const code = "if (typeof createGuest !== 'undefined') throw new Error('runtime reachable');\nconst withoutNulls = (o) => o;\nconst createUi = 1;";
+    runInContext(workerSource(code, { manifest: { id: "x", name: "X", version: "1.0.0", collections: {} }, methods: [], appVersion: "0.1.0", apiVersion: 1 }), context);
+    expect(posted).toEqual([{ t: "ready" }]);
+  });
+
   // The app's own policy has to allow the frame's script by hash, or no
   // extension starts in the desktop app.
   it("lists the frame script's hash in the desktop app's policy", () => {

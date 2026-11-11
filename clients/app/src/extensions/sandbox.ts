@@ -50,11 +50,13 @@ const RUNTIME = [uiSource, guestSource].map((s) => s.replace(/^import .*$/gm, ""
 // The whole worker script: the guest runtime, the lockdown, then the
 // extension's code as a separate classic script. Loading it with a
 // captured importScripts instead of eval needs no 'unsafe-eval', and its
-// declarations cannot hoist above the lockdown.
+// declarations cannot hoist above the lockdown. The runtime sits inside the
+// function: at the top level its names would be globals, which the
+// extension could reach and could not declare again.
 export function workerSource(code: string, init: SandboxInit) {
   return [
-    RUNTIME,
     "(() => {",
+    RUNTIME,
     "const load = self.importScripts.bind(self);",
     `const url = URL.createObjectURL(new Blob([${JSON.stringify(code)}], { type: "text/javascript" }));`,
     "const port = { post: (m) => postMessage(m), onMessage: (fn) => { self.onmessage = (e) => fn(e.data); } };",
