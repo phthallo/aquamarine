@@ -783,6 +783,12 @@ describe("extension tabs", () => {
     root.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
     await settle();
     expect(sent.slice(1)).toEqual([["go", "new"]]);
+
+    // Script in the frame that clicks for itself, with no press by the person.
+    (navigator as any).userActivation.isActive = false;
+    root.querySelector<HTMLElement>("[data-go]")!.click();
+    await settle();
+    expect(sent.slice(1)).toEqual([["go", "new"]]);
     frame.destroy();
   });
 

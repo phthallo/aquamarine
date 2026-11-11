@@ -177,14 +177,13 @@ function actData(v: unknown) {
   try { return JSON.stringify(v).length <= MAX_ACT_BYTES ? v as Record<string, unknown> : null; } catch { return null; }
 }
 
-// Outside tests, the app acts on a frame's request to open a link, run a
-// command or send an action only right after the person pressed something:
-// activation in a frame counts for the app's window too. Content that found
-// a way to run script in the frame still could not send what the pickers
-// showed it off by itself.
+// The app acts on a frame's request to navigate, open a link, run a command,
+// send an action or press a shortcut only right after the person pressed
+// something: activation in a frame counts for the app's window too. Content
+// that found a way to run script in the frame still could not act by
+// itself. A webview without the API (Safari before 16.4) refuses them all.
 function activated() {
-  const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
-  return !ua || ua.isActive;
+  return !!(navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive;
 }
 
 function confirmOf(v: unknown): FrameConfirm | null {
@@ -201,8 +200,8 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
     switch (m.t) {
-      case "go": { const path = str(m.path); if (path != null) handlers.go?.(path); break; }
-      case "note": { const id = str(m.id, 200); if (id) handlers.note(id); break; }
+      case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path); break; }
+      case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
       case "url": { const url = str(m.url); if (url && /^https?:\/\//.test(url) && activated()) handlers.url(url); break; }
       case "command": { const name = str(m.name, 200); if (name && activated()) handlers.command(name); break; }
       case "act": {
@@ -223,8 +222,9 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
       // visible area, which holds back the resize observer that grows it.
       case "height": if (Number.isFinite(m.px)) handlers.height?.(Math.max(1, Math.min(m.px, 100_000))); break;
       case "keydown":
-        // Only shortcuts the app could act on: with a modifier, or Escape.
-        if (str(m.key, 40) && (m.ctrl || m.meta || m.alt || m.key === "Escape")) {
+        // Only shortcuts the app could act on: with a modifier, or Escape,
+        // which does not count as activation and only closes things.
+        if (str(m.key, 40) && (m.key === "Escape" || ((m.ctrl || m.meta || m.alt) && activated()))) {
           frame.el.dispatchEvent(new KeyboardEvent("keydown", {
             key: m.key, code: str(m.code, 40) ?? "", ctrlKey: !!m.ctrl, metaKey: !!m.meta, altKey: !!m.alt, shiftKey: !!m.shift, bubbles: true, cancelable: true
           }));
