@@ -53,6 +53,11 @@ export interface CalendarEvent {
   locked?: boolean;
   task_id?: string | null;
   tags?: string[];
+  // An extension's event, linked to one of its records.
+  extension_id?: string | null;
+  record_id?: string | null;
+  // "yearly": the event shows on the same date every year, keeping its id.
+  recurrence?: "yearly" | null;
   updated_at?: string;
   [key: string]: unknown;
 }

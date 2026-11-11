@@ -13,6 +13,7 @@ import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
+import { openRecord } from "./open_reference";
 import { autoplan } from "./tasks";
 import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -188,6 +189,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   };
   const open = (item: Item) => {
     if (item.kind === "task") props.nav.task(item.task.id);
+    else if (item.event.extension_id && item.event.record_id) openRecord(props.store, props.nav, item.event.extension_id, item.event.record_id);
     else editEvent({ event: item.event });
   };
   // Pressing on a column's empty space and dragging selects the quarter hours

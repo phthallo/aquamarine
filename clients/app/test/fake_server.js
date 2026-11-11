@@ -141,6 +141,10 @@ export function fakeServer(options = {}) {
       }
       return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
+    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
+      const record = u.searchParams.get("record_id");
+      return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record)));
+    }
     if (path === "/calendar_events" && method === "POST") {
       const event = { ...body, id: `e${state.events.length + 1}`, source: "aquamarine" };
       state.events.push(event);

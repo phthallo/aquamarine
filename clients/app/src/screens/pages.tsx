@@ -17,19 +17,14 @@ import { confirmArchive } from "./takedown";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
 import type { Command } from "./palette";
 import { hostFor } from "../extensions/host";
-import { viewRoute } from "../extensions/view";
 import { parseReference } from "../references";
+import { openRecord } from "./open_reference";
 import type { ReferenceSource } from "./reference_picker";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
   const ref = parseReference(href);
-  const host = hostFor(store);
-  if (!ref) return;
-  const claim = host?.referenceFor(ref.extensionId, label);
-  if (claim) return nav.go(viewRoute(ref.extensionId, claim.view, ref.recordId));
-  const name = host?.states().find((s) => s.id === ref.extensionId)?.manifest.name;
-  note(name ? `Turn on ${name} under Settings, Extensions to open this.` : `This links to the ${ref.extensionId} extension, which is not installed.`);
+  if (ref) openRecord(store, nav, ref.extensionId, ref.recordId, label);
 }
 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.

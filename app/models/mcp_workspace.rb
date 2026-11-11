@@ -228,7 +228,7 @@ class McpWorkspace
     when "events_list"
       from = args[:from].present? ? Date.parse(args[:from]) : Time.zone.today
       to = args[:to].present? ? Date.parse(args[:to]) : from + 13
-      @account.calendar_events.includes(:tags).between(from.beginning_of_day, (to + 1).beginning_of_day).limit(500).map { serialize(_1) }
+      @account.calendar_events.includes(:tags).occurring(from.beginning_of_day, (to + 1).beginning_of_day).first(500).map { serialize(_1) }
     when "events_create" then serialize(@account.calendar_events.create!(event_attrs(args)))
     when "events_update"
       event = @account.calendar_events.find(args[:id])

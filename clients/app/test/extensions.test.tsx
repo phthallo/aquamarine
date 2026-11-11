@@ -18,6 +18,7 @@ import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView, viewRoute } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
+import type { CalendarEvent } from "../src/types";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
@@ -965,6 +966,23 @@ describe("note references", () => {
     expect([...(await shown("r1")).querySelectorAll("button[data-note]")].map((b) => `${b.getAttribute("data-note")}:${b.textContent}`)).toEqual(["n1:Lunch <3"]);
     expect((await shown("r2")).textContent).toBe("Nobody yet");
     await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
+  });
+
+  it("puts an extension's yearly event on the calendar and lets it change only its own", async () => {
+    const { server, call } = await running("", ["read:calendar", "write:calendar"]);
+    const r1 = crypto.randomUUID();
+    const made = await call("calendar.create", { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: r1 }) as CalendarEvent;
+    expect(server.state.events.at(-1)).toMatchObject({ extension_id: "probe", record_id: r1, recurrence: "yearly" });
+    expect((await call("calendar.list", { record_id: r1 }) as CalendarEvent[]).map((e) => e.id)).toEqual([made.id]);
+
+    await call("calendar.update", made.id, { location: "Park" });
+    expect(server.state.events.at(-1)).toMatchObject({ title: "Anna's birthday", location: "Park" });
+    await expect(call("calendar.create", { title: "x", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", recurrence: "weekly" })).rejects.toThrow(/yearly/);
+
+    server.state.events.push({ id: "mine", title: "Dentist", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T11:00:00Z" });
+    await expect(call("calendar.delete", "mine")).rejects.toThrow(/no event/);
+    await call("calendar.delete", made.id);
+    expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
   });
 
   it("stores an image only as ciphertext and draws it where the view placed it", async () => {

@@ -363,6 +363,27 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "an extension's yearly event shows every year, and its token changes only its own events" do
+    session = @identity.sessions.create!(kind: "extension", name: "People", scopes: %w[read:calendar write:calendar], extension_id: "people", account: @account)
+    people = { "Authorization" => "Bearer #{session.token}", "Accept" => "application/json" }
+    post api_v1_calendar_events_path, headers: people, params: { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: "r1", extension_id: "crm" }
+    assert_response :created
+    birthday = json["id"]
+    assert_equal [ "people", "r1", "yearly" ], json.values_at("extension_id", "record_id", "recurrence")
+
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-03-14", to: "2026-03-14" }
+    event = json["days"].first["events"].sole
+    assert_equal [ birthday, "2026-03-14T00:00:00.000Z" ], event.values_at("id", "starts_at")
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-03-15", to: "2026-03-20" }
+    assert json["days"].all? { _1["events"].empty? }
+
+    get api_v1_calendar_events_path, headers: people, params: { record_id: "r1" }
+    assert_equal [ birthday ], json.map { _1["id"] }
+    mine = as_account(@account) { @account.calendar_events.create!(title: "Dentist", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine") }
+    patch api_v1_calendar_event_path(mine), headers: people, params: { title: "Moved" }
+    assert_response :not_found
+  end
+
   test "calendar events round trip" do
     post api_v1_calendar_events_path, headers: @headers, params: { title: "Dentist", starts_at: "2026-11-06T10:00:00Z", ends_at: "2026-11-06T10:30:00Z", location: "High St", meeting_url: "https://meet.example/abc" }
     assert_response :created

@@ -166,6 +166,9 @@ export class Api {
     return this.patch<CalendarEvent>(`/calendar_events/${id}`, this.sealing ? await this.sealing.event(id, attrs, external) : attrs);
   }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
+  extensionEvents(extensionId: string, recordId?: string) {
+    return this.get<CalendarEvent[]>("/calendar_events", recordId ? { extension_id: extensionId, record_id: recordId } : { extension_id: extensionId });
+  }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
   search(q: string) { return this.get<SearchResults>("/search", { q }); }
   // The week holding `date` (YYYY-MM-DD); this week without one.

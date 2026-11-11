@@ -69,6 +69,15 @@ in order. Records have the shape the REST API answers.
 | `tasks.complete(id)` | `write:tasks` | Task | Marks a task done. |
 | `tasks.reopen(id)` | `write:tasks` | Task | Reopens a done task. |
 
+### `aquamarine.calendar`
+
+| Method | Scope | Returns | Description |
+| --- | --- | --- | --- |
+| `calendar.list({ record_id })` | `read:calendar` | Event[] | The extension's own calendar events, newest first, or only those linked to `record_id`. |
+| `calendar.create({ title, starts_at, ends_at, all_day, location, recurrence, record_id, tags })` | `write:calendar` | Event | Puts an event on the workspace's calendar. `recurrence: "yearly"` shows it on the same date every year, as for a birthday; `record_id` links it to one of the extension's records, which opens when the person clicks the event. |
+| `calendar.update(id, attrs)` | `write:calendar` | Event | Changes one of the extension's events. Takes the same fields as create. |
+| `calendar.delete(id)` | `write:calendar` |  | Deletes one of the extension's events. |
+
 ### `aquamarine.routines`
 
 | Method | Scope | Returns | Description |

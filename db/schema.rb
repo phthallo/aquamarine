@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -98,6 +98,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_180000) do
     t.datetime "updated_at", null: false
     t.text "ciphertext"
     t.integer "key_version"
+    t.string "extension_id"
+    t.string "record_id"
+    t.string "recurrence"
+    t.index ["account_id", "extension_id", "record_id"], name: "idx_on_account_id_extension_id_record_id_0663e6a37b"
+    t.index ["account_id", "recurrence"], name: "index_calendar_events_on_account_id_and_recurrence", where: "(recurrence IS NOT NULL)"
     t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"
     t.index ["task_id"], name: "index_calendar_events_on_task_id"
   end

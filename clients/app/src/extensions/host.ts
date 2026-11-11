@@ -18,7 +18,7 @@ import { sandboxedFrame, type FrameFactory } from "./frame_host";
 import { Api } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { Page, Task } from "../types";
+import type { CalendarEvent, Page, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -762,6 +762,27 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
   async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
+  // Calendar events go through the app's own session, which seals their
+  // text when the workspace encrypts its calendar; the host keeps each
+  // extension to its own events.
+  async "calendar.list"(ext, [options]) {
+    const o = options == null ? {} : obj(options, "options");
+    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? undefined : id(o.record_id));
+  },
+  async "calendar.create"(ext, [attrs]) {
+    const a = eventAttrs(attrs);
+    str(a.title, "title");
+    return this.store.api.createEvent({ location: "", meeting_url: "", ...a, extension_id: ext.manifest.id });
+  },
+  async "calendar.update"(ext, [eventId, attrs]) {
+    const current = await ownEvent(this.store, ext, eventId);
+    const a = eventAttrs(attrs);
+    const text = ["title", "location", "meeting_url"].some((f) => f in a) ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "" } : {};
+    return this.store.api.updateEvent(current.id, { ...text, ...a });
+  },
+  async "calendar.delete"(ext, [eventId]) {
+    await this.store.api.deleteEvent((await ownEvent(this.store, ext, eventId)).id);
+  },
   "routines.list"() { return this.store.routineList; },
   "routines.get"(_ext, [routineId]) {
     const routine = this.store.routines.get(id(routineId));
@@ -874,6 +895,21 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
 
 function withData({ ciphertext: _c, key_version: _k, ...row }: StoredRecord, data: Record<string, unknown>) {
   return { ...row, data };
+}
+
+const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "recurrence", "record_id", "tags"];
+function eventAttrs(attrs: unknown) {
+  const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
+  if (a.recurrence != null && a.recurrence !== "yearly") throw new Error("recurrence must be \"yearly\" or null");
+  if (a.record_id != null) id(a.record_id);
+  return a;
+}
+
+async function ownEvent(store: Store, ext: Running, eventId: unknown) {
+  const wanted = str(eventId, "id");
+  const event = (await store.api.extensionEvents(ext.manifest.id)).find((e) => e.id === wanted);
+  if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
+  return event;
 }
 
 // Files: images only, each encrypted under a key of its own that lives in

@@ -22,7 +22,7 @@ module Api::V1::Serializer
                           { type: "TXT", name: record.record_name, value: record.token } ],
                publications: record.publications.map { { title: _1.title, path: _1.path, live: _1.live? } })
     when CalendarEvent
-      record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :updated_at)
+      record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :extension_id, :record_id, :recurrence, :updated_at)
         .merge(tags: record.tags.map(&:name)).merge(sealed_fields(record))
     when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome, :auto_extend)
       .merge(task_title: record.task&.title, task_scheduled_at: record.task&.scheduled_at)
