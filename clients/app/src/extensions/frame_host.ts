@@ -80,10 +80,26 @@ function styleMessage(kind: FrameKind) {
   return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...look.sheets, FRAME_CSS[kind]] };
 }
 
+let previewing: Record<string, unknown> | null = null;
+
 export function setFrameLook(prefs: Record<string, unknown>) {
+  previewing = null;
   const { dataset, sheets } = themeLook(prefs, prefs.custom_css_in_extensions === true);
   look = { dataset, sheets: sheets.map(([, text]) => text) };
   for (const frame of live) frame.post({ t: "restyle" });
+}
+
+// Unsaved preferences while the person drags a colour picker: one restyle
+// per animation frame, since each carries the whole app stylesheet.
+export function previewFrameLook(prefs: Record<string, unknown>) {
+  const scheduled = previewing != null;
+  previewing = prefs;
+  if (scheduled) return;
+  requestAnimationFrame(() => {
+    const next = previewing;
+    previewing = null;
+    if (next) setFrameLook(next);
+  });
 }
 
 export function sandboxedFrame(kind: FrameKind): Frame {

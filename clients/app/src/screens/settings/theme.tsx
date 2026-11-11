@@ -5,6 +5,7 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { saveFile } from "../../platform";
 import { confirm } from "../confirm";
+import { previewFrameLook } from "../../extensions/frame_host";
 import { Row } from "./row";
 import {
   TOKENS, activeScheme, applyTheme, cleanSaved, cleanSchemeTokens, exportTheme, familyVariant, importTheme, isStyle,
@@ -90,7 +91,11 @@ export function ThemeEditor(props: { store: Store }) {
     return schemes;
   }
   const setToken = (key: string, value: string) => save({ theme_tokens: withToken(key, value) });
-  const previewToken = (key: string, value: string) => applyTheme(document, { ...prefs(), theme_tokens: withToken(key, value) });
+  const previewToken = (key: string, value: string) => {
+    const preview = { ...prefs(), theme_tokens: withToken(key, value) };
+    applyTheme(document, preview);
+    previewFrameLook(preview);
+  };
 
   // The computed value stands in for a blank field, and seeds the colour
   // picker. It is read a microtask after the preferences change, once the

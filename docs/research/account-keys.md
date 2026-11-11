@@ -157,7 +157,6 @@ Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `wid
 | A server reset forces every device to pair again | Availability only. Every device sees a new root and asks for approval; without the recovery code, collection keys wrapped to the old key are lost. | Documented; recovery code backup |
 | Markdown pages still render in the main window | Page content not made by extensions is not in a frame. It goes through the existing sanitizer. | Render pages in a frame too |
 | Keychain holds a different device key than the legacy `localStorage` key | The legacy key cannot be imported. The app reports "this device has nowhere to keep its key" and does not use it. Removed on purpose; rare. | Offer an explicit choice of which key to keep |
-| Frame theme ignores the live token preview | A frame shows the saved theme, not the unsaved one while the person edits tokens in settings. | Send a restyle on the preview event |
 | The whole app stylesheet (about 150 KB) goes to each frame | Memory and message cost per view and widget; it also gives frame content the app's class names and CSS. | A smaller stylesheet for extension HTML |
 | Auto-height not confirmed in a real browser | Passed in jsdom. A headless Chromium render showed themed content, but resizing to fit was not confirmed. | Check in the desktop webview |
 
