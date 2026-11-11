@@ -676,15 +676,19 @@ pub struct Sealed {
 #[tauri::command(async)]
 pub fn keys_open(state: State<Keys>, account_id: String, records: Vec<Sealed>) -> Result<Vec<Option<String>>> {
     let inner = lock(&state)?;
-    Ok(records
+    Ok(open_records(&inner, &account_id, &records))
+}
+
+fn open_records(inner: &Inner, account_id: &str, records: &[Sealed]) -> Vec<Option<String>> {
+    records
         .iter()
         .map(|r| {
-            let key = held(&inner, &account_id, &r.extension_id, &r.collection, r.key_version).ok()?;
-            let aad = messages::record_aad(&account_id, &r.extension_id, &r.collection, &r.id, r.key_version);
+            let key = held(inner, account_id, &r.extension_id, &r.collection, r.key_version).ok()?;
+            let aad = messages::record_aad(account_id, &r.extension_id, &r.collection, &r.id, r.key_version);
             let plain = crypto::decrypt(key, &r.ciphertext, &aad).ok()?;
             String::from_utf8(plain.to_vec()).ok()
         })
-        .collect())
+        .collect()
 }
 
 #[tauri::command(async)]
