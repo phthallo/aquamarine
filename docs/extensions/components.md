@@ -378,6 +378,82 @@ The app draws the chart in the theme's accent color, with a tooltip on
 hover and a table for screen readers. Charts work in widgets as well as
 tabs.
 
+## ui.tabs
+
+```js
+const tabs = [
+  { label: "About", go: record.id },
+  { label: "Gifts", go: `${record.id}/gifts`, count: 3 }
+];
+aquamarine.ui.tabs(tabs, path, { label: `About ${name}` })
+```
+
+A row of tabs that split one record's page into sections. Each `go` is a
+path of the view, as for `data-go`. The tab whose `go` equals `current`
+(the second argument, usually the `path` that `render` received) is marked
+as the one shown. `count` shows a number next to the label and is left out
+when it is 0. `label` is the name a screen reader announces for the row;
+it defaults to "Sections".
+
+## ui.image
+
+```js
+aquamarine.ui.image(recipe.data.photo, { alt: recipe.data.name })
+aquamarine.ui.image(person.data.photo, { round: true })
+```
+
+Draws an image stored with `aquamarine.files.put`. `handle` is the string
+that `put` returned. `alt` is the text for a screen reader; leave it empty
+for a picture that only decorates. `round` crops the image to a small
+circle, for a portrait. Nothing shows when the handle is empty or the
+image cannot be opened, so you can pass `record.data.photo` without
+checking it. Needs no scope.
+
+## ui.imageInput
+
+```js
+html`<label class="ext-field"><span>Photo</span>${aquamarine.ui.imageInput("photo", { label: "Add a photo" })}</label>`
+```
+
+A form field for choosing a photo. The app shrinks it to at most 1024
+pixels a side and submits it as a JPEG `data:` URL in the field `name`.
+Nothing is submitted when no photo was chosen. `label` is the button's
+text and defaults to "Choose a photo".
+
+The field gives you a `data:` URL, not a stored file. Store it in the
+action, in this order: put the new file, update the record, and only then
+delete the old file. A failure part-way then leaves the record pointing at
+a file that exists.
+
+```js
+if (name === "save") {
+  const before = (await aquamarine.records.get("recipes", id)).data;
+  const recipe = { name: data.name };
+  if (String(data.photo).startsWith("data:image/")) recipe.photo = await aquamarine.files.put(data.photo);
+  await aquamarine.records.update("recipes", id, recipe);
+  if (recipe.photo && before.photo) await aquamarine.files.delete(before.photo).catch(() => {});
+}
+```
+
+A form that fails validation renders again without the chosen photo. To
+keep it, carry the `data:` URL in a hidden field, as the recipes
+extension does. Deleting a record does not delete its images: call
+`files.delete` first.
+
+## ui.mentions
+
+```js
+aquamarine.ui.mentions(record.id, { empty: `No notes mention ${name} yet. Type @ in a note to link them.` })
+```
+
+A list of links to the notes that refer to one of the extension's
+records, for a "Mentioned in" section. A note refers to a record when it
+holds a link inserted by one of the extension's `references` (see
+[Link records from notes](guide.md#7-link-records-from-notes)). The app
+fills the list in, so the extension needs no scope and never sees the
+notes. `empty` is the text shown when there are none. To get the notes
+into your own code, use `notes.mentioning(recordId)` with `read:notes`.
+
 ## Keyboard shortcuts
 
 Any button with `data-key` is clicked when the person presses that key
