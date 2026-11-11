@@ -2,7 +2,7 @@ use p256::SecretKey;
 use rand_core::OsRng;
 use serde_json::Value;
 
-use super::types::{CollectionGrant, IdentityIndex, IdentityKey, KeySignature, Member};
+use super::types::{CollectionGrant, CollectionIndex, IdentityIndex, IdentityKey, KeySignature, Member};
 use super::*;
 
 // Made by app/models/collection_crypto.rb (regenerate with a Rails runner
@@ -141,6 +141,38 @@ fn accepts_only_collection_grants_a_trusted_key_signed() {
     assert!(!trust::grant_signed(&grant, "a-2", &mine.encryption_public_key, &[&mine, &theirs]), "moved to another workspace");
     let swapped = CollectionGrant { wrapped_key: signed_grant(secret.as_ref(), &mine, &them.signing, "a-1", "recipes", "recipes", 1).unwrap().wrapped_key, ..grant.clone() };
     assert!(!trust::grant_signed(&swapped, "a-1", &mine.encryption_public_key, &[&mine, &theirs]), "wrapped key replaced");
+}
+
+#[test]
+fn opens_records_the_server_wrote_through_signed_collection_grants() {
+    let (me, stranger) = (Person::new(), Person::new());
+    let mine = me.key("me", 1, None);
+    let collection_key = crypto::decode(&ruby("collection_key")).unwrap();
+    // The stranger's grant claims to be signed by my key.
+    let grant = |signer: &Person, collection: &str| CollectionGrant {
+        signer_id: Some(mine.id.clone()),
+        ..signed_grant(&collection_key, &mine, &signer.signing, "a-1", "recipes", collection, 2).unwrap()
+    };
+    let grants = CollectionIndex { keys: vec![grant(&me, "recipes"), grant(&stranger, "drafts")] };
+    let mut inner = Inner {
+        unlocked: Some(Unlocked { key: mine.clone(), encryption: me.encryption.clone(), signing: Some(me.signing.clone()) }),
+        trusted: vec![mine.clone()],
+        ..Inner::default()
+    };
+    let device = SecretKey::random(&mut OsRng);
+    let mut status = Status::new("approved");
+    open_collection_keys(&mut inner, &mut status, "a-1", &grants, &device, &crypto::public_key_of(&device)).unwrap();
+    assert_eq!(status.skipped, 1, "the grant an untrusted key signed");
+
+    let sealed = |id: &str, collection: &str| Sealed {
+        id: id.into(),
+        extension_id: "recipes".into(),
+        collection: collection.into(),
+        key_version: 2,
+        ciphertext: ruby("record_ciphertext"),
+    };
+    let opened = open_records(&inner, "a-1", &[sealed("r-1", "recipes"), sealed("r-1", "drafts"), sealed("r-2", "recipes")]);
+    assert_eq!(opened, vec![Some(r#"{"name":"bread"}"#.to_string()), None, None]);
 }
 
 #[test]

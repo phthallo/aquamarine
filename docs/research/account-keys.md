@@ -157,7 +157,7 @@ Run:
 | --- | --- |
 | Rails integration tests, `test/integration/end_to_end_collections_test.rb` (18 tests) | Cover device registration, certificates, rotation, recovery check, shared workspaces, signed grants, member removal |
 | Client vitest, including `account_keys.test.ts` and the host tests for frames | Pass apart from the two flaky tests above |
-| Rust unit tests, `keys/tests.rs` (8 tests) | Ruby-made values read in Rust; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web |
+| Rust unit tests, `keys/tests.rs` (9 tests) | Ruby-made values read in Rust; a Ruby-written record opened through a signed account-key grant, as `keys_open` does; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web |
 | Headless Chromium render of a frame | Themed content shown |
 | Desktop `vite build` | Compiles. The Rust build was checked with the ACL commit, not after the frame CSP change |
 
