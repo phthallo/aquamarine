@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-rotate"
+description = "Enables the keys_rotate command without any pre-configured scope."
+commands.allow = ["keys_rotate"]
+
+[[permission]]
+identifier = "deny-keys-rotate"
+description = "Denies the keys_rotate command without any pre-configured scope."
+commands.deny = ["keys_rotate"]

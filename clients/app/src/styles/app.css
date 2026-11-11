@@ -1073,6 +1073,12 @@ button.page-row:hover { background: var(--surface-2); }
 
 /* Extension tabs. Extensions bring no CSS of their own, so these classes are the vocabulary they build with. */
 .ext-view-body[aria-busy="true"] { cursor: progress; }
+.ext-frame { display: block; width: 100%; border: 0; background: transparent; }
+.widget-body.ext-frame-host { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.widget-body.ext-frame-host > .empty { padding: 8px 12px; }
+.widget-body.ext-frame-host > .ext-frame-slot { flex: 1; min-height: 0; display: flex; }
+.widget-body.ext-frame-host > .ext-frame-slot[hidden] { display: none; }
+.widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
 .ext-error { margin-bottom: 16px; padding: 8px 12px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger); font-size: 14px; }
 .ext-html > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .ext-html > header h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }

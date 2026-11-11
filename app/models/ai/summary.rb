@@ -58,7 +58,7 @@ module Ai::Summary
     args = tool.sent_args(args)
     if args["id"].present?
       record = tool.extension.records(tool.extension_tool["collection"]).find_by(id: args["id"])
-      label = record && (record.payload["name"] || record.payload["title"])
+      label = record&.readable? && (record.payload["name"] || record.payload["title"])
     end
     label ||= args["name"] || args["title"] || args.values.find { _1.is_a?(String) && _1.present? }
     "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')}#{" #{quoted(label)}" if label.present?}"

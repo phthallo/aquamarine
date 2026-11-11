@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "keys",
+  "description": "Only the main window, loading the app's own files, may use the device key and the account key.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "allow-device-key-public",
+    "allow-device-key-create",
+    "allow-device-key-import",
+    "allow-keys-load",
+    "allow-keys-trust-approval",
+    "allow-keys-create",
+    "allow-keys-commit",
+    "allow-keys-approve",
+    "allow-keys-rotate",
+    "allow-keys-verify-member",
+    "allow-keys-safety-number",
+    "allow-keys-recover",
+    "allow-keys-open",
+    "allow-keys-seal",
+    "allow-keys-rekey",
+    "allow-keys-share",
+    "allow-keys-key-token",
+    "allow-keys-forget"
+  ]
+}

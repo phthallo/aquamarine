@@ -21,14 +21,20 @@ class McpController < ActionController::API
   private
 
   def resume_session
-    session_record = Session.resume(bearer_token) or return false
+    session_record = resume_bearer or return false
     Current.session = session_record
     Current.identity = session_record.identity
     Current.user = session_record.identity.user
+    Current.key_ring = session_record.key_ring
+    true
+  end
+
+  def key_tokens_allowed?
     true
   end
 
   def request_authentication
+    return render(json: { error: "too many failed token checks; try again later" }, status: :too_many_requests) if @throttled
     render json: { error: "unauthenticated" }, status: :unauthorized
   end
 

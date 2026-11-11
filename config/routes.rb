@@ -105,6 +105,14 @@ Rails.application.routes.draw do
       resources :notifications, only: %i[index update] do
         collection { post :read_all }
       end
+      resources :collection_keys, only: %i[index create] do
+        collection { put :device; post :countersign }
+      end
+      resource :identity_key, only: %i[show create destroy] do
+        put :rotate
+        post :grants
+        post :signatures
+      end
       get "search", to: "searches#show"
       get "report", to: "reports#show"
       post "ask", to: "asks#create"
@@ -112,6 +120,7 @@ Rails.application.routes.draw do
         get "extensions", to: "extensions#index"
         put "extensions/:extension_id", to: "extensions#update"
         delete "extensions/:extension_id", to: "extensions#destroy"
+        put "extensions/:extension_id/encryption/:collection", to: "extension_encryptions#update"
         scope "extensions/:extension_id/records/:collection", controller: :extension_records do
           get "/", action: :index
           post "/", action: :create

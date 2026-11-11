@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-trust-approval"
+description = "Enables the keys_trust_approval command without any pre-configured scope."
+commands.allow = ["keys_trust_approval"]
+
+[[permission]]
+identifier = "deny-keys-trust-approval"
+description = "Denies the keys_trust_approval command without any pre-configured scope."
+commands.deny = ["keys_trust_approval"]

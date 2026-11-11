@@ -115,7 +115,7 @@ settings/passkeys#update: "Renames a passkey."
 settings/passkeys#destroy: "Removes a passkey."
 
 settings/devices#index: "Every session of the signed-in identity: devices, extensions and browsers."
-settings/devices#create: "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks."
+settings/devices#create: "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at` and `grants`) it makes a token that carries collection keys; the device builds that token as `aqm_<id>.<secret>` and the response has no token."
 settings/devices#destroy: "Signs a session out. The session making the request uses `DELETE /session` instead."
 
 extensions#index: "The extensions registered in the workspace, with the collections and tools each declares."
@@ -127,6 +127,19 @@ extension_records#show: "One record."
 extension_records#create: "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
 extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
 extension_records#destroy: "Deletes a record."
+
+extension_encryptions#update: "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
+
+collection_keys#index: "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`), each with the key versions it holds. The app's own sessions only."
+collection_keys#create: "Adds wrapped keys from `grants`, each with `identity_key_id` (a member's account key) or `session_id` (a token that carries keys), `extension_id`, `collection`, `key_version`, `ephemeral_public_key` and `wrapped_key`. The app's own sessions only."
+identity_keys#show: "The signed-in person's account key: every version, this device's grant, the recovery grant, their devices with approval state, the workspace's other members' keys with the signatures made on them, and the collection keys wrapped to the current key. The app's own sessions only."
+identity_keys#create: "Creates the account key from `key`, `grant` (this device's, with its certificate), `recovery_grant` and optional `collection_keys` moved from this device. Refused while a current key exists."
+identity_keys#destroy: "Resets the account key: retires it and drops every grant and collection key wrapped to it."
+identity_keys#rotate: "Replaces the account key with a version signed by the current one, from `key`, device `grants`, `recovery_grant`, `collection_keys` covering every key the old version held, `signatures` and `revoke_session_ids`."
+identity_keys#grants: "Approves devices: each grant carries the key's private halves wrapped to the device and a certificate signed by the account key."
+identity_keys#signatures: "Signs other members' account keys after comparing safety numbers: each entry has `subject_id` and `signature`."
+collection_keys#countersign: "Re-signs keys another member wrapped to the signed-in person's account key with that key: each entry has `id` and `signature`. A desktop device that holds the whole account key only."
+collection_keys#device: "Registers this session's P-256 `public_key` once, so other devices can wrap keys for it."
 
 ai/settings#show: "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers."
 ai/settings#update: "Turns AI on or off with `ai_enabled` and answers the same shape as `GET /ai/settings`."

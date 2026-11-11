@@ -1,6 +1,7 @@
-// A tab an extension adds: HTML from the sandbox, cleaned before it reaches
-// the page, with forms and buttons turned into the view's actions. As with
-// widgets, nothing that loads a remote resource survives the cleaning.
+// A tab an extension adds: HTML from the sandbox, cleaned, then shown in a
+// sandboxed frame whose forms and buttons come back as the view's actions.
+// As with widgets, nothing that loads a remote resource survives the
+// cleaning.
 import { createEffect, createSignal, on, onCleanup, onMount, Show } from "solid-js";
 import DOMPurify from "dompurify";
 import { ChefHat, Users, BookOpen, Heart, Star, Box, type LucideProps } from "lucide-solid";
@@ -12,8 +13,8 @@ import { hostFor, type ViewToast } from "./host";
 import { openExternal } from "../platform";
 import { confirm } from "../screens/confirm";
 import { note } from "../notify";
-import { drawCharts, watchCharts, enhancePickers, enhanceReorder, enhanceMenus, noteTarget, shortcutTarget } from "./enhance";
-import { drawIcons } from "./icons";
+import { PAGE_ID, prepareHtml, suggestions } from "./enhance";
+import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 
 const PURIFY = {
@@ -45,26 +46,9 @@ export function extensionViewScreen(store: Store, nav: Nav, route: string): Scre
   return mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={extensionId} viewId={viewId} path={rest.join("/")} />, "page ext-view");
 }
 
-function fields(form: HTMLFormElement, submitter: HTMLElement | null) {
-  const out: Record<string, string | string[]> = {};
-  for (const [key, value] of new FormData(form, submitter instanceof HTMLButtonElement ? submitter : null)) {
-    if (typeof value !== "string") continue;
-    if (key.endsWith("[]")) ((out[key.slice(0, -2)] ||= []) as string[]).push(value);
-    else out[key] = value;
-  }
-  return out;
-}
-
-// Asks first when the element carries data-confirm (ui.confirm, or a form
-// built with `confirm`). Resolves true to go ahead.
-function confirmed(el: HTMLElement) {
-  const title = el.dataset.confirm;
-  if (!title) return Promise.resolve(true);
-  return confirm(title, {
-    body: el.dataset.confirmBody || undefined,
-    action: el.dataset.confirmLabel || undefined,
-    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger")
-  });
+function typing(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
 function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; viewId: string; path: string }) {
@@ -76,6 +60,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const entry = () => (store(), host()?.viewEntry(props.extensionId, props.viewId) || null);
   let generation = 0;
   let body: HTMLDivElement | undefined;
+  let slot: HTMLDivElement | undefined;
   const size = useTileSize(() => body);
 
   function load() {
@@ -83,7 +68,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     const n = ++generation;
     if (!h || !entry()) return;
     h.renderView(props.extensionId, props.viewId, props.path, size()).then(
-      (markup) => { if (n === generation) { setHtml(sanitizeView(markup)); setError(null); } },
+      (markup) => { if (n === generation) { setHtml(prepareHtml(sanitizeView(markup), props.store)); setError(null); } },
       (e) => { if (n === generation) setError((e as Error).message); }
     );
   }
@@ -91,21 +76,35 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // pane changes size class, not on every sync.
   createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size], load));
 
-  // Fills in what the cleaned HTML only marks: charts, pickers, sortable
-  // lists. Runs after each render has reached the page.
-  let unwatch = () => {};
-  createEffect(on(html, () => {
-    const root = body?.querySelector<HTMLElement>(".ext-html");
-    unwatch();
-    if (!root) return;
-    drawCharts(root);
-    drawIcons(root);
-    enhanceMenus(root);
-    unwatch = watchCharts(root);
-    enhancePickers(root, props.store);
-    enhanceReorder(root, (action, order) => act(action, { order }));
+  let frame: Frame | null = null;
+  let link: ReturnType<typeof connectFrame> | null = null;
+  function ensureFrame(h: NonNullable<ReturnType<typeof host>>) {
+    if (!frame) {
+      frame = h.makeFrame("view");
+      frame.el.setAttribute("title", entry()?.name || "Extension");
+      link = connectFrame(frame, {
+        go: (path) => props.nav.go(viewRoute(props.extensionId, props.viewId, path)),
+        note: (id) => { if (PAGE_ID.test(id)) props.nav.go(`page/${id}`); },
+        url: (url) => openExternal(url),
+        command: (name) => { host()?.runCommand(props.extensionId, name).catch((err) => setError(err.message)); },
+        act: (action, data, ask) => {
+          const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
+          yes.then((ok) => { if (ok) act(action, data); });
+        },
+        suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
+        height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
+      });
+    }
+    // The slot is new whenever the view comes back from its fallback.
+    if (slot && frame.el.parentElement !== slot) slot.append(frame.el);
+    return frame;
+  }
+  createEffect(on(html, (markup) => {
+    const h = host();
+    if (markup === null || !h) return;
+    ensureFrame(h).post({ t: "render", html: markup });
   }));
-  onCleanup(() => unwatch());
+  onCleanup(() => frame?.destroy());
 
   function toast(t: ViewToast) {
     const undo = t.undo;
@@ -128,77 +127,28 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     }
   }
 
-  function click(e: MouseEvent) {
-    const target = e.target as HTMLElement;
-    const go = target.closest<HTMLElement>("[data-go]");
-    if (go) {
-      e.preventDefault();
-      props.nav.go(viewRoute(props.extensionId, props.viewId, go.dataset.go || ""));
-      return;
-    }
-    const page = noteTarget(target);
-    if (page) {
-      e.preventDefault();
-      if (page.id) props.nav.go(`page/${page.id}`);
-      return;
-    }
-    const url = target.closest<HTMLElement>("[data-url]");
-    if (url) {
-      e.preventDefault();
-      if (/^https?:\/\//.test(url.dataset.url || "")) openExternal(url.dataset.url!);
-      return;
-    }
-    const command = target.closest<HTMLElement>("[data-command]");
-    if (command) {
-      e.preventDefault();
-      host()?.runCommand(props.extensionId, command.dataset.command!).catch((err) => setError(err.message));
-      return;
-    }
-    const button = target.closest<HTMLButtonElement>("button[data-action]");
-    // A submit button inside a form reaches the view through the submit event.
-    if (button && !(button.type === "submit" && button.form)) {
-      e.preventDefault();
-      const data = { value: button.dataset.value ?? button.value };
-      confirmed(button).then((yes) => { if (yes) act(button.dataset.action!, data); });
-    }
-  }
-
-  function change(e: Event) {
-    const input = e.target as HTMLInputElement | HTMLSelectElement;
-    if (!input.matches("input[data-action], select[data-action]")) return;
-    const checkbox = input instanceof HTMLInputElement && input.type === "checkbox";
-    const data: Record<string, unknown> = { value: checkbox ? input.checked : input.value };
-    if (input.dataset.value != null) data.item = input.dataset.value;
-    act(input.dataset.action!, data);
-  }
-
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    const form = e.target as HTMLFormElement;
-    if (!form.dataset.action) return;
-    const name = form.dataset.action;
-    const data = fields(form, e.submitter as HTMLElement | null);
-    confirmed(form).then((yes) => { if (yes) act(name, data); });
-  }
-
+  // A bare key pressed while the app has the keyboard clicks the frame's
+  // element marked with it, when this view is on screen and no dialog is.
+  // Presses inside the frame never reach this window.
   function key(e: KeyboardEvent) {
-    const el = body && shortcutTarget(body, e);
-    if (!el) return;
+    if (!frame || !link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+    if (frame.el.contains(e.target as Node)) return;
+    if (!body?.isConnected || (typeof body.checkVisibility === "function" && !body.checkVisibility())) return;
+    if (document.querySelector("[role='dialog'], [role='alertdialog']")) return;
+    const message = link.shortcut(e);
+    if (!message) return;
     e.preventDefault();
-    el.click();
+    frame.post(message);
   }
   onMount(() => window.addEventListener("keydown", key));
   onCleanup(() => window.removeEventListener("keydown", key));
 
-  // Dragging is the app's own; the extension's sortable lists use pointer events.
-  const block = (e: Event) => e.preventDefault();
   return (
-    <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined} onClick={click} onChange={change} onSubmit={submit} onAuxClick={block} onDragStart={block}>
+    <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       <Show when={entry()} fallback={<p class="empty">This tab's extension is not running. Turn it on in Settings → Extensions.</p>}>
-        <Show when={html() !== null} fallback={<p class="empty">Loading</p>}>
-          <div class="ext-html" innerHTML={html()!} />
-        </Show>
+        <Show when={html() === null}><p class="empty">Loading</p></Show>
+        <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>
     </div>
   );

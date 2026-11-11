@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keys-create"
+description = "Enables the keys_create command without any pre-configured scope."
+commands.allow = ["keys_create"]
+
+[[permission]]
+identifier = "deny-keys-create"
+description = "Denies the keys_create command without any pre-configured scope."
+commands.deny = ["keys_create"]

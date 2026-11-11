@@ -3,6 +3,7 @@ module Authentication
 
   included do
     before_action :set_request_context
+    before_action :refuse_token_in_query
     before_action :require_authentication
   end
 
@@ -22,25 +23,54 @@ module Authentication
     Current.ip_address = request.remote_ip
   end
 
+  # A key-carrying token in a URL ends up in proxy and browser history logs,
+  # so it is refused there even before it is checked.
+  def refuse_token_in_query
+    return unless request.query_string.include?("aqm_")
+    render json: { error: "send the token in the Authorization header, not the URL" }, status: :bad_request
+  end
+
   def require_authentication
     resume_session || request_authentication
   end
 
   def resume_session
-    session_record = Session.resume(cookies.signed[:session_token]) || Session.resume(bearer_token)
+    session_record = Session.resume(cookies.signed[:session_token]) || resume_bearer
     return false unless session_record
 
     Current.session = session_record
     Current.identity = session_record.identity
     Current.user = session_record.identity.user
+    Current.key_ring = session_record.key_ring
     true
+  end
+
+  # aqm_ token checks are counted per address, and an address over the
+  # limit is refused before its token is looked at.
+  def resume_bearer
+    token = bearer_token or return
+    return Session.resume(token) unless Session.key_token?(token)
+    return unless key_tokens_allowed?
+    if TokenThrottle.blocked?(request.remote_ip)
+      @throttled = true
+      return
+    end
+    session_record = Session.resume(token)
+    TokenThrottle.failed!(request.remote_ip) unless session_record
+    session_record
   end
 
   def bearer_token
     request.authorization.to_s[/\ABearer (.+)\z/, 1]
   end
 
+  # Key-carrying tokens are for the JSON API and /mcp, not the web pages.
+  def key_tokens_allowed?
+    false
+  end
+
   def request_authentication
+    return render(json: { error: "too many failed token checks; try again later" }, status: :too_many_requests) if @throttled
     if request.format.json? || bearer_token.present?
       render json: { error: "unauthenticated" }, status: :unauthorized
     else

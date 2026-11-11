@@ -3,6 +3,11 @@ class Identity < ApplicationRecord
   has_many :sessions, dependent: :destroy
   has_many :magic_links, dependent: :destroy
   has_one :user, dependent: :destroy
+  has_many :identity_keys, dependent: :destroy
+
+  def identity_key
+    identity_keys.current.first
+  end
 
   validates :email_address, presence: true, uniqueness: { case_sensitive: false },
     format: { with: URI::MailTo::EMAIL_REGEXP }

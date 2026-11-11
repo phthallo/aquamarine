@@ -324,7 +324,14 @@ export interface Device {
   user_agent: string | null;
   ip_address: string | null;
   last_used_at: string | null;
+  last_used_ip?: string | null;
   created_at: string;
+  expires_at?: string | null;
+  scopes?: string[] | null;
+  public_key?: string | null;
+  // A token made with collection keys: aqm_<id>.<secret>.
+  carries_keys?: boolean;
+  collection_keys?: { extension_id: string; collection: string; key_version: number }[];
   current: boolean;
   token?: string;
 }

@@ -161,6 +161,7 @@ class McpWorkspace
     user = @session.identity.user
     tool = Ai::Toolbox.new(user, @account).workspace_tool(name)
     return run(name, args) unless tool&.write
+    return call_encrypted(name, args, tool, user) if tool.extension&.encrypted?(tool.extension_tool["collection"])
 
     args = tool.sent_args(args)
     action = AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
@@ -168,6 +169,20 @@ class McpWorkspace
     executor = Ai::Executor.new(action)
     executor.apply!
     executor.response || failure(action.error || "failed")
+  end
+
+  # A write to an end-to-end encrypted collection skips the undo log, which
+  # would keep the arguments, a summary naming the record, and the old data
+  # in plain text. The change list shows only which tool ran on which id.
+  def call_encrypted(name, args, tool, user)
+    response = run(name, args)
+    unless response.error?
+      id = args[:id] || response.structured_content&.dig(:id) || response.structured_content&.dig("id")
+      AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
+        tool: name, arguments: { "id" => id }.compact, status: "applied", applied_at: Time.current,
+        summary: "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')} (end-to-end encrypted record)")
+    end
+    response
   end
 
   def run(name, args)
@@ -247,7 +262,7 @@ class McpWorkspace
     failure(e.message, **e.details)
   rescue ActiveRecord::RecordInvalid => e
     failure(e.record.errors.full_messages.to_sentence)
-  rescue ArgumentError, Date::Error => e
+  rescue ArgumentError, Date::Error, ExtensionRecord::Locked => e
     failure(e.message)
   end
 
@@ -267,7 +282,13 @@ class McpWorkspace
   end
 
   def run_extension(install, tool, args)
-    records = install.records(tool["collection"])
+    collection = tool["collection"]
+    # A token that carries keys reaches only the collections it has keys for.
+    holds = install.encrypted?(collection) && Current.key_ring&.holds?(install.extension_id, collection, install.key_version(collection))
+    if (install.encrypted?(collection) || Current.key_ring) && !holds
+      raise ExtensionRecord::Locked, "this token does not carry the key for #{install.extension_id}'s #{collection}"
+    end
+    records = install.records(collection)
     data = args.except(:id).deep_stringify_keys
     case tool["action"]
     when "list" then ExtensionRecord.search(records, query: args[:query], filter: args[:filter], limit: args[:limit], offset: args[:offset]).map { serialize(_1) }

@@ -113,6 +113,9 @@ class Ai::Executor
     action = tool.extension_tool["action"]
     return unless %w[update delete].include?(action)
     record = tool.extension.records(tool.extension_tool["collection"]).find(args[:id])
+    # An end-to-end encrypted record stays out of the undo log; the change
+    # itself is refused without the key.
+    return if record.ciphertext.present?
     snapshot = { "id" => record.id, "payload" => record.payload }
     return snapshot.merge("kind" => "extension_record") if action == "update"
     snapshot.merge("kind" => "recreate_extension_record", "extension_id" => record.extension_id, "collection" => record.collection)

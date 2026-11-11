@@ -1,0 +1,36 @@
+{
+  "ruby": {
+    "key": "OnYz6b3ApOPoFoMyB-iEJdQWAGDufQV2rQevSSL2zYY",
+    "plaintext": "{\"name\":\"Banana nut bread\"}",
+    "record_aad": "record|a1|recipes|recipes|r1|2",
+    "record": "v1.7UW4kFCtTlUMNfOj.FTwZcs3RkaW5MB5HP_ZYGcDeqIRrw4xwoxrKYy6dzPe7sEWSTjpCh17IAQ",
+    "secret": "IvY3FVNt-ly4oE4HqiIV68zSvRCiWCs6WBojw0hZ3js",
+    "secret_digest": "122c3f655baa63a1d7be4c2b48ac3b371cd1bb9941624746119088bdcc2480f4",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEM1QV06jF-8I14wHmpDepJMIKR2WBWV0RjxeRMvjDIATtcx_vxyiAvn8aMgQiYIkhITKA7O4GOnDMl_F4k-tpjg",
+    "encrypted_private_key": "v1.Y4gtKTVk9zRONWtI.mWfia4Og5102akgHmoz3P0FrE26-382Y4p8N-OcxR1SqV614A2NzlR4MM2t1R4hGU_4uiBJqWe8_m2_hioLg_KuLoLU5uFro7N4T-mOlDDJ7fxr1Rqr0U54VcpGLiLUU3WUUfNmakZ77OcYHrBw2AFUlftmvCAj35yiaCYGommMiHfI9Ro_e6RRfQBtqo5hB6ILauNJttHiuaQ",
+    "grant": {
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "key_version": 2,
+      "ephemeral_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqR2-8idnYWsxVDAUMIpiWoTjplxYLesKuWLilz64KZFRqT0ofAXZP6ImkrJnna0V95gBM5vKVylyiOrFfnIHhw",
+      "wrapped_key": "v1.Al3Ck3elIo_fpbLT.icEPkx5tgjpq2P2dlI_NezyVrgLTvfxscKefum2FoKzJe_RMDWfHi6EvoWhv55Xw"
+    }
+  },
+  "javascript": {
+    "key": "IQHRBA15KPfuR9EXAn_IvAb0tc39MTarZGiq8KxcktU",
+    "plaintext": "{\"name\":\"Banana nut bread\"}",
+    "record_aad": "record|a1|recipes|recipes|r1|2",
+    "record": "v1.Q_ovs9OOxGJgUTFJ.8zMeGn9ND6TGkQuNfRiMKyyYmntrO5wP-2Dxhmr4VsYzOUVKfs77GjoBSQ",
+    "secret": "jCrecANSbOJ1cmw6Ig8jOnuCO76z2of0LJLYbGmW-6s",
+    "secret_digest": "0729ea9ddabd08e198302898218ec85911e6bd81def8b36448d8ec55ef139b6a",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2JCdJ_jBn8p6i4hxZI6Lh6qL_rt5CEPvnkRY-s7k0hufwhw8UwGmR0IjPv-JFZ5xbtA9AuJmqynBN3LmIGiIIw",
+    "encrypted_private_key": "v1._W9QIUat5G4XSHNL.4EAR9sH6FR2mNRZdbJ-luONGoX91di9ywhU10ydYz41E7fmrgY1URmScPoLURaF8BS-bENcZ2MSlWS58yJWZKdOZUqhWYoqSMSzEWAtftE8wl997HRDlWjjAOc58TXREprqDzz_OU67mu9QxtzEIAR4xXGv2io0SPLgEKgqr9-ehUCnU9DIxl1JZh8qHeG-YYA6LhhQ25XDdQA",
+    "grant": {
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "key_version": 2,
+      "ephemeral_public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDkvTI4Lmih_7nI3ZqvSN3GfhiMfH_qNCuTy2kMKXGd4FybBFnWDkT6A0GddFzwGayc5QYJDthn11n3s2doxKiQ",
+      "wrapped_key": "v1.gWANkaLra2xhRPlK.c0i8MytRveMqBcotcvYEWlT3RunuH4IPB1kTs0HtBLU6umDqKsmjjET9pBoOfRkT"
+    }
+  }
+}

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
-import { settingsScreen, SETTINGS_TABS } from "../src/screens/settings";
+import { settingsScreen, SETTINGS_TABS, onThemeTab } from "../src/screens/settings";
 import { PREFERENCE_GROUPS } from "../src/preference_fields.js";
 import { PRESETS, exportTheme, snapshot } from "../src/theme";
 import { saveFile } from "../src/platform.js";
@@ -33,11 +33,11 @@ describe("settings", () => {
   it("shows every preference on its group's tab", async () => {
     const { el, show } = await open({ font: "serif", work_days: ["monday"], focus_minutes: 25, ai_enabled: false, timezone: "Europe/London", custom_css: "" });
     expect([...el.querySelectorAll("[role=tab]")].map((t) => t.textContent)).toEqual([...SETTINGS_TABS]);
-    for (const group of PREFERENCE_GROUPS as { name: string; fields: { key: string; label: string; type: string }[] }[]) {
+    for (const group of PREFERENCE_GROUPS) {
       for (const field of group.fields) {
         // The presets and colour overrides on the Theme tab set these.
         if (field.key === "theme" || field.key === "accent") continue;
-        show(field.type === "css" ? "Theme" : group.name);
+        show(onThemeTab(field) ? "Theme" : group.name);
         const labels = [...el.querySelectorAll(".row > div > label")].map((n) => n.textContent);
         expect(labels, field.key).toContain(field.label);
       }

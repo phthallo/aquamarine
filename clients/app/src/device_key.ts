@@ -1,0 +1,173 @@
+// Where this device keeps the P-256 key its account key is wrapped to. No
+// store hands out the private key: the desktop app keeps it in the OS
+// keychain and opens what is wrapped to it in Rust (src-tauri/src/keys), so
+// a keychain key has no `derive` here; a browser keeps a non-extractable
+// CryptoKey in IndexedDB.
+import * as cc from "./collection_crypto";
+import { inTauri } from "./platform";
+
+export interface DeviceKey { publicKey: string; derive?: cc.Derive }
+
+// "memory" keys are gone once the app closes.
+type Where = "keychain" | "app" | "memory";
+
+interface KeyStore {
+  where: Where;
+  keys(): Promise<DeviceKey[]>;
+  create(): Promise<DeviceKey>;
+  import(pkcs8: Uint8Array): Promise<DeviceKey>;
+}
+
+interface Saved { publicKey: string; privateKey: CryptoKey }
+
+// Non-extractable WebCrypto keys over `persist`.
+function webCryptoStore(where: Where, persist: { read(): Promise<Saved | undefined>; write(saved: Saved): Promise<void> }): KeyStore {
+  const key = (saved: Saved): DeviceKey => ({ publicKey: saved.publicKey, derive: cc.deriveWith(saved.privateKey) });
+  const save = async (saved: Saved) => { await persist.write(saved); return key(saved); };
+  return {
+    where,
+    async keys() {
+      const saved = await persist.read();
+      return saved ? [key(saved)] : [];
+    },
+    async create() { return save(await cc.generateKeyPair()); },
+    async import(pkcs8) {
+      const privateKey = await cc.importPrivateKey(pkcs8);
+      const exportable = await cc.importPrivateKey(pkcs8, true);
+      return save({ publicKey: await cc.publicKeyOf(exportable), privateKey });
+    }
+  };
+}
+
+function memoryStore(): KeyStore {
+  let saved: Saved | undefined;
+  return webCryptoStore("memory", { read: async () => saved, write: async (s) => { saved = s; } });
+}
+
+const DB = "aquamarine_device_key";
+const STORE = "keys";
+const NAME = "collection_device_key";
+
+function request<T>(req: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function withStore<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const open = indexedDB.open(DB, 1);
+  open.onupgradeneeded = () => open.result.createObjectStore(STORE);
+  const db = await request(open);
+  try {
+    const tx = db.transaction(STORE, mode);
+    const result = await request(fn(tx.objectStore(STORE)));
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
+// IndexedDB stores the CryptoKey itself, so it never has to be exported.
+function indexedDbStore(): KeyStore {
+  return webCryptoStore("app", {
+    read: () => withStore("readonly", (s) => s.get(NAME) as IDBRequest<Saved | undefined>),
+    write: async (saved) => { await withStore("readwrite", (s) => s.put(saved, NAME)); }
+  });
+}
+
+// What the Rust side reports; see `Error` in src-tauri/src/device_key.rs.
+class KeychainError extends Error {
+  constructor(readonly kind: string, message: string) { super(message); }
+}
+
+async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    const { kind = "other", message = String(e) } = (e && typeof e === "object" ? e : {}) as { kind?: string; message?: string };
+    throw new KeychainError(kind, message);
+  }
+}
+
+function keychainStore(): KeyStore {
+  const key = (publicKey: string): DeviceKey => ({ publicKey });
+  return {
+    where: "keychain",
+    async keys() {
+      const publicKey = await invoke<string | null>("device_key_public");
+      return publicKey ? [key(publicKey)] : [];
+    },
+    async create() { return key(await invoke<string>("device_key_create")); },
+    async import(pkcs8) { return key(await invoke<string>("device_key_import", { pkcs8: cc.encode(pkcs8) })); }
+  };
+}
+
+const LOCKED = "The system keychain did not give access to this device's key. Unlock it and try again.";
+
+// The stores in order of preference. A store moves aside only when it says
+// it cannot work on this system ("unavailable"); a locked keychain is an
+// error, so a dismissed prompt never moves the key somewhere weaker.
+export class DeviceKeys {
+  private stores: KeyStore[];
+  // Set once the keychain reported that this system has none.
+  keychainUnavailable = false;
+
+  constructor(stores: KeyStore[]) {
+    this.stores = stores;
+  }
+
+  // Runs `fn` on each usable store in turn, until one answers or `all`
+  // asks for every answer. Moves past a store that reported a kind in
+  // `pass`, and past a keychain this system lacks.
+  private async run<T>(fn: (store: KeyStore) => Promise<T>, all: boolean, pass: string[] = []): Promise<[T, KeyStore][]> {
+    const answers: [T, KeyStore][] = [];
+    for (const store of this.stores) {
+      if (store.where === "keychain" && this.keychainUnavailable) continue;
+      try {
+        answers.push([await fn(store), store]);
+        if (!all) break;
+      } catch (e) {
+        if (!(e instanceof KeychainError)) throw e;
+        if (e.kind === "locked") throw new Error(LOCKED);
+        if (e.kind === "unavailable") this.keychainUnavailable = true;
+        else if (!pass.includes(e.kind)) throw e;
+      }
+    }
+    return answers;
+  }
+
+  private async first<T>(fn: (store: KeyStore) => Promise<T>, pass?: string[]): Promise<[T, KeyStore]> {
+    const [answer] = await this.run(fn, false, pass);
+    if (!answer) throw new Error("this device has nowhere to keep its key");
+    return answer;
+  }
+
+  // Every key the device holds, keychain first.
+  async keys(): Promise<DeviceKey[]> {
+    return (await this.run((s) => s.keys(), true)).flatMap(([keys]) => keys);
+  }
+
+  async create(): Promise<DeviceKey> {
+    return (await this.first((s) => s.create()))[0];
+  }
+
+  // A key that the keychain cannot take because it holds another goes to
+  // the next store; the server's public key decides which one is used.
+  async import(pkcs8: Uint8Array): Promise<{ key: DeviceKey; durable: boolean }> {
+    const [key, store] = await this.first((s) => s.import(pkcs8), ["conflict"]);
+    return { key, durable: store.where !== "memory" };
+  }
+}
+
+export function deviceKeys(): DeviceKeys {
+  const browser = typeof indexedDB === "undefined" ? memoryStore() : indexedDbStore();
+  // The desktop's Rust side falls back to a file itself when the system has
+  // no keychain, so the key never moves into the webview.
+  return new DeviceKeys(inTauri() ? [keychainStore()] : [browser]);
+}

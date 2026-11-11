@@ -1,0 +1,172 @@
+# Account keys, verified identities, the Rust key core and extension frames
+
+Branch `feat/account-keys`, on top of `feat/key-wrapped-tokens` (see `key-wrapped-tokens.md`). Commits: `f1fe1f0` (account keys and verified identities, server and app), `fc97f3d` (device key in the OS keychain or a non-extractable CryptoKey), `2ac31f4` (ACL for key commands), `5dacfcc` (extension views and widgets in sandboxed iframes), `05d2f86` (forget opened collection keys when the server holds another device key).
+
+## Overview
+
+Before this branch, each collection key was wrapped to every device (and key token) separately, and the webview held or used the device key. This branch changes four things:
+
+1. A per-person account key sits above the devices. Collection keys are wrapped to it, so a new device needs one approval instead of one wrapped copy per collection.
+2. Account keys are signed, rotations are chained, devices get certificates, grants are signed and members verify each other. The server can no longer add a key of its own without a device noticing.
+3. On desktop, every private key is handled in Rust. The webview sends server data in and receives results.
+4. Extension views and widgets no longer render in the main webview. They render in sandboxed iframes that can only talk to the app through a validated message protocol.
+
+Product decision: the web build can read and write encrypted collections but cannot set up keys, approve devices, re-key or share. Only the desktop app can.
+
+The server is still not trusted with plaintext, but it still sees a key token's secret on each request that uses one. That hole is unchanged from `key-wrapped-tokens.md`.
+
+## 1. Account key
+
+The server calls it the identity key (`app/models/identity_key.rb`). One version holds three P-256 pairs:
+
+- an encryption pair, which collection keys are wrapped to
+- a signing pair (ECDSA), which signs devices, rotations, grants and other people's keys
+- a recovery pair, derived from a recovery code
+
+How it works:
+
+- **First key.** A desktop makes the three pairs and a recovery code (32 characters from a 32-letter alphabet, 160 bits). The server stores the public keys, a self-signature, a `recovery_check` (an HMAC made with the recovery code) and two kinds of wrapped private halves: one to the creating device, one to the recovery public key.
+- **New device.** A device registers its public key and shows a pairing code. An already approved desktop shows the same code in a native dialog and, on confirmation, wraps the account key to the new device and signs a certificate for it. A desktop is approved as `full` (gets the signing half and can approve others). A browser is approved as `decrypt` only (gets the encryption half).
+- **Collection keys.** Wrapped to the account key's encryption public key, with a signature by the granter's account key.
+- **Rotation.** A new version is signed by the previous version's signing key. It is made when a device is revoked. Only devices the old key certified get the new one. The desktop re-wraps every collection key it can open and re-signs the member verifications it holds. The device then re-keys each encrypted collection through the existing re-key endpoint.
+- **Reset.** A key made from scratch (first key, or after every device is gone) must carry a `recovery_check` and has no rotation signature. Devices do not follow a new root; they ask the person to approve it again.
+- **Recovery.** `keys_recover` checks the code against the root key's `recovery_check`, checks that the current key follows from that root by signatures, opens the recovery copy, and wraps the key to the current device.
+- **Members.** A member's collection keys are wrapped to that member's account key, using keys this device has verified (part 2).
+
+Main files:
+
+- Server: `app/models/identity_key.rb`, `identity_key_grant.rb`, `identity_key_signature.rb`, `collection_key_grants.rb`, `app/controllers/api/v1/identity_keys_controller.rb`, `collection_keys_controller.rb`
+- Client: `clients/app/src/account_keys.ts` (one interface, two backends), `collection_keys.ts`
+
+## 2. Verified identities
+
+- **Self-signature.** Each version signs its own public keys. A version is checked by `IdentityKey#signatures_verify` on the server and again by every device.
+- **Rotation chain.** Version n+1 carries a signature by version n over `rotate|<message>`. A device that trusts version n follows the chain forward and stops at any gap, unsigned version or new root.
+- **Device certificates.** The account key signs `device|identity|version|session|public key|full-or-decrypt`. The server refuses a device grant without a valid certificate (`IdentityKeyGrant#certificate_verifies`).
+- **Grant signatures.** A collection key grant carries the granter's signature over the recipient key, the ephemeral key and the wrapped value. A device opens a grant only when a key it trusts signed it.
+- **Member verification.** Two members compare a six-digit safety number computed from both keys. Each then signs the other's key (`IdentityKeySignature`). A device wraps keys only to member keys that one of its own trusted keys signed, and follows that member's rotations.
+- **Pinning.** Each device keeps a pin (identity, version, signing public key) of its own person's key. The pin is set when the key is made on the device, approved after the person compares the pairing code, or recovered. Everything else is derived from it.
+- **Web app.** It shows a pairing code, and after the person confirms writes the pin and then checks the same chains and signatures with WebCrypto. It trusts only grants its own key signed. It does not verify members.
+
+Main files:
+
+- Server: `app/models/collection_crypto.rb` (message formats), `identity_key_signature.rb`
+- Rust: `clients/app/src-tauri/src/keys/trust.rs`, `messages.rs`
+- Web: `clients/app/src/account_keys.ts` (`webBackend`, `chain`)
+
+## 3. Trusted Rust core on desktop
+
+All private keys are used in `clients/app/src-tauri/src/keys/`. The webview calls commands such as `keys_load`, `keys_open`, `keys_seal`, `keys_approve`, `keys_rekey`.
+
+What is stored where:
+
+| Secret | Location |
+| --- | --- |
+| Device key | OS keychain, or a file (mode 0600) in the app data folder when the system has no keychain (`keys/store.rs`, `device_key.rs`) |
+| Pin of the trusted account key | Same store |
+| Account key private halves | Not stored locally. Wrapped to the device on the server, opened in Rust on each load, kept in memory |
+| Collection keys | Memory only. Opened from grants on each load, dropped on sign-out (`keys_forget`) |
+| Recovery code | Shown once in a native dialog after the key is stored. Never stored |
+
+Native dialogs (`ask` in `keys/mod.rs`) appear for:
+
+- confirming the pairing code on a new device (`keys_trust_approval`)
+- approving a device (`keys_approve`)
+- verifying a member (`keys_verify_member`)
+- making a new account key after a reset (`keys_create` when keys already exist)
+- showing the recovery code (`keys_commit`)
+
+The first account key, rotation and revoke (`keys_rotate`), re-key, sharing with a verified member and making a key token do not ask. Their protection is that the webview must already be the legitimate caller (see holes).
+
+Every server value is checked in Rust before use: grants need a trusted signer, devices need a certificate, a newly stored key must equal what the device made (`keys_commit`), and `keys_rekey` and `keys_share` only accept member keys already in the trusted set.
+
+ACL: `src-tauri/build.rs` lists the app's commands, so each needs a permission. `capabilities/keys.json` grants those permissions to the `main` window only, and only when it loads local files (`"local": true`). A frame or another window cannot call them.
+
+## 4. Untrusted content out of the main webview
+
+Extension code already ran in a worker sandbox (`sandbox.ts`, `relay.js`). This branch moves its output out of the main DOM:
+
+- `frame_host.ts` creates an `<iframe sandbox="allow-scripts" srcdoc=...>`. The origin is opaque, so the frame has no access to the app's DOM, storage or Tauri IPC.
+- The frame has its own CSP: `default-src 'none'; script-src 'unsafe-inline' blob:`. No network, no images, no fonts.
+- The host sends the already-cleaned HTML and a style snapshot over a `MessageChannel`. `frame.js` draws charts, pickers and menus and reports clicks, form sends and key presses.
+- `connectFrame` checks the shape and size of every message. Opening a link (`url`), running a command and sending an action (`act`) are honoured only while `navigator.userActivation.isActive`.
+- The theme arrives as a snapshot: the app stylesheet, the theme sheets and, if the preference `custom_css_in_extensions` is on, the person's custom CSS. The preference defaults to off.
+- Keys: a frame can forward a key press only if it has a modifier or is Escape.
+
+Main files: `extensions/frame_host.ts`, `frame.js`, `relay.js`, `view.tsx`, `widget.tsx`, `app/models/account/preferences.rb`.
+
+## Trust boundaries
+
+| Layer | Can do | Cannot do |
+| --- | --- | --- |
+| Server (honest or not) | Store ciphertext, public keys, wrapped keys, signatures; see key-token secrets per request; withhold or reorder data; refuse service | Read records, add an account key or a holder that a device will trust without a signature from a pinned key, make a device accept a new root without the person approving |
+| Server that changes its code | Log key-token secrets and read what those tokens hold; omit devices from lists | Anything else above |
+| Browser app | Decrypt and write with keys signed by its own pinned key; show pairing codes | Approve devices, rotate, re-key, share, verify members, recover |
+| Desktop main webview | Call the key commands, including `keys_open`, while it runs | Read a private key; approve, verify or reset without the native dialog |
+| Extension frame | Draw its HTML; send validated messages; ask for page and tag suggestions | Reach app DOM, storage, IPC or the network; open links or run commands without a user press |
+| Rust core | Hold all private keys; refuse untrusted server data | Know that its caller is not compromised |
+| OS keychain | Protect the device key at rest | Protect against code running as the same user |
+
+## Known holes
+
+### High
+
+| Hole | Impact | Possible fix |
+| --- | --- | --- |
+| `keys_open` can be called in a loop by a compromised main webview | Script in the main webview (an XSS, a bad dependency) can ask Rust to decrypt every record of every collection this device holds, and send it out, since the app CSP allows `connect-src http: https:`. The ACL limits callers to the main window, not to legitimate ones. | Return plaintext only for records the current view asked for; rate limit and cap `keys_open`; native confirmation for bulk reads; tighter app CSP |
+| A removed member keeps the collection keys they already opened | A member who left can still decrypt anything written under keys they opened, and keep copies of it, until someone re-keys by hand. The server drops their grants but not their memory. | Re-key automatically when a member is removed |
+| The server sees a key-token secret on each request | A modified server reads everything the token holds. Unchanged from the earlier design. | Local relay; reproducible builds; short expiry |
+
+### Medium
+
+| Hole | Impact | Possible fix |
+| --- | --- | --- |
+| Public keys of key-token holders are not verified | During a re-key the device wraps the new key for every token holder the server lists. A modified server can add its own public key and receive the new key. | Pin token public keys on the device that made the token and wrap only to those |
+| The web app trusts only grants its own key signed | Keys shared by a verified member stay unreadable in a browser until a desktop countersigns them (`status.countersign`). Not a leak, but a missing feature that looks like a failure. | Desktop countersigns on its next load (partly done); show the reason in the web UI |
+| Legacy unsigned session grants are still accepted, then migrated | Grants wrapped to a device by another device of the same person carry no signature. A server that planted such a grant would have it accepted until the next load migrates it. Only a key wrapped to this device's own public key by a device holding the real key can be opened, so the risk is limited to the server forging a wrong key for a collection. | Remove the legacy path after a deadline; reject legacy grants for collections that have a signed grant |
+| Recovery code is typed into the webview | A compromised webview can capture it and rebuild the account key. It is only needed on recovery. | A native input dialog for the code |
+| Web pin lives in `localStorage` | Script from the same origin can overwrite it and make the browser trust a different account key. The desktop keeps the pin in the keychain or file. | Store the pin in IndexedDB with a non-extractable key signature; or require a desktop to confirm browser pins |
+| The Tauri ACL has not been checked at runtime | The permission list was built and compiled, but no run confirmed that a non-main window or a frame gets a denial and that the main window still works. A wrong identifier would break the app or leave commands open. | Run the app and call a command from a second window and from a frame |
+| User activation in a frame for WebKitGTK | `navigator.userActivation` may not carry from the frame to the parent window on Linux. If not, links, commands and actions from frames are refused. | Check on the target platforms; if it fails, relay a trusted pointer event from the frame |
+| The activation check is narrower than it reads | Only `url`, `command` and `act` are checked. `go`, `note`, `suggest`, `keydown` and `height` are not. A frame can navigate to a page or note, or dispatch a synthetic `keydown` with a modifier on its own element, without a user press. `activated()` also returns true when `navigator.userActivation` does not exist. | Require activation for `go` and `note`; limit forwarded shortcuts to a list; deny when the API is missing |
+
+### Low
+
+| Hole | Impact | Possible fix |
+| --- | --- | --- |
+| A server reset forces every device to pair again | Availability only. Every device sees a new root and asks for approval; without the recovery code, collection keys wrapped to the old key are lost. | Documented; recovery code backup |
+| No test vector for Rust signature to Ruby verification | The Ruby to Rust and Ruby to web directions are tested (`keys/ruby_vectors.json`, `account_key_fixture.ts`). A change in how Rust encodes a signature would be caught only by the integration tests if they use a Rust-made value, and they do not. | Add a vector made by Rust and verified in `collection_crypto_test.rb` |
+| Recovery code input does not fix confusable characters | The alphabet leaves out I, L, O and 1. `recovery_keys` uppercases and drops non-alphanumeric characters but does not map O to 0 or I/L to 1, so a mistyped O gives "does not match" instead of working. | Map O to 0, I and L to 1 before deriving |
+| Markdown pages still render in the main window | Page content not made by extensions is not in a frame. It goes through the existing sanitizer. | Render pages in a frame too |
+| Keychain holds a different device key than the legacy `localStorage` key | The legacy key cannot be imported. The app reports "this device has nowhere to keep its key" and does not use it. Removed on purpose; rare. | Offer an explicit choice of which key to keep |
+| Frame theme ignores the live token preview | A frame shows the saved theme, not the unsaved one while the person edits tokens in settings. | Send a restyle on the preview event |
+| The whole app stylesheet (about 150 KB) goes to each frame | Memory and message cost per view and widget; it also gives frame content the app's class names and CSS. | A smaller stylesheet for extension HTML |
+| Auto-height not confirmed in a real browser | Passed in jsdom. A headless Chromium render showed themed content, but resizing to fit was not confirmed. | Check in the desktop webview |
+| `suggest` exposes page titles and tags to frame content | Limited by the frame CSP (no network). `suggest` itself is not checked for activation. | Return only results for the focused picker; limit rate |
+
+### Tests
+
+- `palette.test.tsx` is flaky.
+- `theme.test.ts` fails only in a full single-worker run, because another file leaves an extra `<style>` element in `head`. It was not confirmed whether this predates the branch.
+
+## Verification
+
+Run:
+
+| Check | Result |
+| --- | --- |
+| Rails integration tests, `test/integration/end_to_end_collections_test.rb` (18 tests) | Cover device registration, certificates, rotation, recovery check, shared workspaces, signed grants, member removal |
+| Client vitest, including `account_keys.test.ts` and the host tests for frames | Pass apart from the two flaky tests above |
+| Rust unit tests, `keys/tests.rs` (8 tests) | Ruby-made values read in Rust; chain following; member trust; signed grants only; device grant opens only for its key; recovery code rebuilds keys; safety number agreement with web; digits match web |
+| Headless Chromium render of a frame | Themed content shown |
+| Desktop `vite build` | Compiles. The Rust build was checked with the ACL commit, not after the frame CSP change |
+
+Not verified:
+
+- The Tauri ACL at runtime, with a second window or a frame
+- User activation from a frame to its parent in WebKitGTK
+- Frame auto-height in a real browser
+- Native dialogs on any OS (not launched)
+- Keychain behaviour with a locked keychain or no Secret Service, beyond reading the code
+- Rust signature verified by Ruby
+- Whether the two flaky tests failed before this branch

@@ -1,0 +1,565 @@
+// What runs inside an extension view's or widget's frame: a sandboxed
+// iframe with an opaque origin, so nothing in it can reach the app's
+// window, storage or native commands. The app sends HTML it already
+// cleaned and the look to apply; this script draws charts, menus, pickers
+// and sortable lists, and reports clicks, form sends and key presses back
+// as messages. Everything it adds is built with DOM calls, never from the
+// extension's markup.
+//
+// Plain JavaScript with no imports: frame_host.ts sends this file's text
+// into the frame, the way sandbox.ts sends guest.js into the worker.
+
+var SVG = "http://www.w3.org/2000/svg";
+var SUGGESTIONS = 8;
+
+// Charts -----------------------------------------------------------------------
+
+function readPoints(el) {
+  try {
+    var raw = JSON.parse(el.dataset.points || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((p) => Array.isArray(p) && Number.isFinite(Number(p[1]))).map((p) => [String(p[0]), Number(p[1]), String(p[2] ?? p[1])]);
+  } catch {
+    return [];
+  }
+}
+
+function svg(doc, tag, attrs, parent) {
+  var el = doc.createElementNS(SVG, tag);
+  for (var [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  if (parent) parent.append(el);
+  return el;
+}
+
+// A bar whose end away from the baseline is rounded by up to 4px.
+function barPath(x, w, y0, y1) {
+  var up = y1 < y0;
+  var h = Math.abs(y0 - y1);
+  var r = Math.min(4, w / 2, h);
+  if (h < 0.5) return "";
+  var top = up ? y1 : y0;
+  var bottom = up ? y0 : y1;
+  return up
+    ? `M${x},${bottom}V${top + r}Q${x},${top} ${x + r},${top}H${x + w - r}Q${x + w},${top} ${x + w},${top + r}V${bottom}Z`
+    : `M${x},${top}V${bottom - r}Q${x},${bottom} ${x + r},${bottom}H${x + w - r}Q${x + w},${bottom} ${x + w},${bottom - r}V${top}Z`;
+}
+
+function niceMax(v) {
+  if (v <= 0) return 0;
+  var step = 10 ** Math.floor(Math.log10(v));
+  return [1, 2, 2.5, 5, 10].map((m) => m * step).find((n) => n >= v);
+}
+
+function drawChart(fig) {
+  var doc = fig.ownerDocument;
+  var type = fig.dataset.chart;
+  var points = readPoints(fig);
+  fig.querySelectorAll(":scope > svg, :scope > .ext-chart-tip").forEach((n) => n.remove());
+  if (!points.length || (type !== "bar" && type !== "line" && type !== "spark")) return;
+  var spark = type === "spark";
+  var width = Math.max(fig.clientWidth || 0, spark ? 80 : 240);
+  var height = spark ? 32 : 160;
+  var pad = spark ? { l: 2, r: 4, t: 4, b: 4 } : { l: 40, r: 8, t: 8, b: 22 };
+  var values = points.map((p) => p[1]);
+  var lo = Math.min(0, ...values);
+  var hi = spark ? Math.max(...values) : niceMax(Math.max(0, ...values));
+  var min = spark ? Math.min(...values) : lo;
+  var span = hi - min || 1;
+  var plotW = width - pad.l - pad.r;
+  var plotH = height - pad.t - pad.b;
+  var y = (v) => pad.t + plotH - ((v - min) / span) * plotH;
+
+  var root = svg(doc, "svg", { viewBox: `0 0 ${width} ${height}`, width, height, "aria-hidden": "true", class: `ext-chart-svg ${type}` });
+  var tip = doc.createElement("div");
+  tip.className = "ext-chart-tip";
+  tip.hidden = true;
+
+  if (!spark) {
+    // Baseline and top gridline only, with their values.
+    for (var v of [lo, hi].filter((v, i, a) => a.indexOf(v) === i)) {
+      svg(doc, "line", { x1: pad.l, x2: width - pad.r, y1: y(v), y2: y(v), class: v === 0 ? "axis" : "grid" }, root);
+      var label = svg(doc, "text", { x: pad.l - 6, y: y(v), "text-anchor": "end", "dominant-baseline": "middle", class: "tick" }, root);
+      label.textContent = Number.isInteger(v) ? String(v) : v.toFixed(1);
+    }
+  }
+
+  var step = plotW / points.length;
+  var xAt = (i) => (type === "bar" ? pad.l + step * i + step / 2 : pad.l + (points.length === 1 ? plotW / 2 : (plotW * i) / (points.length - 1)));
+  var marks = [];
+
+  if (type === "bar") {
+    var w = Math.max(2, Math.min(32, step - 2, step * 0.7));
+    points.forEach(([, v], i) => {
+      var d = barPath(xAt(i) - w / 2, w, y(0), y(v));
+      marks.push(svg(doc, "path", { d: d || `M${xAt(i) - w / 2},${y(0)}h${w}`, class: "mark" }, root));
+    });
+  } else {
+    var line = points.map(([, v], i) => `${i ? "L" : "M"}${xAt(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    svg(doc, "path", { d: line, class: "line" }, root);
+    if (spark) svg(doc, "circle", { cx: xAt(points.length - 1), cy: y(values[values.length - 1]), r: 2.5, class: "dot" }, root);
+  }
+
+  if (!spark) {
+    // X labels: all of them when they fit, otherwise the first and last.
+    var every = points.length * 48 <= plotW;
+    points.forEach(([label], i) => {
+      if (!every && i !== 0 && i !== points.length - 1) return;
+      var anchor = every || type === "bar" ? "middle" : i === 0 ? "start" : "end";
+      var t = svg(doc, "text", { x: xAt(i), y: height - 6, "text-anchor": anchor, class: "tick" }, root);
+      t.textContent = label;
+    });
+  }
+
+  // Hover: the nearest point, with a crosshair on line charts.
+  var cross = type === "bar" ? null : svg(doc, "line", { y1: pad.t, y2: pad.t + plotH, class: "cross", visibility: "hidden" }, root);
+  var dot = type === "bar" ? null : svg(doc, "circle", { r: 4, class: "hover-dot", visibility: "hidden" }, root);
+  root.addEventListener("pointerleave", () => {
+    tip.hidden = true;
+    cross?.setAttribute("visibility", "hidden");
+    dot?.setAttribute("visibility", "hidden");
+    marks.forEach((m) => m.classList.remove("active"));
+  });
+  root.addEventListener("pointermove", (e) => {
+    var box = root.getBoundingClientRect();
+    var px = ((e.clientX - box.left) / (box.width || width)) * width;
+    var i = type === "bar" ? Math.floor((px - pad.l) / step) : Math.round(((px - pad.l) / (plotW || 1)) * (points.length - 1));
+    i = Math.max(0, Math.min(points.length - 1, i));
+    var [label, v, shown] = points[i];
+    marks.forEach((m, j) => m.classList.toggle("active", j === i));
+    cross?.setAttribute("x1", String(xAt(i)));
+    cross?.setAttribute("x2", String(xAt(i)));
+    cross?.setAttribute("visibility", "visible");
+    dot?.setAttribute("cx", String(xAt(i)));
+    dot?.setAttribute("cy", String(y(v)));
+    dot?.setAttribute("visibility", "visible");
+    tip.textContent = spark ? shown : `${label}: ${shown}`;
+    tip.hidden = false;
+    var left = (xAt(i) / width) * (box.width || width);
+    tip.style.left = `${Math.min(Math.max(left, 40), (box.width || width) - 40)}px`;
+    tip.style.top = `${(y(v) / height) * (box.height || height)}px`;
+  });
+
+  fig.prepend(root);
+  fig.append(tip);
+  fig.dataset.drawn = "";
+}
+
+export function drawCharts(root) {
+  root.querySelectorAll("[data-chart]").forEach(drawChart);
+}
+
+// Draws each chart again when its width changes.
+function watchCharts(root) {
+  if (typeof ResizeObserver !== "function") return;
+  var widths = new WeakMap();
+  var observer = new ResizeObserver((entries) => {
+    for (var entry of entries) {
+      var w = Math.round(entry.contentRect.width);
+      if (widths.get(entry.target) === w) continue;
+      widths.set(entry.target, w);
+      drawChart(entry.target);
+    }
+  });
+  root.querySelectorAll("[data-chart]").forEach((el) => observer.observe(el));
+  return observer;
+}
+
+// Overflow menus ---------------------------------------------------------------
+
+// A ui.overflowMenu "More" list is a <details>: it closes after a pick, on
+// Escape, and when focus leaves it.
+function enhanceMenus(root) {
+  root.querySelectorAll("details.ext-more").forEach((menu) => {
+    var close = () => { menu.open = false; };
+    menu.addEventListener("click", (e) => { if (e.target.closest(".ext-more-items button")) close(); });
+    // WebKit does not focus a clicked button: without this the press blurs the
+    // menu, the focusout below closes it, and the click lands on nothing.
+    menu.querySelector(".ext-more-items")?.addEventListener("mousedown", (e) => e.preventDefault());
+    menu.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !menu.open) return;
+      e.stopPropagation();
+      close();
+      menu.querySelector("summary")?.focus();
+    });
+    menu.addEventListener("focusout", (e) => { if (!menu.contains(e.relatedTarget)) close(); });
+  });
+}
+
+// Pickers ----------------------------------------------------------------------
+
+var comboSeq = 0;
+
+// A text box with a list of suggestions under it, driven by the keyboard
+// (Up, Down, Enter, Escape) or the pointer. `suggest` answers a promise of
+// options, so a later answer replaces an earlier one only if it is newer.
+function combo(input, suggest, choose) {
+  var doc = input.ownerDocument;
+  var list = doc.createElement("ul");
+  list.className = "ext-combo-list";
+  list.setAttribute("role", "listbox");
+  list.id = `ext-combo-${++comboSeq}`;
+  list.hidden = true;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("aria-controls", list.id);
+  input.autocomplete = "off";
+  var options = [];
+  var active = -1;
+  var asked = 0;
+
+  var paint = () => {
+    list.replaceChildren(...options.map((o, i) => {
+      var li = doc.createElement("li");
+      li.setAttribute("role", "option");
+      li.id = `${list.id}-${i}`;
+      li.textContent = o.label;
+      li.setAttribute("aria-selected", String(i === active));
+      li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
+      return li;
+    }));
+    list.hidden = !options.length;
+    input.setAttribute("aria-expanded", String(!list.hidden));
+    if (active >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${active}`);
+    else input.removeAttribute("aria-activedescendant");
+  };
+  var close = () => { asked++; options = []; active = -1; paint(); };
+  var pick = (i) => { var o = options[i]; close(); if (o) choose(o); };
+  var ask = (text, first) => {
+    var n = ++asked;
+    return suggest(text).then((found) => {
+      if (n !== asked) return;
+      options = found.slice(0, SUGGESTIONS);
+      active = first && options.length ? 0 : -1;
+      paint();
+    });
+  };
+
+  input.addEventListener("input", () => { ask(input.value, true); });
+  input.addEventListener("focus", () => { if (!input.value) ask("", false); });
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!options.length) { ask(input.value, e.key === "ArrowDown"); return; }
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      paint();
+    } else if (e.key === "Enter" && !list.hidden && active >= 0) {
+      e.preventDefault();
+      pick(active);
+    } else if (e.key === "Escape" && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
+  return list;
+}
+
+function notePicker(input, suggest) {
+  var doc = input.ownerDocument;
+  var hidden = doc.createElement("input");
+  hidden.type = "hidden";
+  hidden.name = input.name;
+  // The app checked the starting page id and put its title on the box.
+  hidden.value = input.hasAttribute("data-label") ? input.value : "";
+  var visible = input.cloneNode();
+  visible.removeAttribute("name");
+  visible.removeAttribute("data-picker");
+  visible.removeAttribute("data-label");
+  visible.required = false;
+  visible.value = hidden.value ? input.dataset.label || "Untitled" : "";
+  if (input.required) visible.setAttribute("aria-required", "true");
+  var wrap = doc.createElement("div");
+  wrap.className = "ext-combo";
+  var list = combo(visible, (text) => suggest("note", text, []), (o) => { hidden.value = o.value; visible.value = o.label; });
+  // Typing over a chosen page clears it until another is picked.
+  visible.addEventListener("input", () => { hidden.value = ""; });
+  if (input.required) {
+    visible.form?.addEventListener("submit", (e) => {
+      if (hidden.value) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      visible.setCustomValidity("Pick a page");
+      visible.reportValidity();
+    }, { capture: true });
+    visible.addEventListener("input", () => visible.setCustomValidity(""));
+  }
+  wrap.append(visible, list, hidden);
+  input.replaceWith(wrap);
+}
+
+function tagPicker(input, suggest) {
+  var doc = input.ownerDocument;
+  var name = `${input.name}[]`;
+  var tags = input.value.split(",").map((t) => t.trim()).filter(Boolean);
+  var wrap = doc.createElement("div");
+  wrap.className = "ext-combo ext-tag-input";
+  var chips = doc.createElement("ul");
+  chips.className = "ext-chips";
+  var visible = input.cloneNode();
+  visible.removeAttribute("name");
+  visible.removeAttribute("data-picker");
+  visible.value = "";
+  var hiddens = doc.createElement("div");
+  hiddens.hidden = true;
+
+  var paint = () => {
+    chips.replaceChildren(...tags.map((tag, i) => {
+      var li = doc.createElement("li");
+      li.className = "chip";
+      li.textContent = tag;
+      var remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "ext-chip-remove";
+      remove.setAttribute("aria-label", `Remove ${tag}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => { tags.splice(i, 1); paint(); visible.focus(); });
+      li.append(remove);
+      return li;
+    }));
+    hiddens.replaceChildren(...tags.map((tag) => {
+      var h = doc.createElement("input");
+      h.type = "hidden";
+      h.name = name;
+      h.value = tag;
+      return h;
+    }));
+  };
+  var add = (text) => {
+    var tag = text.trim().replace(/^#/, "");
+    if (tag && !tags.includes(tag)) tags.push(tag);
+    visible.value = "";
+    paint();
+  };
+  var list = combo(visible, (text) => suggest("tags", text.trim().replace(/^#/, ""), tags.slice()), (o) => add(o.value));
+  visible.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+    if (e.key === "Enter" || e.key === ",") {
+      if (!visible.value.trim()) return;
+      e.preventDefault();
+      add(visible.value);
+    } else if (e.key === "Backspace" && !visible.value && tags.length) {
+      tags.pop();
+      paint();
+    }
+  });
+  // Text left in the box when the form is sent counts as a tag.
+  visible.form?.addEventListener("submit", () => { if (visible.value.trim()) add(visible.value); }, { capture: true });
+  paint();
+  wrap.append(chips, visible, list, hiddens);
+  input.replaceWith(wrap);
+}
+
+function enhancePickers(root, suggest) {
+  root.querySelectorAll("input[data-picker]").forEach((input) => {
+    if (!input.name) return;
+    if (input.dataset.picker === "note") notePicker(input, suggest);
+    else if (input.dataset.picker === "tags") tagPicker(input, suggest);
+  });
+}
+
+// Reordering -------------------------------------------------------------------
+
+var order = (list) => [...list.children].map((li) => li.dataset.value || "");
+
+// Lists marked data-reorder="<action>": drag an item by pointer (HTML5 drag
+// does not reach the page reliably in WebKitGTK), or focus it and press
+// Alt+Up or Alt+Down. `done` gets the action and the new order.
+function enhanceReorder(root, done) {
+  var doc = root.ownerDocument;
+  root.querySelectorAll("[data-reorder]").forEach((list) => {
+    var action = list.dataset.reorder || "";
+    for (var li of list.children) {
+      li.tabIndex = 0;
+      li.setAttribute("aria-roledescription", "sortable item");
+    }
+    list.setAttribute("aria-description", "Drag an item, or press Alt and an arrow key, to move it");
+
+    list.addEventListener("keydown", (e) => {
+      var li = e.target.closest("li");
+      if (!li || li.parentElement !== list || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      e.preventDefault();
+      var before = order(list).join("\n");
+      if (e.key === "ArrowUp" && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
+      else if (e.key === "ArrowDown" && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+      li.focus();
+      if (order(list).join("\n") !== before) done(action, order(list));
+    });
+
+    list.addEventListener("pointerdown", (e) => {
+      var li = e.target.closest("li");
+      if (e.button !== 0 || !li || li.parentElement !== list || e.target.closest("button, input, select, textarea, a")) return;
+      var before = order(list).join("\n");
+      var startY = e.clientY;
+      var moving = false;
+      var move = (ev) => {
+        if (!moving && Math.abs(ev.clientY - startY) < 4) return;
+        moving = true;
+        li.classList.add("dragging");
+        var over = doc.elementFromPoint(ev.clientX, ev.clientY)?.closest("li");
+        if (!over || over === li || over.parentElement !== list) return;
+        var box = over.getBoundingClientRect();
+        list.insertBefore(li, ev.clientY < box.top + box.height / 2 ? over : over.nextElementSibling);
+      };
+      var up = () => {
+        doc.removeEventListener("pointermove", move);
+        doc.removeEventListener("pointerup", up);
+        doc.removeEventListener("pointercancel", up);
+        li.classList.remove("dragging");
+        if (moving && order(list).join("\n") !== before) done(action, order(list));
+      };
+      doc.addEventListener("pointermove", move);
+      doc.addEventListener("pointerup", up);
+      doc.addEventListener("pointercancel", up);
+    });
+  });
+}
+
+// Shortcuts --------------------------------------------------------------------
+
+function typing(el) {
+  return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+}
+
+// The element a bare key press should click: one marked data-key="<key>".
+function shortcutTarget(root, key, shift) {
+  for (var el of root.querySelectorAll("[data-key]")) {
+    if (el.dataset.key === key || (key.length === 1 && el.dataset.key === key.toLowerCase() && !shift)) return el;
+  }
+  return null;
+}
+
+// Events -----------------------------------------------------------------------
+
+function fields(form, submitter) {
+  var out = {};
+  var doc = form.ownerDocument;
+  var Button = doc.defaultView.HTMLButtonElement;
+  for (var [key, value] of new doc.defaultView.FormData(form, submitter instanceof Button ? submitter : null)) {
+    if (typeof value !== "string") continue;
+    if (key.endsWith("[]")) (out[key.slice(0, -2)] ||= []).push(value);
+    else out[key] = value;
+  }
+  return out;
+}
+
+// What the app asks before acting, when the element carries data-confirm.
+function confirmOf(el) {
+  var title = el.dataset.confirm;
+  if (!title) return null;
+  return {
+    title,
+    body: el.dataset.confirmBody || null,
+    label: el.dataset.confirmLabel || null,
+    danger: el.classList.contains("btn-danger") || !!el.querySelector(".btn-danger")
+  };
+}
+
+// Runs the frame: `root` holds the extension's HTML, `port` reaches the
+// app, `keys` gets key presses. `own` is true in a real frame, where this
+// script also styles the document and reports its height.
+export function runFrame(root, port, keys, own) {
+  var doc = root.ownerDocument;
+  var asked = 0;
+  var waiting = new Map();
+  var observer = null;
+  var suggest = (kind, text, exclude) => new Promise((resolve) => {
+    var id = ++asked;
+    waiting.set(id, resolve);
+    port.post({ t: "suggest", id, kind, text, exclude });
+  });
+  var lastHeight = -1;
+  var measure = () => {
+    if (!own) return;
+    // The body, not the root: the root is never shorter than the frame, so
+    // a view that got shorter would keep its old height.
+    var px = Math.ceil(doc.body.scrollHeight);
+    if (px !== lastHeight) { lastHeight = px; port.post({ t: "height", px }); }
+  };
+
+  var style = (look) => {
+    if (!own) return;
+    Object.assign(doc.documentElement.dataset, look.dataset);
+    var Sheet = doc.defaultView.CSSStyleSheet;
+    doc.adoptedStyleSheets = look.sheets.map((text) => { var s = new Sheet(); s.replaceSync(text); return s; });
+  };
+
+  var render = (html) => {
+    observer?.disconnect();
+    root.innerHTML = html;
+    drawCharts(root);
+    enhanceMenus(root);
+    enhancePickers(root, suggest);
+    enhanceReorder(root, (action, order) => port.post({ t: "act", action, data: { order } }));
+    observer = watchCharts(root);
+    // The app clicks these when the key is pressed while it has the keyboard.
+    port.post({ t: "keys", keys: [...root.querySelectorAll("[data-key]")].map((el) => el.dataset.key) });
+    measure();
+  };
+
+  port.onMessage((m) => {
+    if (!m || typeof m !== "object") return;
+    if (m.t === "render") render(String(m.html));
+    else if (m.t === "style") { style(m); measure(); }
+    else if (m.t === "suggested") { var done = waiting.get(m.id); waiting.delete(m.id); done?.(Array.isArray(m.options) ? m.options : []); }
+    else if (m.t === "key") shortcutTarget(root, String(m.key), !!m.shift)?.click();
+  });
+
+  root.addEventListener("click", (e) => {
+    var target = e.target;
+    var go = target.closest("[data-go]");
+    if (go) { e.preventDefault(); port.post({ t: "go", path: go.dataset.go || "" }); return; }
+    var note = target.closest("[data-note]");
+    if (note) { e.preventDefault(); port.post({ t: "note", id: note.dataset.note || "" }); return; }
+    var url = target.closest("[data-url]");
+    if (url) { e.preventDefault(); port.post({ t: "url", url: url.dataset.url || "" }); return; }
+    var command = target.closest("[data-command]");
+    if (command) { e.preventDefault(); port.post({ t: "command", name: command.dataset.command }); return; }
+    var link = target.closest("a");
+    if (link) { e.preventDefault(); port.post({ t: "url", url: link.getAttribute("href") || "" }); return; }
+    var button = target.closest("button[data-action]");
+    // A submit button inside a form reaches the view through the submit event.
+    if (button && !(button.type === "submit" && button.form)) {
+      e.preventDefault();
+      port.post({ t: "act", action: button.dataset.action, data: { value: button.dataset.value ?? button.value }, confirm: confirmOf(button) });
+    }
+  });
+  root.addEventListener("change", (e) => {
+    var input = e.target;
+    if (!input.matches("input[data-action], select[data-action]")) return;
+    var data = { value: input.type === "checkbox" ? input.checked : input.value };
+    if (input.dataset.value != null) data.item = input.dataset.value;
+    port.post({ t: "act", action: input.dataset.action, data });
+  });
+  root.addEventListener("submit", (e) => {
+    e.preventDefault();
+    var form = e.target;
+    if (!form.dataset.action) return;
+    port.post({ t: "act", action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form) });
+  });
+  // Dragging is the app's own; sortable lists use pointer events.
+  root.addEventListener("dragstart", (e) => e.preventDefault());
+  root.addEventListener("auxclick", (e) => e.preventDefault());
+
+  keys.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Escape") {
+      // The app's own shortcuts still work while the frame has the keyboard.
+      if (own) port.post({ t: "keydown", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
+      return;
+    }
+    if (typing(e.target)) return;
+    var el = shortcutTarget(root, e.key, e.shiftKey);
+    if (!el) return;
+    e.preventDefault();
+    el.click();
+  });
+
+  if (own) {
+    doc.addEventListener("toggle", measure, true);
+    if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
+    new doc.defaultView.MutationObserver(measure).observe(root, { childList: true, subtree: true, attributes: true });
+  }
+  port.post({ t: "ready" });
+}

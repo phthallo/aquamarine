@@ -1,0 +1,102 @@
+# PUT /extensions/<extension>/encryption/<collection> moves a collection to
+# a new key: the first time, from plain records to end-to-end encryption;
+# after that, a re-key. The device sends every record of the collection
+# encrypted under the new key, with the updated_at it read, and the new key
+# wrapped for every key holder that keeps access. In one transaction the
+# server checks nothing changed since the device read the records, writes
+# them, drops the old key versions, and signs out the sessions in
+# `revoke_session_ids`.
+#
+# Like CollectionKeysController, only the app's own sessions reach this.
+class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
+  class Conflict < StandardError; end
+
+  def update
+    install = account.extension_installs.find_by!(extension_id: params[:extension_id])
+    collection = params[:collection].to_s
+    raise ActiveRecord::RecordNotFound unless install.collection?(collection)
+
+    ActiveRecord::Base.transaction do
+      # Account#add_member takes the same lock, so no member joins between
+      # this check and the commit.
+      account.lock!
+      install.lock!
+      current = install.key_version(collection)
+      mine = Current.identity.identity_key
+      # A device that holds only the decrypting half (the web app) reads and
+      # writes records but does not choose who gets keys.
+      unless mine&.full_grant_for?(Current.session)
+        raise CollectionKeyGrants::Invalid, "only a desktop device that holds the whole account key can change a collection's encryption"
+      end
+      version = (current || 0) + 1
+      raise CollectionKeyGrants::Invalid, "key version must be #{version}" unless params[:key_version].to_i == version
+      if current && !CollectionKeyGrants.holds?(Current.session, account, install.extension_id, collection, current)
+        raise CollectionKeyGrants::Invalid, "only a device that holds the current key can move the collection to a new one"
+      end
+
+      revoked = Current.identity.sessions.where(id: Array(params[:revoke_session_ids]))
+      raise CollectionKeyGrants::Invalid, "the session making this change cannot revoke itself" if revoked.include?(Current.session)
+      # Turning encryption on gives every member the key; a re-key keeps
+      # everyone who held the old one, except revoked tokens.
+      people = current ? previous_people(install, collection, current) : everyone
+      tokens = current ? previous_tokens(install, collection, current).where.not(id: revoked.select(:id)) : Session.none
+
+      install.update!(encrypted_collections: install.encrypted_collections.merge(collection => version))
+      grants = CollectionKeyGrants.new(account, Current.identity).add!(Array(params.require(:grants)))
+      missing = people.where.not(id: grants.map(&:identity_key_id)).map { _1.identity.user&.name || _1.identity.email_address } +
+        tokens.where.not(id: grants.map(&:session_id)).map { _1.name || "a token" }
+      raise CollectionKeyGrants::Invalid, "the new key must be wrapped for #{missing.join(', ')} too" if missing.any?
+      raise CollectionKeyGrants::Invalid, "the new key must be wrapped for your account key" unless grants.any? { _1.identity_key_id == mine.id }
+
+      rewrite_records(install, collection, version)
+      install.redact_ai_history(collection) if version == 1
+      CollectionKey.where(account: account).for_collection(install.extension_id, collection).where("key_version < ?", version).delete_all
+      revoked.destroy_all
+      render json: serialize(install)
+    end
+  rescue CollectionKeyGrants::Invalid => e
+    render json: { error: e.message }, status: :unprocessable_entity
+  rescue Conflict => e
+    render json: { error: e.message }, status: :conflict
+  end
+
+  private
+
+  def held(install, collection, version)
+    CollectionKey.where(account: account).for_collection(install.extension_id, collection).where(key_version: version)
+  end
+
+  def previous_people(install, collection, version)
+    IdentityKey.current.where(id: held(install, collection, version).select(:identity_key_id))
+  end
+
+  def previous_tokens(install, collection, version)
+    Session.where(id: held(install, collection, version).select(:session_id)).where.not(secret_digest: nil)
+  end
+
+  # Every member's current identity key; raises when a member has none.
+  def everyone
+    identities = account.users.pluck(:identity_id)
+    keys = IdentityKey.current.where(identity_id: identities)
+    lacking = account.users.where.not(identity_id: keys.select(:identity_id)).pluck(:name)
+    raise CollectionKeyGrants::Invalid, "#{lacking.join(', ')} must set up an account key before this workspace can encrypt" if lacking.any?
+    keys
+  end
+
+  def rewrite_records(install, collection, version)
+    sent = Array(params[:records]).to_h do |raw|
+      raw = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
+      [ raw["id"].to_s, raw ]
+    end
+    records = install.records(collection).lock.to_a
+    stale = records.map(&:id).sort != sent.keys.sort
+    stale ||= records.any? { |r| r.updated_at.utc.iso8601(3) != Time.iso8601(sent[r.id]["updated_at"].to_s).utc.iso8601(3) }
+    raise Conflict, "records changed since they were read; read them again and retry" if stale
+    records.each do |record|
+      record.assign_ciphertext(sent[record.id]["ciphertext"], version)
+      record.save!
+    end
+  rescue ArgumentError
+    raise Conflict, "records changed since they were read; read them again and retry"
+  end
+end

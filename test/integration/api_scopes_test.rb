@@ -23,10 +23,15 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
 
   # A user's own AI providers, keys and MCP servers are reachable only with a
   # full token, whatever scopes a token holds.
-  test "a token with every scope is refused on the AI routes" do
+  # Collection keys stay with the app's own sessions: a scoped token that
+  # could re-key a collection could replace its records with ciphertext no
+  # one can open.
+  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys].freeze
+
+  test "a token with every scope is refused on the AI and collection key routes" do
     headers = scoped_headers(*ApiScope::ALL)
-    routes = api_routes.select { |_, _, controller| controller.start_with?("api/v1/ai/") }
-    assert routes.any?
+    routes = api_routes.select { |_, _, controller| controller.start_with?(*FULL_ONLY) }
+    assert_equal FULL_ONLY.size, FULL_ONLY.count { |prefix| routes.any? { _3.start_with?(prefix) } }
     routes.each do |verb, path, controller|
       process(verb, path, headers: headers)
       assert_response :forbidden, "#{verb.upcase} #{path} (#{controller})"
@@ -36,7 +41,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   test "a token with every scope is refused on no API route" do
     headers = scoped_headers(*ApiScope::ALL)
     api_routes.each do |verb, path, controller|
-      next if controller.start_with?("api/v1/ai/")
+      next if controller.start_with?(*FULL_ONLY)
       process(verb, path, headers: headers)
       refused = response.status == 401 || (response.status == 403 && json["error"].match?(/scope|token/))
       assert_not refused, "#{verb.upcase} #{path} (#{controller}): #{response.body}"
