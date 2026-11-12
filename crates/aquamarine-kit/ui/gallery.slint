@@ -1,0 +1,25 @@
+// Gallery stages. Each puts one kit component at the centre of the window,
+// which is where the render harness points for the hover and pressed states.
+
+import { KitButton } from "kit.slint";
+
+export component KitButtonStage inherits Window {
+    in property <bool> enabled: true;
+    in property <bool> loading;
+    in property <bool> error;
+
+    background: #fafafa;
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            KitButton {
+                label: "Save note";
+                enabled: root.enabled;
+                loading: root.loading;
+                error: root.error;
+            }
+        }
+    }
+}

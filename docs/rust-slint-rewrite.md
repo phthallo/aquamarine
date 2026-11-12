@@ -382,8 +382,12 @@ wasm now and for iOS once a Mac is available.
 
 ## Phase 3: `aquamarine-kit`
 
-- [ ] Render harness: Slint's software renderer writes components and
+- [x] Render harness: Slint's software renderer writes components and
       screens to PNG, so UI is reviewed without launching the app.
+      Result: `aquamarine_kit::render` and the `kit-render` binary render the
+      placeholder `KitButton` in all seven states at the five sizes, with
+      Inter from `crates/aquamarine-kit/fonts` and a pinned animation clock;
+      `compare` checks a render against a reference PNG and writes a diff.
 - [ ] Theme schema and runtime switching: implement the global, region and
       component tokens (see Themes), port every existing preset as a theme
       file, and make runtime switching work.
@@ -492,7 +496,9 @@ and the Rails tests. There is no client CI. Add Rust jobs:
 - `cargo deny`.
 - `cargo audit`.
 - `cargo mutants` on changed code.
-- The kit gallery's visual regression.
+- The kit gallery's visual regression. The runner installs Noto Color Emoji
+  from the distribution package (`fonts-noto-color-emoji` on Ubuntu); the
+  repo carries only Inter.
 - While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
   against a throwaway database and fail if any fixture changes, so the API
   types cannot drift from the server.

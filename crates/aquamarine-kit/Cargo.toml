@@ -1,0 +1,30 @@
+[package]
+name = "aquamarine-kit"
+version = "0.1.0"
+description = "Aquamarine's UI component kit and its headless render harness"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["render"]
+# The headless render harness and the kit-render binary. Apps depend on the
+# kit with default-features = false so the harness is not shipped.
+render = [
+    "dep:image",
+    "slint/renderer-software",
+    "slint/software-renderer-systemfonts",
+    "slint/unstable-fontique-011",
+]
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std"] }
+image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+i-slint-compiler = "=1.18.1"
+
+[[bin]]
+name = "kit-render"
+required-features = ["render"]

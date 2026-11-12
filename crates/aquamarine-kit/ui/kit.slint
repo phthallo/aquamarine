@@ -1,0 +1,99 @@
+// Placeholder until the component set and the theme schema exist: the colours
+// below move into theme tokens then.
+
+export component KitButton {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> enabled: true;
+    in property <bool> loading;
+    in property <bool> error;
+    callback clicked();
+
+    property <color> base: root.error ? #b91c1c : #2563eb;
+    property <color> ink: root.enabled ? #ffffff : #71717a;
+
+    min-width: max(44px, label-text.preferred-width + 32px);
+    min-height: 44px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: focus-scope;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.activate();
+    }
+
+    function activate() {
+        if root.enabled && !root.loading {
+            root.clicked();
+        }
+    }
+
+    focus-scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.activate();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            border-radius: 8px;
+            background: !root.enabled ? #e4e4e7 : touch.pressed ? root.base.darker(0.4) : touch.has-hover ? root.base.darker(0.2) : root.base;
+            animate background {
+                duration: 120ms;
+                easing: ease-out;
+            }
+
+            label-text := Text {
+                text: root.label;
+                font-size: 15px;
+                font-weight: 600;
+                color: root.ink;
+                opacity: root.loading ? 0 : 1;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                // The label is already the button's accessible name.
+                accessible-role: none;
+            }
+
+            if root.loading: Rectangle {
+                for i in 3: Rectangle {
+                    // A period that divides the harness's 60 s clock step, so
+                    // every gallery render shows the same frame.
+                    property <float> phase: Math.mod(animation-tick() / 1ms + i * 400, 1200) / 1200;
+                    x: parent.width / 2 - 3px + (i - 1) * 12px;
+                    y: (parent.height - self.height) / 2;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.ink;
+                    opacity: 0.35 + 0.65 * Math.abs(1 - 2 * self.phase);
+                }
+            }
+
+            touch := TouchArea {
+                enabled: root.enabled && !root.loading;
+                clicked => {
+                    focus-scope.focus();
+                    root.activate();
+                }
+            }
+        }
+
+        if focus-scope.has-focus: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            border-radius: 11px;
+            border-width: 2px;
+            border-color: #2563eb;
+        }
+    }
+}
