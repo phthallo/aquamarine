@@ -1,6 +1,7 @@
 pub mod crypto;
 mod error;
 pub mod messages;
+pub mod sealed;
 mod types;
 
 pub use error::{Error, Result};

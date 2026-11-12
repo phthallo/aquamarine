@@ -349,8 +349,11 @@ wasm now and for iOS once a Mac is available.
       Result: `crates/aquamarine-core` passes the Ruby, JavaScript and Rust
       vectors and builds for wasm32. Grant helpers stay in `src-tauri` until
       the API types step.
-- [ ] Sealing as types: a `SealedPage` cannot be constructed unsealed. This
+- [x] Sealing as types: a `SealedPage` cannot be constructed unsealed. This
       replaces the callbacks in `sealed.rb`.
+      Result: `aquamarine_core::sealed` has `SealedPage` and `SealedEvent`,
+      made only by `seal` and read back with `open`. They open records the
+      web client sealed (`tests/sealed_records.json`).
 - [ ] One markdown parser: comrak plus the Obsidian extensions (wikilinks,
       highlights, `%%` comments, frontmatter). It replaces `marked`,
       `markdown-it` and the regexes in `app/models/publication.rb`. Those
