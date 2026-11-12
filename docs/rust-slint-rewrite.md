@@ -331,8 +331,9 @@ is written.
       piece of work. Requirements: mentions, references and lossless
       Markdown round trips.
       Result: the block editor passes everything except mouse selection
-      across blocks. The owner did not accept that, so the fallback applies
-      (Phase 3, editable styled text). See `docs/rewrite/spikes/note-editor.md`.
+      across blocks. The owner did not accept that, so the fallback applies,
+      built in the kit rather than upstream (Phase 3, editable styled text).
+      See `docs/rewrite/spikes/note-editor.md`.
 - [ ] iOS is deferred: there is no Mac yet, so desktop and Android go first.
       Before the extension sandbox ships on iOS, check Apple's App Review
       guideline 2.5.2 on running downloaded code.
@@ -398,13 +399,16 @@ wasm now and for iOS once a Mac is available.
       renderer used for headless renders draws gradients with square
       corners (the macOS primary button); this is accepted in renders, and
       the client's GPU renderer must keep the corners.
-- [ ] Editable styled text, contributed to Slint upstream: one text element
-      with a caret, selection across paragraphs, IME, undo hooks and inline
-      items (reference pills, task checkboxes), editing the Markdown source
-      through `aquamarine-core`. First agree the design with the Slint
-      maintainers on slint-ui/slint#9560, which excludes end-user editing
-      today. Until it is merged, the client builds against a fork pinned to
-      a commit. The note editor in Phase 4 waits for this.
+- [ ] Editable styled text, built in `aquamarine-kit` on stock Slint (owner
+      decision 2026-11-12: no upstream contribution and no Slint fork). One
+      text surface with a caret, selection across paragraphs, IME, undo and
+      inline items (reference pills, task checkboxes), editing the Markdown
+      source through `aquamarine-core`. The kit lays out and shapes the text
+      itself (cosmic-text or Parley), draws it into the Slint scene, takes
+      IME input through a hidden `TextInput`, and exposes the text to screen
+      readers. A spike first measures typing latency against the targets in
+      `docs/rewrite/performance-baseline.md`. The note editor in Phase 4
+      waits for this.
 - [x] Keyboard shortcut registry, with conflict detection.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [ ] Components from the kit spec, wrapping std-widgets where possible.
