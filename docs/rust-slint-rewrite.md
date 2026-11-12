@@ -405,7 +405,8 @@ wasm now and for iOS once a Mac is available.
       maintainers on slint-ui/slint#9560, which excludes end-user editing
       today. Until it is merged, the client builds against a fork pinned to
       a commit. The note editor in Phase 4 waits for this.
-- [ ] Keyboard shortcut registry, with conflict detection.
+- [x] Keyboard shortcut registry, with conflict detection.
+      Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [ ] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
 - [ ] Extension renderer: JSON tree to kit components, slot registration,
@@ -420,6 +421,7 @@ wasm now and for iOS once a Mac is available.
 - [ ] Screens one at a time, built only from kit components, each passing the
       UI/UX checks. The note read view and editor follow the approach chosen
       in the Phase 1 spikes.
+      Check that winit key events for Primary+letter reach `KeyEvent::from_slint` as the letter, not a control character, on each desktop platform.
 - [ ] Theme editor and importable theme file, plus the upgrade importer for
       custom CSS (see Themes).
 - [ ] Carry over local data from existing installs. Keep the app identifier
