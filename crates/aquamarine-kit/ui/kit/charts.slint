@@ -1,0 +1,924 @@
+// Numbers and dates at a glance: StatTile, ProgressBar, Chart, MonthGrid
+// and DashboardTile.
+
+import { Theme, Device, Region, Palette, CardLook } from "../theme.slint";
+import { ControlSize, Metrics, KitFocus, FocusRing, IconName, StaticText, PressArea, TileSize, Tile, Bevel, Action, Drag } from "base.slint";
+import { IconButton } from "buttons.slint";
+
+// A number with its label and an optional hint, such as "12, Tasks done,
+// 3 more than last week". A StatButton opens what it counts. In a compact
+// tile the number moves to the end of one line.
+export component StatTile {
+    in property <string> value;
+    in property <string> label;
+    in property <string> hint;
+    // Set by StatButton; the accessible role cannot follow a property.
+    in property <bool> button;
+    in property <TileSize> tile: TileSize.full;
+    in property <Region> region: Region.main;
+    out property <bool> has-focus: focus.has-focus;
+    callback activated();
+
+    property <CardLook> card: Theme.at(root.region).card;
+    property <Palette> palette: Theme.at(root.region).palette;
+    property <bool> compact: root.tile == TileSize.compact;
+
+    vertical-stretch: 0;
+    min-width: 0;
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
+    forward-focus: focus;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-description: root.hint;
+    accessible-action-default => {
+        if root.button {
+            root.activated();
+        }
+    }
+
+    focus := KitFocus {
+        enabled: root.button;
+        focus-on-tab-navigation: root.button;
+        key-pressed(e) => {
+            if e.text == "\n" || e.text == " " {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            border-radius: root.card.radius;
+            background: root.button && press.has-hover ? root.card.hover-fill : root.card.fill;
+            border-width: root.card.border-width;
+            border-color: root.card.border-color;
+            drop-shadow-offset-y: root.card.shadow.y;
+            drop-shadow-blur: root.card.shadow.blur;
+            drop-shadow-color: root.card.shadow.color;
+
+            Bevel {
+                width: 100%;
+                height: 100%;
+                edge: root.card.edge;
+            }
+
+            press := PressArea {
+                enabled: root.button;
+                pressed-down => {
+                    focus.focus-by-pointer();
+                }
+                activated => {
+                    root.activated();
+                }
+            }
+        }
+
+        content := VerticalLayout {
+            width: 100%;
+            height: 100%;
+            padding-left: root.compact ? 12px : root.card.padding;
+            padding-right: root.compact ? 12px : root.card.padding;
+            padding-top: root.compact ? 8px : root.card.padding;
+            padding-bottom: root.compact ? 8px : root.card.padding;
+            spacing: 2px;
+            alignment: start;
+
+            if root.compact: HorizontalLayout {
+                spacing: 12px;
+                if Device.right-to-left: StaticText {
+                    text: root.value;
+                    font-family: Theme.heading-font-family;
+                    font-size: Theme.font-size + 6px;
+                    font-weight: 600;
+                    color: root.palette.ink;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    StaticText {
+                        text: root.label;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size - 1px;
+                        color: root.palette.ink-2;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                    if root.hint != "": StaticText {
+                        text: root.hint;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size - 3px;
+                        color: root.palette.ink-3;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+                if !Device.right-to-left: StaticText {
+                    text: root.value;
+                    font-family: Theme.heading-font-family;
+                    font-size: Theme.font-size + 6px;
+                    font-weight: 600;
+                    color: root.palette.ink;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+
+            if !root.compact: StaticText {
+                text: root.value;
+                font-family: Theme.heading-font-family;
+                font-size: Theme.font-size + 14px;
+                font-weight: 600;
+                color: root.palette.ink;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if !root.compact: StaticText {
+                text: root.label;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 1px;
+                color: root.palette.ink-2;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+            if !root.compact && root.hint != "": StaticText {
+                text: root.hint;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 3px;
+                color: root.palette.ink-3;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+        }
+
+        FocusRing {
+            show: focus.ring;
+            radius: root.card.radius;
+            region: root.region;
+        }
+    }
+}
+
+// A StatTile that opens what it counts; Enter or Space activates it.
+export component StatButton inherits StatTile {
+    button: true;
+    accessible-role: button;
+}
+
+// How far along something is: `value` out of `maximum`, with the label
+// above and `text`, such as "3 of 5", at its end. Past the maximum the bar
+// fills in the danger colour.
+export component ProgressBar {
+    in property <string> label;
+    in property <float> value;
+    in property <float> maximum: 1;
+    in property <string> text;
+    // Keeps the label for screen readers only.
+    in property <bool> hide-label;
+    in property <Region> region: Region.main;
+
+    property <Palette> palette: Theme.at(root.region).palette;
+    property <bool> over: root.value > root.maximum;
+    property <string> shown-label: root.hide-label ? "" : root.label;
+    property <float> share: root.maximum > 0 ? max(0, min(1, root.value / root.maximum)) : 0;
+
+    vertical-stretch: 0;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.text != "" ? root.text : Math.round(root.share * 100) + "%";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: root.maximum;
+    accessible-description: root.over ? @tr("Over the limit") : "";
+
+    VerticalLayout {
+        spacing: 4px;
+        if root.shown-label != "" || root.text != "": HorizontalLayout {
+            spacing: 8px;
+            if Device.right-to-left: StaticText {
+                text: root.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 2px;
+                color: root.over ? root.palette.danger : root.palette.ink-3;
+                accessible-role: none;
+            }
+            StaticText {
+                horizontal-stretch: 1;
+                text: root.shown-label;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 1px;
+                color: root.palette.ink-2;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if !Device.right-to-left: StaticText {
+                text: root.text;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 2px;
+                color: root.over ? root.palette.danger : root.palette.ink-3;
+                accessible-role: none;
+            }
+        }
+        Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: root.palette.surface-2;
+            Rectangle {
+                x: Device.right-to-left ? parent.width - self.width : 0;
+                width: parent.width * root.share;
+                border-radius: 3px;
+                background: root.over ? root.palette.danger : root.palette.accent;
+            }
+        }
+    }
+}
+
+export enum ChartKind { bar, line, spark }
+
+export struct ChartPoint {
+    label: string,
+    value: float,
+    // The value as the reader sees it, such as "1.2 h".
+    shown: string,
+}
+
+// A bar, line or spark chart. The owner gives the scale's `minimum` and
+// `maximum`. The chart is an image with `label` and `summary`; each point
+// is also a list item named "label: shown", so a screen reader can read
+// the data. Hovering a point, or Left and Right with focus, shows its tip.
+export component Chart {
+    in property <string> label;
+    // One sentence saying what the chart shows, such as "Words written rose
+    // from 200 on Monday to 900 on Friday".
+    in property <string> summary;
+    in property <ChartKind> kind: ChartKind.bar;
+    in property <[ChartPoint]> points;
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    in property <TileSize> tile: TileSize.full;
+    in property <Region> region: Region.main;
+    in-out property <int> active: -1;
+
+    property <Palette> palette: Theme.at(root.region).palette;
+    property <bool> spark: root.kind == ChartKind.spark;
+    property <bool> small: root.tile == TileSize.compact;
+    property <bool> ticks: !root.spark && !root.small;
+    property <length> pad-left: root.spark ? 2px : root.ticks ? 40px : 8px;
+    property <length> pad-right: root.spark ? 4px : 8px;
+    property <length> pad-top: root.spark ? 4px : 8px;
+    property <length> pad-bottom: root.spark ? 4px : 22px;
+    property <float> span: root.maximum - root.minimum != 0 ? root.maximum - root.minimum : 1;
+    property <length> plot-width: max(0, root.width - root.pad-left - root.pad-right);
+    property <length> plot-height: max(0, root.height - root.pad-top - root.pad-bottom);
+    property <int> count: root.points.length;
+    property <length> step: root.plot-width / max(1, root.count);
+    property <length> bar-width: max(2px, min(32px, root.step - 2px, root.step * 0.7));
+    property <bool> every-label: root.count * 48px <= root.plot-width;
+    property <float> zero: max(root.minimum, min(root.maximum, 0));
+
+    pure function x-at(i: int) -> length {
+        return root.kind == ChartKind.bar ? root.pad-left + root.step * i + root.step / 2 : root.pad-left + (root.count <= 1 ? root.plot-width / 2 : root.plot-width * i / (root.count - 1));
+    }
+    pure function y-at(v: float) -> length {
+        return root.pad-top + root.plot-height - (v - root.minimum) / root.span * root.plot-height;
+    }
+    pure function number(v: float) -> string {
+        return Math.round(v) == v ? Math.round(v) : Math.round(v * 10) / 10;
+    }
+
+    min-width: root.spark ? 80px : 160px;
+    min-height: root.spark ? 32px : root.small ? 120px : 160px;
+    max-height: self.min-height;
+    vertical-stretch: 0;
+    forward-focus: focus;
+    accessible-role: image;
+    accessible-label: root.label;
+    accessible-description: root.summary;
+    accessible-item-count: root.count;
+    accessible-delegate-focus: root.active;
+
+    focus := KitFocus {
+        enabled: root.count > 0;
+        focus-on-tab-navigation: root.count > 0 && !root.spark;
+        key-pressed(e) => {
+            if e.text == Key.RightArrow || e.text == Key.LeftArrow {
+                let forward = e.text == Key.RightArrow;
+                root.active = max(0, min(root.count - 1, root.active < 0 ? 0 : root.active + (forward ? 1 : -1)));
+                return accept;
+            }
+            if e.text == Key.Home {
+                root.active = 0;
+                return accept;
+            }
+            if e.text == Key.End {
+                root.active = root.count - 1;
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if self.has-focus && root.active < 0 {
+                root.active = 0;
+            } else if !self.has-focus {
+                root.active = -1;
+            }
+        }
+    }
+
+    // The baseline and the top gridline, with their values.
+    Rectangle {
+        x: root.pad-left;
+        y: root.y-at(root.zero);
+        width: root.plot-width;
+        height: 1px;
+        visible: !root.spark;
+        background: root.palette.line-strong;
+    }
+    if !root.spark && root.maximum != root.zero: Rectangle {
+        x: root.pad-left;
+        y: root.y-at(root.maximum);
+        width: root.plot-width;
+        height: 1px;
+        background: root.palette.line;
+    }
+    if root.ticks: StaticText {
+        x: 0;
+        y: root.y-at(root.zero) - self.height / 2;
+        width: root.pad-left - 6px;
+        text: root.number(root.zero);
+        font-family: Theme.font-family;
+        font-size: 10px;
+        color: root.palette.ink-3;
+        horizontal-alignment: right;
+        accessible-role: none;
+    }
+    if root.ticks && root.maximum != root.zero: StaticText {
+        x: 0;
+        y: root.y-at(root.maximum) - self.height / 2;
+        width: root.pad-left - 6px;
+        text: root.number(root.maximum);
+        font-family: Theme.font-family;
+        font-size: 10px;
+        color: root.palette.ink-3;
+        horizontal-alignment: right;
+        accessible-role: none;
+    }
+
+    if root.kind == ChartKind.bar: Rectangle {
+        for point[i] in root.points: Rectangle {
+            property <bool> up: point.value >= root.zero;
+            property <length> radius: min(4px, root.bar-width / 2, self.height);
+            x: root.x-at(i) - root.bar-width / 2;
+            y: min(root.y-at(root.zero), root.y-at(point.value));
+            width: root.bar-width;
+            height: max(1px, Math.abs(root.y-at(point.value) - root.y-at(root.zero)));
+            border-top-left-radius: self.up ? self.radius : 0;
+            border-top-right-radius: self.up ? self.radius : 0;
+            border-bottom-left-radius: self.up ? 0 : self.radius;
+            border-bottom-right-radius: self.up ? 0 : self.radius;
+            background: root.active == i || root.active < 0 ? root.palette.accent : root.palette.accent.with-alpha(0.55);
+        }
+    }
+
+    if root.kind != ChartKind.bar: Rectangle {
+        for i in max(0, root.count - 1): Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.width / 1px;
+            viewbox-height: root.height / 1px;
+            stroke: root.palette.accent;
+            stroke-width: root.spark ? 1.5px : 2px;
+            stroke-line-cap: round;
+            commands: "M " + root.x-at(i) / 1px + " " + root.y-at(root.points[i].value) / 1px + " L " + root.x-at(i + 1) / 1px + " " + root.y-at(root.points[i + 1].value) / 1px;
+        }
+    }
+    if root.spark && root.count > 0: Rectangle {
+        x: root.x-at(root.count - 1) - 2.5px;
+        y: root.y-at(root.points[root.count - 1].value) - 2.5px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.palette.accent;
+    }
+
+    // Labels on the time axis: all of them when they fit, otherwise the
+    // first and the last.
+    if !root.spark: Rectangle {
+        for point[i] in root.points: StaticText {
+            property <bool> shown: root.every-label || i == 0 || i == root.count - 1;
+            property <bool> centred: root.every-label || root.kind == ChartKind.bar;
+            x: self.centred ? root.x-at(i) - self.width / 2 : i == 0 ? root.x-at(i) : root.x-at(i) - self.width;
+            y: root.height - 18px;
+            width: self.centred ? root.step : self.preferred-width;
+            visible: self.shown;
+            text: point.label;
+            font-family: Theme.font-family;
+            font-size: 10px;
+            color: root.palette.ink-3;
+            horizontal-alignment: self.centred ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    // One column per point, for hover and for screen readers.
+    for point[i] in root.points: Rectangle {
+        x: root.kind == ChartKind.bar ? root.pad-left + root.step * i : root.x-at(i) - root.step / 2;
+        y: root.pad-top;
+        width: root.step;
+        height: root.plot-height;
+        accessible-role: list-item;
+        accessible-label: root.spark ? point.shown : point.label + ": " + point.shown;
+        accessible-item-index: i;
+        accessible-item-count: root.count;
+        accessible-item-selected: root.active == i;
+
+        hover := TouchArea {
+            changed has-hover => {
+                if self.has-hover {
+                    root.active = i;
+                } else if root.active == i && !focus.has-focus {
+                    root.active = -1;
+                }
+            }
+        }
+    }
+
+    if root.active >= 0 && root.active < root.count && root.kind != ChartKind.bar: Rectangle {
+        x: root.x-at(root.active);
+        y: root.pad-top;
+        width: 1px;
+        height: root.plot-height;
+        background: root.palette.ink-3;
+    }
+    if root.active >= 0 && root.active < root.count && root.kind != ChartKind.bar: Rectangle {
+        x: root.x-at(root.active) - 4px;
+        y: root.y-at(root.points[root.active].value) - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.palette.bg;
+        border-width: 2px;
+        border-color: root.palette.accent;
+    }
+
+    if root.active >= 0 && root.active < root.count: Rectangle {
+        property <length> anchor: root.x-at(root.active);
+        x: max(0, min(root.width - self.width, self.anchor - self.width / 2));
+        y: max(0, root.y-at(root.points[root.active].value) - self.height - 8px);
+        width: tip.preferred-width + 16px;
+        height: tip.preferred-height + 8px;
+        border-radius: Theme.at(root.region).overlay.radius;
+        background: root.palette.ink;
+        tip := StaticText {
+            text: root.spark ? root.points[root.active].shown : root.points[root.active].label + ": " + root.points[root.active].shown;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size - 3px;
+            color: root.palette.bg;
+            accessible-role: none;
+        }
+    }
+
+    FocusRing {
+        show: focus.ring;
+        radius: 4px;
+        region: root.region;
+    }
+}
+
+// A month of days, seven to a week, starting on `week-start`. Today is
+// ringed, busy days carry a dot, and the selected day is filled. Arrow
+// keys move a day or a week, following the screen in right to left text;
+// Page Up and Page Down ask for the month before or after, and so does
+// moving past either end. Enter or Space activates the selected day.
+export component MonthGrid {
+    // The month and year, such as "November 2026".
+    in property <string> label;
+    in property <int> year: 2026;
+    // 1 to 12.
+    in property <int> month: 1;
+    // 0 is Sunday, 1 is Monday.
+    in property <int> week-start: 1;
+    // Short weekday names from Sunday.
+    in property <[string]> weekdays: [@tr("Sun"), @tr("Mon"), @tr("Tue"), @tr("Wed"), @tr("Thu"), @tr("Fri"), @tr("Sat")];
+    // The day of this month that is today, or 0.
+    in property <int> today;
+    // Whether each day, from the 1st, has something on.
+    in property <[bool]> busy;
+    // The day a dragged item would drop on, or 0.
+    in property <int> drop-day;
+    in property <TileSize> tile: TileSize.full;
+    in property <Region> region: Region.main;
+    in-out property <int> selected: 1;
+    callback activated(day: int);
+    callback month-requested(delta: int);
+
+    property <Palette> palette: Theme.at(root.region).palette;
+    property <bool> leap: Math.mod(root.year, 4) == 0 && (Math.mod(root.year, 100) != 0 || Math.mod(root.year, 400) == 0);
+    property <int> days: root.month == 2 ? (root.leap ? 29 : 28) : root.month == 4 || root.month == 6 || root.month == 9 || root.month == 11 ? 30 : 31;
+    // The weekday of the 1st, 0 for Sunday (Sakamoto's method).
+    property <int> back-year: root.month < 3 ? root.year - 1 : root.year;
+    property <int> first-weekday: Math.mod(root.back-year + Math.floor(root.back-year / 4) - Math.floor(root.back-year / 100) + Math.floor(root.back-year / 400) + [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][root.month - 1] + 1, 7);
+    property <int> offset: Math.mod(root.first-weekday - root.week-start + 7, 7);
+    property <int> weeks: Math.ceil((root.offset + root.days) / 7);
+    property <bool> compact: root.tile == TileSize.compact;
+    property <length> head: 20px;
+    property <length> cell-width: root.width / 7;
+    property <length> cell-height: root.compact ? max(28px, Metrics.target()) : 40px;
+
+    pure function column-x(column: int) -> length {
+        return Device.right-to-left ? root.width - (column + 1) * root.cell-width : column * root.cell-width;
+    }
+
+    function move(by: int) {
+        let to = root.selected + by;
+        if to < 1 {
+            root.month-requested(-1);
+        } else if to > root.days {
+            root.month-requested(1);
+        } else {
+            root.selected = to;
+        }
+    }
+
+    min-width: 7 * 28px;
+    min-height: root.head + root.weeks * root.cell-height;
+    max-height: self.min-height;
+    vertical-stretch: 0;
+    forward-focus: focus;
+    accessible-role: table;
+    accessible-label: root.label;
+    accessible-item-count: root.days;
+    accessible-delegate-focus: root.selected - 1;
+
+    focus := KitFocus {
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+                return reject;
+            }
+            let ahead = Device.right-to-left ? Key.LeftArrow : Key.RightArrow;
+            let behind = Device.right-to-left ? Key.RightArrow : Key.LeftArrow;
+            if e.text == ahead {
+                root.move(1);
+                return accept;
+            }
+            if e.text == behind {
+                root.move(-1);
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.move(7);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.move(-7);
+                return accept;
+            }
+            if e.text == Key.Home {
+                root.selected = 1;
+                return accept;
+            }
+            if e.text == Key.End {
+                root.selected = root.days;
+                return accept;
+            }
+            if e.text == Key.PageUp {
+                root.month-requested(-1);
+                return accept;
+            }
+            if e.text == Key.PageDown {
+                root.month-requested(1);
+                return accept;
+            }
+            if e.text == "\n" || e.text == " " {
+                root.activated(root.selected);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    for column in 7: StaticText {
+        x: root.column-x(column);
+        y: 0;
+        width: root.cell-width;
+        height: root.head;
+        text: root.weekdays[Math.mod(column + root.week-start, 7)];
+        font-family: Theme.font-family;
+        font-size: Theme.font-size - 4px;
+        font-weight: 600;
+        color: root.palette.ink-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: clip;
+        accessible-role: none;
+    }
+
+    // Days only: the blank places before the 1st and after the last day
+    // have no element, so a screen reader counts days.
+    for i in root.days: cell := Rectangle {
+        property <int> day: i + 1;
+        property <int> place: i + root.offset;
+        property <bool> picked: self.day == root.selected;
+        property <bool> is-today: self.day == root.today;
+        property <bool> has-items: i < root.busy.length && root.busy[i];
+        x: root.column-x(Math.mod(self.place, 7));
+        y: root.head + Math.floor(self.place / 7) * root.cell-height;
+        width: root.cell-width;
+        height: root.cell-height;
+        accessible-role: list-item;
+        accessible-label: self.day;
+        accessible-description: self.is-today ? (self.has-items ? @tr("Today, busy") : @tr("Today")) : self.has-items ? @tr("Busy") : "";
+        accessible-item-index: i;
+        accessible-item-count: root.days;
+        accessible-item-selected: self.picked;
+        accessible-action-default => {
+            root.selected = self.day;
+            root.activated(self.day);
+        }
+
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 6px;
+            background: cell.picked ? root.palette.accent : root.drop-day == cell.day ? root.palette.accent-soft : day-press.has-hover ? root.palette.surface-2 : transparent;
+            border-width: cell.is-today && !cell.picked ? 1.5px : root.drop-day == cell.day ? 1px : 0;
+            border-color: root.palette.accent;
+
+            StaticText {
+                y: root.compact ? (parent.height - self.height) / 2 - 2px : 4px;
+                width: parent.width;
+                text: cell.day;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 2px;
+                font-weight: cell.is-today ? 600 : 400;
+                color: cell.picked ? root.palette.accent-ink : root.palette.ink;
+                horizontal-alignment: center;
+                accessible-role: none;
+            }
+            if cell.has-items: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 4px;
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                background: cell.picked ? root.palette.accent-ink : root.palette.accent;
+            }
+            FocusRing {
+                show: focus.ring && cell.picked;
+                radius: 6px;
+                region: root.region;
+            }
+        }
+
+        day-press := PressArea {
+            pressed-down => {
+                focus.focus-by-pointer();
+                root.selected = cell.day;
+            }
+            activated => {
+                root.activated(cell.day);
+            }
+        }
+    }
+}
+
+// The drag handle of a DashboardTile: a button to focus, a pointer drag
+// area over it, and Alt with the arrow keys.
+component TileHandle {
+    in property <string> title;
+    in property <Region> region;
+    callback move-requested(across: int, down: int);
+    callback dragged(dx: length, dy: length);
+    callback dropped();
+
+    width: grip.width;
+    height: grip.height;
+
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if !e.modifiers.alt {
+                return reject;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.RightArrow {
+                root.move-requested((e.text == Key.RightArrow) != Device.right-to-left ? 1 : -1, 0);
+                return accept;
+            }
+            if e.text == Key.UpArrow || e.text == Key.DownArrow {
+                root.move-requested(0, e.text == Key.DownArrow ? 1 : -1);
+                return accept;
+            }
+            reject
+        }
+
+        grip := IconButton {
+            label: @tr("Move {}", root.title);
+            icon: IconName.more;
+            size: ControlSize.small;
+            region: root.region;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        clicked => {
+            grip.focus();
+        }
+        moved => {
+            if Drag.started(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y) {
+                root.dragged(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.dropped();
+            }
+        }
+    }
+}
+
+// The tool buttons of a DashboardTile, with Resize and Remove while
+// editing.
+component TileTools inherits HorizontalLayout {
+    in property <string> title;
+    in property <[Action]> tools;
+    in property <bool> editing;
+    in property <bool> full;
+    in property <Region> region;
+    callback tool(id: string);
+    callback resize-requested();
+    callback remove-requested();
+
+    spacing: 2px;
+    for action in root.tools: IconButton {
+        label: action.label;
+        icon: action.icon;
+        size: ControlSize.small;
+        enabled: !action.disabled;
+        region: root.region;
+        clicked => {
+            root.tool(action.id);
+        }
+    }
+    if root.editing: IconButton {
+        label: @tr("Change size of {}", root.title);
+        icon: root.full ? IconName.minus : IconName.plus;
+        size: ControlSize.small;
+        region: root.region;
+        clicked => {
+            root.resize-requested();
+        }
+    }
+    if root.editing: IconButton {
+        label: @tr("Remove {}", root.title);
+        icon: IconName.x;
+        size: ControlSize.small;
+        region: root.region;
+        clicked => {
+            root.remove-requested();
+        }
+    }
+}
+
+// A card on a dashboard: its title, tool buttons, and content that adapts
+// to the card's size through `size`, `short` and `wide`. While the
+// dashboard is being edited it shows a handle to drag it by, which also
+// moves it with Alt and the arrow keys, and buttons to resize and remove it.
+export component DashboardTile {
+    in property <string> title;
+    in property <[Action]> tools;
+    in property <bool> editing;
+    in property <bool> dragging;
+    in property <Region> region: Region.main;
+    out property <TileSize> size: body.size;
+    out property <bool> short: body.short;
+    out property <bool> wide: body.wide;
+    callback tool(id: string);
+    callback resize-requested();
+    callback remove-requested();
+    // Alt and an arrow key on the handle: one place across or down.
+    callback move-requested(across: int, down: int);
+    // A pointer drag on the handle, from where it was pressed.
+    callback dragged(dx: length, dy: length);
+    callback dropped();
+
+    property <CardLook> card: Theme.at(root.region).card;
+    property <Palette> palette: Theme.at(root.region).palette;
+
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    accessible-description: root.editing ? @tr("Editing; Alt and the arrow keys on the handle move it") : "";
+
+    Rectangle {
+        border-radius: root.card.radius;
+        background: root.card.fill;
+        border-width: root.editing ? 1px : root.card.border-width;
+        border-color: root.dragging || root.editing ? root.palette.accent : root.card.border-color;
+        opacity: root.dragging ? 0.85 : 1;
+        drop-shadow-offset-y: root.dragging ? 8px : root.card.shadow.y;
+        drop-shadow-blur: root.dragging ? 20px : root.card.shadow.blur;
+        drop-shadow-color: root.dragging ? #00000040 : root.card.shadow.color;
+
+        Bevel {
+            width: 100%;
+            height: 100%;
+            edge: root.card.edge;
+        }
+    }
+
+    VerticalLayout {
+        padding: root.card.padding;
+        spacing: 8px;
+
+        // The handle and the tools are listed at both ends so the header
+        // mirrors in right to left text.
+        HorizontalLayout {
+            spacing: 4px;
+            if root.editing && !Device.right-to-left: TileHandle {
+                title: root.title;
+                region: root.region;
+                move-requested(a, d) => {
+                    root.move-requested(a, d);
+                }
+                dragged(dx, dy) => {
+                    root.dragged(dx, dy);
+                }
+                dropped => {
+                    root.dropped();
+                }
+            }
+            if Device.right-to-left: TileTools {
+                title: root.title;
+                tools: root.tools;
+                editing: root.editing;
+                full: root.size == TileSize.full;
+                region: root.region;
+                tool(id) => {
+                    root.tool(id);
+                }
+                resize-requested => {
+                    root.resize-requested();
+                }
+                remove-requested => {
+                    root.remove-requested();
+                }
+            }
+            StaticText {
+                horizontal-stretch: 1;
+                text: root.title;
+                font-family: Theme.heading-font-family;
+                font-size: Theme.font-size - 1px;
+                font-weight: root.card.title-weight;
+                letter-spacing: root.card.title-letter-spacing;
+                color: root.palette.ink-2;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+            if !Device.right-to-left: TileTools {
+                title: root.title;
+                tools: root.tools;
+                editing: root.editing;
+                full: root.size == TileSize.full;
+                region: root.region;
+                tool(id) => {
+                    root.tool(id);
+                }
+                resize-requested => {
+                    root.resize-requested();
+                }
+                remove-requested => {
+                    root.remove-requested();
+                }
+            }
+            if root.editing && Device.right-to-left: TileHandle {
+                title: root.title;
+                region: root.region;
+                move-requested(a, d) => {
+                    root.move-requested(a, d);
+                }
+                dragged(dx, dy) => {
+                    root.dragged(dx, dy);
+                }
+                dropped => {
+                    root.dropped();
+                }
+            }
+        }
+
+        body := Tile {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 8px;
+                alignment: start;
+                @children
+            }
+        }
+    }
+}

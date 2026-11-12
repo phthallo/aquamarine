@@ -4,7 +4,7 @@
 import { Theme, Device, Region, Palette, FieldLook, ChipLook } from "../theme.slint";
 import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, Bevel, Icon, IconName, LoadingDots, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
-import { Button, ButtonVariant, IconButton } from "buttons.slint";
+import { Button, ButtonVariant, ButtonWidth, IconButton } from "buttons.slint";
 import { EditText, SearchField } from "text.slint";
 import { Select, SuggestionList } from "options.slint";
 
@@ -190,7 +190,8 @@ export component Form {
 }
 
 // Save, Cancel and Delete in a fixed order: Delete at the start, Cancel then
-// Save at the end.
+// Save at the end, or Save, Cancel, Delete stacked when the row is too
+// narrow.
 export component FormActions {
     in property <string> label: @tr("Form actions");
     in property <string> save-label: @tr("Save");
@@ -206,36 +207,60 @@ export component FormActions {
     callback cancel();
     callback delete();
 
+    // Labels are never cut: when the buttons do not fit side by side they
+    // stack at full width, Save first.
+    out property <bool> stacked;
+
+    property <length> gap: 8px;
+    property <length> needed: save-width.needed + (root.show-cancel ? cancel-width.needed + root.gap : 0) + (root.show-delete ? delete-width.needed + 3 * root.gap : 0);
+
+    // Set from change handlers, not a binding: the layout's width
+    // constraints depend on `stacked`, and a binding on the width would loop.
+    changed width => {
+        root.stacked = root.width < root.needed;
+    }
+    changed needed => {
+        root.stacked = root.width < root.needed;
+    }
+
     forward-focus: save;
     accessible-role: groupbox;
     accessible-label: root.label;
+    // Fixed so the width the parent gives does not change with `stacked`.
+    min-width: Metrics.height(root.size) * 2;
+    preferred-width: root.needed;
+    max-width: 100000px;
+    horizontal-stretch: 1;
+
+    save-width := ButtonWidth { label: root.save-label; variant: ButtonVariant.primary; size: root.size; region: root.region; }
+    cancel-width := ButtonWidth { label: root.cancel-label; size: root.size; region: root.region; }
+    delete-width := ButtonWidth { label: root.delete-label; variant: ButtonVariant.danger; size: root.size; region: root.region; }
 
     // Box layouts, not a FlexboxLayout: see docs/rewrite/upstream/README.md.
-    // Delete and Cancel are listed twice so the row mirrors in right to left
-    // text while Save stays one element for forward-focus.
-    HorizontalLayout {
-        spacing: 8px;
-
-        if root.show-delete && !Device.right-to-left: Button {
-            label: root.delete-label;
-            variant: ButtonVariant.danger;
-            size: root.size;
-            enabled: root.enabled && !root.saving;
-            region: root.region;
-            clicked => {
-                root.delete();
-            }
-        }
-
-        if !Device.right-to-left: Rectangle {
-            horizontal-stretch: 1;
-        }
+    // Delete and Cancel are listed for each arrangement so the row mirrors in
+    // right to left text while Save stays one element for forward-focus.
+    VerticalLayout {
+        spacing: root.gap;
 
         HorizontalLayout {
-            spacing: 8px;
-            horizontal-stretch: 0;
+            spacing: root.gap;
 
-            if root.show-cancel && !Device.right-to-left: Button {
+            if !root.stacked && root.show-delete && !Device.right-to-left: Button {
+                label: root.delete-label;
+                variant: ButtonVariant.danger;
+                size: root.size;
+                enabled: root.enabled && !root.saving;
+                region: root.region;
+                clicked => {
+                    root.delete();
+                }
+            }
+
+            if !root.stacked && !Device.right-to-left: Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            if !root.stacked && root.show-cancel && !Device.right-to-left: Button {
                 label: root.cancel-label;
                 size: root.size;
                 enabled: root.enabled;
@@ -252,12 +277,13 @@ export component FormActions {
                 enabled: root.enabled;
                 loading: root.saving;
                 region: root.region;
+                horizontal-stretch: root.stacked ? 1 : 0;
                 clicked => {
                     root.save();
                 }
             }
 
-            if root.show-cancel && Device.right-to-left: Button {
+            if !root.stacked && root.show-cancel && Device.right-to-left: Button {
                 label: root.cancel-label;
                 size: root.size;
                 enabled: root.enabled;
@@ -266,13 +292,34 @@ export component FormActions {
                     root.cancel();
                 }
             }
+
+            if !root.stacked && Device.right-to-left: Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            if !root.stacked && root.show-delete && Device.right-to-left: Button {
+                label: root.delete-label;
+                variant: ButtonVariant.danger;
+                size: root.size;
+                enabled: root.enabled && !root.saving;
+                region: root.region;
+                clicked => {
+                    root.delete();
+                }
+            }
         }
 
-        if Device.right-to-left: Rectangle {
-            horizontal-stretch: 1;
+        if root.stacked && root.show-cancel: Button {
+            label: root.cancel-label;
+            size: root.size;
+            enabled: root.enabled;
+            region: root.region;
+            clicked => {
+                root.cancel();
+            }
         }
 
-        if root.show-delete && Device.right-to-left: Button {
+        if root.stacked && root.show-delete: Button {
             label: root.delete-label;
             variant: ButtonVariant.danger;
             size: root.size;
@@ -485,13 +532,13 @@ export component Picker {
 
 export enum ChipInputKind { tags, choices, records }
 
-export struct Chip {
+export struct ChipItem {
     label: string,
     icon: IconName,
 }
 
 component ChipView {
-    in property <Chip> chip;
+    in property <ChipItem> chip;
     in property <bool> removable;
     in property <bool> marked;
     in property <Region> region;
@@ -571,7 +618,7 @@ export component ChipInput {
     in property <string> hint;
     in property <string> placeholder;
     in property <ChipInputKind> kind: ChipInputKind.tags;
-    in property <[Chip]> chips;
+    in property <[ChipItem]> chips;
     in property <[OptionItem]> suggestions;
     in property <bool> searching;
     in property <bool> required;

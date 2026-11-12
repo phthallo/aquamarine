@@ -1,10 +1,11 @@
 //! The kit's label lint, shared by build.rs and tests/label_lint.rs.
 //!
 //! Slint has no required properties. Every component that declares
-//! `in property <string> label` (or `title`, for headed containers) with no
-//! default is a labelled component, and each instance of one must bind that
-//! property to something other than an empty string; it is the accessible
-//! name, so this lint is what makes it required.
+//! `in property <string> label` (or `title`, for headed containers, or
+//! `summary`, for charts) with no default is a labelled component, and each
+//! instance of one must bind that property to something other than an empty
+//! string; it is the accessible name or description, so this lint is what
+//! makes it required.
 
 use i_slint_compiler::diagnostics::BuildDiagnostics;
 use i_slint_compiler::parser::{self, SyntaxKind, SyntaxNode};
@@ -25,14 +26,28 @@ fn first_identifier(node: &SyntaxNode) -> Option<String> {
         .map(|t| t.text().to_string())
 }
 
-/// Properties that name a component for assistive technology.
-const NAMES: [&str; 2] = ["label", "title"];
+/// Whether `element` binds `property` to something other than "".
+fn binds(element: &SyntaxNode, property: &str) -> bool {
+    element.children().any(|c| {
+        let is_binding = matches!(c.kind(), SyntaxKind::Binding | SyntaxKind::TwoWayBinding);
+        let named = first_identifier(&c).is_some_and(|t| t == property);
+        let text = c.text().to_string();
+        let value = text.split_once(':').map(|(_, v)| v).unwrap_or("");
+        let empty = value.trim().trim_end_matches(';').trim() == "\"\"";
+        is_binding && named && !empty
+    })
+}
+
+/// Properties that name or describe a component for assistive technology.
+const NAMES: [&str; 3] = ["label", "title", "summary"];
 
 /// The components in `source` that declare an `in` or `in-out` string
-/// property from `NAMES` with no default value, each with that property.
+/// property from `NAMES` with no default value, one entry per property.
+/// A component that inherits a labelled one in the same source needs the
+/// same properties.
 pub fn labelled_components(source: &str, path: &str) -> Vec<(String, String)> {
     let root = parse(source, path);
-    let mut names = Vec::new();
+    let mut names: Vec<(String, String)> = Vec::new();
     for component in root
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::Component)
@@ -50,10 +65,22 @@ pub fn labelled_components(source: &str, path: &str) -> Vec<(String, String)> {
         else {
             continue;
         };
-        let declared_name = element
+        let base = element
+            .children()
+            .find(|c| c.kind() == SyntaxKind::QualifiedName)
+            .map(|q| q.text().to_string().trim().to_string());
+        let inherited: Vec<(String, String)> = names
+            .iter()
+            .filter(|(component, property)| {
+                Some(component) == base.as_ref() && !binds(&element, property)
+            })
+            .map(|(_, property)| (name.clone(), property.clone()))
+            .collect();
+        names.extend(inherited);
+        let declared = element
             .children()
             .filter(|c| c.kind() == SyntaxKind::PropertyDeclaration)
-            .find_map(|p| {
+            .filter_map(|p| {
                 let declared = p
                     .children()
                     .find(|c| c.kind() == SyntaxKind::DeclaredIdentifier)
@@ -67,9 +94,7 @@ pub fn labelled_components(source: &str, path: &str) -> Vec<(String, String)> {
                     .any(|c| c.kind() == SyntaxKind::BindingExpression);
                 (input && !defaulted && text.contains("<string>")).then_some(declared)
             });
-        if let Some(property) = declared_name {
-            names.push((name, property));
-        }
+        names.extend(declared.map(|property| (name.clone(), property)));
     }
     names
 }
@@ -79,10 +104,11 @@ pub fn labelled_components(source: &str, path: &str) -> Vec<(String, String)> {
 pub fn unlabelled(source: &str, path: &str, labelled: &[(String, String)]) -> Vec<String> {
     let root = parse(source, path);
     let mut errors = Vec::new();
-    for node in root
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::Element)
-    {
+    // A component's root element is what it inherits, not an instance.
+    for node in root.descendants().filter(|n| {
+        n.kind() == SyntaxKind::Element
+            && n.parent().is_none_or(|p| p.kind() != SyntaxKind::Component)
+    }) {
         let Some(name) = node
             .children()
             .find(|c| c.kind() == SyntaxKind::QualifiedName)
@@ -90,23 +116,14 @@ pub fn unlabelled(source: &str, path: &str, labelled: &[(String, String)]) -> Ve
         else {
             continue;
         };
-        let Some((_, property)) = labelled.iter().find(|(component, _)| *component == name) else {
-            continue;
-        };
-        let has_label = node.children().any(|c| {
-            let is_binding = matches!(c.kind(), SyntaxKind::Binding | SyntaxKind::TwoWayBinding);
-            let named_label = first_identifier(&c).is_some_and(|t| t == *property);
-            let text = c.text().to_string();
-            let value = text.split_once(':').map(|(_, v)| v).unwrap_or("");
-            let empty = value.trim().trim_end_matches(';').trim() == "\"\"";
-            is_binding && named_label && !empty
-        });
-        if !has_label {
-            let offset: usize = node.text_range().start().into();
-            let line = source[..offset].matches('\n').count() + 1;
-            errors.push(format!(
-                "{path}:{line}: {name} needs a non-empty `{property}`"
-            ));
+        for (_, property) in labelled.iter().filter(|(component, _)| *component == name) {
+            if !binds(&node, property) {
+                let offset: usize = node.text_range().start().into();
+                let line = source[..offset].matches('\n').count() + 1;
+                errors.push(format!(
+                    "{path}:{line}: {name} needs a non-empty `{property}`"
+                ));
+            }
         }
     }
     errors

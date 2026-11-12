@@ -81,6 +81,8 @@ where
     global.set_font_family(stack(&theme.font));
     global.set_heading_font_family(stack(&theme.heading_font));
     global.set_mono_font_family(stack(&theme.mono_font));
+    global.set_sans_font_family(stack(&theme.sans_font));
+    global.set_serif_font_family(stack(&theme.serif_font));
     global.set_main(theme.main.clone());
     global.set_sidebar(theme.sidebar.clone());
     global.set_status_bar(theme.status_bar.clone());

@@ -17,6 +17,16 @@ export component Actions {
 export component Card {
     in property <string> title;
 }
+export component Chart {
+    in property <string> label;
+    in property <string> summary;
+}
+export component CardButton inherits Card {
+    accessible-role: button;
+}
+export component Inbox inherits Card {
+    title: "Inbox";
+}
 "#;
 
 #[test]
@@ -26,10 +36,20 @@ fn a_kit_component_without_a_label_fails_the_lint() {
         .iter()
         .map(|(c, p)| (c.as_str(), p.as_str()))
         .collect();
-    assert_eq!(names, [("Switch", "label"), ("Card", "title")]);
+    assert_eq!(
+        names,
+        [
+            ("Switch", "label"),
+            ("Card", "title"),
+            ("Chart", "label"),
+            ("Chart", "summary"),
+            ("CardButton", "title"),
+        ]
+    );
+    assert!(labels::unlabelled(KIT, "kit.slint", &labelled).is_empty());
 
     let screen = r#"
-import { Switch, Plain, Actions, Card } from "kit.slint";
+import { Switch, Plain, Actions, Card, Chart, CardButton, Inbox } from "kit.slint";
 export component Screen {
     Switch { checked: true; }
     Switch { label: ""; }
@@ -39,6 +59,10 @@ export component Screen {
     Actions { }
     Card { label: "Recent"; }
     Card { title: "Recent"; }
+    Chart { label: "Tasks done"; }
+    Chart { label: "Tasks done"; summary: "Highest on Tuesday"; }
+    CardButton { }
+    Inbox { }
     in-out property <string> name;
 }
 "#;
@@ -49,6 +73,8 @@ export component Screen {
             "screen.slint:4: Switch needs a non-empty `label`",
             "screen.slint:5: Switch needs a non-empty `label`",
             "screen.slint:10: Card needs a non-empty `title`",
+            "screen.slint:12: Chart needs a non-empty `summary`",
+            "screen.slint:14: CardButton needs a non-empty `title`",
         ]
     );
 }

@@ -24,3 +24,17 @@ Slint bugs the kit works around. Not filed upstream yet.
   HorizontalLayout, not directly in the flexbox, and a box layout cannot
   reverse its `for` items without a reversed model.
   Remove the workaround once a Slint release fixes the loop.
+
+## Accessibility gaps
+
+Missing features rather than bugs, found while building the lists, rows
+and display parts. Slint version 1.18.1.
+
+- `accessible-role` must be a constant. A part that is a button only in
+  some uses is a derived component with its own role: `ChipButton`,
+  `StatButton`, and the Table's private `SortHeader`.
+- There is no link role. `Link` is a button with the description "Link" or
+  "Link to {url}".
+- `accessible-delegate-focus` on a `ListView` counts the delegates it has
+  built, not model rows. `RowList` passes the selected row's place among
+  the rows in view, and -1 when that row is scrolled out.

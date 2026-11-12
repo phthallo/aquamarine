@@ -8,9 +8,9 @@ use super::schema::{
     TabSelectedStyle, ThemeFile,
 };
 use crate::{
-    ButtonLook, ButtonSet, CardLook, CheckLook, ChipLook, FieldLook, Fill, HeadingLook,
-    IconButtonLook, Motion, NavBarStyle, NavItemLook, OverlayLook, RegionLook, ShadowLook,
-    SidebarHeadingLook, TabLook, TabStyle,
+    ButtonLook, ButtonSet, CardLook, CheckLook, ChipLook, DividerStyle, FieldLook, Fill,
+    HeadingLook, IconButtonLook, Motion, NavBarStyle, NavItemLook, OverlayLook, ProseLook,
+    RegionLook, ShadowLook, SidebarHeadingLook, TabLook, TabStyle, TaskRowLook, Typeface,
 };
 use serde::{Deserialize, Serialize};
 
@@ -141,6 +141,9 @@ pub struct ResolvedTheme {
     pub font: Vec<String>,
     pub heading_font: Vec<String>,
     pub mono_font: Vec<String>,
+    /// The stacks prose and row meta pick with their `font` tokens.
+    pub sans_font: Vec<String>,
+    pub serif_font: Vec<String>,
     pub font_size: f32,
     pub space: f32,
     pub row: f32,
@@ -202,7 +205,8 @@ pub fn resolve(theme: &ThemeFile, prefs: &Preferences, system_dark: bool) -> Res
             None => stock.iter().map(|s| s.to_string()).collect(),
         }
     };
-    let font = stack(g.font.unwrap_or(prefs.font));
+    let body = g.font.unwrap_or(prefs.font);
+    let font = stack(body);
     let heading_font = g.heading_font.map_or_else(|| font.clone(), stack);
 
     let compact = prefs.density == Density::Compact;
@@ -215,6 +219,8 @@ pub fn resolve(theme: &ThemeFile, prefs: &Preferences, system_dark: bool) -> Res
         radius,
         radius_lg: g.radius_lg.map_or(radius + 4.0, |r| r.0),
         space,
+        body,
+        font_size: g.font_size.map_or(15.0, |s| s.0),
     };
 
     let motion = g.motion.clone().unwrap_or_default();
@@ -229,7 +235,9 @@ pub fn resolve(theme: &ThemeFile, prefs: &Preferences, system_dark: bool) -> Res
         font,
         heading_font,
         mono_font: stack(FontRole::Mono),
-        font_size: g.font_size.map_or(15.0, |s| s.0),
+        sans_font: stack(FontRole::Sans),
+        serif_font: stack(FontRole::Serif),
+        font_size: ctx.font_size,
         space,
         row,
         motion: Motion {
@@ -391,6 +399,8 @@ struct Context<'a> {
     radius: f32,
     radius_lg: f32,
     space: f32,
+    body: FontRole,
+    font_size: f32,
 }
 
 /// A button variant before its hover and pressed effects are worked out.
@@ -441,6 +451,14 @@ fn edge(e: super::schema::Edge) -> crate::Edge {
         super::schema::Edge::Flat => crate::Edge::Flat,
         super::schema::Edge::Raised => crate::Edge::Raised,
         super::schema::Edge::Sunken => crate::Edge::Sunken,
+    }
+}
+
+fn typeface(role: FontRole) -> Typeface {
+    match role {
+        FontRole::Sans => Typeface::Sans,
+        FontRole::Serif => Typeface::Serif,
+        FontRole::Mono => Typeface::Mono,
     }
 }
 
@@ -553,7 +571,47 @@ impl Context<'_> {
             sidebar_heading: self.sidebar_heading(&p),
             tab: self.tab(&p),
             overlay: self.overlay(&p),
+            task_row: self.task_row(&p),
+            prose: self.prose(),
             palette: palette_look(&p),
+        }
+    }
+
+    fn task_row(&self, p: &Palette) -> TaskRowLook {
+        let t = self.theme.components.task_row.clone().unwrap_or_default();
+        TaskRowLook {
+            radius: self.corner(t.radius.map_or(self.radius, |r| self.radius(r))),
+            divider: match t.divider.unwrap_or(Divider::Solid) {
+                Divider::None => DividerStyle::None,
+                Divider::Solid => DividerStyle::Solid,
+                Divider::Dotted => DividerStyle::Dotted,
+            },
+            divider_color: t
+                .divider_color
+                .as_ref()
+                .map_or(p.get(Token::Line), |c| c.resolve(p))
+                .to_slint(),
+            hover_fill: t
+                .hover_bg
+                .as_ref()
+                .map_or(p.get(Token::Surface2), |c| c.resolve(p))
+                .to_slint(),
+            hover_ink: t
+                .hover_ink
+                .as_ref()
+                .map_or(p.get(Token::Ink), |c| c.resolve(p))
+                .to_slint(),
+            meta_face: typeface(t.meta_font.unwrap_or(self.body)),
+            meta_size: t.meta_size.map_or(12.0, |s| s.0),
+        }
+    }
+
+    fn prose(&self) -> ProseLook {
+        let t = self.theme.components.prose.clone().unwrap_or_default();
+        ProseLook {
+            face: typeface(t.font.unwrap_or(self.body)),
+            size: t.size.map_or(self.font_size, |s| s.0),
+            line_height: t.line_height.map_or(1.5, |l| l.0),
         }
     }
 

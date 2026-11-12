@@ -273,6 +273,32 @@ catalog! {
     "card" => CardStage, 140.0;
     "stack-row" => StackRowStage, 140.0;
     "theme-preview" => ThemePreviewStage, 0.0;
+    "row-list" => RowListStage, 276.0;
+    "task-row" => TaskRowStage, 120.0;
+    "sortable-list" => SortableListStage, 176.0;
+    "settings-row" => SettingsRowStage, 160.0;
+    "secret-display" => SecretDisplayStage, 140.0;
+    "table" => TableStage, 260.0;
+    "description-list" => DescriptionListStage, 200.0;
+    "stat-tile" => StatTileStage, 150.0;
+    "progress-bar" => ProgressBarStage, 104.0;
+    "chart" => ChartStage, 220.0;
+    "month-grid" => MonthGridStage, 320.0;
+    "dashboard-tile" => DashboardTileStage, 170.0;
+    "dashboard" => DashboardStage, 0.0;
+    "chip" => ChipStage, 104.0;
+    "badge" => BadgeStage, 88.0;
+    "status-dot" => StatusDotStage, 88.0;
+    "kbd" => KbdStage, 104.0;
+    "link" => LinkStage, 104.0;
+    "backlink-list" => BacklinkListStage, 160.0;
+    "body-text" => BodyTextStage, 200.0;
+    "time-label" => TimeLabelStage, 88.0;
+    "avatar" => AvatarStage, 104.0;
+    "logo" => LogoStage, 104.0;
+    "empty-state" => EmptyStateStage, 160.0;
+    "spinner" => SpinnerStage, 88.0;
+    "notice" => NoticeStage, 120.0;
 }
 
 pub fn entry(name: &str) -> Option<&'static Entry> {

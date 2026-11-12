@@ -4,14 +4,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use aquamarine_kit::render::{self, DESKTOP, Live, State};
+use aquamarine_kit::render::{self, DESKTOP, Live, PHONE, SMALL_TILE, State};
 use aquamarine_kit::shortcuts::{KeyEvent, Os, Registry, ScopeId, ScopeKind, SlintModifiers};
 use aquamarine_kit::{
-    ButtonStage, CheckboxGroupStage, CheckboxStage, Device, DialogStage, DropdownMenuStage,
-    FormStage, Gallery, KitShortcuts, Menus, ResizerStage, SegmentedStage, SwitchStage, TabsStage,
-    TextFieldStage, theme,
+    ButtonStage, ChartStage, CheckboxGroupStage, CheckboxStage, DashboardStage, Device,
+    DialogStage, DropdownMenuStage, FormActionsStage, FormStage, Gallery, KitShortcuts, Menus,
+    ResizerStage, RowItem, RowListStage, SegmentedStage, SwitchStage, TabsStage, TextFieldStage,
+    theme,
 };
-use i_slint_backend_testing::ElementHandle;
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, SharedString, VecModel};
@@ -542,4 +543,160 @@ fn drags_start_past_five_pixels_and_escape_cancels_them() {
     pointer(window, moved, end + 10.0, y);
     pointer(window, up, end + 10.0, y);
     assert_eq!(moves(), 1);
+}
+
+/// The list items `parent` has built, by label.
+fn items(parent: &ElementHandle) -> Vec<String> {
+    parent
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::ListItem)
+        .find_all()
+        .iter()
+        .map(|e| e.accessible_label().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[test]
+fn arrow_keys_move_a_row_list_selection_and_enter_opens_the_row() {
+    let stage = open!(RowListStage);
+    let window = stage.component.window();
+    let selected = |label| find(&stage.component, label).accessible_item_selected();
+
+    click(window, &find(&stage.component, "Launch plan"));
+    assert_eq!(selected("Launch plan"), Some(true));
+    press(&stage, Key::DownArrow);
+    assert_eq!(selected("Soup recipes"), Some(true));
+    assert_eq!(selected("Launch plan"), Some(false));
+    press(&stage, Key::End);
+    assert_eq!(selected("Old journal"), Some(true));
+    press(&stage, Key::Home);
+    assert_eq!(selected("Launch plan"), Some(true));
+    press(&stage, Key::UpArrow);
+    assert_eq!(
+        selected("Launch plan"),
+        Some(true),
+        "Up stops at the first row"
+    );
+
+    press(&stage, Key::DownArrow);
+    press(&stage, "\n");
+    assert_eq!(stage.component.global::<Gallery>().get_row_activated(), 1);
+}
+
+#[test]
+fn an_empty_row_list_shows_its_empty_state_until_rows_arrive() {
+    let stage = open!(RowListStage);
+    let list = find(&stage.component, "Search results");
+    assert!(items(&list).is_empty());
+    assert!(count(&stage.component, "No pages match") > 0);
+    assert!(count(&stage.component, "New page") > 0);
+
+    let row = RowItem {
+        title: "Soup".into(),
+        ..Default::default()
+    };
+    let rows = Rc::new(VecModel::from(vec![row]));
+    stage.component.global::<Gallery>().set_rows(rows.into());
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    assert_eq!(items(&list), ["Soup"]);
+    assert_eq!(count(&stage.component, "No pages match"), 0);
+}
+
+#[test]
+fn a_long_row_list_builds_only_the_rows_in_view() {
+    let stage = open!(RowListStage);
+    let rows: Vec<RowItem> = (1..=1000)
+        .map(|n| RowItem {
+            title: format!("Row {n}").into(),
+            ..Default::default()
+        })
+        .collect();
+    let rows = Rc::new(VecModel::from(rows));
+    stage.component.global::<Gallery>().set_rows(rows.into());
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+
+    let list = find(&stage.component, "Search results");
+    assert_eq!(list.accessible_item_count(), Some(1000));
+    let built = items(&list);
+    assert!(built.len() < 20, "built {} rows", built.len());
+    assert_eq!(built[0], "Row 1");
+
+    click(stage.component.window(), &find(&stage.component, "Row 1"));
+    press(&stage, Key::End);
+    let built = items(&list);
+    assert!(built.len() < 20, "built {} rows", built.len());
+    assert!(!built.contains(&"Row 1".to_string()));
+    assert_eq!(
+        find(&stage.component, "Row 1000").accessible_item_selected(),
+        Some(true),
+        "End scrolls the last row into view"
+    );
+}
+
+#[test]
+fn a_chart_reads_out_its_summary_and_every_point() {
+    let stage = open!(ChartStage);
+    let chart = find(&stage.component, "Focus hours");
+    assert_eq!(
+        chart.accessible_description().as_deref(),
+        Some("Most focus on Friday, 6 h; none on Thursday.")
+    );
+    assert_eq!(
+        items(&chart),
+        [
+            "Mon: 2 h",
+            "Tue: 5 h",
+            "Wed: 3.5 h",
+            "Thu: 0 h",
+            "Fri: 6 h",
+            "Sat: 1 h",
+            "Sun: 4 h"
+        ]
+    );
+}
+
+#[test]
+fn a_dashboard_tile_lays_out_for_its_size() {
+    let stage = open!(DashboardStage);
+    let tile_height = || find(&stage.component, "Tasks done").size().height;
+    let full = tile_height();
+    assert_eq!(count(&stage.component, "November 2026"), 1);
+
+    stage.render(State::Default, SMALL_TILE, 1.0).unwrap();
+    let compact = tile_height();
+    assert!(
+        compact < full * 0.7,
+        "the number moves beside the label: {compact} against {full}"
+    );
+    assert_eq!(
+        count(&stage.component, "November 2026"),
+        0,
+        "a short tile drops the month"
+    );
+}
+
+#[test]
+fn form_actions_stack_full_width_with_save_first_when_labels_do_not_fit() {
+    let stage = open!(FormActionsStage);
+    let place = |label| {
+        let button = find(&stage.component, label);
+        (button.absolute_position(), button.size())
+    };
+
+    let (save, _) = place("Save");
+    let (cancel, _) = place("Cancel");
+    assert_eq!(save.y, cancel.y, "short labels sit side by side");
+
+    stage.render(State::Default, PHONE, 1.0).unwrap();
+    let (save, save_size) = place("Speichern");
+    let (cancel, cancel_size) = place("Abbrechen");
+    let (delete, delete_size) = place("Endgültig löschen");
+    assert!(
+        save.y < cancel.y && cancel.y < delete.y,
+        "save, cancel, delete"
+    );
+    assert_eq!((save.x, cancel.x, delete.x), (save.x, save.x, save.x));
+    assert_eq!(cancel_size.width, save_size.width);
+    assert_eq!(delete_size.width, save_size.width);
+    assert!(save_size.width > PHONE.width as f32 / 2.0, "full width");
 }

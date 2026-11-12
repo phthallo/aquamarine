@@ -266,6 +266,63 @@ export global Collapsing {
     }
 }
 
+// The tile breakpoints of clients/app/src/ui/responsive.ts. Components never
+// compare their own pixel widths; they take a `tile` from the Tile they sit
+// in and ask these.
+export global Tiles {
+    public pure function size-of(width: length) -> TileSize {
+        if width < 420px {
+            return TileSize.compact;
+        }
+        if width < 640px {
+            return TileSize.medium;
+        }
+        return TileSize.full;
+    }
+    // Whether `size` is `limit` or smaller.
+    public pure function at-most(size: TileSize, limit: TileSize) -> bool {
+        return limit == TileSize.full || size == TileSize.compact || size == limit;
+    }
+    public pure function short(height: length) -> bool {
+        return height < 420px;
+    }
+    // Room for a column beside the content, such as a note's outline.
+    public pure function wide(width: length) -> bool {
+        return width >= 1100px;
+    }
+}
+
+// A pane or dashboard card that its content adapts to. It measures itself
+// and passes `size`, `short` and `wide` down to the components in it, which
+// bind their `tile` to `size`. Before it has a size it reports full, as the
+// web client does.
+export component Tile {
+    out property <TileSize> size: TileSize.full;
+    out property <bool> short;
+    out property <bool> wide;
+
+    // Set from change handlers, not bindings: the content's size
+    // constraints depend on `size`, and a binding on the width would loop.
+    function measure() {
+        if root.width > 0 || root.height > 0 {
+            root.size = Tiles.size-of(root.width);
+            root.short = Tiles.short(root.height);
+            root.wide = Tiles.wide(root.width);
+        }
+    }
+    init => {
+        root.measure();
+    }
+    changed width => {
+        root.measure();
+    }
+    changed height => {
+        root.measure();
+    }
+
+    @children
+}
+
 // One action of an ActionBar.
 export struct Action {
     id: string,

@@ -208,8 +208,34 @@ export struct OverlayLook {
     edge: Edge,
 }
 
+// The three font stacks a component token can pick.
+export enum Typeface { sans, serif, mono }
+
+export enum DividerStyle { none, solid, dotted }
+
+// Task rows and the list rows that share their look.
+export struct TaskRowLook {
+    radius: length,
+    divider: DividerStyle,
+    divider-color: color,
+    hover-fill: color,
+    hover-ink: color,
+    // The time, project and other small text under or beside the title.
+    meta-face: Typeface,
+    meta-size: length,
+}
+
+// Running text: notes, ledes and descriptions.
+export struct ProseLook {
+    face: Typeface,
+    size: length,
+    line-height: float,
+}
+
 export struct RegionLook {
     palette: Palette,
+    task-row: TaskRowLook,
+    prose: ProseLook,
     nav-item: NavItemLook,
     sidebar-heading: SidebarHeadingLook,
     tab: TabLook,
@@ -258,6 +284,8 @@ export global Theme {
     in property <string> heading-font-family;
     // Code and monospace text areas.
     in property <string> mono-font-family;
+    in property <string> sans-font-family;
+    in property <string> serif-font-family;
     in property <length> font-size;
     in property <length> space;
     in property <length> row;
@@ -276,5 +304,15 @@ export global Theme {
             return root.tab-strip;
         }
         return root.main;
+    }
+
+    public pure function family(face: Typeface) -> string {
+        if face == Typeface.serif {
+            return root.serif-font-family;
+        }
+        if face == Typeface.mono {
+            return root.mono-font-family;
+        }
+        return root.sans-font-family;
     }
 }

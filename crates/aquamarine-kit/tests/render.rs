@@ -70,6 +70,18 @@ fn batch_two_components_match_their_references() {
     ]);
 }
 
+/// A table stacked into blocks and mirrored for right to left, a dashboard
+/// tile in its compact layout, and form actions stacked at full width on a
+/// phone, against stored references.
+#[test]
+fn batch_three_components_match_their_references() {
+    match_references(&[
+        ("table", State::Default, SMALL_TILE, true),
+        ("dashboard", State::Default, SMALL_TILE, false),
+        ("form-actions", State::Default, PHONE, false),
+    ]);
+}
+
 fn match_references(cases: &[(&str, State, Viewport, bool)]) {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kit-references");
     for &(name, state, viewport, right_to_left) in cases {

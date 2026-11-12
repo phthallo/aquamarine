@@ -12,6 +12,10 @@ import {
     CheckButton, CheckButtonStyle, Switch, Checkbox, CheckboxGroup, SegmentedControl, SegmentStyle, ColorSwatches, Swatch,
     TextField, SearchField, TextArea, Select, DateField, TimeField, DateTimeField,
     Field, FieldLayout, Form, FormActions, Picker, ChipInput, ChipInputKind, ImageInput, ListToolbar, Tooltip,
+    Tiles, ChipKind, Chip, ChipButton, BadgeTone, Badge, DotKind, StatusDot, KbdPlace, Kbd, LinkKind, Link, BacklinkList, TextTone, TextStyle, BodyText, TimeLabel,
+    AvatarShape, Avatar, Logo, Spinner, LoadingRow, EmptyKind, EmptyState, NoticeKind, Notice, SecretDisplay,
+    RowKind, RowItem, RowList, TaskRowStyle, TaskRow, SortableList, SettingsRow, SortOrder, Table, DescriptionList,
+    StatTile, StatButton, ProgressBar, ChartKind, ChartPoint, Chart, MonthGrid, DashboardTile,
 } from "kit.slint";
 import { Icon, Layer } from "kit/base.slint";
 import { MenuBody } from "kit/overlays.slint";
@@ -39,6 +43,10 @@ export global Gallery {
     in-out property <string> menu-choice;
     in-out property <int> dismissals;
     in-out property <int> tab-moves;
+    // The rows of the RowList cell that shows the empty state, which the
+    // behaviour tests fill, and the last row a list activated.
+    in property <[RowItem]> rows;
+    in-out property <int> row-activated: -1;
 }
 
 // Long and non-Latin labels every stage uses to check overflow and shaping.
@@ -966,7 +974,8 @@ export component ConfirmDialogStage inherits OverlayStage {
     confirm := ConfirmDialog {
         label: Words.german;
         body: "Links to it stop working. You can restore it from the bin for 30 days.";
-        confirm-label: "Delete";
+        confirm-label: "Endgültig löschen";
+        cancel-label: "Abbrechen";
         danger: true;
     }
 }
@@ -1779,5 +1788,793 @@ export component ThemePreviewStage inherits KitWindow {
             vertical-alignment: center;
             color: Theme.status-bar.palette.ink-3;
         }
+    }
+}
+
+// Lists, rows and display. Tileable components take the cell's tile size,
+// so small-tile renders show them compact and large-tile renders full.
+
+export component RowListStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "pages: subtitle, time, selected, archived";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := RowList {
+            height: 230px;
+            label: "Pages";
+            tile: root.tile;
+            current: 1;
+            items: [
+                { title: "Launch plan", subtitle: "Projects", trailing: "2 h ago", icon: IconName.file },
+                { title: "Soup recipes", subtitle: "Recipes", trailing: "Yesterday", icon: IconName.file },
+                { title: Words.german, subtitle: Words.arabic, trailing: "12 Nov", icon: IconName.file, disabled: !Gallery.enabled },
+                { title: "Old journal", subtitle: "Archived", trailing: "2025", icon: IconName.folder, archived: true },
+            ];
+            activated(i) => { Gallery.row-activated = i; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "people: avatars, one line, static";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := RowList {
+            height: 230px;
+            label: "People";
+            kind: RowKind.static;
+            subtitles: false;
+            tile: root.tile;
+            items: [
+                { title: "Ada Lovelace", trailing: "3", initials: "AL" },
+                { title: "Grace Hopper", trailing: "12", initials: "GH" },
+                { title: Words.emoji, trailing: "99+", initials: "FE" },
+            ];
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "empty, with action";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := RowList {
+            height: 230px;
+            label: "Search results";
+            tile: root.tile;
+            items: Gallery.rows;
+            empty-text: "No pages match";
+            empty-action: "New page";
+            activated(i) => { Gallery.row-activated = i; }
+        }
+    }
+    Cell {
+        index: 3;
+        caption: "loading";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := RowList {
+            height: 230px;
+            label: "Notifications";
+            tile: root.tile;
+            loading: true;
+        }
+    }
+}
+
+export component TaskRowStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "row, project";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := TaskRow { title: "Write launch notes"; meta: "Today"; project: "Launch"; project-color: #4f7cff; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "done";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := TaskRow { title: "Book the venue"; meta: "Yesterday"; done: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "overdue, long title";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := TaskRow { title: Words.german; meta: "3 Nov"; overdue: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "card";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := TaskRow { style: TaskRowStyle.card; title: "Plan the week"; meta: "Mon · 3 subtasks"; project: "Home"; project-color: #2f9e6e; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 4;
+        caption: "compact";
+        fill: true;
+        take-focus => { c4.focus(); }
+        c4 := TaskRow { style: TaskRowStyle.compact; title: "Call the bank"; meta: "Fri"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 5;
+        caption: "subtask";
+        fill: true;
+        take-focus => { c5.focus(); }
+        c5 := TaskRow { style: TaskRowStyle.subtask; title: Words.arabic; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 6;
+        caption: "next card";
+        fill: true;
+        take-focus => { c6.focus(); }
+        c6 := TaskRow { style: TaskRowStyle.next; title: "Draft the proposal"; meta: "Due in 2 h"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 7;
+        caption: "dragging";
+        fill: true;
+        take-focus => { c7.focus(); }
+        c7 := TaskRow { title: "Water the plants"; meta: "Weekly"; dragging: true; enabled: Gallery.enabled; }
+    }
+}
+
+export component SortableListStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "vertical, dragging, drop line";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := SortableList {
+            label: "Projects";
+            dragging: 0;
+            drop: 2;
+            items: [{ label: "Launch", detail: "4" }, { label: "Home", detail: "12" }, { label: Words.german, detail: "1" }];
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "vertical, at rest";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := SortableList {
+            label: "Steps";
+            items: [{ label: "Chop onions" }, { label: "Brown the meat" }, { label: Words.arabic }];
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "horizontal, drop line";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := SortableList {
+            label: "Columns";
+            horizontal: true;
+            drop: 1;
+            items: [{ label: "To do" }, { label: "Doing" }, { label: "Done" }];
+        }
+    }
+}
+
+export component SettingsRowStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "label, hint, control";
+        fill: true;
+        take-focus => { c0.focus(); }
+        SettingsRow {
+            label: "Week starts on";
+            hint: "Calendars and the week card follow it.";
+            tile: root.tile;
+            c0 := Button { label: "Monday"; enabled: Gallery.enabled; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "destructive action";
+        fill: true;
+        take-focus => { c1.focus(); }
+        SettingsRow {
+            label: "Passkey on this laptop";
+            hint: "Added 3 November";
+            action-label: "Revoke";
+            tile: root.tile;
+            c1 := Button { label: "Rename"; variant: ButtonVariant.quiet; enabled: Gallery.enabled; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "long German label";
+        fill: true;
+        take-focus => { c2.focus(); }
+        SettingsRow {
+            label: Words.german;
+            tile: root.tile;
+            c2 := Button { label: "Ändern"; enabled: Gallery.enabled; }
+        }
+    }
+}
+
+export component SecretDisplayStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "token";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := SecretDisplay { label: "API token"; value: "aqm_live_3f9c2a7b1e4d8f60c5a2b9e7d1f4a8c3"; }
+    }
+    Cell {
+        index: 1;
+        caption: "pairing code, large";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := SecretDisplay { label: "Pairing code"; value: "482 913"; large: true; }
+    }
+    Cell {
+        index: 2;
+        caption: "copied";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := SecretDisplay { label: "Webhook secret"; value: "whsec_9d1e7f3a"; copied: true; }
+    }
+}
+
+export component TableStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "sorted, row links, end-aligned";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Table {
+            label: "Domains";
+            tile: root.tile;
+            row-links: true;
+            current: 1;
+            sort-column: 2;
+            sort-order: SortOrder.descending;
+            columns: [
+                { title: "Domain", sortable: true, weight: 2 },
+                { title: "Status", weight: 1 },
+                { title: "Visits", end: true, sortable: true, weight: 1 },
+            ];
+            rows: [
+                ["notes.example.org", "Verified", "1,204"],
+                ["recipes.example.org", "Pending", "88"],
+                [Words.german, "Failed", "0"],
+            ];
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "plain";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Table {
+            label: "Week";
+            tile: root.tile;
+            columns: [{ title: "Day", weight: 1 }, { title: "Tasks", end: true, weight: 1 }, { title: "Hours", end: true, weight: 1 }];
+            rows: [["Mon", "4", "2.5"], ["Tue", "7", "5.0"], ["Wed", "2", "1.0"]];
+        }
+    }
+}
+
+export component DescriptionListStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "stacked";
+        fill: true;
+        DescriptionList {
+            label: "Recipe";
+            tile: root.tile;
+            facts: [{ term: "Serves", value: "4" }, { term: "Time", value: "45 min" }, { term: "Source", value: Words.german }];
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "inline";
+        fill: true;
+        DescriptionList {
+            label: "Person";
+            inline: true;
+            tile: root.tile;
+            facts: [{ term: "Email", value: "ada@example.org" }, { term: "Birthday", value: "10 December" }, { term: "Name", value: Words.arabic }];
+        }
+    }
+}
+
+export component StatTileStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "number, label, hint";
+        fill: true;
+        StatTile { value: "12"; label: "Tasks done"; hint: "3 more than last week"; tile: root.tile; }
+    }
+    Cell {
+        index: 1;
+        caption: "as button";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := StatButton { value: "4"; label: "Overdue"; tile: root.tile; }
+    }
+    Cell {
+        index: 2;
+        caption: "long label";
+        fill: true;
+        StatTile { value: "1,204"; label: Words.german; tile: root.tile; }
+    }
+}
+
+export component ProgressBarStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "with text";
+        fill: true;
+        ProgressBar { label: "Today"; value: 3; maximum: 5; text: "3 of 5"; }
+    }
+    Cell {
+        index: 1;
+        caption: "over limit";
+        fill: true;
+        ProgressBar { label: "Focus time"; value: 7; maximum: 6; text: "7 h of 6 h"; }
+    }
+    Cell {
+        index: 2;
+        caption: "bar only";
+        fill: true;
+        ProgressBar { label: "Upload"; hide-label: true; value: 0.4; }
+    }
+}
+
+export component ChartStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    property <[ChartPoint]> week: [
+        { label: "Mon", value: 2, shown: "2 h" },
+        { label: "Tue", value: 5, shown: "5 h" },
+        { label: "Wed", value: 3.5, shown: "3.5 h" },
+        { label: "Thu", value: 0, shown: "0 h" },
+        { label: "Fri", value: 6, shown: "6 h" },
+        { label: "Sat", value: 1, shown: "1 h" },
+        { label: "Sun", value: 4, shown: "4 h" },
+    ];
+    Cell {
+        index: 0;
+        caption: "bar";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Chart { label: "Focus hours"; summary: "Most focus on Friday, 6 h; none on Thursday."; points: root.week; maximum: 10; tile: root.tile; }
+    }
+    Cell {
+        index: 1;
+        caption: "line, point active";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Chart { label: "Words written"; summary: "Words written peaked on Friday."; kind: ChartKind.line; points: root.week; maximum: 10; active: 4; tile: root.tile; }
+    }
+    Cell {
+        index: 2;
+        caption: "spark";
+        Chart { width: 120px; label: "Trend"; summary: "Rising at the end of the week."; kind: ChartKind.spark; points: root.week; maximum: 6; }
+    }
+    Cell {
+        index: 3;
+        caption: "negative values";
+        fill: true;
+        Chart {
+            label: "Balance";
+            summary: "Below zero on Tuesday and Wednesday.";
+            minimum: -5;
+            maximum: 10;
+            tile: root.tile;
+            points: [{ label: "Mon", value: 4, shown: "4" }, { label: "Tue", value: -3, shown: "-3" }, { label: "Wed", value: -1, shown: "-1" }, { label: "Thu", value: 8, shown: "8" }];
+        }
+    }
+}
+
+export component MonthGridStage inherits Stage {
+    property <TileSize> tile: Tiles.size-of(Gallery.cell-width);
+    Cell {
+        index: 0;
+        caption: "Monday start, today, busy, selected";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := MonthGrid {
+            label: "November 2026";
+            year: 2026;
+            month: 11;
+            today: 12;
+            selected: 18;
+            busy: [false, false, true, false, false, true, false, false, false, true, false, true, false, false, false, false, false, true];
+            tile: root.tile;
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "Sunday start, drop target";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := MonthGrid {
+            label: "February 2028";
+            year: 2028;
+            month: 2;
+            week-start: 0;
+            selected: 29;
+            drop-day: 14;
+            tile: root.tile;
+        }
+    }
+}
+
+export component DashboardTileStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "tools";
+        fill: true;
+        DashboardTile {
+            height: 120px;
+            title: "This week";
+            tools: [{ id: "open", label: "Open week", icon: IconName.arrow-right }];
+            StaticText { text: "3 tasks due"; color: Theme.main.palette.ink-2; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "editing";
+        fill: true;
+        DashboardTile {
+            height: 120px;
+            title: "Recipes";
+            editing: true;
+            StaticText { text: "12 pages"; color: Theme.main.palette.ink-2; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "dragging";
+        fill: true;
+        DashboardTile {
+            height: 120px;
+            title: Words.german;
+            editing: true;
+            dragging: true;
+            StaticText { text: "Moving"; color: Theme.main.palette.ink-2; }
+        }
+    }
+}
+
+// A dashboard tile filling the window, so its content takes the tile size
+// the window gives it.
+export component DashboardStage inherits KitWindow {
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    VerticalLayout {
+        padding: 12px;
+        board := DashboardTile {
+            title: "This week";
+            tools: [{ id: "open", label: "Open week", icon: IconName.arrow-right }];
+            HorizontalLayout {
+                spacing: 8px;
+                vertical-stretch: 0;
+                StatTile { value: "12"; label: "Tasks done"; hint: "3 more than last week"; tile: board.size; }
+                StatButton { value: "4"; label: "Overdue"; tile: board.size; }
+            }
+            Chart {
+                label: "Focus hours";
+                summary: "Most focus on Friday, 6 h; none on Thursday.";
+                tile: board.size;
+                maximum: 10;
+                points: [
+                    { label: "Mon", value: 2, shown: "2 h" },
+                    { label: "Tue", value: 5, shown: "5 h" },
+                    { label: "Wed", value: 3.5, shown: "3.5 h" },
+                    { label: "Thu", value: 0, shown: "0 h" },
+                    { label: "Fri", value: 6, shown: "6 h" },
+                ];
+            }
+            if !board.short: MonthGrid {
+                label: "November 2026";
+                year: 2026;
+                month: 11;
+                today: 12;
+                tile: board.size;
+            }
+        }
+    }
+}
+
+export component ChipStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "plain, tag, quiet";
+        HorizontalLayout {
+            spacing: 6px;
+            Chip { label: "Draft"; }
+            Chip { label: "soup"; kind: ChipKind.tag; }
+            Chip { label: "Later"; kind: ChipKind.quiet; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "project with count, openable";
+        take-focus => { c1.focus(); }
+        c1 := ChipButton { label: "Launch"; kind: ChipKind.project; color: #4f7cff; count: "4"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "removable, add";
+        take-focus => { c2.focus(); }
+        HorizontalLayout {
+            spacing: 6px;
+            c2 := Chip { label: Words.german; removable: true; enabled: Gallery.enabled; }
+            ChipButton { label: "Add tag"; kind: ChipKind.add; enabled: Gallery.enabled; }
+        }
+    }
+    Cell {
+        index: 3;
+        caption: "removing";
+        Chip { label: "Old tag"; kind: ChipKind.tag; removable: true; removing: true; }
+    }
+}
+
+export component BadgeStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "text: neutral, success, warning, error";
+        HorizontalLayout {
+            spacing: 6px;
+            Badge { label: "Draft"; }
+            Badge { label: "Published"; tone: BadgeTone.success; }
+            Badge { label: "Stale"; tone: BadgeTone.warning; }
+            Badge { label: "Failed"; tone: BadgeTone.error; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "counts";
+        HorizontalLayout {
+            spacing: 6px;
+            Badge { label: "3"; count: true; }
+            Badge { label: "99+"; count: true; tone: BadgeTone.error; }
+            Badge { label: Words.arabic; }
+        }
+    }
+}
+
+export component StatusDotStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "unread, stale, published, failed, colour";
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: center;
+            StatusDot { label: "Unread"; kind: DotKind.unread; }
+            StatusDot { label: "Stale"; kind: DotKind.stale; }
+            StatusDot { label: "Published"; kind: DotKind.published; }
+            StatusDot { label: "Failed"; kind: DotKind.failed; }
+            StatusDot { label: "Launch"; kind: DotKind.colour; color: #4f7cff; }
+            StatusDot { label: "Other"; }
+        }
+    }
+}
+
+export component KbdStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "in a row, in a menu";
+        HorizontalLayout {
+            spacing: 12px;
+            Kbd { label: "Ctrl+K"; }
+            Kbd { label: "⇧⌘P"; place: KbdPlace.menu; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "in a button";
+        Button { label: "Search"; shortcut: "Ctrl+K"; }
+    }
+}
+
+export component LinkStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "note";
+        take-focus => { c0.focus(); }
+        c0 := Link { label: "Launch plan"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "record, missing";
+        HorizontalLayout {
+            spacing: 12px;
+            Link { label: "Ada Lovelace"; kind: LinkKind.record; }
+            Link { label: "Old task"; kind: LinkKind.record; missing: true; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "url, long";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Link { label: Words.german; kind: LinkKind.url; url: "https://example.org/datenschutz"; }
+    }
+}
+
+export component BacklinkListStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "links with kinds";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := BacklinkList {
+            label: "Linked from";
+            items: [{ title: "Launch plan", kind: "Note" }, { title: "Book the venue", kind: "Task" }, { title: Words.arabic, kind: "Person" }];
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "empty";
+        fill: true;
+        BacklinkList { label: "Linked from"; }
+    }
+}
+
+export component BodyTextStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "body, lede";
+        fill: true;
+        VerticalLayout {
+            spacing: 6px;
+            BodyText { text: "A short opening paragraph that sets up the page."; style: TextStyle.lede; }
+            BodyText { text: "Running text in the prose look, wrapping over more than one line in a narrow cell."; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "eyebrow, hint, tones";
+        fill: true;
+        VerticalLayout {
+            spacing: 4px;
+            BodyText { text: "This week"; style: TextStyle.eyebrow; }
+            BodyText { text: "Shown under a control."; style: TextStyle.hint; }
+            BodyText { text: "Muted"; tone: TextTone.muted; }
+            BodyText { text: "Could not save"; tone: TextTone.danger; }
+            BodyText { text: "Saved"; tone: TextTone.ok; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "mono, pre, two lines at most";
+        fill: true;
+        VerticalLayout {
+            spacing: 6px;
+            BodyText { text: "id: 3f9c2a"; style: TextStyle.mono; }
+            BodyText { text: "GET /api/v1/pages\n200 OK"; style: TextStyle.pre; }
+            BodyText { text: Words.german + " " + Words.german + " " + Words.german; max-lines: 2; }
+        }
+    }
+}
+
+export component TimeLabelStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "relative, absolute";
+        HorizontalLayout {
+            spacing: 16px;
+            TimeLabel { text: "2 h ago"; full: "Thursday 12 November 2026, 14:05"; }
+            TimeLabel { text: "12 Nov"; full: "Thursday 12 November 2026"; }
+        }
+    }
+}
+
+export component AvatarStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "initials, sizes";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+            Avatar { label: "Ada Lovelace"; initials: "AL"; size: 24px; }
+            Avatar { label: "Grace Hopper"; initials: "GH"; }
+            Avatar { label: "Ada Lovelace"; initials: "AL"; size: 48px; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "loading, missing, thumbnail";
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+            Avatar { label: "Loading picture"; loading: true; }
+            Avatar { label: "Soup"; missing: true; shape: AvatarShape.thumbnail; size: 48px; }
+            Avatar { label: "Bread"; initials: "B"; shape: AvatarShape.thumbnail; size: 48px; }
+        }
+    }
+}
+
+export component LogoStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "16, 20, 48";
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: center;
+            Logo { size: 16px; }
+            Logo { }
+            Logo { size: 48px; }
+        }
+    }
+}
+
+export component EmptyStateStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "empty, with action";
+        fill: true;
+        EmptyState { text: "No tasks for today"; action-label: "Add task"; }
+    }
+    Cell {
+        index: 1;
+        caption: "loading";
+        fill: true;
+        EmptyState { kind: EmptyKind.loading; }
+    }
+    Cell {
+        index: 2;
+        caption: "error, try again";
+        fill: true;
+        EmptyState { kind: EmptyKind.error; action-label: "Try again"; }
+    }
+    Cell {
+        index: 3;
+        caption: "record deleted";
+        fill: true;
+        EmptyState { kind: EmptyKind.deleted; }
+    }
+}
+
+export component SpinnerStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "spinner";
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: center;
+            Spinner { }
+            Spinner { size: 24px; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "loading row";
+        fill: true;
+        LoadingRow { text: "Looking for more"; }
+    }
+}
+
+export component NoticeStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "error, with title";
+        fill: true;
+        Notice { heading: "Could not sync"; text: "Check the connection and try again."; }
+    }
+    Cell {
+        index: 1;
+        caption: "warning";
+        fill: true;
+        Notice { kind: NoticeKind.warning; text: "This key is shown only once."; }
+    }
+    Cell {
+        index: 2;
+        caption: "ok, long";
+        fill: true;
+        Notice { kind: NoticeKind.ok; text: Words.german; }
     }
 }

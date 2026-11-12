@@ -199,6 +199,32 @@ export component Button {
     }
 }
 
+// The width a text Button needs to show `label` without eliding it, for
+// rows of buttons that stack when they do not fit. Draws nothing.
+export component ButtonWidth {
+    in property <string> label;
+    in property <ButtonVariant> variant: ButtonVariant.default;
+    in property <ControlSize> size: ControlSize.medium;
+    in property <Region> region: Region.main;
+    out property <length> needed: max(Metrics.height(root.size), text.preferred-width + 2 * Metrics.padding(root.size));
+
+    property <ButtonSet> set: Theme.at(root.region).button;
+    property <ButtonLook> look: root.variant == ButtonVariant.danger ? root.set.danger : root.variant == ButtonVariant.primary ? root.set.primary : root.variant == ButtonVariant.default ? root.set.default : root.set.quiet;
+
+    visible: false;
+    width: 0;
+    height: 0;
+    accessible-role: none;
+
+    text := Text {
+        text: root.set.brackets ? "[ " + root.label + " ]" : root.label;
+        font-family: Theme.font-family;
+        font-size: root.size == ControlSize.small ? Theme.font-size - 1px : Theme.font-size;
+        font-weight: root.look.weight;
+        accessible-role: none;
+    }
+}
+
 // A button that shows only an icon. `toggle` makes it a pressed or not
 // pressed toggle (`checked`); `expandable` makes it open a menu or panel
 // (`expanded`).
