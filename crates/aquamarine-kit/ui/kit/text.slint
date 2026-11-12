@@ -3,7 +3,7 @@
 // std-widgets hide the TextInput the kit needs for emoji Backspace, right to
 // left editing and IME composition, and take no theme tokens.
 
-import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, FieldLook } from "../theme.slint";
 import { ControlSize, TextKind, KitText, Metrics, Icon, IconName, LoadingDots, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 import { IconButton } from "buttons.slint";
@@ -245,7 +245,7 @@ export component TextField {
 
     property <bool> was-left;
     property <bool> revealed;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
     property <length> pad: Metrics.padding(root.size) - 4px;
 
@@ -376,7 +376,7 @@ export component SearchField {
     callback search(text: string);
     callback accepted(text: string);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
 
     init => {
@@ -533,7 +533,7 @@ export component TextArea {
     callback submitted(text: string);
 
     property <bool> was-left;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
     property <length> line: Theme.font-size * 1.25;
 

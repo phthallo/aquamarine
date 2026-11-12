@@ -1,7 +1,7 @@
 // Parts every kit component shares: sizes, the bevel, the focus ring, icons
 // and the text helpers Rust provides.
 
-import { Theme, Device, Region, Edge, OverlayLook, Palette } from "../theme.slint";
+import { Theme, Device, Region, Edge, OverlayLook, ColorPalette } from "../theme.slint";
 import { KitShortcuts } from "../shortcuts.slint";
 
 // Labels, headings, captions and other text the user does not edit. It
@@ -183,7 +183,7 @@ export component Tooltip {
     out property <bool> open: root.text != "" && (root.focused || root.waited);
 
     property <bool> waited;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     x: 0;
     y: 0;

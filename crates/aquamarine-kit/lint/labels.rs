@@ -147,19 +147,26 @@ pub fn slint_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Runs the lint over every `.slint` file under `dir` and returns the
-/// errors.
-pub fn check_dir(dir: &std::path::Path) -> Vec<String> {
-    let sources: Vec<(String, String)> = slint_files(dir)
+fn read_sources(dir: &std::path::Path) -> Vec<(String, String)> {
+    slint_files(dir)
         .into_iter()
         .map(|p| {
             let source = std::fs::read_to_string(&p).expect("readable .slint file");
             (p.display().to_string(), source)
         })
-        .collect();
-    let labelled: Vec<(String, String)> = sources
+        .collect()
+}
+
+/// Runs the lint over every `.slint` file under `dir` and returns the
+/// errors. Components declared under `imported` (another crate's ui
+/// directories) count as labelled components but are not checked.
+pub fn check_dir(dir: &std::path::Path, imported: &[&std::path::Path]) -> Vec<String> {
+    let sources = read_sources(dir);
+    let labelled: Vec<(String, String)> = imported
         .iter()
-        .flat_map(|(path, source)| labelled_components(source, path))
+        .flat_map(|d| read_sources(d))
+        .chain(sources.iter().cloned())
+        .flat_map(|(path, source)| labelled_components(&source, &path))
         .collect();
     sources
         .iter()

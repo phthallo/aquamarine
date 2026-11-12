@@ -1,6 +1,6 @@
 // Navigation: Tabs, Tree, NavItem, Resizer, Toolbar and BackButton.
 
-import { Theme, Device, Region, Edge, Palette, NavItemLook, NavBarStyle, TabLook, TabStyle } from "../theme.slint";
+import { Theme, Device, Region, Edge, ColorPalette, NavItemLook, NavBarStyle, TabLook, TabStyle } from "../theme.slint";
 import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, PressArea, Drag, StaticText } from "base.slint";
 import { Button, IconButton, ButtonVariant } from "buttons.slint";
 import { TextField } from "text.slint";
@@ -69,7 +69,7 @@ component TabButton {
     callback drop-on(after: bool);
 
     property <TabLook> look: Theme.at(root.region).tab;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> live: !root.tab.disabled;
     property <bool> hot: root.live && press.has-hover;
     property <bool> dragging;
@@ -286,7 +286,7 @@ export component Tabs {
     property <length> drag-at: -1px;
     property <int> drop-index: -1;
     property <bool> drop-after;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     function choose(i: int) {
         if i != root.selected {
@@ -622,7 +622,7 @@ component TreeRow {
     callback menu(x: length, y: length);
 
     property <NavItemLook> look: Theme.at(root.region).nav-item;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> live: !root.item.disabled;
     property <bool> hot: root.live && press.has-hover;
     property <length> indent: 6px + root.item.depth * 14px;
@@ -944,7 +944,7 @@ export component Resizer {
     property <length> start-value;
     // Escape ended this press's drag; it does not start again.
     property <bool> canceled;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <int> sign: (root.reversed != (Device.right-to-left && !root.stacked)) ? -1 : 1;
     property <bool> hot: touch.has-hover || root.dragging || focus.has-focus;
 

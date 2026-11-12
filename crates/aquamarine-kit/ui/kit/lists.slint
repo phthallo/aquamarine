@@ -2,7 +2,7 @@
 // SettingsRow, Table and DescriptionList.
 
 import { ListView } from "std-widgets.slint";
-import { Theme, Device, Region, Palette, TaskRowLook, CardLook, DividerStyle } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, TaskRowLook, CardLook, DividerStyle } from "../theme.slint";
 import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName, StaticText, PressArea, TileSize, Drag, Bevel } from "base.slint";
 import { Button, ButtonVariant } from "buttons.slint";
 import { CheckButton, CheckButtonStyle } from "toggles.slint";
@@ -63,7 +63,7 @@ export component ListRow {
     callback menu-requested(x: length, y: length);
 
     property <TaskRowLook> look: Theme.at(root.region).task-row;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> live: !root.item.disabled;
     property <bool> rtl: Device.right-to-left;
     property <length> pad: 8px;
@@ -381,7 +381,7 @@ export component TaskRow {
 
     property <TaskRowLook> look: Theme.at(root.region).task-row;
     property <CardLook> card: Theme.at(root.region).card;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> boxed: root.style == TaskRowStyle.card || root.style == TaskRowStyle.next;
     property <bool> inline: root.style == TaskRowStyle.compact;
     property <string> due-text: root.overdue && root.meta != "" ? @tr("Overdue") + " · " + root.meta : root.meta;
@@ -612,7 +612,7 @@ export component SortableList {
     callback moved(from: int, to: int);
 
     property <TaskRowLook> look: Theme.at(root.region).task-row;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> item-height: max(Theme.row + 4px, Metrics.target());
     property <length> item-width: root.horizontal ? root.width / max(1, root.items.length) : root.width;
     property <bool> back-key: root.horizontal && !Device.right-to-left;
@@ -797,7 +797,7 @@ export component SettingsRow {
     in property <Region> region: Region.main;
     callback action();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> stacked: root.tile == TileSize.compact;
     property <length> gap: 12px;
     property <length> controls-width: min(controls.preferred-width, root.width * 0.6);
@@ -889,7 +889,7 @@ component TableHeader {
     in property <bool> sortable;
     callback clicked();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: AccessibleRole.text;
     accessible-label: root.column.title;
@@ -973,7 +973,7 @@ export component Table {
     callback sort-requested(column: int);
     callback row-activated(row: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <TaskRowLook> look: Theme.at(root.region).task-row;
     property <bool> stacked: root.tile == TileSize.compact;
 
@@ -1157,7 +1157,7 @@ export component DescriptionList {
     in property <TileSize> tile: TileSize.full;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> side: root.inline && root.tile != TileSize.compact;
 
     vertical-stretch: 0;

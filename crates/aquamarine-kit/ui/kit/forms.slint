@@ -1,7 +1,7 @@
 // Forms and the composite inputs: Field, Form, FormActions, Picker,
 // ChipInput, ImageInput and ListToolbar.
 
-import { Theme, Device, Region, Palette, FieldLook, ChipLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, FieldLook, ChipLook } from "../theme.slint";
 import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, Bevel, Icon, IconName, LoadingDots, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 import { Button, ButtonVariant, ButtonWidth, IconButton } from "buttons.slint";
@@ -18,7 +18,7 @@ component FieldCaption {
     in property <bool> danger;
     in property <Region> region;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     horizontal-stretch: 1;
     // Below the longest word, so a long word beside the controls on a phone
@@ -60,7 +60,7 @@ export component Field {
     in property <FieldLayout> layout: FieldLayout.stacked;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: groupbox;
     accessible-label: root.label;
@@ -130,7 +130,7 @@ export component Form {
     out property <bool> attempted;
     callback submitted();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     public function submit() {
         root.attempted = true;
@@ -410,7 +410,7 @@ export component Picker {
     callback picked(index: int);
 
     property <bool> was-left;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
 
     // Shows the suggestions without waiting for typing, such as when the
@@ -640,7 +640,7 @@ export component ChipInput {
 
     property <bool> was-left;
     property <bool> mark-last;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
 
     public function open-suggestions() {
@@ -813,7 +813,7 @@ export component ImageInput {
     callback pick();
     callback remove();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> has-image: root.preview.width > 0;
 
     horizontal-stretch: 1;

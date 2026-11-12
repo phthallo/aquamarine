@@ -1,47 +1,34 @@
 [package]
 name = "aquamarine-kit"
 version = "0.1.0"
-description = "Aquamarine's UI component kit and its headless render harness"
+description = "Aquamarine's UI component kit"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-
-[features]
-default = ["render"]
-# The headless render harness and the kit-render binary. Apps depend on the
-# kit with default-features = false so the harness is not shipped.
-render = [
-    "dep:image",
-    "slint/renderer-software",
-    "slint/software-renderer-systemfonts",
-]
+# Passes the Slint library metadata from build.rs (DEP_AQUAMARINE_KIT_*) to
+# the build scripts of crates that compile kit components.
+links = "aquamarine_kit"
 
 [dependencies]
 # The fontique collection picks the first installed family of a theme's font
 # stack; Slint's own text layout already uses it.
 slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "unstable-fontique-011"] }
-image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Grapheme boundaries and paragraph direction for the kit text fields.
 unicode-segmentation = "1.13.3"
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data", "std"] }
 # The std-widgets date and time popups embed SVG icons, and ImageInput shows
-# picked images. Slint's windowing backends turn these on; the kit needs
-# them without a backend for the headless renders.
-i-slint-core = { version = "=1.18.1", default-features = false, features = ["image-decoders", "svg"] }
+# picked images. Slint's windowing backends turn these on; crates that
+# compile kit components need them without a backend for headless renders.
+# slint's `unstable-fontique-011` also needs `shared-parley`, which only a
+# renderer turns on otherwise, and the kit has none.
+i-slint-core = { version = "=1.18.1", default-features = false, features = ["image-decoders", "svg", "shared-parley"] }
 
 [build-dependencies]
-slint-build = "=1.18.1"
+slint-build = { version = "=1.18.1", features = ["experimental-module-builds"] }
 i-slint-compiler = "=1.18.1"
 
 [dev-dependencies]
 # The label lint runs in build.rs; its test parses Slint the same way.
 i-slint-compiler = "=1.18.1"
-# Element queries by accessible name and IME composition events. Only the
-# in-process API is used, not the testing backend's platform or clock.
-i-slint-backend-testing = { version = "=1.18.1", default-features = false }
-
-[[bin]]
-name = "kit-render"
-required-features = ["render"]

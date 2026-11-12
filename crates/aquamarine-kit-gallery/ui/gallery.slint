@@ -3,8 +3,9 @@
 // state flags and the cell to focus), then renders hover, pressed and focus
 // one cell at a time.
 
+import { Theme, Device, Region, KitText } from "@aquamarine_kit";
 import {
-    Theme, Device, Region, KitText, StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
+    StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
     MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
     TabItem, DropSpot, TreeItem, ToolItem, Tabs, NavItem, Tree, Resizer, Toolbar, BackButton,
     Heading, PageHeader, Section, SidebarHeading, Card, Stack, Row, Separator,
@@ -16,9 +17,9 @@ import {
     AvatarShape, Avatar, Logo, Spinner, LoadingRow, EmptyKind, EmptyState, NoticeKind, Notice, SecretDisplay,
     RowKind, RowItem, RowList, TaskRowStyle, TaskRow, SortableList, SettingsRow, SortOrder, Table, DescriptionList,
     StatTile, StatButton, ProgressBar, ChartKind, ChartPoint, Chart, MonthGrid, DashboardTile,
-} from "kit.slint";
-import { Icon, Layer } from "kit/base.slint";
-import { MenuBody } from "kit/overlays.slint";
+} from "@kit/kit.slint";
+import { Icon, Layer } from "@kit/kit/base.slint";
+import { MenuBody } from "@kit/kit/overlays.slint";
 
 export { Theme, Device, KitText, KitShortcuts }
 

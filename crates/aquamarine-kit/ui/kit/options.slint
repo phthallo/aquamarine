@@ -5,7 +5,7 @@
 // around, Home and End jump, Enter or Space picks, Escape closes. Disabled
 // options can be reached but not picked, as in the WAI-ARIA menu pattern.
 
-import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, FieldLook } from "../theme.slint";
 import { ControlSize, TileSize, Collapsing, Action, OptionItem, Metrics, KitFocus, FocusRing, Icon, IconName, LoadingDots, OverlaySurface, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 
@@ -29,7 +29,7 @@ export component OptionRow {
     callback hovered();
     callback picked();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     min-height: Metrics.height(ControlSize.medium);
     accessible-role: list-item;
@@ -391,7 +391,7 @@ export component Select {
     callback changed(index: int);
 
     property <bool> was-left;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
     property <string> value: root.selected >= 0 && root.selected < root.options.length ? root.options[root.selected].label : root.allow-none ? root.none-label : "";
     property <int> first: root.allow-none ? -1 : 0;
@@ -545,7 +545,7 @@ export component SuggestionList {
     callback hovered(index: int);
     callback picked(index: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> row-height: Metrics.height(ControlSize.medium);
 
     accessible-role: list;

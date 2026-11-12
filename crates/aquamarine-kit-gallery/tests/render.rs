@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use aquamarine_kit::compare::{self, Tolerance};
-use aquamarine_kit::render::{self, PHONE, SMALL_TILE, State, Viewport};
+use aquamarine_kit_gallery::compare::{self, Tolerance};
+use aquamarine_kit_gallery::render::{self, PHONE, SMALL_TILE, State, Viewport};
 use image::Rgb;
 
 fn reference_path() -> PathBuf {

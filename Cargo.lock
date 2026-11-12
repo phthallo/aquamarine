@@ -132,16 +132,27 @@ dependencies = [
 name = "aquamarine-kit"
 version = "0.1.0"
 dependencies = [
- "i-slint-backend-testing",
  "i-slint-compiler",
  "i-slint-core",
- "image",
  "serde",
  "serde_json",
  "slint",
  "slint-build",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "aquamarine-kit-gallery"
+version = "0.1.0"
+dependencies = [
+ "aquamarine-kit",
+ "i-slint-backend-testing",
+ "i-slint-compiler",
+ "i-slint-core",
+ "image",
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

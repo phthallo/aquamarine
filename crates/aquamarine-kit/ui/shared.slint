@@ -1,0 +1,14 @@
+// The globals and types the kit's Rust code sets. This is the only file the
+// kit crate compiles. A crate that compiles kit components imports it as
+// `@aquamarine_kit`, so its components use these Rust types and
+// `theme::apply` and `text::install` work on them.
+
+export {
+    Region, Edge, SeparatorStyle, ColorPalette, Fill, ShadowLook, ButtonLook, ButtonSet, CardLook, HeadingLook, IconButtonLook,
+    ChipLook, FieldLook, CheckLook, NavBarStyle, NavItemLook, SidebarHeadingLook, TabStyle, TabLook, OverlayLook, Typeface,
+    DividerStyle, TaskRowLook, ProseLook, RegionLook, Motion, Device, Theme,
+} from "theme.slint";
+export { TextKind, KitText } from "kit/base.slint";
+
+// slint-build writes no Rust at all for a file without a component.
+export component KitGlobals { }

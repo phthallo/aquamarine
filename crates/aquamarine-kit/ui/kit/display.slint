@@ -2,7 +2,7 @@
 // BodyText, TimeLabel, Avatar, Logo, EmptyState, Spinner, LoadingRow,
 // Notice and SecretDisplay.
 
-import { Theme, Device, Region, Palette, ChipLook, ProseLook, FieldLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, ChipLook, ProseLook, FieldLook } from "../theme.slint";
 import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, StaticText, Tooltip, PressArea } from "base.slint";
 import { Button, ButtonVariant, IconButton } from "buttons.slint";
 
@@ -29,7 +29,7 @@ export component Chip {
     callback removed();
 
     property <ChipLook> look: Theme.at(root.region).chip;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> button: root.openable;
     property <bool> live: root.enabled && !root.removing;
     property <bool> hot: root.button && root.live && press.has-hover;
@@ -225,7 +225,7 @@ export component Badge {
     in property <Region> region: Region.main;
 
     property <ChipLook> look: Theme.at(root.region).chip;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     horizontal-stretch: 0;
     vertical-stretch: 0;
@@ -268,7 +268,7 @@ export component StatusDot {
     in property <length> size: 8px;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     width: root.size;
     height: root.size;
@@ -290,7 +290,7 @@ export component Kbd {
     in property <KbdPlace> place: KbdPlace.row;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> cap: root.place != KbdPlace.menu;
 
     horizontal-stretch: 0;
@@ -337,7 +337,7 @@ export component Link {
     callback activated();
     callback menu-requested(x: length, y: length);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> live: root.enabled && !root.missing;
 
     horizontal-stretch: 0;
@@ -452,7 +452,7 @@ export component BacklinkList {
     in property <Region> region: Region.main;
     callback activated(index: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: list;
     accessible-label: root.label;
@@ -549,7 +549,7 @@ export component BodyText {
     in property <Region> region: Region.main;
 
     property <ProseLook> look: Theme.at(root.region).prose;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> code: root.style == TextStyle.mono || root.style == TextStyle.pre;
 
     accessible-role: AccessibleRole.text;
@@ -625,7 +625,7 @@ export component Avatar {
     in property <bool> missing;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> picture: root.source.width > 0 && !root.loading && !root.missing;
     property <length> radius: root.shape == AvatarShape.circle ? root.size / 2 : 6px;
 
@@ -671,7 +671,7 @@ export component Logo {
     in property <length> size: 20px;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     width: root.size;
     height: root.size;
@@ -711,7 +711,7 @@ export component Spinner {
     in property <length> size: 16px;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     // A period that divides the render harness's 60 s clock step, so every
     // gallery render shows the same frame.
     property <float> turn: Math.mod(animation-tick() / 1ms, 1000) / 1000;
@@ -796,7 +796,7 @@ export component EmptyState {
     in property <Region> region: Region.main;
     callback action();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <string> shown: root.text != "" ? root.text : root.kind == EmptyKind.loading ? @tr("Loading") : root.kind == EmptyKind.error ? @tr("Could not load this") : root.kind == EmptyKind.deleted ? @tr("Record was deleted") : @tr("Nothing here yet");
 
     vertical-stretch: 0;
@@ -853,7 +853,7 @@ export component Notice {
     in property <NoticeKind> kind: NoticeKind.error;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <color> ink: root.kind == NoticeKind.ok ? root.palette.ok : root.kind == NoticeKind.warning ? root.palette.warn : root.palette.danger;
 
     vertical-stretch: 0;
@@ -952,7 +952,7 @@ export component SecretDisplay {
     in-out property <bool> copied;
     callback copy-requested();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     vertical-stretch: 0;
     forward-focus: copy;

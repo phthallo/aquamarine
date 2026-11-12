@@ -15,7 +15,8 @@ Slint bugs the kit works around. Not filed upstream yet.
 - Repro: [`flexbox-recursion.slint`](flexbox-recursion.slint). It is reduced
   from the kit's Dialog and has not been run on its own here (no
   `slint-viewer` on this machine); the kit case is
-  `tests/behaviour.rs` with the gallery Dialog footer changed back to a
+  `crates/aquamarine-kit-gallery/tests/behaviour.rs` with the gallery
+  Dialog footer changed back to a
   `Row`.
 - Workaround: rows of buttons in kit containers use `HorizontalLayout`, with
   the end items listed twice under `Device.right-to-left` so the row still

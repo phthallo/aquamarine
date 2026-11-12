@@ -1,7 +1,7 @@
 // Layout: PageHeader, Heading, Section, SidebarHeading, Card, Stack, Row and
 // Separator.
 
-import { Theme, Device, Region, Palette, CardLook, HeadingLook, SidebarHeadingLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, CardLook, HeadingLook, SidebarHeadingLook } from "../theme.slint";
 import { Bevel, StaticText } from "base.slint";
 
 // Heading text. Level 1 is the page title in the theme's page heading
@@ -190,7 +190,7 @@ export component Card {
     in property <Region> region: Region.main;
 
     property <CardLook> look: Theme.at(root.region).card;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: groupbox;
     accessible-label: root.title;

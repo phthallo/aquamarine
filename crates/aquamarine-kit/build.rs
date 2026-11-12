@@ -4,21 +4,23 @@ mod labels;
 fn main() {
     println!("cargo:rerun-if-changed=lint");
     println!("cargo:rerun-if-changed=ui");
-    let ui = std::path::Path::new("ui");
-    for path in labels::slint_files(ui) {
+    let ui = std::fs::canonicalize("ui").expect("ui directory");
+    for path in labels::slint_files(&ui) {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    let errors = labels::check_dir(ui);
+    let errors = labels::check_dir(&ui, &[]);
     if !errors.is_empty() {
         panic!("accessibility lint failed:\n{}", errors.join("\n"));
     }
+    // Crates that compile kit components import them from here
+    // (DEP_AQUAMARINE_KIT_UI).
+    println!("cargo::metadata=UI={}", ui.display());
 
     write_preset_list();
-    // Element debug info lets the behaviour tests find controls by their
-    // accessible name; release builds leave it out.
-    let debug = std::env::var("PROFILE").is_ok_and(|p| p == "debug");
-    let config = slint_build::CompilerConfiguration::new().with_debug_info(debug);
-    slint_build::compile_with_config("ui/gallery.slint", config).expect("Slint compile");
+    // Only the globals and types; the components are compiled by the crates
+    // that show them.
+    let config = slint_build::CompilerConfiguration::new().as_library("aquamarine_kit");
+    slint_build::compile_with_config("ui/shared.slint", config).expect("Slint compile");
 }
 
 /// Embeds every `themes/*.json` file, named by its file stem.

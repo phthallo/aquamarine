@@ -1068,10 +1068,10 @@ impl Context<'_> {
     }
 }
 
-fn palette_look(p: &Palette) -> crate::Palette {
+fn palette_look(p: &Palette) -> crate::ColorPalette {
     let c = |t: Token| p.get(t).to_slint();
     use Token::*;
-    crate::Palette {
+    crate::ColorPalette {
         bg: c(Bg),
         surface: c(Surface),
         surface_2: c(Surface2),

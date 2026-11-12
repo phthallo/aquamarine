@@ -1,7 +1,7 @@
 // Numbers and dates at a glance: StatTile, ProgressBar, Chart, MonthGrid
 // and DashboardTile.
 
-import { Theme, Device, Region, Palette, CardLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, CardLook } from "../theme.slint";
 import { ControlSize, Metrics, KitFocus, FocusRing, IconName, StaticText, PressArea, TileSize, Tile, Bevel, Action, Drag } from "base.slint";
 import { IconButton } from "buttons.slint";
 
@@ -20,7 +20,7 @@ export component StatTile {
     callback activated();
 
     property <CardLook> card: Theme.at(root.region).card;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> compact: root.tile == TileSize.compact;
 
     vertical-stretch: 0;
@@ -180,7 +180,7 @@ export component ProgressBar {
     in property <bool> hide-label;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> over: root.value > root.maximum;
     property <string> shown-label: root.hide-label ? "" : root.label;
     property <float> share: root.maximum > 0 ? max(0, min(1, root.value / root.maximum)) : 0;
@@ -261,7 +261,7 @@ export component Chart {
     in property <Region> region: Region.main;
     in-out property <int> active: -1;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> spark: root.kind == ChartKind.spark;
     property <bool> small: root.tile == TileSize.compact;
     property <bool> ticks: !root.spark && !root.small;
@@ -515,7 +515,7 @@ export component MonthGrid {
     callback activated(day: int);
     callback month-requested(delta: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> leap: Math.mod(root.year, 4) == 0 && (Math.mod(root.year, 100) != 0 || Math.mod(root.year, 400) == 0);
     property <int> days: root.month == 2 ? (root.leap ? 29 : 28) : root.month == 4 || root.month == 6 || root.month == 9 || root.month == 11 ? 30 : 31;
     // The weekday of the 1st, 0 for Sunday (Sakamoto's method).
@@ -809,7 +809,7 @@ export component DashboardTile {
     callback dropped();
 
     property <CardLook> card: Theme.at(root.region).card;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: groupbox;
     accessible-label: root.title;

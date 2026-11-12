@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use aquamarine_kit::compare::{self, Tolerance};
-use aquamarine_kit::render::{self, State, Viewport};
 use aquamarine_kit::theme::{self, Preferences, SchemePreference};
+use aquamarine_kit_gallery::compare::{self, Tolerance};
+use aquamarine_kit_gallery::render::{self, State, Viewport};
 
 const USAGE: &str = "\
 usage:

@@ -385,17 +385,24 @@ wasm now and for iOS once a Mac is available.
 
 - [x] Render harness: Slint's software renderer writes components and
       screens to PNG, so UI is reviewed without launching the app.
-      Result: `aquamarine_kit::render` and the `kit-render` binary render the
+      Result: `aquamarine_kit_gallery::render` and the `kit-render` binary render the
       placeholder `KitButton` in all seven states at the five sizes, with
       Inter from `crates/aquamarine-kit/fonts` and a pinned animation clock;
       `compare` checks a render against a reference PNG and writes a diff.
+      Result: the gallery, the harness and the tests that need them are in
+      `crates/aquamarine-kit-gallery`; the kit crate compiles only
+      `ui/shared.slint` (its globals and types, shared through slint-build's
+      `experimental-module-builds`), so `cargo check -p aquamarine-kit` peaks
+      at 0.3 GB instead of 3.6 GB, and building and running a kit test
+      peaks at 0.9 GB instead of 5.5 GB.
 - [x] Theme schema and runtime switching: implement the global, region and
       component tokens (see Themes), port every existing preset as a theme
       file, and make runtime switching work.
       Result: `aquamarine_kit::theme` parses JSON theme files (version 2),
       resolves them with the look preferences and `theme::apply` sets the
       `Theme` global of a running component; the 34 web presets are in
-      `crates/aquamarine-kit/themes` (`tests/theme.rs`). The software
+      `crates/aquamarine-kit/themes` (`tests/theme.rs` in the kit and
+      gallery crates). The software
       renderer used for headless renders draws gradients with square
       corners (the macOS primary button); this is accepted in renders, and
       the client's GPU renderer must keep the corners.
@@ -413,7 +420,7 @@ wasm now and for iOS once a Mac is available.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [x] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
-      Result: every kit-spec component from 1.1 to 1.6 is in `crates/aquamarine-kit/ui/kit/`, with a gallery stage at phone, desktop and tile sizes, behaviour tests in `tests/behaviour.rs` and references in `tests/reference/`.
+      Result: every kit-spec component from 1.1 to 1.6 is in `crates/aquamarine-kit/ui/kit/`, with a gallery stage at phone, desktop and tile sizes, behaviour tests in `crates/aquamarine-kit-gallery/tests/behaviour.rs` and references in `crates/aquamarine-kit-gallery/tests/reference/`.
 - [ ] Extension renderer: JSON tree to kit components, slot registration,
       and validation that rejects unknown nodes and props.
 - [ ] Kit reference docs for the SDK.

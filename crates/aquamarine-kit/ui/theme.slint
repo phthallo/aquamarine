@@ -11,7 +11,7 @@ export enum Edge { flat, raised, sunken }
 
 export enum SeparatorStyle { line, none, line-and-shadow }
 
-export struct Palette {
+export struct ColorPalette {
     bg: color,
     surface: color,
     surface-2: color,
@@ -233,7 +233,7 @@ export struct ProseLook {
 }
 
 export struct RegionLook {
-    palette: Palette,
+    palette: ColorPalette,
     task-row: TaskRowLook,
     prose: ProseLook,
     nav-item: NavItemLook,

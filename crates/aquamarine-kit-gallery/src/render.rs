@@ -2,7 +2,7 @@
 //! Slint's software renderer. No window, compositor or OS input is involved.
 //!
 //! Output is deterministic for a given font set:
-//! - Text uses Inter from `fonts/` in this crate (the same file Slint embeds
+//! - Text uses Inter from `fonts/` in aquamarine-kit (the same file Slint embeds
 //!   on wasm), then Noto Color Emoji from a fixed system path. Both replace
 //!   the system's sans-serif and system-ui families, so fontconfig settings do
 //!   not change the result. Characters neither font covers still fall back to
@@ -26,9 +26,9 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
 
-use crate::theme::{self, Preferences, ResolvedTheme};
+use aquamarine_kit::theme::{self, Preferences, ResolvedTheme};
 
-const INTER: &[u8] = include_bytes!("../fonts/Inter-VariableFont.ttf");
+const INTER: &[u8] = include_bytes!("../../aquamarine-kit/fonts/Inter-VariableFont.ttf");
 
 /// Where Noto Color Emoji is installed: Fedora, then Debian and Ubuntu.
 pub const EMOJI_FONT_PATHS: [&str; 2] = [
@@ -192,7 +192,7 @@ where
     for<'a> crate::Gallery<'a>: slint::Global<'a, C>,
 {
     theme::apply(&component, setup.look);
-    crate::text::install(&component);
+    aquamarine_kit::text::install(&component);
     let device = component.global::<crate::Device>();
     device.set_touch(setup.touch);
     device.set_right_to_left(setup.right_to_left);

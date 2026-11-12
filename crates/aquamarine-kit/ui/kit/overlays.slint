@@ -9,7 +9,7 @@
 // presses inside an overlay never reach the overlays under it, so Escape
 // closes only the innermost one.
 
-import { Theme, Device, Region, Palette } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette } from "../theme.slint";
 import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, RovingGroup, Icon, IconName, OverlaySurface, Layer, Place, OverlayKeys, StaticText } from "base.slint";
 import { Button, IconButton, ButtonVariant, ButtonWidth } from "buttons.slint";
 import { OptionRow, ListKeys } from "options.slint";
@@ -67,7 +67,7 @@ export component Dialog {
     }
 
     popup := PopupWindow {
-        property <Palette> palette: Theme.at(root.region).palette;
+        property <ColorPalette> palette: Theme.at(root.region).palette;
         property <bool> narrow: Layer.narrow && !root.launcher;
         property <length> panel-width: self.narrow ? Layer.width : root.launcher ? min(640px, Layer.width - 32px) : min(root.panel-max-width, Layer.width - 32px);
         property <length> panel-max-height: root.launcher ? Layer.height * 0.76 : self.narrow ? Layer.height : Layer.height - 48px;
@@ -829,7 +829,7 @@ export component Toast {
     in-out property <bool> shown;
     callback action();
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <color> fill: root.kind == ToastKind.error ? root.palette.danger-bg : root.kind == ToastKind.warning ? root.palette.warn-bg : root.palette.ink;
     property <color> ink: root.kind == ToastKind.error ? root.palette.danger : root.kind == ToastKind.warning ? root.palette.warn : root.palette.bg;
 

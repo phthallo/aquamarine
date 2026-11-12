@@ -1,6 +1,6 @@
 // Buttons: Button, IconButton, AdaptiveButton, Stepper and ActionBar.
 
-import { Theme, Device, Region, Edge, Fill, ButtonLook, ButtonSet, IconButtonLook, Palette } from "../theme.slint";
+import { Theme, Device, Region, Edge, Fill, ButtonLook, ButtonSet, IconButtonLook, ColorPalette } from "../theme.slint";
 import { ControlSize, TileSize, Collapse, Collapsing, Action, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, LoadingDots, Tooltip, StaticText } from "base.slint";
 import { ActionMenu } from "options.slint";
 
@@ -41,7 +41,7 @@ export component Button {
 
     property <ButtonSet> set: Theme.at(root.region).button;
     property <ButtonLook> look: root.error || root.variant == ButtonVariant.danger ? root.set.danger : root.variant == ButtonVariant.primary ? root.set.primary : root.variant == ButtonVariant.default ? root.set.default : root.set.quiet;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> link: root.variant == ButtonVariant.link && !root.error;
     property <bool> live: root.enabled && !root.loading;
     property <bool> hot: root.live && (touch.has-hover || touch.pressed);
@@ -247,7 +247,7 @@ export component IconButton {
 
     property <IconButtonLook> look: Theme.at(root.region).icon-button;
     property <ButtonLook> quiet: Theme.at(root.region).button.quiet;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <bool> hot: root.enabled && (touch.has-hover || touch.pressed);
     property <bool> on: (root.toggle && root.checked) || (root.expandable && root.expanded);
     property <length> side: Metrics.height(root.size);

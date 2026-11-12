@@ -1,7 +1,7 @@
 // The caption, hint and error around a form control, and the box that text
 // fields, selects, date fields and pickers draw their value in.
 
-import { Theme, Device, Region, Edge, FieldLook, Palette } from "../theme.slint";
+import { Theme, Device, Region, Edge, FieldLook, ColorPalette } from "../theme.slint";
 import { Bevel, StaticText } from "base.slint";
 
 // The words read after a control's name: its problem, or else its hint,
@@ -26,7 +26,7 @@ export component FieldFrame {
     in property <bool> enabled: true;
     in property <Region> region: Region.main;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     // The control inside carries the role, name and description.
     accessible-role: none;
@@ -92,7 +92,7 @@ export component FieldBox {
     in property <Region> region: Region.main;
 
     property <FieldLook> look: Theme.at(root.region).field;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> radius: root.search ? root.look.search-radius : root.look.radius;
     property <color> edge-color: root.invalid ? root.palette.danger : root.focused ? root.palette.focus : root.hovered && root.enabled ? root.palette.ink-3 : root.look.border-color;
 

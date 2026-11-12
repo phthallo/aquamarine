@@ -4,13 +4,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use aquamarine_kit::render::{self, DESKTOP, Live, PHONE, SMALL_TILE, State};
 use aquamarine_kit::shortcuts::{KeyEvent, Os, Registry, ScopeId, ScopeKind, SlintModifiers};
-use aquamarine_kit::{
+use aquamarine_kit::theme;
+use aquamarine_kit_gallery::render::{self, DESKTOP, Live, PHONE, SMALL_TILE, State};
+use aquamarine_kit_gallery::{
     ButtonStage, ChartStage, CheckboxGroupStage, CheckboxStage, DashboardStage, Device,
     DialogStage, DropdownMenuStage, FormActionsStage, FormStage, Gallery, KitShortcuts, Menus,
     ResizerStage, RowItem, RowListStage, SegmentedStage, SwitchStage, TabsStage, TextFieldStage,
-    theme,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};

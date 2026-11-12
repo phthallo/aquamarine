@@ -2,7 +2,7 @@
 // and ColorSwatches. Switch, Checkbox and SegmentedControl read the region
 // palette; the theme has component tokens only for the check button.
 
-import { Theme, Device, Region, Palette, CheckLook, ButtonLook } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, CheckLook, ButtonLook } from "../theme.slint";
 import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, StaticText } from "base.slint";
 
 // The label and the hint or error beside a checkbox or switch.
@@ -13,7 +13,7 @@ component ToggleText {
     in property <bool> enabled: true;
     in property <Region> region;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     // Below the longest word, so a long word on a phone breaks inside the
     // word instead of pushing the control off screen.
@@ -56,7 +56,7 @@ export component CheckButton {
     callback toggled(checked: bool);
 
     property <CheckLook> look: Theme.at(root.region).check;
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> mark: root.style == CheckButtonStyle.task ? 20px : 16px;
 
     width: max(root.mark + 4px, Metrics.target());
@@ -149,7 +149,7 @@ component SwitchTrack {
     in property <bool> ring;
     in property <Region> region;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <CheckLook> look: Theme.at(root.region).check;
 
     width: 44px;
@@ -201,7 +201,7 @@ component CheckMark {
     in property <bool> ring;
     in property <Region> region;
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <CheckLook> look: Theme.at(root.region).check;
     property <bool> on: root.checked || root.indeterminate;
 
@@ -439,7 +439,7 @@ export component CheckboxGroup {
     in property <Region> region: Region.main;
     callback toggled(index: int, checked: bool);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
 
     accessible-role: groupbox;
     accessible-label: root.label;
@@ -534,7 +534,7 @@ export component SegmentedControl {
     in-out property <int> selected;
     callback changed(index: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <ButtonLook> look: Theme.at(root.region).button.default;
 
     function choose(index: int) {
@@ -670,7 +670,7 @@ export component ColorSwatches {
     in-out property <int> selected: -1;
     callback changed(index: int);
 
-    property <Palette> palette: Theme.at(root.region).palette;
+    property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> tile: Device.touch ? 36px : 24px;
     property <length> gap: Device.touch ? 8px : 6px;
 
