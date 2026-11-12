@@ -1,5 +1,6 @@
 pub mod crypto;
 mod error;
+pub mod markdown;
 pub mod messages;
 pub mod sealed;
 mod types;

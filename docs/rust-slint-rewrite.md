@@ -354,13 +354,18 @@ wasm now and for iOS once a Mac is available.
       Result: `aquamarine_core::sealed` has `SealedPage` and `SealedEvent`,
       made only by `seal` and read back with `open`. They open records the
       web client sealed (`tests/sealed_records.json`).
-- [ ] One markdown parser: comrak plus the Obsidian extensions (wikilinks,
+- [x] One markdown parser: comrak plus the Obsidian extensions (wikilinks,
       highlights, `%%` comments, frontmatter). It replaces `marked`,
       `markdown-it` and the regexes in `app/models/publication.rb`. Those
       regexes decide what counts as code before rewriting links and dropping
       comments. They must agree with the browser renderer or private text is
       sent raw, and one parser on both sides removes that risk. Fuzzed
       against current output.
+      Result: `aquamarine_core::markdown` (comrak 0.59) parses, renames links
+      and publishes; its snapshot matches `publication.rb` on the whole
+      corpus in `tests/markdown/`, and the differences from the client are
+      listed in `tests/markdown.rs`. Publishing keeps only fences after a
+      blank line as typed, as `publication.rb` does.
 - [ ] API types as serde structs, replacing the hand-kept `types.ts` and
       `serializer.rb` pairing. Round-trip real responses from the Rails API.
 - [ ] Store, sync, workspace folder and link index, ported from `store.ts`,

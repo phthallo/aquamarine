@@ -1,0 +1,124 @@
+//! What a published note shows, ported from `app/models/publication.rb`.
+//! The titles of notes a visitor cannot open never reach the output: such a
+//! link shows only its text, which for an aliased link is the alias.
+//!
+//! Only fenced code blocks that open the note or follow a blank line are
+//! kept as typed. Comments, wikilinks and references in other code (code
+//! spans, indented code, fences in lists and quotes or right after a
+//! paragraph) are handled like any other text. In a note with an HTML block
+//! that runs across blank lines (`<pre`, `<script`, `<style`, `<textarea`,
+//! `<?` or `<!` at a line start) no code is kept.
+
+use super::{
+    Kept, LinkView, RenderOptions, Settle, Token, WikiLink, render_html, replace_tokens, scan,
+    settle,
+};
+
+/// The note a wikilink resolves to, as the caller found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// No note has the title or alias.
+    Missing,
+    /// A note, with its public address when it is published and open to
+    /// visitors.
+    Note { href: Option<String> },
+}
+
+/// The text kept when publishing: the note without comments outside kept
+/// code (`Publication.strip_comments`). Unlike [`super::parse`], a `%%` in
+/// the frontmatter opens a comment too.
+pub fn snapshot(source: &str) -> String {
+    settle(source.to_string(), true, Settle::Comments, Kept::Published).0
+}
+
+/// The snapshot as visitors get it, still Markdown: no frontmatter, each
+/// wikilink a link to a published note or muted text, each reference muted
+/// text (`Publication#view_body`). Kept code is left as written.
+pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
+    let body = &snapshot[scan::frontmatter_len(snapshot).unwrap_or(0)..];
+    let (text, tokens) = settle(
+        super::without_token_chars(body),
+        false,
+        Settle::WikilinksAndReferences,
+        Kept::Published,
+    );
+    replace_tokens(&text, |i| match &tokens[i] {
+        Token::Wiki(link) => match link_view(link, &resolve(link)) {
+            LinkView::Href(href) => format!("[{}]({href})", markdown_text(link.text())),
+            LinkView::Off => span("link-off", link.text()),
+            LinkView::EmbedOff(text) => span("embed-off", &text),
+            LinkView::Wiki { .. } => unreachable!("link_view never returns Wiki"),
+        },
+        Token::Reference(label) => span("link-off", label),
+    })
+}
+
+/// HTML for visitors: [`view`] rendered.
+pub fn render(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
+    render_html(&view(snapshot, resolve), &RenderOptions::default())
+}
+
+fn link_view(link: &WikiLink, target: &Target) -> LinkView {
+    match target {
+        Target::Missing if link.embed && file_extension(&link.title).is_some() => {
+            let image = file_extension(&link.title).is_some_and(|ext| {
+                ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
+                    .iter()
+                    .any(|i| ext.eq_ignore_ascii_case(i))
+            });
+            LinkView::EmbedOff(format!(
+                "{} not available",
+                if image { "Image" } else { "File" }
+            ))
+        }
+        Target::Note { href: Some(href) } => LinkView::Href(href.clone()),
+        _ if link.embed => LinkView::EmbedOff("Embedded page not shared".into()),
+        _ => LinkView::Off,
+    }
+}
+
+/// `\.(?!md\z)[a-z0-9]{1,5}\z` with `i` (`Publication::FILE`).
+fn file_extension(title: &str) -> Option<&str> {
+    let (_, ext) = title.rsplit_once('.')?;
+    let ok = (1..=5).contains(&ext.len()) && ext.bytes().all(|c| c.is_ascii_alphanumeric());
+    (ok && !ext.eq_ignore_ascii_case("md")).then_some(ext)
+}
+
+/// Link text that reads as itself. Besides the brackets and backslash the
+/// server escaped, `%`, `` ` `` and `<` are escaped so the text cannot open
+/// a comment or a code span.
+fn markdown_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '[' | ']' | '\\' | '%' | '`' | '<') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A muted span. Its text is escaped like `ERB::Util.html_escape`, and also
+/// `%`, `` ` ``, `[`, `]` and `\`, so when the Markdown is rendered it
+/// cannot open a comment, a code span or a wikilink, or escape the closing
+/// tag.
+fn span(class: &str, text: &str) -> String {
+    let mut out = format!("<span class=\"{class}\">");
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '%' => out.push_str("&#37;"),
+            '`' => out.push_str("&#96;"),
+            '[' => out.push_str("&#91;"),
+            ']' => out.push_str("&#93;"),
+            '\\' => out.push_str("&#92;"),
+            c => out.push(c),
+        }
+    }
+    out.push_str("</span>");
+    out
+}

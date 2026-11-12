@@ -1,0 +1,272 @@
+[
+  {
+    "name": "wikilink",
+    "snapshot": "See [[Packing list]] today.",
+    "view": "See <span class=\"link-off\">Packing list</span> today."
+  },
+  {
+    "name": "wikilink alias",
+    "snapshot": "See [[Secret plan|the plan]].",
+    "view": "See <span class=\"link-off\">the plan</span>."
+  },
+  {
+    "name": "wikilink heading",
+    "snapshot": "[[Trip to Lisbon#Day 1|the trip]] and [[Pub trip#Day 2]]",
+    "view": "<span class=\"link-off\">the trip</span> and [Pub trip](/p/pub-trip)"
+  },
+  {
+    "name": "embeds",
+    "snapshot": "![[Packing list]]\n\n![[photo.png]]\n\n![[report.pdf]]\n\n![[notes.md]]\n\n![[Pub page]]",
+    "view": "<span class=\"embed-off\">Embedded page not shared</span>\n\n<span class=\"embed-off\">Embedded page not shared</span>\n\n<span class=\"embed-off\">Embedded page not shared</span>\n\n<span class=\"embed-off\">Embedded page not shared</span>\n\n[Pub page](/p/pub-page)"
+  },
+  {
+    "name": "wikilink in code span",
+    "snapshot": "Use `[[Secret plan|x]]` here and [[Pub page]].",
+    "view": "Use `<span class=\"link-off\">x</span>` here and [Pub page](/p/pub-page)."
+  },
+  {
+    "name": "wikilink in fence",
+    "snapshot": "```\n[[Secret plan|x]]\n```\n",
+    "view": "```\n[[Secret plan|x]]\n```\n"
+  },
+  {
+    "name": "fence after paragraph",
+    "snapshot": "Text\n```\n[[Secret plan|x]] \n```\n",
+    "view": "Text\n```\n<span class=\"link-off\">x</span> \n```\n"
+  },
+  {
+    "name": "indented code",
+    "snapshot": "Para\n\n    [[Secret plan|x]] \n",
+    "view": "Para\n\n    <span class=\"link-off\">x</span> \n"
+  },
+  {
+    "name": "wikilink across lines",
+    "snapshot": "[[Secret\nplan|alias]]",
+    "view": "<span class=\"link-off\">alias</span>"
+  },
+  {
+    "name": "wikilink across paragraphs",
+    "snapshot": "[[Secret\n\nplan|alias]]",
+    "view": "<span class=\"link-off\">alias</span>"
+  },
+  {
+    "name": "two pipes",
+    "snapshot": "[[Secret plan|b|c]]",
+    "view": "<span class=\"link-off\">b|c</span>"
+  },
+  {
+    "name": "bracket in title",
+    "snapshot": "[[a[b]] and [[x]y]]",
+    "view": "<span class=\"link-off\">a[b</span> and [[x]y]]"
+  },
+  {
+    "name": "empty wikilinks",
+    "snapshot": "[[]] and [[ ]] and [[#h]] and [[|x]]",
+    "view": "[[]] and <span class=\"link-off\"></span> and [[#h]] and [[|x]]"
+  },
+  {
+    "name": "unclosed wikilink",
+    "snapshot": "[[Secret plan|alias",
+    "view": "[[Secret plan|alias"
+  },
+  {
+    "name": "non-ASCII titles",
+    "snapshot": "[[Café ☕|кофе]] and [[日本語]] and [[ÉCOLE]] and [[Pub Ünïcode]]",
+    "view": "<span class=\"link-off\">кофе</span> and <span class=\"link-off\">日本語</span> and <span class=\"link-off\">ÉCOLE</span> and [Pub Ünïcode](/p/pub-n-code)"
+  },
+  {
+    "name": "wikilink in table",
+    "snapshot": "| a | b |\n|---|---|\n| [[Pub page]] | [[Secret plan\\|x]] |",
+    "view": "| a | b |\n|---|---|\n| [Pub page](/p/pub-page) | <span class=\"link-off\">x</span> |"
+  },
+  {
+    "name": "nested list and quote",
+    "snapshot": "- one\n  - [[Pub nested]]\n    > [[Secret plan|q]] ",
+    "view": "- one\n  - [Pub nested](/p/pub-nested)\n    > <span class=\"link-off\">q</span> "
+  },
+  {
+    "name": "wikilink running into code",
+    "snapshot": "[[Secret `plan|alias]]  `",
+    "view": "<span class=\"link-off\">alias</span>  `"
+  },
+  {
+    "name": "escaped brackets",
+    "snapshot": "\\[[Secret plan|x]] and \\[\\[y]]",
+    "view": "\\<span class=\"link-off\">x</span> and \\[\\[y]]"
+  },
+  {
+    "name": "inline comments",
+    "snapshot": "Kept  text ",
+    "view": "Kept  text "
+  },
+  {
+    "name": "block comment",
+    "snapshot": "\nafter",
+    "view": "\nafter"
+  },
+  {
+    "name": "unclosed comment",
+    "snapshot": "Tail ",
+    "view": "Tail "
+  },
+  {
+    "name": "comment in code span",
+    "snapshot": "Code `` and ",
+    "view": "Code `` and "
+  },
+  {
+    "name": "comment in fence",
+    "snapshot": "```\n%%fenced%% stays\n```\n",
+    "view": "```\n%%fenced%% stays\n```\n"
+  },
+  {
+    "name": "comment in fence after paragraph",
+    "snapshot": "para\n```\n\n```\n",
+    "view": "para\n```\n\n```\n"
+  },
+  {
+    "name": "comment in indented code",
+    "snapshot": "para\n\n    \n",
+    "view": "para\n\n    \n"
+  },
+  {
+    "name": "comment across fence",
+    "snapshot": " after\n```\n",
+    "view": " after\n```\n"
+  },
+  {
+    "name": "comments in list and quote",
+    "snapshot": "- a  b\n  > c  d",
+    "view": "- a  b\n  > c  d"
+  },
+  {
+    "name": "escaped percent",
+    "snapshot": "100\\hidden",
+    "view": "100\\hidden"
+  },
+  {
+    "name": "unclosed HTML comment",
+    "snapshot": "a ",
+    "view": "a "
+  },
+  {
+    "name": "HTML block over blank lines",
+    "snapshot": "<pre>\n\n```\n [[Secret plan|alias]]\n```\n</pre>\n",
+    "view": "<pre>\n\n```\n <span class=\"link-off\">alias</span>\n```\n</pre>\n"
+  },
+  {
+    "name": "publishing test comments",
+    "snapshot": "Kept  text \n\n```\n%%fenced%% stays\n```\n\nPress ` to open it\n\n and [[Secret plan|the plan]]\n\nthen \\``code`  ` and\n- a `b\n-  `\n# title `\n `\n    `x\n [[Secret plan|alias]] `\n```\n after a paragraph\n```\n\nTail ",
+    "view": "Kept  text \n\n```\n%%fenced%% stays\n```\n\nPress ` to open it\n\n and <span class=\"link-off\">the plan</span>\n\nthen \\``code`  ` and\n- a `b\n-  `\n# title `\n `\n    `x\n <span class=\"link-off\">alias</span> `\n```\n after a paragraph\n```\n\nTail "
+  },
+  {
+    "name": "publishing test links",
+    "snapshot": "See [[Secret plan|the plan]] and [[Open notes]] with [@Anna \\[A\\]](aquamarine:people/rec-42).\n\n![[Secret plan]]\n\n![[photo.png]]\n",
+    "view": "See <span class=\"link-off\">the plan</span> and <span class=\"link-off\">Open notes</span> with <span class=\"link-off\">@Anna [A]</span>.\n\n<span class=\"embed-off\">Embedded page not shared</span>\n\n<span class=\"embed-off\">Embedded page not shared</span>\n"
+  },
+  {
+    "name": "highlights",
+    "snapshot": "==hot== text and ==a *b* c== and ==unclosed",
+    "view": "==hot== text and ==a *b* c== and ==unclosed"
+  },
+  {
+    "name": "highlight in code",
+    "snapshot": "`==a==` and\n```\n==b==\n```\n",
+    "view": "`==a==` and\n```\n==b==\n```\n"
+  },
+  {
+    "name": "highlight with equals",
+    "snapshot": "===a== and ==a=b==",
+    "view": "===a== and ==a=b=="
+  },
+  {
+    "name": "frontmatter",
+    "snapshot": "---\ntags: [a, b]\nstatus: draft\nrelated: \"[[Secret plan|the plan]]\"\n---\n# Title\n",
+    "view": "# Title\n"
+  },
+  {
+    "name": "frontmatter list",
+    "snapshot": "---\ntags:\n  - travel\n  - food\naliases:\n  - Lisbon\nstatus: planned\n---\ntext",
+    "view": "text"
+  },
+  {
+    "name": "unclosed frontmatter",
+    "snapshot": "---\ntags: a\n\nno close",
+    "view": "---\ntags: a\n\nno close"
+  },
+  {
+    "name": "comment in frontmatter",
+    "snapshot": "---\nnote: 50 x ",
+    "view": "---\nnote: 50 x "
+  },
+  {
+    "name": "callouts",
+    "snapshot": "> [!warning] Mind the gap\n> Stay back\n\n> [!note]\n> body",
+    "view": "> [!warning] Mind the gap\n> Stay back\n\n> [!note]\n> body"
+  },
+  {
+    "name": "task list",
+    "snapshot": "- [x] done\n- [ ] todo [[Pub page]]",
+    "view": "- [x] done\n- [ ] todo [Pub page](/p/pub-page)"
+  },
+  {
+    "name": "references",
+    "snapshot": "with [@Anna \\[A\\]](aquamarine:people/rec-42) and `[@B](aquamarine:people/x)`",
+    "view": "with <span class=\"link-off\">@Anna [A]</span> and `<span class=\"link-off\">@B</span>`"
+  },
+  {
+    "name": "markdown links",
+    "snapshot": "[site](https://example.com) ![img](/a.png) <https://auto.example> www.example.com",
+    "view": "[site](https://example.com) ![img](/a.png) <https://auto.example> www.example.com"
+  },
+  {
+    "name": "escapes",
+    "snapshot": "\\*not em\\* \\`not code\\` \\==not mark\\==",
+    "view": "\\*not em\\* \\`not code\\` \\==not mark\\=="
+  },
+  {
+    "name": "nested ordered list",
+    "snapshot": "1. a\n   - b [[Pub b]]\n     - c  d\n2. e",
+    "view": "1. a\n   - b [Pub b](/p/pub-b)\n     - c  d\n2. e"
+  },
+  {
+    "name": "script",
+    "snapshot": "<script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>",
+    "view": "<script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>"
+  },
+  {
+    "name": "unbalanced backticks",
+    "snapshot": "``a ` b``  `c",
+    "view": "``a ` b``  `c"
+  },
+  {
+    "name": "fence in quote",
+    "snapshot": "> ```\n> \n> ```\n> after ",
+    "view": "> ```\n> \n> ```\n> after "
+  },
+  {
+    "name": "tilde fence",
+    "snapshot": "~~~\n%%tilde%%\n~~~\n",
+    "view": "~~~\n%%tilde%%\n~~~\n"
+  },
+  {
+    "name": "strikethrough",
+    "snapshot": "~~gone~~ and ~one~",
+    "view": "~~gone~~ and ~one~"
+  },
+  {
+    "name": "alias with markup",
+    "snapshot": "[[Pub page|*50%* `x`]] and [[Secret plan|<b>&</b>]]",
+    "view": "[*50%* `x`](/p/pub-page) and <span class=\"link-off\">&lt;b&gt;&amp;&lt;/b&gt;</span>"
+  },
+  {
+    "name": "empty",
+    "snapshot": "",
+    "view": ""
+  },
+  {
+    "name": "CRLF",
+    "snapshot": "a \r\n[[Pub page]]\r\n",
+    "view": "a \r\n[Pub page](/p/pub-page)\r\n"
+  }
+]
