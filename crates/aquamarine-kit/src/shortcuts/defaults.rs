@@ -331,6 +331,20 @@ pub const DEFAULTS: &[DefaultBinding] = &[
     ),
     bind(
         Component,
+        "dialog",
+        "dialog.close",
+        "Close dialog",
+        &[all("Escape")],
+    ),
+    bind(
+        Component,
+        "popover",
+        "popover.close",
+        "Close popover",
+        &[all("Escape")],
+    ),
+    bind(
+        Component,
         "dropdown",
         "dropdown.open",
         "Open list",

@@ -1,0 +1,267 @@
+// Layout: PageHeader, Heading, Section, SidebarHeading, Card, Stack, Row and
+// Separator.
+
+import { Theme, Device, Region, Palette, CardLook, HeadingLook, SidebarHeadingLook } from "../theme.slint";
+import { Bevel, StaticText } from "base.slint";
+
+// Heading text. Level 1 is the page title in the theme's page heading
+// style; levels 2 and 3 are section and group titles.
+export component Heading {
+    in property <string> text;
+    in property <int> level: 1;
+    in property <Region> region: Region.main;
+
+    property <HeadingLook> look: Theme.at(root.region).heading;
+    property <length> size: root.level <= 1 ? root.look.size : root.level == 2 ? Theme.font-size + 2px : Theme.font-size;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    horizontal-stretch: 1;
+
+    HorizontalLayout {
+        alignment: Device.right-to-left ? end : start;
+        spacing: 0;
+        // The prefix is listed twice so it sits at the start in right to
+        // left text.
+        if root.level <= 1 && root.look.prefix != "" && !Device.right-to-left: StaticText {
+            text: root.look.prefix;
+            font-family: Theme.heading-font-family;
+            font-size: root.size;
+            font-weight: root.look.weight;
+            color: root.look.prefix-color;
+            accessible-role: none;
+        }
+        StaticText {
+            text: root.text;
+            font-family: Theme.heading-font-family;
+            font-size: root.size;
+            font-weight: root.level <= 1 ? root.look.weight : 600;
+            letter-spacing: root.level <= 1 ? root.look.letter-spacing : 0;
+            color: root.level <= 1 ? root.look.ink : Theme.at(root.region).palette.ink;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if root.level <= 1 && root.look.prefix != "" && Device.right-to-left: StaticText {
+            text: root.look.prefix;
+            font-family: Theme.heading-font-family;
+            font-size: root.size;
+            font-weight: root.look.weight;
+            color: root.look.prefix-color;
+            accessible-role: none;
+        }
+    }
+}
+
+// The top of a screen: the title, a count, actions at the end and the
+// theme's divider below.
+export component PageHeader {
+    in property <string> title;
+    in property <string> count;
+    in property <Region> region: Region.main;
+
+    property <HeadingLook> look: Theme.at(root.region).heading;
+
+    vertical-stretch: 0;
+
+    VerticalLayout {
+        spacing: 8px;
+        FlexboxLayout {
+            flex-direction: Device.right-to-left ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+            flex-wrap: wrap;
+            // Lets the spacer grow, pushing the actions to the end.
+            alignment: stretch;
+            cross-axis-alignment: center;
+            spacing: 8px;
+            Heading {
+                text: root.title;
+                region: root.region;
+                horizontal-stretch: 0;
+            }
+            if root.count != "": StaticText {
+                text: root.count;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size;
+                color: Theme.at(root.region).palette.ink-3;
+                horizontal-stretch: 0;
+                accessible-role: none;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0;
+            }
+            @children
+        }
+
+        if root.look.divider.alpha > 0: Rectangle {
+            height: 1px;
+            background: root.look.divider;
+        }
+    }
+}
+
+// A titled group of content on a screen.
+export component Section {
+    in property <string> title;
+    in property <string> count;
+    in property <Region> region: Region.main;
+
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: Device.right-to-left ? end : start;
+            spacing: 6px;
+            Heading {
+                text: root.title;
+                level: 2;
+                region: root.region;
+                horizontal-stretch: 0;
+            }
+            if root.count != "": StaticText {
+                text: root.count;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 1px;
+                color: Theme.at(root.region).palette.ink-3;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        @children
+    }
+}
+
+// A heading over a group of sidebar items, with an optional action at the
+// end.
+export component SidebarHeading {
+    in property <string> text;
+    in property <Region> region: Region.sidebar;
+
+    property <SidebarHeadingLook> look: Theme.at(root.region).sidebar-heading;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    vertical-stretch: 0;
+
+    FlexboxLayout {
+        flex-direction: Device.right-to-left ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+        alignment: stretch;
+        cross-axis-alignment: center;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 2px;
+        spacing: 4px;
+        // Its own text, so the prefix sits at the start in right to left
+        // text whatever the direction of the heading's words.
+        if root.look.prefix != "": StaticText {
+            text: root.look.prefix;
+            font-family: Theme.font-family;
+            font-size: root.look.size;
+            font-weight: root.look.weight;
+            color: root.look.ink;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        StaticText {
+            text: root.look.upper ? root.text.to-uppercase() : root.text;
+            font-family: Theme.font-family;
+            font-size: root.look.size;
+            font-weight: root.look.weight;
+            letter-spacing: root.look.letter-spacing;
+            color: root.look.ink;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        @children
+    }
+}
+
+// A card: plain, `soft` (the surface fill, no border or shadow) or
+// `hoverable` (lighter on hover, for cards that open something).
+export component Card {
+    in property <string> title;
+    in property <bool> hide-title;
+    in property <bool> soft;
+    in property <bool> hoverable;
+    in property <Region> region: Region.main;
+
+    property <CardLook> look: Theme.at(root.region).card;
+    property <Palette> palette: Theme.at(root.region).palette;
+
+    accessible-role: groupbox;
+    accessible-label: root.title;
+
+    Rectangle {
+        background: root.soft ? root.palette.surface : root.hoverable && touch.has-hover ? root.look.hover-fill : root.look.fill;
+        border-radius: root.look.radius;
+        border-width: root.soft || root.look.border-width <= 0 ? 0 : max(root.look.border-width, 1phx);
+        border-color: root.look.border-color;
+        drop-shadow-offset-x: root.soft ? 0 : root.look.shadow.x;
+        drop-shadow-offset-y: root.soft ? 0 : root.look.shadow.y;
+        drop-shadow-blur: root.soft ? 0 : root.look.shadow.blur;
+        drop-shadow-color: root.soft ? transparent : root.look.shadow.color;
+
+        if !root.soft: Bevel {
+            width: 100%;
+            height: 100%;
+            edge: root.look.edge;
+        }
+
+        touch := TouchArea {
+            enabled: root.hoverable;
+        }
+    }
+
+    VerticalLayout {
+        padding: root.look.padding;
+        spacing: 8px;
+        if !root.hide-title: StaticText {
+            text: root.title;
+            font-family: Theme.heading-font-family;
+            font-size: Theme.font-size - 1px;
+            font-weight: root.look.title-weight;
+            letter-spacing: root.look.title-letter-spacing;
+            color: root.palette.ink-2;
+            accessible-role: none;
+        }
+        @children
+    }
+}
+
+// Children one under another, `spacing` apart.
+export component Stack inherits VerticalLayout {
+    spacing: Theme.space;
+}
+
+// Children side by side in reading order, `spacing` apart; `wraps` moves
+// them onto more lines when the row is short of room.
+export component Row inherits FlexboxLayout {
+    in property <bool> wraps;
+
+    flex-direction: Device.right-to-left ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+    flex-wrap: root.wraps ? FlexboxLayoutWrap.wrap : FlexboxLayoutWrap.no-wrap;
+    cross-axis-alignment: center;
+    spacing: Theme.space;
+}
+
+// A one-pixel line in the region's separator colour.
+export component Separator {
+    in property <bool> vertical;
+    in property <Region> region: Region.main;
+
+    accessible-role: none;
+    min-width: root.vertical ? 1px : 0;
+    max-width: root.vertical ? 1px : 100000px;
+    min-height: root.vertical ? 0 : 1px;
+    max-height: root.vertical ? 100000px : 1px;
+    horizontal-stretch: root.vertical ? 0 : 1;
+    vertical-stretch: root.vertical ? 1 : 0;
+
+    Rectangle {
+        background: Theme.at(root.region).separator-color;
+    }
+}

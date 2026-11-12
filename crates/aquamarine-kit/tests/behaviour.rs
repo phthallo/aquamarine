@@ -1,23 +1,30 @@
-//! Batch 1 components driven through window events, as a platform delivers
+//! Kit components driven through window events, as a platform delivers
 //! them, and read back through their accessibility properties.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use aquamarine_kit::render::{self, DESKTOP, Live, State};
+use aquamarine_kit::shortcuts::{KeyEvent, Os, Registry, ScopeId, ScopeKind, SlintModifiers};
 use aquamarine_kit::{
-    ButtonStage, CheckboxGroupStage, CheckboxStage, Device, FormStage, Gallery, SegmentedStage,
-    SwitchStage, TextFieldStage, theme,
+    ButtonStage, CheckboxGroupStage, CheckboxStage, Device, DialogStage, DropdownMenuStage,
+    FormStage, Gallery, KitShortcuts, Menus, ResizerStage, SegmentedStage, SwitchStage, TabsStage,
+    TextFieldStage, theme,
 };
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, SharedString};
+use slint::{ComponentHandle, LogicalPosition, Model, SharedString, VecModel};
 
-/// Shows the stage at desktop size with the default theme.
+/// Shows the stage at desktop size with the default theme. Overlay stages
+/// stay closed.
 macro_rules! open {
     ($stage:ty) => {{
         let stage = render::live(|| {
             let stage = <$stage>::new()?;
             theme::apply(&stage, &render::default_look());
             aquamarine_kit::text::install(&stage);
+            stage.global::<Gallery>().set_auto_open(false);
             stage.show()?;
             Ok(stage)
         })
@@ -263,4 +270,276 @@ fn a_checkbox_group_is_one_tab_stop_with_arrow_keys_inside() {
     press(Key::Tab.into());
     press(" ".into());
     assert_eq!(checked("Replies"), Some(true));
+}
+
+/// Presses `text` and lets focus moves and popup changes land.
+fn press(stage: &Live<impl ComponentHandle>, text: impl Into<SharedString>) {
+    key(stage.component.window(), text);
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+}
+
+fn count(component: &impl ComponentHandle, label: &str) -> usize {
+    ElementHandle::find_by_accessible_label(component, label).count()
+}
+
+#[test]
+fn a_dialog_keeps_focus_inside_and_gives_it_back_on_close() {
+    let stage = open!(DialogStage);
+    let window = stage.component.window();
+    let title = || value(&stage, "Title");
+    let open = || count(&stage.component, "Close") > 0;
+
+    click(window, &find(&stage.component, "Rename page"));
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    assert!(open());
+
+    // The dialog has focus, so Tab goes through its controls only: Close,
+    // Title, Delete page and Save, then Close again. Tab into a field
+    // selects its text, so typing replaces it.
+    press(&stage, Key::Tab);
+    press(&stage, Key::Tab);
+    press(&stage, "a");
+    assert_eq!(title(), "a");
+    for _ in 0..4 {
+        press(&stage, Key::Tab);
+    }
+    press(&stage, "b");
+    assert_eq!(title(), "b", "Tab came back round");
+
+    press(&stage, Key::Escape);
+    assert!(!open());
+    assert_eq!(stage.component.global::<Gallery>().get_dismissals(), 1);
+
+    // Focus is back on the button that opened it.
+    press(&stage, " ");
+    assert!(open(), "Space on the opener opens the dialog again");
+}
+
+#[test]
+fn escape_closes_only_the_innermost_overlay() {
+    let stage = open!(DialogStage);
+    let window = stage.component.window();
+    let closes = || count(&stage.component, "Close");
+
+    click(window, &find(&stage.component, "Rename page"));
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    click(window, &find(&stage.component, "Delete page"));
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    assert_eq!(closes(), 2, "the confirmation is open over the dialog");
+
+    press(&stage, Key::Escape);
+    assert_eq!(closes(), 1, "the confirmation closed, the dialog did not");
+    press(&stage, Key::Escape);
+    assert_eq!(closes(), 0);
+    assert_eq!(stage.component.global::<Gallery>().get_dismissals(), 2);
+}
+
+#[test]
+fn an_overlay_offers_escape_to_its_shortcut_scope_first() {
+    let stage = open!(DropdownMenuStage);
+    let registry = Rc::new(Registry::new(Os::Linux));
+    let screen = registry
+        .scope(ScopeId::GLOBAL, ScopeKind::Screen, "pages")
+        .unwrap();
+    let menu = registry
+        .scope(screen.id(), ScopeKind::Component, "menu")
+        .unwrap();
+    let ran = Rc::new(Cell::new(0));
+    let counter = ran.clone();
+    let _binding = registry
+        .bind_default(menu.id(), "menu.close", move || {
+            counter.set(counter.get() + 1)
+        })
+        .unwrap();
+    let forward = registry.clone();
+    stage
+        .component
+        .global::<KitShortcuts>()
+        .on_key_pressed(move |p, scope| {
+            let mods = SlintModifiers {
+                control: p.control,
+                alt: p.alt,
+                shift: p.shift,
+                meta: p.meta,
+            };
+            KeyEvent::from_slint(&p.text, mods, p.composing, Os::Linux)
+                .is_some_and(|event| forward.key_pressed(&event, ScopeId::from_raw(scope)))
+        });
+    let gallery = stage.component.global::<Gallery>();
+    gallery.set_overlay_scope(menu.id().raw());
+
+    press(&stage, Key::Tab);
+    press(&stage, Key::DownArrow);
+    assert!(count(&stage.component, "Rename") > 0, "the menu opened");
+    press(&stage, Key::Escape);
+    assert_eq!(ran.get(), 1, "the screen's binding ran");
+    assert!(
+        count(&stage.component, "Rename") > 0,
+        "the screen decides whether to close it"
+    );
+
+    // Without a binding for it, Escape closes the menu.
+    gallery.set_overlay_scope(screen.id().raw());
+    press(&stage, Key::Escape);
+    assert_eq!(count(&stage.component, "Rename"), 0);
+    assert_eq!(ran.get(), 1);
+}
+
+#[test]
+fn menu_keys_skip_separators_open_sub_menus_and_choose() {
+    let stage = open!(DropdownMenuStage);
+    let registry = Registry::new(Os::Linux);
+    let screen = registry
+        .scope(ScopeId::GLOBAL, ScopeKind::Screen, "pages")
+        .unwrap();
+    let row = registry
+        .scope(screen.id(), ScopeKind::Component, "tree-row")
+        .unwrap();
+    let _rename = registry
+        .bind_default(row.id(), "tree.rename", || {})
+        .unwrap();
+
+    // The screen labels entries with the keys the registry has bound.
+    let menus = stage.component.global::<Menus>();
+    let items: Vec<_> = menus
+        .get_items()
+        .iter()
+        .map(|mut entry| {
+            if entry.id == "rename" {
+                entry.shortcut = registry.label("tree.rename").unwrap().into();
+            }
+            entry
+        })
+        .collect();
+    menus.set_items(Rc::new(VecModel::from(items)).into());
+    let chosen = || stage.component.global::<Gallery>().get_menu_choice();
+
+    press(&stage, Key::Tab);
+    press(&stage, Key::DownArrow);
+    assert_eq!(
+        find(&stage.component, "Rename").accessible_description(),
+        Some("F2".into())
+    );
+
+    // Open, Rename, Pin to sidebar, then past the separator to Sort by.
+    press(&stage, Key::Home);
+    for _ in 0..3 {
+        press(&stage, Key::DownArrow);
+    }
+    press(&stage, Key::RightArrow);
+    assert!(
+        count(&stage.component, "Date edited") > 0,
+        "the sub-menu opened"
+    );
+    press(&stage, Key::LeftArrow);
+    assert_eq!(count(&stage.component, "Date edited"), 0, "and closed");
+
+    press(&stage, Key::RightArrow);
+    press(&stage, Key::End);
+    press(&stage, "\n");
+    assert_eq!(chosen(), "sort-date");
+    assert_eq!(
+        count(&stage.component, "Rename"),
+        0,
+        "choosing closes the menu"
+    );
+
+    press(&stage, Key::DownArrow);
+    press(&stage, Key::End);
+    press(&stage, " ");
+    assert_eq!(chosen(), "delete");
+}
+
+#[test]
+fn tabs_are_one_tab_stop_and_arrows_move_the_selection() {
+    let stage = open!(TabsStage);
+    let selected = |label| find(&stage.component, label).accessible_item_selected();
+
+    assert_eq!(selected("List"), Some(true));
+    press(&stage, Key::Tab);
+    press(&stage, Key::RightArrow);
+    assert_eq!(selected("Board"), Some(true));
+    assert_eq!(selected("List"), Some(false));
+    press(&stage, Key::End);
+    assert_eq!(selected("Calendar"), Some(true));
+    press(&stage, Key::RightArrow);
+    assert_eq!(selected("List"), Some(true), "wraps around");
+
+    // Tab leaves the strip for the next one, whose selected tab takes it.
+    press(&stage, Key::Tab);
+    press(&stage, Key::LeftArrow);
+    assert_eq!(selected("Today"), Some(true));
+
+    // The disabled tab is skipped.
+    press(&stage, Key::Tab);
+    press(&stage, Key::RightArrow);
+    press(&stage, Key::RightArrow);
+    assert_eq!(selected("Open"), Some(true));
+    assert_eq!(selected("Archived"), Some(false));
+}
+
+fn pointer(window: &slint::Window, event: fn(LogicalPosition) -> WindowEvent, x: f32, y: f32) {
+    window.dispatch_event(event(LogicalPosition::new(x, y)));
+}
+
+fn centre(element: &ElementHandle) -> (f32, f32) {
+    let at = element.absolute_position();
+    let size = element.size();
+    (at.x + size.width / 2.0, at.y + size.height / 2.0)
+}
+
+#[test]
+fn drags_start_past_five_pixels_and_escape_cancels_them() {
+    let moved = |position| WindowEvent::PointerMoved { position };
+    let down = |position| WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    };
+    let up = |position| WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    };
+
+    let stage = open!(ResizerStage);
+    let window = stage.component.window();
+    let width = || value(&stage, "Sidebar width");
+    let (x, y) = centre(&find(&stage.component, "Sidebar width"));
+    pointer(window, moved, x, y);
+    pointer(window, down, x, y);
+    pointer(window, moved, x + 4.0, y);
+    assert_eq!(width(), "120", "four pixels is not a drag");
+    pointer(window, moved, x + 40.0, y);
+    assert_eq!(width(), "160");
+    key(window, Key::Escape);
+    assert_eq!(width(), "120", "Escape puts it back");
+    pointer(window, moved, x + 60.0, y);
+    assert_eq!(width(), "120", "and the press does not drag again");
+    pointer(window, up, x + 60.0, y);
+
+    let stage = open!(TabsStage);
+    let window = stage.component.window();
+    let moves = || stage.component.global::<Gallery>().get_tab_moves();
+    let (x, y) = centre(&find(&stage.component, "Today"));
+    let (end, _) = centre(&find(&stage.component, "Recipes"));
+    pointer(window, moved, x, y);
+    pointer(window, down, x, y);
+    pointer(window, moved, end + 10.0, y);
+    key(window, Key::Escape);
+    pointer(window, up, end + 10.0, y);
+    assert_eq!(moves(), 0, "a canceled drag moves nothing");
+    assert_eq!(
+        find(&stage.component, "Today").accessible_item_selected(),
+        Some(true),
+        "the press still chose the tab"
+    );
+
+    pointer(window, down, x, y);
+    pointer(window, moved, x + 3.0, y);
+    pointer(window, up, x + 3.0, y);
+    assert_eq!(moves(), 0, "three pixels is a click");
+
+    pointer(window, down, x, y);
+    pointer(window, moved, end + 10.0, y);
+    pointer(window, up, end + 10.0, y);
+    assert_eq!(moves(), 1);
 }

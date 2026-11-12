@@ -4,7 +4,7 @@
 // left editing and IME composition, and take no theme tokens.
 
 import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
-import { ControlSize, TextKind, KitText, Metrics, Icon, IconName, LoadingDots } from "base.slint";
+import { ControlSize, TextKind, KitText, Metrics, Icon, IconName, LoadingDots, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 import { IconButton } from "buttons.slint";
 
@@ -329,7 +329,7 @@ export component TextField {
                     }
                 }
 
-                if root.unit != "": Text {
+                if root.unit != "": StaticText {
                     text: root.unit;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size;
@@ -368,6 +368,8 @@ export component SearchField {
     in property <duration> debounce: 200ms;
     in property <ControlSize> size: ControlSize.medium;
     in property <Region> region: Region.main;
+    // Take focus when created, as in a dialog that opens on a search.
+    in property <bool> autofocus;
     in-out property <string> text;
     out property <bool> has-focus: edit.has-focus;
 
@@ -376,6 +378,12 @@ export component SearchField {
 
     property <Palette> palette: Theme.at(root.region).palette;
     property <FieldLook> look: Theme.at(root.region).field;
+
+    init => {
+        if root.autofocus {
+            edit.focus();
+        }
+    }
 
     function run() {
         pause.running = false;

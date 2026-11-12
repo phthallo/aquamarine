@@ -1,7 +1,7 @@
 // Buttons: Button, IconButton, AdaptiveButton, Stepper and ActionBar.
 
 import { Theme, Device, Region, Edge, Fill, ButtonLook, ButtonSet, IconButtonLook, Palette } from "../theme.slint";
-import { ControlSize, TileSize, Collapse, Collapsing, Action, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, LoadingDots } from "base.slint";
+import { ControlSize, TileSize, Collapse, Collapsing, Action, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, LoadingDots, Tooltip, StaticText } from "base.slint";
 import { ActionMenu } from "options.slint";
 
 export { Collapse, Action }
@@ -12,35 +12,6 @@ export { Collapse, Action }
 // link. The web kit's outline, ghost and destructive map to default, quiet
 // and danger.
 export enum ButtonVariant { default, primary, quiet, danger, link }
-
-// The label of an icon-only control, shown below it while hovered.
-component HoverLabel {
-    in property <string> text;
-    in property <Region> region;
-
-    property <Palette> palette: Theme.at(root.region).palette;
-
-    width: 100%;
-    height: 100%;
-    accessible-role: none;
-
-    Rectangle {
-        x: (root.width - self.width) / 2;
-        y: root.height + 6px;
-        width: tip.preferred-width + 12px;
-        height: tip.preferred-height + 6px;
-        border-radius: 4px;
-        background: root.palette.ink;
-
-        tip := Text {
-            text: root.text;
-            font-family: Theme.font-family;
-            font-size: Theme.font-size - 2px;
-            color: root.palette.bg;
-            accessible-role: none;
-        }
-    }
-}
 
 export component Button {
     // The visible text and the accessible name. An icon-only button still
@@ -58,6 +29,11 @@ export component Button {
     // clears it.
     in property <bool> error;
     in property <Region> region: Region.main;
+    // Opens a menu or panel, which is open while `expanded`.
+    in property <bool> expandable;
+    in property <bool> expanded;
+    // The key label shown with the tooltip of an icon-only button.
+    in property <string> shortcut;
     // False for all but one item of a group with one Tab stop.
     in property <bool> tab-stop: true;
     out property <bool> has-focus: focus.has-focus;
@@ -89,6 +65,8 @@ export component Button {
     accessible-label: root.label;
     accessible-description: root.loading ? @tr("Working") : root.description;
     accessible-enabled: root.enabled;
+    accessible-expandable: root.expandable;
+    accessible-expanded: root.expanded;
     accessible-action-default => {
         root.activate();
     }
@@ -160,7 +138,7 @@ export component Button {
                     size: root.icon-size;
                 }
 
-                label-text := Text {
+                label-text := StaticText {
                     visible: !root.icon-only;
                     max-width: root.icon-only ? 0 : self.preferred-width;
                     min-width: 0;
@@ -205,8 +183,11 @@ export component Button {
             }
         }
 
-        if root.icon-only && touch.has-hover: HoverLabel {
-            text: root.label;
+        Tooltip {
+            text: root.icon-only ? root.label : "";
+            shortcut: root.shortcut;
+            hovered: touch.has-hover;
+            focused: focus.ring;
             region: root.region;
         }
 
@@ -231,6 +212,7 @@ export component IconButton {
     in-out property <bool> checked;
     in property <bool> expandable;
     in property <bool> expanded;
+    in property <string> shortcut;
     in property <Region> region: Region.main;
     // False for all but one item of a group with one Tab stop.
     in property <bool> tab-stop: true;
@@ -316,8 +298,11 @@ export component IconButton {
             }
         }
 
-        if touch.has-hover: HoverLabel {
+        Tooltip {
             text: root.label;
+            shortcut: root.shortcut;
+            hovered: touch.has-hover;
+            focused: focus.ring;
             region: root.region;
         }
 

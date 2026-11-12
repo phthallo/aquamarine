@@ -6,7 +6,7 @@
 // options can be reached but not picked, as in the WAI-ARIA menu pattern.
 
 import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
-import { ControlSize, TileSize, Collapsing, Action, OptionItem, Metrics, KitFocus, FocusRing, Icon, IconName, LoadingDots } from "base.slint";
+import { ControlSize, TileSize, Collapsing, Action, OptionItem, Metrics, KitFocus, FocusRing, Icon, IconName, LoadingDots, OverlaySurface, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 
 export component OptionRow {
@@ -19,6 +19,12 @@ export component OptionRow {
     in property <bool> danger;
     in property <int> index;
     in property <int> count;
+    // Menu rows: the key that runs the item, a check or radio mark that the
+    // item toggles, and a chevron for a sub-menu.
+    in property <string> shortcut;
+    in property <bool> checkable;
+    in property <bool> radio;
+    in property <bool> submenu;
     in property <Region> region: Region.main;
     callback hovered();
     callback picked();
@@ -28,8 +34,11 @@ export component OptionRow {
     min-height: Metrics.height(ControlSize.medium);
     accessible-role: list-item;
     accessible-label: root.label;
-    accessible-description: root.detail;
+    accessible-description: root.shortcut != "" && root.detail != "" ? root.detail + ", " + root.shortcut : root.shortcut != "" ? root.shortcut : root.detail;
     accessible-enabled: !root.disabled;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.checkable && root.selected;
+    accessible-expandable: root.submenu;
     accessible-item-selected: root.selected;
     accessible-item-index: root.index;
     accessible-item-count: root.count;
@@ -65,32 +74,44 @@ export component OptionRow {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Text {
+            StaticText {
                 text: root.label;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size;
                 color: root.danger ? root.palette.danger : root.palette.ink;
-                horizontal-alignment: Device.right-to-left ? right : left;
                 overflow: elide;
                 accessible-role: none;
             }
-            if root.detail != "": Text {
+            if root.detail != "": StaticText {
                 text: root.detail;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size - 2px;
                 color: root.palette.ink-3;
-                horizontal-alignment: Device.right-to-left ? right : left;
                 overflow: elide;
                 accessible-role: none;
             }
+        }
+
+        if root.shortcut != "": StaticText {
+            text: root.shortcut;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size - 3px;
+            color: root.palette.ink-3;
+            vertical-alignment: center;
+            accessible-role: none;
         }
 
         Rectangle {
             width: 16px;
             height: 16px;
             if root.selected: Icon {
-                name: IconName.check;
+                name: root.radio ? IconName.dot : IconName.check;
                 color: root.palette.accent;
+                size: 16px;
+            }
+            if root.submenu: Icon {
+                name: Device.right-to-left ? IconName.chevron-left : IconName.chevron-right;
+                color: root.palette.ink-3;
                 size: 16px;
             }
         }
@@ -109,20 +130,6 @@ export component OptionRow {
     }
 }
 
-// The surface every option list draws on.
-export component ListSurface inherits Rectangle {
-    in property <Region> region: Region.main;
-
-    property <Palette> palette: Theme.at(root.region).palette;
-
-    background: root.palette.bg;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: root.palette.line-strong;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #0000002e;
-}
 
 export global ListKeys {
     // The option after or before `active` in a list of `count`, wrapping
@@ -164,7 +171,7 @@ export component OptionsPopup inherits PopupWindow {
         }
     }
 
-    ListSurface {
+    OverlaySurface {
         region: root.region;
 
         Flickable {
@@ -308,7 +315,7 @@ export component ActionMenu inherits PopupWindow {
         }
     }
 
-    ListSurface {
+    OverlaySurface {
         region: root.region;
 
         menu-rows := VerticalLayout {
@@ -469,13 +476,12 @@ export component Select {
                     alignment: stretch;
                     cross-axis-alignment: center;
 
-                    Text {
+                    StaticText {
                         horizontal-stretch: 1;
                         text: root.value != "" ? root.value : root.placeholder;
                         font-family: Theme.font-family;
                         font-size: Theme.font-size;
                         color: root.value != "" ? root.look.ink : root.palette.ink-3;
-                        horizontal-alignment: Device.right-to-left ? right : left;
                         vertical-alignment: center;
                         overflow: elide;
                         accessible-role: none;
@@ -545,7 +551,7 @@ export component SuggestionList {
     accessible-role: list;
     accessible-label: root.label;
 
-    ListSurface {
+    OverlaySurface {
         region: root.region;
         clip: true;
 
@@ -577,7 +583,7 @@ export component SuggestionList {
                     x: 12px;
                     color: root.palette.ink-3;
                 }
-                if !root.searching: Text {
+                if !root.searching: StaticText {
                     x: 12px;
                     width: parent.width - 24px;
                     text: root.empty-text;
@@ -585,7 +591,6 @@ export component SuggestionList {
                     font-size: Theme.font-size;
                     color: root.palette.ink-3;
                     vertical-alignment: center;
-                    horizontal-alignment: Device.right-to-left ? right : left;
                 }
             }
         }

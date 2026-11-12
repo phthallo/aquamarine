@@ -1,20 +1,21 @@
 // The kit: every component screens and extensions build from. Components
-// live in kit/; this file re-exports them. KitRegion, KitHeading and KitCard
-// are stand-ins that show region and component tokens in renders until
-// their own batch replaces them.
+// live in kit/; this file re-exports them.
 
-import { Theme, Device, Region, Edge, Separator, CardLook, HeadingLook, RegionLook } from "theme.slint";
+import { Theme, Device, Region, Edge, SeparatorStyle, RegionLook } from "theme.slint";
 import { Bevel } from "kit/base.slint";
 
 export { Theme, Device, Region, Edge }
 export { KitKeyPress, KitShortcuts, ShortcutScope } from "shortcuts.slint";
-export { ControlSize, TileSize, TextKind, Collapse, Action, OptionItem, IconName, Icon, KitText } from "kit/base.slint";
+export { ControlSize, TileSize, TextKind, Collapse, Action, OptionItem, IconName, Icon, KitText, StaticText, KitWindow, PressArea, Tooltip } from "kit/base.slint";
 export { ButtonVariant, Button, IconButton, AdaptiveButton, StepperStyle, Stepper, ActionBar } from "kit/buttons.slint";
 export { CheckButtonStyle, CheckButton, Switch, Checkbox, CheckOption, CheckboxGroup, SegmentStyle, SegmentOption, SegmentedControl, Swatch, ColorSwatches } from "kit/toggles.slint";
 export { Select } from "kit/options.slint";
 export { TextField, SearchField, TextArea } from "kit/text.slint";
 export { Date, Time, DateField, TimeField, DateTimeField } from "kit/dates.slint";
 export { FieldLayout, Field, Form, FormActions, Picker, ChipInputKind, Chip, ChipInput, ImageInput, ListFilter, ListToolbar } from "kit/forms.slint";
+export { MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, LauncherList, Popover, DropdownMenu, ContextMenu, Toast } from "kit/overlays.slint";
+export { TabItem, DropSpot, TreeItem, ToolItem, Tabs, NavItem, Tree, Resizer, Toolbar, BackButton } from "kit/navigation.slint";
+export { Heading, PageHeader, Section, SidebarHeading, Card, Stack, Row, Separator } from "kit/layout.slint";
 
 // A region of the window (sidebar, status bar, tab strip or main area) with
 // its background, separator and edge. Components inside it are given the
@@ -23,7 +24,7 @@ export component KitRegion {
     in property <Region> region;
 
     property <RegionLook> look: Theme.at(root.region);
-    property <length> separator-width: root.look.separator == Separator.none ? 0 : 1px;
+    property <length> separator-width: root.look.separator == SeparatorStyle.none ? 0 : 1px;
 
     Rectangle {
         background: root.look.fill.from == root.look.fill.to ? root.look.fill.from : @linear-gradient(root.look.fill.angle, root.look.fill.from 0%, root.look.fill.to 100%);
@@ -55,7 +56,7 @@ export component KitRegion {
         background: root.look.separator-color;
     }
 
-    if root.region == Region.tab-strip && root.look.separator == Separator.line-and-shadow: Rectangle {
+    if root.region == Region.tab-strip && root.look.separator == SeparatorStyle.line-and-shadow: Rectangle {
         y: root.height;
         height: 1px;
         background: #00000033;
@@ -65,89 +66,5 @@ export component KitRegion {
         width: 100%;
         height: 100%;
         edge: root.look.edge;
-    }
-}
-
-// Stand-in for the page heading: the heading tokens and the page header
-// divider.
-export component KitHeading {
-    in property <string> text;
-    in property <Region> region: Region.main;
-
-    property <HeadingLook> look: Theme.at(root.region).heading;
-
-    accessible-role: AccessibleRole.text;
-    accessible-label: root.text;
-
-    VerticalLayout {
-        spacing: 8px;
-        HorizontalLayout {
-            alignment: start;
-            if root.look.prefix != "": Text {
-                text: root.look.prefix;
-                font-family: Theme.heading-font-family;
-                font-size: root.look.size;
-                font-weight: root.look.weight;
-                color: root.look.prefix-color;
-                accessible-role: none;
-            }
-            Text {
-                text: root.text;
-                font-family: Theme.heading-font-family;
-                font-size: root.look.size;
-                font-weight: root.look.weight;
-                letter-spacing: root.look.letter-spacing;
-                color: root.look.ink;
-                accessible-role: none;
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: root.look.divider;
-        }
-    }
-}
-
-// Stand-in for the card: fill, border, radius, shadow and edge, with a title
-// in the heading font.
-export component KitCard {
-    in property <string> title;
-    in property <Region> region: Region.main;
-
-    property <CardLook> look: Theme.at(root.region).card;
-
-    Rectangle {
-        background: touch.has-hover ? root.look.hover-fill : root.look.fill;
-        border-radius: root.look.radius;
-        border-width: root.look.border-width > 0 ? max(root.look.border-width, 1phx) : 0;
-        border-color: root.look.border-color;
-        drop-shadow-offset-x: root.look.shadow.x;
-        drop-shadow-offset-y: root.look.shadow.y;
-        drop-shadow-blur: root.look.shadow.blur;
-        drop-shadow-color: root.look.shadow.color;
-
-        Bevel {
-            width: 100%;
-            height: 100%;
-            edge: root.look.edge;
-        }
-
-        touch := TouchArea { }
-    }
-
-    VerticalLayout {
-        padding: root.look.padding;
-        spacing: 8px;
-        Text {
-            text: root.title;
-            font-family: Theme.heading-font-family;
-            font-size: 13px;
-            font-weight: root.look.title-weight;
-            letter-spacing: root.look.title-letter-spacing;
-            color: Theme.at(root.region).palette.ink-2;
-        }
-
-        @children
     }
 }

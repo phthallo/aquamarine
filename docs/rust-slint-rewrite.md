@@ -410,6 +410,7 @@ wasm now and for iOS once a Mac is available.
 - [ ] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
       Batch 1 of 3 (buttons, toggles, text input, forms): done
+      Batch 2 of 3 (overlays, menus, navigation, layout): done
 - [ ] Extension renderer: JSON tree to kit components, slot registration,
       and validation that rejects unknown nodes and props.
 - [ ] Kit reference docs for the SDK.

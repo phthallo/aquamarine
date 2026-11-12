@@ -14,15 +14,22 @@ export component Plain {
 export component Actions {
     in property <string> label: "Form actions";
 }
+export component Card {
+    in property <string> title;
+}
 "#;
 
 #[test]
 fn a_kit_component_without_a_label_fails_the_lint() {
     let labelled = labels::labelled_components(KIT, "kit.slint");
-    assert_eq!(labelled, ["Switch"]);
+    let names: Vec<_> = labelled
+        .iter()
+        .map(|(c, p)| (c.as_str(), p.as_str()))
+        .collect();
+    assert_eq!(names, [("Switch", "label"), ("Card", "title")]);
 
     let screen = r#"
-import { Switch, Plain, Actions } from "kit.slint";
+import { Switch, Plain, Actions, Card } from "kit.slint";
 export component Screen {
     Switch { checked: true; }
     Switch { label: ""; }
@@ -30,6 +37,8 @@ export component Screen {
     Switch { label <=> root.name; }
     Plain { }
     Actions { }
+    Card { label: "Recent"; }
+    Card { title: "Recent"; }
     in-out property <string> name;
 }
 "#;
@@ -39,6 +48,7 @@ export component Screen {
         [
             "screen.slint:4: Switch needs a non-empty `label`",
             "screen.slint:5: Switch needs a non-empty `label`",
+            "screen.slint:10: Card needs a non-empty `title`",
         ]
     );
 }

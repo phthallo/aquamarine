@@ -2,7 +2,7 @@
 // ChipInput, ImageInput and ListToolbar.
 
 import { Theme, Device, Region, Palette, FieldLook, ChipLook } from "../theme.slint";
-import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, Bevel, Icon, IconName, LoadingDots } from "base.slint";
+import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, Bevel, Icon, IconName, LoadingDots, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 import { Button, ButtonVariant, IconButton } from "buttons.slint";
 import { EditText, SearchField } from "text.slint";
@@ -29,23 +29,21 @@ component FieldCaption {
     VerticalLayout {
         spacing: 2px;
         alignment: center;
-        Text {
+        StaticText {
             text: root.required ? root.text + " *" : root.text;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 1px;
             font-weight: 500;
             color: root.palette.ink;
             wrap: word-wrap;
-            horizontal-alignment: Device.right-to-left ? right : left;
             accessible-role: none;
         }
-        if root.note != "": Text {
+        if root.note != "": StaticText {
             text: root.note;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 2px;
             color: root.danger ? root.palette.danger : root.palette.ink-3;
             wrap: word-wrap;
-            horizontal-alignment: Device.right-to-left ? right : left;
             accessible-role: none;
         }
     }
@@ -107,13 +105,12 @@ export component Field {
             }
         }
 
-        if !root.inline && (root.error != "" || root.hint != ""): Text {
+        if !root.inline && (root.error != "" || root.hint != ""): StaticText {
             text: root.error != "" ? root.error : root.hint;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 2px;
             color: root.error != "" ? root.palette.danger : root.palette.ink-3;
             wrap: word-wrap;
-            horizontal-alignment: Device.right-to-left ? right : left;
             accessible-role: none;
         }
     }
@@ -173,7 +170,7 @@ export component Form {
                 background: root.palette.danger-bg;
                 height: form-error.preferred-height + 16px;
 
-                form-error := Text {
+                form-error := StaticText {
                     x: 12px;
                     width: parent.width - 24px;
                     text: root.error;
@@ -182,7 +179,6 @@ export component Form {
                     color: root.palette.danger;
                     wrap: word-wrap;
                     vertical-alignment: center;
-                    horizontal-alignment: Device.right-to-left ? right : left;
                     accessible-role: text;
                     accessible-label: root.error;
                 }
@@ -214,14 +210,13 @@ export component FormActions {
     accessible-role: groupbox;
     accessible-label: root.label;
 
-    FlexboxLayout {
-        flex-direction: Device.right-to-left ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
-        flex-wrap: wrap;
+    // Box layouts, not a FlexboxLayout: see docs/rewrite/upstream/README.md.
+    // Delete and Cancel are listed twice so the row mirrors in right to left
+    // text while Save stays one element for forward-focus.
+    HorizontalLayout {
         spacing: 8px;
-        alignment: stretch;
-        cross-axis-alignment: center;
 
-        if root.show-delete: Button {
+        if root.show-delete && !Device.right-to-left: Button {
             label: root.delete-label;
             variant: ButtonVariant.danger;
             size: root.size;
@@ -232,30 +227,59 @@ export component FormActions {
             }
         }
 
-        Rectangle {
+        if !Device.right-to-left: Rectangle {
             horizontal-stretch: 1;
-            height: 1px;
         }
 
-        if root.show-cancel: Button {
-            label: root.cancel-label;
-            size: root.size;
-            enabled: root.enabled;
-            region: root.region;
-            clicked => {
-                root.cancel();
+        HorizontalLayout {
+            spacing: 8px;
+            horizontal-stretch: 0;
+
+            if root.show-cancel && !Device.right-to-left: Button {
+                label: root.cancel-label;
+                size: root.size;
+                enabled: root.enabled;
+                region: root.region;
+                clicked => {
+                    root.cancel();
+                }
+            }
+
+            save := Button {
+                label: root.save-label;
+                variant: ButtonVariant.primary;
+                size: root.size;
+                enabled: root.enabled;
+                loading: root.saving;
+                region: root.region;
+                clicked => {
+                    root.save();
+                }
+            }
+
+            if root.show-cancel && Device.right-to-left: Button {
+                label: root.cancel-label;
+                size: root.size;
+                enabled: root.enabled;
+                region: root.region;
+                clicked => {
+                    root.cancel();
+                }
             }
         }
 
-        save := Button {
-            label: root.save-label;
-            variant: ButtonVariant.primary;
+        if Device.right-to-left: Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        if root.show-delete && Device.right-to-left: Button {
+            label: root.delete-label;
+            variant: ButtonVariant.danger;
             size: root.size;
-            enabled: root.enabled;
-            loading: root.saving;
+            enabled: root.enabled && !root.saving;
             region: root.region;
             clicked => {
-                root.save();
+                root.delete();
             }
         }
     }
@@ -513,7 +537,7 @@ component ChipView {
             color: root.look.ink;
             size: 14px;
         }
-        Text {
+        StaticText {
             text: root.chip.label;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 1px;

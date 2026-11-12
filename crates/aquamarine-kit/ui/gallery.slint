@@ -4,14 +4,19 @@
 // one cell at a time.
 
 import {
-    Theme, Device, Region, KitText, KitRegion, KitHeading, KitCard, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem,
+    Theme, Device, Region, KitText, StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
+    MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
+    TabItem, DropSpot, TreeItem, ToolItem, Tabs, NavItem, Tree, Resizer, Toolbar, BackButton,
+    Heading, PageHeader, Section, SidebarHeading, Card, Stack, Row, Separator,
     Button, ButtonVariant, IconButton, AdaptiveButton, Stepper, StepperStyle, ActionBar,
     CheckButton, CheckButtonStyle, Switch, Checkbox, CheckboxGroup, SegmentedControl, SegmentStyle, ColorSwatches, Swatch,
     TextField, SearchField, TextArea, Select, DateField, TimeField, DateTimeField,
-    Field, FieldLayout, Form, FormActions, Picker, ChipInput, ChipInputKind, ImageInput, ListToolbar,
+    Field, FieldLayout, Form, FormActions, Picker, ChipInput, ChipInputKind, ImageInput, ListToolbar, Tooltip,
 } from "kit.slint";
+import { Icon, Layer } from "kit/base.slint";
+import { MenuBody } from "kit/overlays.slint";
 
-export { Theme, Device, KitText }
+export { Theme, Device, KitText, KitShortcuts }
 
 export global Gallery {
     in property <length> cell-width: 360px;
@@ -26,6 +31,14 @@ export global Gallery {
     in-out property <int> button-clicks;
     in-out property <int> field-accepts;
     in-out property <int> form-submits;
+    // Overlay stages open their overlay after the first frame unless the
+    // behaviour tests turn this off to open it themselves.
+    in property <bool> auto-open: true;
+    // The shortcut registry scope the dialog and menus offer keys to.
+    in property <int> overlay-scope;
+    in-out property <string> menu-choice;
+    in-out property <int> dismissals;
+    in-out property <int> tab-moves;
 }
 
 // Long and non-Latin labels every stage uses to check overflow and shaping.
@@ -58,7 +71,7 @@ component Cell {
         }
     }
 
-    Text {
+    StaticText {
         x: 12px;
         y: 8px;
         width: parent.width - 24px;
@@ -82,7 +95,7 @@ component Cell {
     }
 }
 
-component Stage inherits Window {
+component Stage inherits KitWindow {
     background: Theme.main.palette.bg;
     default-font-family: Theme.font-family;
 
@@ -806,9 +819,807 @@ export component ListToolbarStage inherits Stage {
     }
 }
 
+// The menu every menu stage shows: each entry kind, a sub-menu, a disabled
+// entry with a long label and a danger entry. The behaviour tests replace
+// the shortcuts with the registry's labels.
+export global Menus {
+    in-out property <[MenuEntry]> items: [
+        { id: "open", label: "Open", icon: IconName.file, shortcut: "Enter" },
+        { id: "rename", label: "Rename", shortcut: "F2" },
+        { id: "pin", label: "Pin to sidebar", kind: MenuKind.check, checked: true },
+        { kind: MenuKind.separator },
+        { id: "sort", label: "Sort by", kind: MenuKind.submenu },
+        { id: "sort-name", label: "Name", kind: MenuKind.radio, checked: true, parent: "sort" },
+        { id: "sort-date", label: "Date edited", kind: MenuKind.radio, parent: "sort" },
+        { id: "move", label: Words.german, disabled: true },
+        { kind: MenuKind.separator },
+        { id: "delete", label: "Delete", icon: IconName.trash, danger: true, shortcut: "Delete" },
+    ];
+}
+
+// A whole-window stage for one overlay over a page. `open-overlay` runs
+// after the first frame.
+component OverlayStage inherits KitWindow {
+    callback open-overlay();
+
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    Timer {
+        interval: 1ms;
+        running: Gallery.auto-open;
+        // The window's `changed width` has not run yet when the harness
+        // fires this, and a popup takes its position when it opens.
+        triggered => {
+            self.running = false;
+            Layer.width = root.width;
+            Layer.height = root.height;
+            root.open-overlay();
+        }
+    }
+}
+
+// The page an overlay stage shows under its overlay.
+component Backdrop inherits VerticalLayout {
+    padding: 24px;
+    spacing: 16px;
+    alignment: start;
+    PageHeader {
+        title: "Recipes";
+        count: "12";
+    }
+
+    StaticText {
+        text: "Weeknight dinners, soups and the bread the family asks for.";
+        font-size: Theme.font-size;
+        color: Theme.main.palette.ink-2;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+export component DialogStage inherits OverlayStage {
+    open-overlay => {
+        dialog.show();
+    }
+
+    Backdrop {
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                label: "Rename page";
+                clicked => {
+                    dialog.show();
+                }
+            }
+        }
+    }
+
+    dialog := Dialog {
+        label: "Rename page";
+        description: "The new title shows in every link to this page.";
+        saving: Gallery.loading;
+        scope: Gallery.overlay-scope;
+        dismissed => {
+            Gallery.dismissals += 1;
+        }
+
+        TextField {
+            label: "Title";
+            text: "Weeknight dinners";
+            enabled: !Gallery.loading;
+        }
+
+        // Not a Row: see docs/rewrite/upstream/README.md.
+        HorizontalLayout {
+            alignment: Device.right-to-left ? LayoutAlignment.start : LayoutAlignment.end;
+            spacing: Theme.space;
+            if Device.right-to-left: Button {
+                label: "Save";
+                variant: ButtonVariant.primary;
+                loading: Gallery.loading;
+                clicked => {
+                    dialog.close();
+                }
+            }
+            HorizontalLayout {
+                Button {
+                    label: "Delete page";
+                    variant: ButtonVariant.danger;
+                    clicked => {
+                        confirm.show();
+                    }
+                }
+
+                confirm := ConfirmDialog {
+                    width: 0;
+                    label: "Delete this page?";
+                    body: "Links to it stop working. You can restore it from the bin for 30 days.";
+                    confirm-label: "Delete";
+                    danger: true;
+                    canceled => {
+                        Gallery.dismissals += 1;
+                    }
+                }
+            }
+
+            if !Device.right-to-left: Button {
+                label: "Save";
+                variant: ButtonVariant.primary;
+                loading: Gallery.loading;
+                clicked => {
+                    dialog.close();
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialogStage inherits OverlayStage {
+    open-overlay => {
+        confirm.show();
+    }
+
+    Backdrop { }
+
+    confirm := ConfirmDialog {
+        label: Words.german;
+        body: "Links to it stop working. You can restore it from the bin for 30 days.";
+        confirm-label: "Delete";
+        danger: true;
+    }
+}
+
+export component LauncherListStage inherits OverlayStage {
+    open-overlay => {
+        launcher.show();
+    }
+
+    Backdrop { }
+
+    launcher := LauncherList {
+        label: "Commands";
+        placeholder: "Type a command";
+        searching: Gallery.loading;
+        items: [
+            { label: "New page", icon: IconName.plus, detail: "Ctrl+N" },
+            { label: "Open today", icon: IconName.home },
+            { label: "Go to inbox", icon: IconName.inbox, detail: "Ctrl+I" },
+            { label: Words.german, icon: IconName.file },
+            { label: "Sync now", disabled: true },
+        ];
+    }
+}
+
+export component LauncherEmptyStage inherits OverlayStage {
+    open-overlay => {
+        launcher.show();
+    }
+
+    Backdrop { }
+
+    launcher := LauncherList {
+        label: "Commands";
+        query: "zzz";
+    }
+}
+
+export component PopoverStage inherits OverlayStage {
+    open-overlay => {
+        popover.show();
+    }
+
+    Backdrop { }
+
+    // Near the bottom end corner, so the panel flips above and to the end
+    // edge.
+    Rectangle {
+        x: Device.right-to-left ? 16px : parent.width - self.width - 16px;
+        y: parent.height - self.height - 16px;
+        width: max(trigger.min-width, trigger.preferred-width);
+        height: max(trigger.min-height, trigger.preferred-height);
+
+        trigger := Button {
+            width: parent.width;
+            height: parent.height;
+            label: "Filters";
+            icon: IconName.chevron-down;
+            expandable: true;
+            expanded: popover.open;
+            clicked => {
+                popover.show();
+            }
+        }
+
+        popover := Popover {
+            label: "Filters";
+            Switch {
+                label: "Only my recipes";
+            }
+
+            Checkbox {
+                label: "Vegetarian";
+                checked: true;
+            }
+
+            Checkbox {
+                label: Words.german;
+            }
+        }
+    }
+}
+
+export component DropdownMenuStage inherits OverlayStage {
+    open-overlay => {
+        menu.show();
+    }
+
+    Backdrop {
+        Row {
+            menu := DropdownMenu {
+                label: "Page actions";
+                text: "Actions";
+                icon: IconName.chevron-down;
+                variant: ButtonVariant.default;
+                items: Menus.items;
+                scope: Gallery.overlay-scope;
+                enabled: Gallery.enabled;
+                chosen(id) => {
+                    Gallery.menu-choice = id;
+                }
+            }
+
+            DropdownMenu {
+                label: "More";
+                items: Menus.items;
+                enabled: Gallery.enabled;
+            }
+        }
+    }
+}
+
+export component ContextMenuStage inherits OverlayStage {
+    open-overlay => {
+        menu.show-at(Layer.width - 24px, Layer.height - 24px);
+    }
+
+    Backdrop {
+        StaticText {
+            text: "Right-click or long-press anywhere";
+            color: Theme.main.palette.ink-3;
+        }
+    }
+
+    PressArea {
+        menu-requested(x, y) => {
+            menu.show-at(self.absolute-position.x + x, self.absolute-position.y + y);
+        }
+    }
+
+    menu := ContextMenu {
+        label: "Page";
+        items: Menus.items;
+        chosen(id) => {
+            Gallery.menu-choice = id;
+        }
+    }
+}
+
+component OverlaySample inherits Rectangle {
+    border-radius: Theme.main.overlay.radius;
+    background: Theme.main.overlay.fill;
+    border-width: 1px;
+    border-color: Theme.main.overlay.border-color;
+    drop-shadow-offset-y: Theme.main.overlay.shadow.y;
+    drop-shadow-blur: Theme.main.overlay.shadow.blur;
+    drop-shadow-color: Theme.main.overlay.shadow.color;
+}
+
+// One menu level drawn in place, as it shows in an open menu.
+component MenuSample inherits Rectangle {
+    in property <string> level;
+    in property <int> active;
+
+    width: 240px;
+    height: body.content-height;
+    forward-focus: body;
+
+    OverlaySample { }
+
+    body := MenuBody {
+        label: "Page";
+        items: Menus.items;
+        level: root.level;
+        active: root.active;
+    }
+}
+
+export component MenuStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "top level, Rename active";
+        take-focus => { c0.focus(); }
+        c0 := MenuSample { active: 1; }
+    }
+    Cell {
+        index: 1;
+        caption: "sub-menu";
+        take-focus => { c1.focus(); }
+        c1 := MenuSample { level: "sort"; active: 6; }
+    }
+}
+
+// A stand-in for a control, showing its tooltip.
+component TooltipAnchor inherits Rectangle {
+    in property <string> text;
+    in property <string> shortcut;
+
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.main.palette.line;
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: IconName.search;
+        color: Theme.main.palette.ink-2;
+    }
+    Tooltip {
+        text: root.text;
+        shortcut: root.shortcut;
+        focused: true;
+    }
+}
+
+export component TooltipStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "on focus, with shortcut";
+        take-focus => { c0.focus(); }
+        HorizontalLayout {
+            spacing: 160px;
+            TooltipAnchor { text: "Search"; shortcut: "Ctrl+K"; }
+            c0 := IconButton { label: "Shown on keyboard focus"; icon: IconName.search; shortcut: "Ctrl+K"; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "long label, kept in the window";
+        fill: true;
+        HorizontalLayout {
+            alignment: end;
+            TooltipAnchor { text: Words.german; }
+        }
+    }
+}
+
+// A toast drawn in a cell instead of at the bottom of the window.
+component ToastSample inherits Rectangle {
+    in property <string> message;
+    in property <ToastKind> kind;
+    in property <string> action-label;
+
+    height: 60px;
+
+    Toast {
+        message: root.message;
+        kind: root.kind;
+        action-label: root.action-label;
+        shown: true;
+    }
+}
+
+export component ToastStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "info";
+        fill: true;
+        ToastSample { message: "Page moved to Projects"; }
+    }
+    Cell {
+        index: 1;
+        caption: "with action";
+        fill: true;
+        take-focus => { }
+        ToastSample { message: "Page deleted"; action-label: "Undo"; }
+    }
+    Cell {
+        index: 2;
+        caption: "warning";
+        fill: true;
+        ToastSample { message: "Offline. Changes save when you reconnect."; kind: ToastKind.warning; }
+    }
+    Cell {
+        index: 3;
+        caption: "error, long German";
+        fill: true;
+        ToastSample { message: Words.german + " fehlgeschlagen"; kind: ToastKind.error; }
+    }
+}
+
+// Tabs sit in the tab strip region, whose tokens they are drawn with.
+export component TabsStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "horizontal";
+        fill: true;
+        take-focus => { c0.focus(); }
+        KitRegion {
+            region: Region.tab-strip;
+            height: c0.min-height + 8px;
+            VerticalLayout {
+                alignment: center;
+                c0 := Tabs {
+                    label: "Views";
+                    region: Region.tab-strip;
+                    tabs: [{ label: "List" }, { label: "Board" }, { label: "Calendar" }];
+                    moved => {
+                        Gallery.tab-moves += 1;
+                    }
+                }
+            }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "closable, draggable";
+        fill: true;
+        take-focus => { c1.focus(); }
+        KitRegion {
+            region: Region.tab-strip;
+            height: c1.min-height + 8px;
+            VerticalLayout {
+                alignment: center;
+                c1 := Tabs {
+                    label: "Open pages";
+                    region: Region.tab-strip;
+                    draggable: true;
+                    selected: 1;
+                    tabs: [{ label: "Today", icon: IconName.home, closable: true }, { label: "Recipes", closable: true }, { label: Words.german, closable: true }];
+                    moved => {
+                        Gallery.tab-moves += 1;
+                    }
+                }
+            }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "counts, disabled";
+        fill: true;
+        take-focus => { c2.focus(); }
+        KitRegion {
+            region: Region.tab-strip;
+            height: c2.min-height + 8px;
+            VerticalLayout {
+                alignment: center;
+                c2 := Tabs {
+                    label: "Filter";
+                    region: Region.tab-strip;
+                    tabs: [{ label: "Open", count: "12" }, { label: "Done", count: "3" }, { label: "Archived", disabled: true }];
+                }
+            }
+        }
+    }
+    Cell {
+        index: 3;
+        caption: "vertical";
+        fill: true;
+        take-focus => { c3.focus(); }
+        KitRegion {
+            region: Region.tab-strip;
+            height: c3.min-height + 8px;
+            VerticalLayout {
+                alignment: center;
+                c3 := Tabs {
+                    label: "Settings";
+                    region: Region.tab-strip;
+                    vertical: true;
+                    selected: 1;
+                    tabs: [{ label: "General" }, { label: "Appearance" }, { label: Words.arabic }];
+                }
+            }
+        }
+    }
+}
+
+export component TreeStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "folders, selected, count";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Tree {
+            label: "Pages";
+            region: Region.main;
+            selected: 1;
+            items: [
+                { id: "projects", label: "Projects", icon: IconName.folder, expandable: true, expanded: true, count: "2" },
+                { id: "launch", label: "Launch plan", icon: IconName.file, depth: 1 },
+                { id: "long", label: Words.german, icon: IconName.file, depth: 1 },
+                { id: "recipes", label: "Recipes", icon: IconName.folder, expandable: true },
+            ];
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "drop before, into, after; disabled";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Tree {
+            label: "Pages";
+            region: Region.main;
+            items: [
+                { id: "a", label: "Inbox", icon: IconName.inbox, drop: DropSpot.before },
+                { id: "b", label: "Projects", icon: IconName.folder, expandable: true, drop: DropSpot.into },
+                { id: "c", label: "Journal", icon: IconName.file, drop: DropSpot.after },
+                { id: "d", label: "Shared", icon: IconName.folder, disabled: true },
+            ];
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "renaming";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Tree {
+            label: "Pages";
+            region: Region.main;
+            renaming: 0;
+            items: [{ id: "a", label: "Launch plan", icon: IconName.file }, { id: "b", label: "Recipes", icon: IconName.folder }];
+        }
+    }
+}
+
+export component NavItemStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "current, count";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := NavItem { label: "Today"; icon: IconName.home; count: "3"; current: true; region: Region.main; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "plain";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := NavItem { label: "Inbox"; icon: IconName.inbox; count: "12"; region: Region.main; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "long German, no icon";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := NavItem { label: Words.german; count: "128"; region: Region.main; enabled: Gallery.enabled; }
+    }
+}
+
+export component ResizerStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "beside a pane";
+        fill: true;
+        take-focus => { c0.focus(); }
+        HorizontalLayout {
+            height: 56px;
+            Rectangle {
+                width: c0.value;
+                background: Theme.sidebar.palette.surface;
+            }
+            c0 := Resizer {
+                label: "Sidebar width";
+                minimum: 60px;
+                maximum: 220px;
+                value: 120px;
+            }
+            Rectangle { }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "stacked";
+        fill: true;
+        take-focus => { c1.focus(); }
+        VerticalLayout {
+            height: 56px;
+            Rectangle {
+                height: c1.value;
+                background: Theme.main.palette.surface;
+            }
+            c1 := Resizer {
+                label: "Preview height";
+                stacked: true;
+                minimum: 10px;
+                maximum: 40px;
+                value: 24px;
+            }
+            Rectangle { }
+        }
+    }
+}
+
+export component ToolbarStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "groups, toggles, disabled";
+        take-focus => { c0.focus(); }
+        c0 := Toolbar {
+            label: "Formatting";
+            items: [
+                { id: "add", label: "Add", icon: IconName.plus, shortcut: "Ctrl+N" },
+                { id: "search", label: "Search", icon: IconName.search },
+                { id: "pin", label: "Pin", icon: IconName.dot, toggle: true, checked: true, group-start: true },
+                { id: "watch", label: "Watch", icon: IconName.eye, toggle: true },
+                { id: "delete", label: "Delete", icon: IconName.trash, disabled: true, group-start: true },
+            ];
+        }
+    }
+}
+
+export component BackButtonStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "default";
+        take-focus => { c0.focus(); }
+        c0 := BackButton { enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "named";
+        take-focus => { c1.focus(); }
+        c1 := BackButton { label: "Recipes"; enabled: Gallery.enabled; }
+    }
+}
+
+export component HeadingStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "page header, count, action";
+        fill: true;
+        PageHeader {
+            title: "Recipes";
+            count: "12";
+            Button { label: "New recipe"; icon: IconName.plus; variant: ButtonVariant.primary; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "page header, long German";
+        fill: true;
+        PageHeader { title: Words.german; count: "3"; }
+    }
+    Cell {
+        index: 2;
+        caption: "heading levels 1 to 3";
+        fill: true;
+        VerticalLayout {
+            Heading { text: "Level one"; }
+            Heading { text: "Level two"; level: 2; }
+            Heading { text: "Level three"; level: 3; }
+        }
+    }
+    Cell {
+        index: 3;
+        caption: "section, count";
+        fill: true;
+        Section {
+            title: "This week";
+            count: "4";
+            StaticText { text: "Soup on Monday, pasta on Wednesday."; color: Theme.main.palette.ink-2; }
+        }
+    }
+}
+
+export component SidebarHeadingStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "sidebar region";
+        fill: true;
+        KitRegion {
+            region: Region.sidebar;
+            height: 48px;
+            VerticalLayout {
+                SidebarHeading { text: "Pages"; }
+            }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "action, Arabic";
+        fill: true;
+        KitRegion {
+            region: Region.sidebar;
+            height: 48px;
+            VerticalLayout {
+                SidebarHeading {
+                    text: Words.arabic;
+                    IconButton { label: "New page"; icon: IconName.plus; size: ControlSize.small; region: Region.sidebar; }
+                }
+            }
+        }
+    }
+}
+
+export component CardStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "titled";
+        fill: true;
+        Card {
+            title: "This week";
+            StaticText { text: "3 tasks due"; color: Theme.main.palette.ink-2; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "soft, title hidden";
+        fill: true;
+        Card {
+            title: "Note";
+            hide-title: true;
+            soft: true;
+            StaticText { text: "Soft cards sit on the surface fill."; color: Theme.main.palette.ink-2; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "hoverable";
+        fill: true;
+        Card {
+            title: "Recipes";
+            hoverable: true;
+            StaticText { text: "12 pages"; color: Theme.main.palette.ink-2; }
+        }
+    }
+}
+
+export component StackRowStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "stack";
+        Stack {
+            Button { label: "First"; }
+            Button { label: "Second"; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "row, wraps";
+        fill: true;
+        Row {
+            wraps: true;
+            Button { label: "Soup"; }
+            Button { label: "Bread"; }
+            Button { label: Words.german; }
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "separators";
+        fill: true;
+        HorizontalLayout {
+            spacing: 12px;
+            height: 40px;
+            StaticText { text: "Left"; vertical-alignment: center; color: Theme.main.palette.ink-2; }
+            Separator { vertical: true; }
+            VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+                StaticText { text: "Above"; color: Theme.main.palette.ink-2; }
+                Separator { }
+                StaticText { text: "Below"; color: Theme.main.palette.ink-2; }
+            }
+        }
+    }
+}
+
 // The four regions of the app window with kit components in them, for
 // comparing a theme with the web client's preset.
-export component ThemePreviewStage inherits Window {
+export component ThemePreviewStage inherits KitWindow {
     property <length> side-width: 220px;
     property <length> status-height: 24px;
     property <length> tabs-height: 36px;
@@ -826,7 +1637,7 @@ export component ThemePreviewStage inherits Window {
             padding: 12px;
             spacing: 8px;
             alignment: start;
-            Text {
+            StaticText {
                 text: "Aquamarine";
                 font-family: Theme.font-family;
                 font-size: Theme.font-size;
@@ -843,26 +1654,32 @@ export component ThemePreviewStage inherits Window {
                 }
             }
 
-            Text {
+            VerticalLayout {
+                spacing: 2px;
+                NavItem {
+                    label: "Today";
+                    icon: IconName.home;
+                    count: "3";
+                    current: true;
+                }
+                NavItem {
+                    label: "Inbox";
+                    icon: IconName.inbox;
+                    count: "12";
+                }
+            }
+
+            SidebarHeading {
                 text: "Pages";
-                font-family: Theme.font-family;
-                font-size: 12px;
-                font-weight: 600;
-                color: Theme.sidebar.palette.ink-3;
             }
 
-            Text {
-                text: "Today";
-                font-family: Theme.font-family;
-                font-size: 14px;
-                color: Theme.sidebar.palette.ink;
-            }
-
-            Text {
-                text: "Inbox";
-                font-family: Theme.font-family;
-                font-size: 14px;
-                color: Theme.sidebar.palette.ink-2;
+            Tree {
+                label: "Pages";
+                items: [
+                    { label: "Projects", icon: IconName.folder, expandable: true, expanded: true },
+                    { label: "Launch plan", icon: IconName.file, depth: 1 },
+                    { label: "Recipes", icon: IconName.folder, expandable: true },
+                ];
             }
         }
     }
@@ -874,13 +1691,16 @@ export component ThemePreviewStage inherits Window {
         width: root.width - root.side-width;
         height: root.tabs-height;
 
-        Text {
-            x: 20px;
-            text: "Today";
-            font-family: Theme.font-family;
-            font-size: 13px;
-            vertical-alignment: center;
-            color: Theme.tab-strip.palette.ink;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            alignment: end;
+            Tabs {
+                label: "Open pages";
+                region: Region.tab-strip;
+                tabs: [{ label: "Today", closable: true }, { label: "Recipes", closable: true }, { label: "Inbox", closable: true }];
+            }
         }
     }
 
@@ -895,8 +1715,14 @@ export component ThemePreviewStage inherits Window {
             padding: 32px;
             spacing: 20px;
             alignment: start;
-            KitHeading {
-                text: "Today";
+            PageHeader {
+                title: "Today";
+                count: "3";
+            }
+
+            Tabs {
+                label: "Views";
+                tabs: [{ label: "List" }, { label: "Board" }, { label: "Calendar" }];
             }
 
             HorizontalLayout {
@@ -924,10 +1750,10 @@ export component ThemePreviewStage inherits Window {
 
             HorizontalLayout {
                 alignment: start;
-                KitCard {
+                Card {
                     title: "This week";
-                    width: 360px;
-                    Text {
+                    width: min(360px, parent.width);
+                    StaticText {
                         text: "3 tasks due";
                         font-family: Theme.font-family;
                         font-size: Theme.font-size;
@@ -945,7 +1771,7 @@ export component ThemePreviewStage inherits Window {
         width: root.width;
         height: root.status-height;
 
-        Text {
+        StaticText {
             x: 12px;
             text: "Synced";
             font-family: Theme.font-family;

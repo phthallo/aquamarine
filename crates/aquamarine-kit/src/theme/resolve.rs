@@ -3,12 +3,14 @@
 
 use super::color::{ColorExpr, Palette, Rgba, Token};
 use super::schema::{
-    Background, ButtonTokens, ButtonVariantTokens, ChipStyle, ColorTokens, Corners, Divider,
-    FontRole, Hover, Pressed, Radius, RegionTokens, SchemeChoice, Separator, Shadow, ThemeFile,
+    Background, ButtonTokens, ButtonVariantTokens, Case, ChipStyle, ColorTokens, Corners, Divider,
+    FontRole, Hover, NavBar, Pressed, Radius, RegionTokens, SchemeChoice, Separator, Shadow,
+    TabSelectedStyle, ThemeFile,
 };
 use crate::{
     ButtonLook, ButtonSet, CardLook, CheckLook, ChipLook, FieldLook, Fill, HeadingLook,
-    IconButtonLook, Motion, RegionLook, ShadowLook,
+    IconButtonLook, Motion, NavBarStyle, NavItemLook, OverlayLook, RegionLook, ShadowLook,
+    SidebarHeadingLook, TabLook, TabStyle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -534,9 +536,9 @@ impl Context<'_> {
             band_to: band.1.to_slint(),
             band_length: band.2,
             separator: match separator {
-                Separator::Line => crate::Separator::Line,
-                Separator::None => crate::Separator::None,
-                Separator::LineAndShadow => crate::Separator::LineAndShadow,
+                Separator::Line => crate::SeparatorStyle::Line,
+                Separator::None => crate::SeparatorStyle::None,
+                Separator::LineAndShadow => crate::SeparatorStyle::LineAndShadow,
             },
             separator_color: separator_color.to_slint(),
             edge: edge(t.and_then(|t| t.edge).unwrap_or_default()),
@@ -547,6 +549,10 @@ impl Context<'_> {
             check: self.check(&p),
             card: self.card(&p),
             heading: self.heading(&p),
+            nav_item: self.nav_item(&p),
+            sidebar_heading: self.sidebar_heading(&p),
+            tab: self.tab(&p),
+            overlay: self.overlay(&p),
             palette: palette_look(&p),
         }
     }
@@ -876,6 +882,130 @@ impl Context<'_> {
                 .map_or(p.get(Token::Accent), |c| c.resolve(p))
                 .to_slint(),
             divider: divider.to_slint(),
+        }
+    }
+
+    fn nav_item(&self, p: &Palette) -> NavItemLook {
+        let t = self.theme.components.nav_item.clone().unwrap_or_default();
+        let color = |c: &Option<ColorExpr>, stock: Rgba| c.as_ref().map_or(stock, |c| c.resolve(p));
+        let (pad_y, pad_x) = t.padding.map_or((6.0, 8.0), |pd| (pd.0.0, pd.1.0));
+        let weight = t.weight.map_or(400, |w| i32::from(w.0));
+        let ink = p.get(Token::Ink2);
+        let glyph = p.get(Token::Ink3);
+        let hover_ink = color(&t.hover_ink, p.get(Token::Ink));
+        let current_ink = color(&t.current_ink, p.get(Token::Ink));
+        let mut look = NavItemLook {
+            padding_y: pad_y,
+            padding_x: pad_x,
+            size: t.size.map_or(14.0, |s| s.0),
+            weight,
+            radius: self.corner(t.radius.map_or(self.radius, |r| self.radius(r))),
+            ink: ink.to_slint(),
+            glyph: glyph.to_slint(),
+            hover_fill: color(&t.hover_bg, p.get(Token::Surface)).to_slint(),
+            hover_ink: hover_ink.to_slint(),
+            hover_glyph: color(&t.hover_glyph, glyph).to_slint(),
+            current_fill: color(&t.current_bg, p.get(Token::Surface)).to_slint(),
+            current_ink: current_ink.to_slint(),
+            current_weight: t.current_weight.map_or(weight.max(500), |w| i32::from(w.0)),
+            current_glyph: color(&t.current_glyph, p.get(Token::Accent)).to_slint(),
+            count_mono: t.count_font == Some(FontRole::Mono),
+            ..NavItemLook::default()
+        };
+        match &t.current_bar {
+            None | Some(NavBar::None) => {}
+            Some(NavBar::Centred {
+                color,
+                width,
+                length,
+            }) => {
+                look.bar = NavBarStyle::Centred;
+                look.bar_color = color.resolve(p).to_slint();
+                look.bar_width = width.0;
+                look.bar_length = length.0;
+            }
+            Some(NavBar::FullHeight {
+                color,
+                width,
+                inset,
+            }) => {
+                look.bar = NavBarStyle::FullHeight;
+                look.bar_color = color.resolve(p).to_slint();
+                look.bar_width = width.0;
+                look.bar_inset = inset.0;
+            }
+        }
+        look
+    }
+
+    fn sidebar_heading(&self, p: &Palette) -> SidebarHeadingLook {
+        let t = self
+            .theme
+            .components
+            .sidebar_heading
+            .clone()
+            .unwrap_or_default();
+        let size = t.size.map_or(12.0, |s| s.0);
+        SidebarHeadingLook {
+            size,
+            weight: t.weight.map_or(600, |w| i32::from(w.0)),
+            ink: t
+                .ink
+                .as_ref()
+                .map_or(p.get(Token::Ink3), |c| c.resolve(p))
+                .to_slint(),
+            upper: t.case == Some(Case::Upper),
+            letter_spacing: t.letter_spacing.map_or(0.0, |e| e.0 * size),
+            prefix: t.prefix.as_ref().map_or("", |s| s.as_str()).into(),
+        }
+    }
+
+    fn tab(&self, p: &Palette) -> TabLook {
+        let t = self.theme.components.tab.clone().unwrap_or_default();
+        let color = |c: &Option<ColorExpr>, stock: Rgba| c.as_ref().map_or(stock, |c| c.resolve(p));
+        TabLook {
+            ink: color(&t.ink, p.get(Token::Ink2)).to_slint(),
+            border_width: t.border_width.map_or(1.0, |w| w.0),
+            border_color: p.get(Token::Line).to_slint(),
+            radius: self.corner(self.radius),
+            style: match t.selected_style.unwrap_or(TabSelectedStyle::Lifted) {
+                TabSelectedStyle::Lifted => TabStyle::Lifted,
+                TabSelectedStyle::Underline => TabStyle::Underline,
+                TabSelectedStyle::Raised => TabStyle::Raised,
+                TabSelectedStyle::Plain => TabStyle::Plain,
+            },
+            selected_fill: color(&t.selected_bg, p.get(Token::Bg)).to_slint(),
+            selected_ink: color(&t.selected_ink, p.get(Token::Ink)).to_slint(),
+            selected_weight: t.selected_weight.map_or(400, |w| i32::from(w.0)),
+            marker: color(&t.selected_marker_color, p.get(Token::Accent)).to_slint(),
+            shadow: t
+                .selected_shadow
+                .as_ref()
+                .map(|s| shadow(s, p))
+                .unwrap_or_default(),
+            ring: color(&t.selected_ring, Rgba::TRANSPARENT).to_slint(),
+            edge: edge(t.selected_edge.unwrap_or_default()),
+            prefix: t.selected_prefix.as_ref().map_or("", |s| s.as_str()).into(),
+        }
+    }
+
+    fn overlay(&self, p: &Palette) -> OverlayLook {
+        let g = &self.theme.global;
+        OverlayLook {
+            fill: p.get(Token::Bg).to_slint(),
+            border_color: p.get(Token::LineStrong).to_slint(),
+            radius: self.corner(self.radius),
+            radius_lg: self.corner(self.radius_lg),
+            shadow: g.overlay_shadow.as_ref().map_or_else(
+                || ShadowLook {
+                    x: 0.0,
+                    y: 4.0,
+                    blur: 12.0,
+                    color: Rgba::rgb(0x000000).with_alpha(0.18).to_slint(),
+                },
+                |s| shadow(s, p),
+            ),
+            edge: edge(g.overlay_edge.unwrap_or_default()),
         }
     }
 }

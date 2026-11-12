@@ -1,0 +1,79 @@
+// Slint 1.18.1: click "Rename page". Opening the popup prints
+// "Recursion detected" (i-slint-core properties.rs:641) and the popup's
+// layout is not computed.
+//
+// The loop: FlexboxLayout layout cache -> FlexboxLayout height -> content
+// layout cache -> FlexboxLayout vertical layout info -> Button vertical
+// layout info -> Button width -> FlexboxLayout layout cache.
+//
+// Replacing the FlexboxLayout with a HorizontalLayout avoids it.
+
+import { Button, LineEdit } from "std-widgets.slint";
+
+export component FlexboxRecursion inherits Window {
+    width: 480px;
+    height: 360px;
+
+    popup := PopupWindow {
+        x: 40px;
+        y: 40px;
+        width: 400px;
+        height: min(body.preferred-height, 280px);
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            background: white;
+        }
+
+        body := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            Text {
+                text: "Rename page";
+                font-size: 18px;
+            }
+
+            flick := Flickable {
+                min-height: 0;
+                preferred-height: content.preferred-height;
+                content-height: content.preferred-height;
+
+                content := VerticalLayout {
+                    width: flick.width;
+                    spacing: 16px;
+
+                    LineEdit {
+                        text: "Launch plan";
+                    }
+
+                    FlexboxLayout {
+                        flex-direction: row;
+                        alignment: end;
+                        spacing: 8px;
+
+                        Button {
+                            text: "Delete page";
+                        }
+                        Button {
+                            text: "Save";
+                            primary: true;
+                            clicked => {
+                                popup.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Button {
+        x: 16px;
+        y: 16px;
+        text: "Rename page";
+        clicked => {
+            popup.show();
+        }
+    }
+}

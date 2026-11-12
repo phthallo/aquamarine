@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use aquamarine_kit::compare::{self, Tolerance};
-use aquamarine_kit::render::{self, SMALL_TILE, State};
+use aquamarine_kit::render::{self, PHONE, SMALL_TILE, State, Viewport};
 use image::Rgb;
 
 fn reference_path() -> PathBuf {
@@ -51,16 +51,31 @@ fn batch_one_components_match_their_references() {
     // so the "emoji" cells in these references and in button-small-tile-
     // default.png show empty space where the emoji go. Regenerate them after
     // moving to Slint 1.19, which draws colour emoji.
-    let cases = [
-        ("switch", State::Focus, false),
-        ("checkbox", State::Default, true),
-        ("text-field", State::Error, true),
-    ];
+    match_references(&[
+        ("switch", State::Focus, SMALL_TILE, false),
+        ("checkbox", State::Default, SMALL_TILE, true),
+        ("text-field", State::Error, SMALL_TILE, true),
+    ]);
+}
+
+/// A dialog top-aligned at full width on a phone, a context menu flipped
+/// away from the window's bottom corner in right to left, and the tab focus
+/// ring, against stored references.
+#[test]
+fn batch_two_components_match_their_references() {
+    match_references(&[
+        ("dialog", State::Default, PHONE, false),
+        ("context-menu", State::Default, PHONE, true),
+        ("tabs", State::Focus, SMALL_TILE, true),
+    ]);
+}
+
+fn match_references(cases: &[(&str, State, Viewport, bool)]) {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kit-references");
-    for (name, state, right_to_left) in cases {
+    for &(name, state, viewport, right_to_left) in cases {
         let shot = render::Shot {
             right_to_left,
-            ..render::Shot::new(state, SMALL_TILE, 1.0)
+            ..render::Shot::new(state, viewport, 1.0)
         };
         let image = render::render_shot(name, shot, &render::default_look()).unwrap();
         let file = render::gallery_path(name, shot)

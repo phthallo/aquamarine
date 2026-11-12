@@ -125,7 +125,7 @@ fn region_overrides_apply_only_inside_their_region() {
         "main area keeps the stock bg"
     );
     assert_eq!(
-        pixel(&image, 262, 140),
+        pixel(&image, 262, 196),
         0x2f5fd0,
         "main primary button keeps the accent"
     );

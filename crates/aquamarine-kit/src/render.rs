@@ -252,6 +252,26 @@ catalog! {
     "form" => FormStage, 360.0;
     "form-actions" => FormActionsStage, 120.0;
     "list-toolbar" => ListToolbarStage, 200.0;
+    "dialog" => DialogStage, 0.0;
+    "confirm-dialog" => ConfirmDialogStage, 0.0;
+    "launcher-list" => LauncherListStage, 0.0;
+    "launcher-list-empty" => LauncherEmptyStage, 0.0;
+    "popover" => PopoverStage, 0.0;
+    "dropdown-menu" => DropdownMenuStage, 0.0;
+    "context-menu" => ContextMenuStage, 0.0;
+    "menu" => MenuStage, 400.0;
+    "tooltip" => TooltipStage, 120.0;
+    "toast" => ToastStage, 132.0;
+    "tabs" => TabsStage, 200.0;
+    "tree" => TreeStage, 200.0;
+    "nav-item" => NavItemStage, 88.0;
+    "resizer" => ResizerStage, 104.0;
+    "toolbar" => ToolbarStage, 104.0;
+    "back-button" => BackButtonStage, 104.0;
+    "heading" => HeadingStage, 140.0;
+    "sidebar-heading" => SidebarHeadingStage, 104.0;
+    "card" => CardStage, 140.0;
+    "stack-row" => StackRowStage, 140.0;
     "theme-preview" => ThemePreviewStage, 0.0;
 }
 

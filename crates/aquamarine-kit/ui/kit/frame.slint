@@ -2,7 +2,7 @@
 // fields, selects, date fields and pickers draw their value in.
 
 import { Theme, Device, Region, Edge, FieldLook, Palette } from "../theme.slint";
-import { Bevel } from "base.slint";
+import { Bevel, StaticText } from "base.slint";
 
 // The words read after a control's name: its problem, or else its hint,
 // then whether it is required.
@@ -38,7 +38,7 @@ export component FieldFrame {
             spacing: 2px;
             alignment: Device.right-to-left ? LayoutAlignment.end : LayoutAlignment.start;
 
-            if root.required && Device.right-to-left: Text {
+            if root.required && Device.right-to-left: StaticText {
                 text: "*";
                 font-family: Theme.font-family;
                 font-size: Theme.font-size - 1px;
@@ -46,7 +46,7 @@ export component FieldFrame {
                 accessible-role: none;
             }
 
-            Text {
+            StaticText {
                 horizontal-stretch: 0;
                 text: root.label;
                 font-family: Theme.font-family;
@@ -54,12 +54,11 @@ export component FieldFrame {
                 font-weight: 500;
                 color: root.palette.ink;
                 opacity: root.enabled ? 1 : 0.6;
-                horizontal-alignment: Device.right-to-left ? right : left;
                 wrap: word-wrap;
                 accessible-role: none;
             }
 
-            if root.required && !Device.right-to-left: Text {
+            if root.required && !Device.right-to-left: StaticText {
                 text: "*";
                 font-family: Theme.font-family;
                 font-size: Theme.font-size - 1px;
@@ -70,12 +69,11 @@ export component FieldFrame {
 
         @children
 
-        if root.problem != "" || root.hint != "": Text {
+        if root.problem != "" || root.hint != "": StaticText {
             text: root.problem != "" ? root.problem : root.hint;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 2px;
             color: root.problem != "" ? root.palette.danger : root.palette.ink-3;
-            horizontal-alignment: Device.right-to-left ? right : left;
             wrap: word-wrap;
             accessible-role: none;
         }

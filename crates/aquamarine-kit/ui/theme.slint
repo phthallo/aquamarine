@@ -9,7 +9,7 @@ export enum Region { main, sidebar, status-bar, tab-strip }
 
 export enum Edge { flat, raised, sunken }
 
-export enum Separator { line, none, line-and-shadow }
+export enum SeparatorStyle { line, none, line-and-shadow }
 
 export struct Palette {
     bg: color,
@@ -139,8 +139,81 @@ export struct CheckLook {
     on-ink: color,
 }
 
+// The bar beside the current nav item: none, a fixed-length bar centred on
+// the item, or a bar the item's height less an inset at each end.
+export enum NavBarStyle { none, centred, full-height }
+
+// Sidebar navigation links and tree rows.
+export struct NavItemLook {
+    padding-y: length,
+    padding-x: length,
+    size: length,
+    weight: int,
+    radius: length,
+    ink: color,
+    glyph: color,
+    hover-fill: color,
+    hover-ink: color,
+    hover-glyph: color,
+    current-fill: color,
+    current-ink: color,
+    current-weight: int,
+    current-glyph: color,
+    bar: NavBarStyle,
+    bar-color: color,
+    bar-width: length,
+    bar-length: length,
+    bar-inset: length,
+    // Counts in the monospace font.
+    count-mono: bool,
+}
+
+// Section headings in the sidebar.
+export struct SidebarHeadingLook {
+    size: length,
+    weight: int,
+    ink: color,
+    upper: bool,
+    letter-spacing: length,
+    prefix: string,
+}
+
+// How the selected tab stands out: background and border with rounded top
+// corners, a bar along the bottom, a ring and shadow, or colour only.
+export enum TabStyle { lifted, underline, raised, plain }
+
+export struct TabLook {
+    ink: color,
+    border-width: length,
+    border-color: color,
+    radius: length,
+    style: TabStyle,
+    selected-fill: color,
+    selected-ink: color,
+    selected-weight: int,
+    marker: color,
+    shadow: ShadowLook,
+    ring: color,
+    edge: Edge,
+    prefix: string,
+}
+
+// Dialogs, menus, popovers and tooltips.
+export struct OverlayLook {
+    fill: color,
+    border-color: color,
+    radius: length,
+    radius-lg: length,
+    shadow: ShadowLook,
+    edge: Edge,
+}
+
 export struct RegionLook {
     palette: Palette,
+    nav-item: NavItemLook,
+    sidebar-heading: SidebarHeadingLook,
+    tab: TabLook,
+    overlay: OverlayLook,
     icon-button: IconButtonLook,
     chip: ChipLook,
     field: FieldLook,
@@ -150,7 +223,7 @@ export struct RegionLook {
     band-from: color,
     band-to: color,
     band-length: length,
-    separator: Separator,
+    separator: SeparatorStyle,
     separator-color: color,
     edge: Edge,
     button: ButtonSet,

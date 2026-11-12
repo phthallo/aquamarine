@@ -3,7 +3,7 @@
 // palette; the theme has component tokens only for the check button.
 
 import { Theme, Device, Region, Palette, CheckLook, ButtonLook } from "../theme.slint";
-import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName } from "base.slint";
+import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, StaticText } from "base.slint";
 
 // The label and the hint or error beside a checkbox or switch.
 component ToggleText {
@@ -23,23 +23,21 @@ component ToggleText {
     VerticalLayout {
         alignment: center;
         spacing: 2px;
-        Text {
+        StaticText {
             text: root.label;
             font-family: Theme.font-family;
             font-size: Theme.font-size;
             color: root.palette.ink;
             opacity: root.enabled ? 1 : 0.6;
             wrap: word-wrap;
-            horizontal-alignment: Device.right-to-left ? right : left;
             accessible-role: none;
         }
-        if root.error != "" || root.hint != "": Text {
+        if root.error != "" || root.hint != "": StaticText {
             text: root.error != "" ? root.error : root.hint;
             font-family: Theme.font-family;
             font-size: Theme.font-size - 2px;
             color: root.error != "" ? root.palette.danger : root.palette.ink-3;
             wrap: word-wrap;
-            horizontal-alignment: Device.right-to-left ? right : left;
             accessible-role: none;
         }
     }
@@ -457,13 +455,12 @@ export component CheckboxGroup {
 
         VerticalLayout {
             spacing: 2px;
-            if !root.hide-label: Text {
+            if !root.hide-label: StaticText {
                 text: root.label;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size - 1px;
                 font-weight: 500;
                 color: root.palette.ink;
-                horizontal-alignment: Device.right-to-left ? right : left;
                 wrap: word-wrap;
                 accessible-role: none;
             }
@@ -490,13 +487,12 @@ export component CheckboxGroup {
                     root.toggled(i, checked);
                 }
             }
-            if root.error != "": Text {
+            if root.error != "": StaticText {
                 text: root.error;
                 font-family: Theme.font-family;
                 font-size: Theme.font-size - 2px;
                 color: root.palette.danger;
                 wrap: word-wrap;
-                horizontal-alignment: Device.right-to-left ? right : left;
                 accessible-role: none;
             }
         }
@@ -622,7 +618,7 @@ export component SegmentedControl {
                             color: segment.on ? root.palette.ink : root.palette.ink-2;
                             size: 16px;
                         }
-                        segment-text := Text {
+                        segment-text := StaticText {
                             visible: root.style != SegmentStyle.icon;
                             width: root.style == SegmentStyle.icon ? 0 : self.preferred-width;
                             text: option.label;

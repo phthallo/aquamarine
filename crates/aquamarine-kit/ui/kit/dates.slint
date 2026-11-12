@@ -6,7 +6,7 @@ import { DatePickerPopup, TimePickerPopup, Date, Time, Palette as StdPalette } f
 
 export { Date, Time }
 import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
-import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName } from "base.slint";
+import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName, StaticText } from "base.slint";
 import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
 
 export global DateText {
@@ -82,13 +82,12 @@ component PickerBox {
                 alignment: stretch;
                 cross-axis-alignment: center;
 
-                Text {
+                StaticText {
                     horizontal-stretch: 1;
                     text: root.value != "" ? root.value : root.placeholder;
                     font-family: Theme.font-family;
                     font-size: Theme.font-size;
                     color: root.value != "" ? root.look.ink : root.palette.ink-3;
-                    horizontal-alignment: Device.right-to-left ? right : left;
                     vertical-alignment: center;
                     overflow: elide;
                     accessible-role: none;

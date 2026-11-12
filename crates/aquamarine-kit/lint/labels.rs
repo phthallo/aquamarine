@@ -1,10 +1,10 @@
 //! The kit's label lint, shared by build.rs and tests/label_lint.rs.
 //!
 //! Slint has no required properties. Every component that declares
-//! `in property <string> label` with no default is a labelled component,
-//! and each instance
-//! of one must bind `label` to something other than an empty string; the
-//! label is the accessible name, so this lint is what makes it required.
+//! `in property <string> label` (or `title`, for headed containers) with no
+//! default is a labelled component, and each instance of one must bind that
+//! property to something other than an empty string; it is the accessible
+//! name, so this lint is what makes it required.
 
 use i_slint_compiler::diagnostics::BuildDiagnostics;
 use i_slint_compiler::parser::{self, SyntaxKind, SyntaxNode};
@@ -25,9 +25,12 @@ fn first_identifier(node: &SyntaxNode) -> Option<String> {
         .map(|t| t.text().to_string())
 }
 
-/// Names of the components in `source` that declare an `in` or `in-out`
-/// string property called `label` with no default value.
-pub fn labelled_components(source: &str, path: &str) -> Vec<String> {
+/// Properties that name a component for assistive technology.
+const NAMES: [&str; 2] = ["label", "title"];
+
+/// The components in `source` that declare an `in` or `in-out` string
+/// property from `NAMES` with no default value, each with that property.
+pub fn labelled_components(source: &str, path: &str) -> Vec<(String, String)> {
     let root = parse(source, path);
     let mut names = Vec::new();
     for component in root
@@ -47,32 +50,33 @@ pub fn labelled_components(source: &str, path: &str) -> Vec<String> {
         else {
             continue;
         };
-        let declares_label = element
+        let declared_name = element
             .children()
             .filter(|c| c.kind() == SyntaxKind::PropertyDeclaration)
-            .any(|p| {
+            .find_map(|p| {
                 let declared = p
                     .children()
                     .find(|c| c.kind() == SyntaxKind::DeclaredIdentifier)
-                    .is_some_and(|d| d.text().to_string().trim() == "label");
+                    .map(|d| d.text().to_string().trim().to_string())
+                    .filter(|d| NAMES.contains(&d.as_str()))?;
                 let text = p.text().to_string();
                 let input = text.trim_start().starts_with("in ")
                     || text.trim_start().starts_with("in-out ");
                 let defaulted = p
                     .children()
                     .any(|c| c.kind() == SyntaxKind::BindingExpression);
-                declared && input && !defaulted && text.contains("<string>")
+                (input && !defaulted && text.contains("<string>")).then_some(declared)
             });
-        if declares_label {
-            names.push(name);
+        if let Some(property) = declared_name {
+            names.push((name, property));
         }
     }
     names
 }
 
 /// One message per instance of a `labelled` component in `source` that has
-/// no non-empty `label` binding.
-pub fn unlabelled(source: &str, path: &str, labelled: &[String]) -> Vec<String> {
+/// no non-empty binding for its naming property.
+pub fn unlabelled(source: &str, path: &str, labelled: &[(String, String)]) -> Vec<String> {
     let root = parse(source, path);
     let mut errors = Vec::new();
     for node in root
@@ -86,12 +90,12 @@ pub fn unlabelled(source: &str, path: &str, labelled: &[String]) -> Vec<String> 
         else {
             continue;
         };
-        if !labelled.contains(&name) {
+        let Some((_, property)) = labelled.iter().find(|(component, _)| *component == name) else {
             continue;
-        }
+        };
         let has_label = node.children().any(|c| {
             let is_binding = matches!(c.kind(), SyntaxKind::Binding | SyntaxKind::TwoWayBinding);
-            let named_label = first_identifier(&c).is_some_and(|t| t == "label");
+            let named_label = first_identifier(&c).is_some_and(|t| t == *property);
             let text = c.text().to_string();
             let value = text.split_once(':').map(|(_, v)| v).unwrap_or("");
             let empty = value.trim().trim_end_matches(';').trim() == "\"\"";
@@ -100,7 +104,9 @@ pub fn unlabelled(source: &str, path: &str, labelled: &[String]) -> Vec<String> 
         if !has_label {
             let offset: usize = node.text_range().start().into();
             let line = source[..offset].matches('\n').count() + 1;
-            errors.push(format!("{path}:{line}: {name} needs a non-empty `label`"));
+            errors.push(format!(
+                "{path}:{line}: {name} needs a non-empty `{property}`"
+            ));
         }
     }
     errors
@@ -134,7 +140,7 @@ pub fn check_dir(dir: &std::path::Path) -> Vec<String> {
             (p.display().to_string(), source)
         })
         .collect();
-    let labelled: Vec<String> = sources
+    let labelled: Vec<(String, String)> = sources
         .iter()
         .flat_map(|(path, source)| labelled_components(source, path))
         .collect();
