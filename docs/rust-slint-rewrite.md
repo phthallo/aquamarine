@@ -342,10 +342,13 @@ is written.
 The crate uses no desktop-only dependencies, so it builds for Android and
 wasm now and for iOS once a Mac is available.
 
-- [ ] Crypto ported from `src-tauri` and mirroring `collection_crypto.rb`.
+- [x] Crypto ported from `src-tauri` and mirroring `collection_crypto.rb`.
       It must pass the existing cross-language vectors
       (`clients/app/test/make_crypto_vector.ts`,
       `test/models/collection_crypto_test.rb`) byte for byte.
+      Result: `crates/aquamarine-core` passes the Ruby, JavaScript and Rust
+      vectors and builds for wasm32. Grant helpers stay in `src-tauri` until
+      the API types step.
 - [ ] Sealing as types: a `SealedPage` cannot be constructed unsealed. This
       replaces the callbacks in `sealed.rb`.
 - [ ] One markdown parser: comrak plus the Obsidian extensions (wikilinks,

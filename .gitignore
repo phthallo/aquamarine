@@ -21,3 +21,4 @@
 /clients/extension/dist
 /screenshots/*.png
 /.claude/worktrees
+/target
