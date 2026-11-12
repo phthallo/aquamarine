@@ -1,0 +1,143 @@
+# Records and sync
+
+## Summary
+
+Everything the user makes in Aquamarine is a record (see the [glossary](../glossary.md#records-and-sync)): tasks, projects, pages, routines, focus sessions, calendar events, notifications, preferences and extension records. Each belongs to one workspace. The server holds the record of truth; each device keeps a copy of the current workspace's records so the app opens with data and keeps working while the server cannot be reached.
+
+Every change the user makes follows the same path: it is applied on this device at once, queued in the outbox, sent in order, and then accepted, refused, or (for note bodies) answered with a conflict copy. Changes made elsewhere arrive through the change feed. This document owns that path, its timings, and what is kept or lost when the session or workspace changes. The sync status in the sidebar footer shows where it stands ("Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing", "Sync failed").
+
+## The simple case
+
+The user completes a task. The checkbox fills at once and the task moves to Done. In the background the write is sent; when the server accepts it, nothing visible changes. Thirty seconds later the client asks the server what changed since it last looked, and a task another member added appears in the list.
+
+## The interaction, event by event
+
+The action here is one write, from the user's commit to the server's answer.
+
+```mermaid
+stateDiagram-v2
+    [*] --> SavedLocally: user commits a change
+    SavedLocally --> Queued: added to the outbox
+    Queued --> Sent: it is the oldest waiting write and the server is reachable
+    Sent --> Queued: server unreachable (kept)
+    Sent --> Accepted: server applies it (commit)
+    Sent --> Refused: server rejects it (discard, record reverts)
+    Sent --> ConflictCopy: note body changed elsewhere since this device read it
+    ConflictCopy --> Accepted: server's body saved as a copy, this device's body saved on the page
+    Queued --> Lost: sign-out, 401, workspace switch or delete (discard)
+    Accepted --> [*]
+    Refused --> [*]
+```
+
+### Starting
+
+A write starts when a feature commits a change. The change is applied to the record on this device in the same instant, so every screen showing that record redraws before anything is sent. A record created on this device gets a local id and appears in lists at once.
+
+The same instant, the write joins the end of the outbox, and the outbox (together with this device's copy of the records) is saved on this device. It survives closing the app or reloading the page.
+
+A few writes do not go through the outbox and wait for the server instead: onboarding steps, sign-in, workspace creation and deletion, publishing, and settings forms that call the server directly. Their documents say so.
+
+### Ending at once
+
+When the server is reachable and the outbox was empty, the write is sent immediately. A write the user undoes before it is sent is still sent, followed by its undo; writes are not merged, except that a burst of preference changes is folded into the one preference write still waiting.
+
+### Becoming extended
+
+A write becomes extended when it cannot be sent at once: the server is unreachable, or earlier writes are still ahead of it. The sync status shows "N waiting".
+
+### While extended
+
+- **Order.** Writes are sent one at a time, oldest first. A write to a record created on this device waits for that record's create, and is sent with the server's id once the create is accepted.
+- **Unreachable.** If the server cannot be reached, sending stops and the write stays first in the outbox. The status shows "Offline · N waiting" and a note says "Can't reach the server. Changes are kept on this device and sync when it's back." Sending resumes on the next sync (every 30 seconds), when the system reports the network is back, or when the window becomes visible. "Back online." shows when it resumes.
+- **Local wins while waiting.** A record with a write still waiting keeps this device's version. The change feed and full refreshes do not overwrite it; the server's version arrives with the answer to the write.
+- **Newer local edits win.** If the answer to an older write arrives while a newer write to the same record is still waiting, the older answer is ignored, so the screen never steps back to an older value.
+- **Reading while offline.** Screens show this device's copy. The calendar is built from the last fetched ranges (the last 12 date ranges are kept) and this device's tasks. The daily note, cached pages and search over this device's records work offline.
+
+### Finishing
+
+- **Accepted.** The write leaves the outbox. The record takes the server's version, including a server id for a record created here. Nothing visible changes unless the server changed something itself (for example parsed a title).
+- **Refused.** Any answer other than "unreachable" or "signed out" refuses the write: invalid data, not allowed, not found, too long. The write leaves the outbox, the record on this device goes back to the server's version (a record created here and refused disappears; a record the server no longer has disappears), and an error note shows the server's message for 6 seconds. Writes after it are still sent.
+- **Encryption turned on elsewhere.** If the server refuses a write because the workspace has since become encrypted, the client reloads the keys and tries that write once more, sealed. If that fails too, the write is refused as above.
+- **Trash after publishing elsewhere.** If a delete of a page meets a page that another device published since, the delete is refused with "Not moved to trash: this page was published from another device."
+- **Conflict copy.** Only a note body edit is checked for conflicts. If the note's body on the server changed since this device last read it, and differs from the body being sent, the server's body is saved as a new note titled "<title> (conflict copy)" at the top level of the tree, then this device's body is saved on the original note. Both appear after the next sync. Title, icon, tags and every other field, and every other kind of record, are last-write-wins with no copy. See the conflict copies document.
+
+### The change feed
+
+Every 30 seconds while signed in to a workspace, and when the window becomes visible, the client sends the outbox and then reads the change feed: the records changed since its last read. Each change replaces this device's copy unless that record has a write waiting. A deleted record disappears. Preference, onboarding and tag colour changes cause the profile to be read again. A change to a task, page, project or routine causes Today to be read again.
+
+On start, if this device's copy is less than 24 hours old the client continues from the feed; otherwise it fetches every record again. The server keeps the feed for 90 days.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Web app | Same path. The copy and the outbox are kept in this browser's storage for this site. | No effect. |
+| Desktop app with a workspace folder | Same path. After every sync the workspace folder is written from this device's copy; edits made in the folder become writes. | No effect. |
+| Encrypted workspace, key on this device | Page titles and bodies (and encrypted collections) are sealed before sending; the server sees ciphertext. Changing only a title sends the body too, sealed with it. | No effect. |
+| Encrypted workspace, no key on this device | Writes that need sealing are refused (see Finishing). | No effect. |
+| Member without permission, or a token without the scope | Writes are refused. | No effect. |
+| Preference writes | A burst of changes becomes one write. | Later changes fold into the waiting write. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Cannot happen: a committed write has no cancel. | Cannot happen. |
+| Click outside | No effect. | No effect. |
+| Navigate away | No effect. The write continues. | No effect. |
+| Switch workspace | A write being sent may still land; its answer is ignored. | **Every queued write for the old workspace is discarded, with no warning.** This looks like a bug; see Open questions. |
+| Window hidden or closed | The outbox is saved on this device and sent when the app next runs signed in to the same workspace. | Same. |
+| Server unreachable | The write becomes extended. | Stays queued; sending resumes as described above. |
+| Signed out | Sign-out and a 401 answer forget the token, the workspace's copy and the outbox on this device. Queued writes are lost. Sign-out from Settings asks first, but does not say that writes are waiting. | Same. |
+| Key unavailable | The write is refused and the record reverts. | Same. |
+| Changed elsewhere | Not visible until the write is answered: this device's version is kept while it waits. Last write wins, except note bodies (conflict copy). | Same. |
+| Deleted elsewhere | The write is refused (not found), the record disappears on this device. | Same. |
+| Input changes | No effect. | No effect. |
+
+After an interrupt the user is left with this device's copy as the outcome above describes, and the sync status shows how many writes are still waiting.
+
+## Interactions with other systems
+
+**Permissions.** The server checks role and token scope on every write. A refused write reverts locally with the server's message.
+
+**Encryption.** Sealing happens on this device as the write is sent, not when it is queued. A workspace that becomes encrypted elsewhere makes the next write reload keys and retry once. See the [privacy model](../../privacy-model.md).
+
+**Offline and sync.** This document owns it.
+
+**Other devices and members.** Their changes arrive within 30 seconds through the change feed, or when the window becomes visible. While this device has a write waiting for the same record, their change is not shown until that write is answered.
+
+**History and undo.** The outbox is not a history. A refused write cannot be retried by the user; they make the change again.
+
+**Containers.** Records belong to one workspace. Switching workspace clears this device's copy and starts a full fetch of the new one.
+
+**Archived and locked state.** Archived records stay records and sync like any other. Locked records sync as ciphertext and show as locked.
+
+**Workspace folder.** The folder is written from this device's copy after every sync. A file edited in the folder becomes a write. A push from the folder that fails leaves the file as it is, and the next pass tries again.
+
+**Publishing.** Publishing and unpublishing go straight to the server. A note published with edits still queued is published with those edits.
+
+**Extensions.** Extension records are not in the outbox; extensions call the server directly. A change to any extension record in the feed tells open extension views to read again.
+
+**AI and MCP.** Changes made by the AI on the server or by an MCP client arrive through the change feed like any other device's changes.
+
+**Notifications and webhooks.** Webhooks fire when the server accepts a write, not when it is queued.
+
+**Preferences.** Preference changes apply at once, fold into one waiting write, and are laid over the server's values until sent, so they do not flicker back.
+
+## Edge cases
+
+- A record created and then deleted on this device before its create was sent is forgotten without anything being sent (blank new notes use this).
+- A refresh started before a workspace switch does not put its records into the new workspace.
+- A refresh asked for during a sync runs once that sync ends.
+- A capture line the server splits into several tasks: the local task becomes the first, the others appear when accepted.
+- A focus session run while offline is sent with its own start and end times.
+- Writes made on this device while offline do not produce conflict copies against themselves.
+
+## Open questions and verification
+
+- **Looks like a bug:** switching workspace (sidebar switcher, Settings, palette) and deleting a workspace discard the outbox without warning. Sign-out also discards it, and its confirmation does not mention waiting writes. A 401 discards it by design (kept test below). Expected: switching keeps or sends the old workspace's queued writes, or warns first. Filed in [bug triage](../bug-triage.md).
+- A write refused for an invalid value gives the user no way to see what they had typed; the record reverts. Confirm this is intended.
+- How long a write being sent waits before it counts as unreachable is set by the platform's network stack; not confirmed.
+- Kept tests (`clients/app/test/store.test.js`): "drops the token on 401"; "a 401 on a write signs out and forgets the workspace data"; "a refresh started before a workspace switch does not land in the new one"; "sign out clears local state even when the server call fails"; "applies the change feed and refetches today when records change"; "picks up a theme and onboarding finished on another device"; "folds a burst of preference changes into one write without flickering back"; "keeps a page body across list refreshes and feed updates"; "restores the snapshot before the first sync"; "starts from the change feed after a recent refresh and refetches everything after an old one"; "keeps writes made while the server is down and sends them in order when it is back"; "shows the calendar while the server is down, from the last fetch and the tasks on this device"; "keeps calendar event writes made while the server is down and sends them once it is back"; "reorders and archives projects locally and sends the writes, with the new project's server id, once back online"; "queues routine, page and task actions offline and sends them in order, with a new task's server id in the reorder"; "runs a focus session and marks notifications offline, sending the session with its own times once back"; "opens the daily note, a cached page and search from this device while the server is down"; "keeps a newer local edit when the answer to an older write arrives"; "puts a record back to the server's version when the write is refused"; "keeps a page out of the trash when it was published from another device before the trash flushed"; "publishes a page with the edits still queued on this device". Conflict copy tests belong to the conflict copies document. Server: the change feed tests (test purge group 6).
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

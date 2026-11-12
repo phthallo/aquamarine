@@ -1,0 +1,135 @@
+# Glossary
+
+One paragraph per term. Every document uses these words with these meanings. A word a document needs that is not here is added here first; a second word for the same thing is not allowed. Terms are grouped, then alphabetical within a group.
+
+## Interaction
+
+**Action.** One thing the user sets out to do, from the input that begins it to the moment its result is settled: renaming a page, dragging a task, running a palette entry. Every action has the five phases below. See [actions and input](foundations/actions-and-input.md).
+
+**Starting, ending at once, becoming extended, while extended, finishing.** The five phases of an action. *Starting* is the input that begins it. *Ending at once* is the short path where the user stops before anything is changed (a click without a drag, leaving a field untouched). *Becoming extended* is the moment the action crosses from a click or a look into a change in progress (the pointer passes the drag threshold, the first keystroke makes a field dirty). *While extended* is everything between that and the end. *Finishing* is the end that settles the result: a drop, a commit, a confirmation, a server answer.
+
+**Commit.** To make the result of an action stick on this device, so it is then written to the server (see *queued*). In a field: Enter, or leaving the field when leaving commits.
+
+**Discard.** To end an action so that nothing it changed stays. Opposite of commit.
+
+**Drag threshold.** The distance the pointer has to move with the button held before a press becomes a drag: 5 px.
+
+**Double-click window.** How long a single click on something that opens waits for a second click before it opens in the current tab: the "Double-click speed" preference, 225 ms by default, 150 to 800 ms.
+
+**Interrupt.** Anything that happens in the middle of an action that the action did not ask for. Each feature document lists the same eleven interrupts in the same order ([README](README.md#the-interrupt-rows)). The individual rows use these words:
+
+- **Escape**: the Escape key, or the action's own Cancel button.
+- **Click outside**: a click on anything outside the control the action is in, or focus moving to another control by any means.
+- **Navigate away**: the tab shows another screen, another tab becomes active, or a palette entry or sidebar entry is run.
+- **Switch workspace**: the user picks another workspace in the switcher, in Settings, or in the palette.
+- **Window hidden or closed**: the app window or browser tab is hidden, closed or reloaded.
+- **Server unreachable**: a request cannot reach the server (no network, server down, timeout).
+- **Signed out**: the user signs out, or the server answers that the session is no longer valid (401), which signs this device out.
+- **Key unavailable**: the record is end-to-end encrypted and this device has no key to open it.
+- **Changed elsewhere**: the same record arrives changed by another device, member, API client, AI action, or the workspace folder.
+- **Deleted elsewhere**: the same record is archived or removed elsewhere.
+- **Input changes**: the pointer is cancelled by the system, a key is pressed during a drag, or a different input device takes over.
+
+**Note (status note).** The short message at the bottom of the window that reports what just happened ("Saved", "Back online.", an error). It disappears by itself. Not to be confused with a *note* page, which is always written "note page" where the two could be confused.
+
+**Confirmation.** A dialog that asks before something that cannot be undone, with the action's own button and Cancel. Escape, a click outside or Cancel all mean no.
+
+**Context menu.** The menu a right click (or the context-menu key) opens on a row.
+
+**Palette.** The command palette: a searchable list of commands, screens and records.
+
+## Records and sync
+
+**Record.** One stored thing the user owns: a task, project, page, routine, routine run, focus session, calendar event, notification, preference set, or extension record. See [records and sync](foundations/records-and-sync.md).
+
+**Write.** One change to one record that has to reach the server: a create, an update, an archive, a reorder.
+
+**Dirty.** A field or editor whose content differs from what was last committed. The page editor calls this state "Editing".
+
+**Saved locally.** A committed write that has been applied to this device's copy of the record. The user sees the change at once.
+
+**Queued.** A write that is saved locally and waiting in this device's outbox to be sent. Shown in the sync status as "N waiting".
+
+**Outbox.** The ordered list of queued writes on this device. It is kept on this device across restarts. Writes are sent one at a time, oldest first.
+
+**Sent.** A queued write the client is sending to the server right now.
+
+**Accepted.** The server applied the write. The record on this device takes the server's version, unless a later write to the same record is still queued.
+
+**Refused.** The server answered the write with an error other than "unreachable" or "signed out" (for example invalid, forbidden, not found). The write is dropped, the record on this device goes back to the server's version, and an error note says why.
+
+**Conflict copy.** A new note page titled "<title> (conflict copy)" that holds the server's version of a note's body when this device's queued body edit would otherwise overwrite a body changed elsewhere since this device last saw it. This device's version stays on the original page.
+
+**Change feed.** The server's list of records changed since this device last looked. The client reads it every 30 seconds and when the window becomes visible.
+
+**Sync.** Sending the outbox, then reading the change feed. *Refresh* is a full fetch of every record instead of the change feed.
+
+**Offline.** The client's state after a request could not reach the server, or after the system reports no network. Writes keep being saved locally and queued.
+
+**Local id.** The temporary id of a record created on this device that the server has not accepted yet. Replaced by the server's id when the create is accepted.
+
+## Places
+
+**Workspace.** One account's data: its pages, tasks, projects, routines, preferences, members and extensions. A person can belong to several and works in one at a time. Called an account in the server's code.
+
+**Member, owner.** A person in a workspace. The owner created it and is the only one who can delete it.
+
+**Screen.** What one tab shows: Today, Tasks, Calendar, Routines, Pages, Focus, Search, Settings, a page, a tag, an extension view.
+
+**Tab.** One entry in the tab strip above the main view. Each tab shows one screen and keeps its own route.
+
+**Pane.** A region of the window beside or below the main view that holds widgets. The main view and panes are split by draggable dividers.
+
+**Widget.** A small view placed in a pane or on the Today dashboard: table of contents, links, tags, calendar, task list, a note, a task, a routine, counts, recent pages, or an extension's widget.
+
+**Sidebar.** The column at the left with the navigation entries, favourites, and the page tree.
+
+**Route.** The address of a screen inside the app, shown after `#/` in the web app's URL (for example `page/<id>`, `tasks/kanban`).
+
+## Pages
+
+**Page.** Any item in the page tree. There are three kinds: note, folder and section.
+
+**Note.** A page with a Markdown body that opens in the page editor.
+
+**Folder.** A page that holds notes and other folders. It has no body the user edits. It cannot sit inside a note.
+
+**Section.** A page that groups folders and notes at the top of the tree. It is never inside another page.
+
+**Page tree.** The nested list of sections, folders and notes, shown in the sidebar and on the Pages screen.
+
+**Title.** The name of a page, task, project or routine. A page title is at most 200 characters.
+
+**Archived.** A record moved out of the active lists. For pages the user-facing word is "Delete" and the list is "Archived"; archived pages can be restored.
+
+**Locked.** A record in an encrypted workspace that this device cannot decrypt because it has no key. Its title and body are not readable here.
+
+**Published.** A note that is live at a public address. A published note that changed since it was last published shows "Changes not published".
+
+**Wikilink.** A link written `[[Title]]` or `[[Title|text]]` in a note body, resolved by page title or alias.
+
+**Backlink.** A note that links to the current one.
+
+**Daily note.** The note for a date, kept in the "Daily notes" folder.
+
+**Template.** A note whose body is copied into new notes, with `{{date}}` and `{{title}}` filled in.
+
+## Devices and security
+
+**Encrypted workspace.** A workspace where page titles and bodies (and chosen extension collections) are end-to-end encrypted: the server stores only ciphertext. See the [privacy model](../privacy-model.md).
+
+**Account key.** The key that lets this person's devices open an encrypted workspace's records. A device must be approved before it holds it.
+
+**Workspace folder.** The folder on disk where the desktop app keeps a Markdown copy of the workspace's notes and task lists, which the user may also edit with other tools. Desktop only. Never called a vault in these documents.
+
+**Token scope.** What an API token may do (for example read pages, write tasks). Tokens for the API, MCP clients and the browser extension carry scopes.
+
+## Platforms
+
+**Desktop app.** The Tauri build of the client, for Linux, macOS and Windows.
+
+**Web app.** The same client served by the server at `/:workspace/app` in a browser. It has no workspace folder and no device key store.
+
+**Browser extension.** The separate extension in `clients/extension` that captures the current web page as a task or note.
+
+**Narrow window.** A window less than 768 px wide, where the sidebar becomes a drawer.

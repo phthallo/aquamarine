@@ -1,0 +1,392 @@
+# Aquamarine behaviour spec
+
+This folder describes, feature by feature and from the user's point of view, what Aquamarine shows, what the user can do, and what happens when they do it, including when they stop halfway or something else interrupts them. It is the acceptance checklist for the Rust and Slint rewrite ([plan](../rust-slint-rewrite.md), Phase 0): a rewritten feature is done when it behaves as its document says, or when the document records a deliberate change.
+
+The documents are drafted from the code and tests at the commit named in [goal.md](goal.md) and are then checked against the running product ([verification](verification/README.md)). Suspected defects are collected in [bug-triage.md](bug-triage.md).
+
+Start with [goal.md](goal.md), then [glossary.md](glossary.md), then the [pilot](notes/rename-a-page.md) and the three [foundations](#foundations).
+
+## Scope
+
+**Product.** Aquamarine as it is today:
+
+- the client in `clients/app` (SolidJS), in two builds: the desktop app (Tauri 2) and the web app served by the server at `/:account/app`;
+- the Rails server in `app/`, including its public pages (site, docs, published pages, sign-in screens) and email;
+- the extensions in `clients/app/src/extensions` (built in) and `community/` (word count, people, recipes);
+- the browser extension in `clients/extension`.
+
+**Surface.** A signed-in member of one workspace, on the desktop app with default preferences, is the default case. The web app, the browser extension, other roles, encrypted workspaces and changed preferences are variants, described where they change an outcome.
+
+**Out of scope.**
+
+- The server's internal jobs and admin tooling, except where the user sees their effect (email, sync with providers, re-keying).
+- The REST API, MCP server and webhooks as protocols. Their contract tests stay with the server ([test purge](../rewrite/test-purge.md), groups 1 to 12); the [external](#external) documents describe them only as far as a person setting them up meets them.
+- Visual design (spacing, colours, motion) beyond what changes meaning. The component kit owns that ([kit spec](../rewrite/kit-spec.md)).
+
+## Decisions that shape every document
+
+### The unit of interaction
+
+The unit is **an action**: one thing the user sets out to do, from the input that begins it to the moment its result is settled. Every action has five phases, and every feature document names them in its own terms:
+
+| Phase | A pointer gesture | An edit (form, field, page) | A command (menu item, shortcut, palette entry) |
+|---|---|---|---|
+| Starting | press | open the field or editor | invoke |
+| Ending at once | release without moving past the drag threshold | leave without changing anything | the command finishes immediately |
+| Becoming extended | the pointer moves past the drag threshold | the first change (the field becomes dirty) | the command waits for the user or the server |
+| While extended | dragging | editing while dirty | waiting |
+| Finishing | drop | commit | the answer arrives |
+
+For any action that writes data, finishing has its own steps, owned by [records and sync](foundations/records-and-sync.md): the write is applied on this device, queued, sent, and then accepted, refused, or answered with a conflict.
+
+### The variant axis
+
+What can change the outcome of the same action, checked in every document:
+
+1. Modifier keys and pointer button (Shift, Ctrl or Cmd, Alt; middle click; right click).
+2. Single or double click, and the "Double-click opens in a new tab" preference.
+3. Platform: desktop app, web app, browser extension; and a narrow window.
+4. Workspace encryption: plain, or end-to-end encrypted; and whether this device holds the key.
+5. Role and token scope: owner or member; the scopes of the token in use.
+6. Record state: archived, locked, published, a template, a daily note, a record still queued on this device.
+7. Other preferences the feature reads.
+
+### The interrupt rows
+
+Every Cancel and interrupt table has these rows, in this order. A row that cannot happen still appears, with "Cannot happen." and the reason.
+
+1. **Escape** (or the feature's own Cancel button).
+2. **Click outside** (or focus moves to another control).
+3. **Navigate away** (another screen, tab, or palette entry; the sidebar).
+4. **Switch workspace.**
+5. **Window hidden or closed** (the page is hidden, the app quits, the tab closes).
+6. **Server unreachable** (offline, or the request fails to connect).
+7. **Signed out** (sign-out, or the server answers 401).
+8. **Key unavailable** (an encrypted record this device cannot open).
+9. **Changed elsewhere** (the same record arrives changed from the change feed or the workspace folder).
+10. **Deleted elsewhere** (the record is archived or removed by another device, member, or API client).
+11. **Input changes** (the pointer is cancelled, a key is pressed during a drag, touch replaces mouse).
+
+### The cross-cutting concerns
+
+Every "Interactions with other systems" section has one bold-led paragraph for each concern, in this order. "No interaction." still gets its line.
+
+1. **Permissions** (role, token scope).
+2. **Encryption.**
+3. **Offline and sync.**
+4. **Other devices and members.**
+5. **History and undo.**
+6. **Containers** (workspace, section and folder, project).
+7. **Archived and locked state.**
+8. **Workspace folder.**
+9. **Publishing.**
+10. **Extensions.**
+11. **AI and MCP.**
+12. **Notifications and webhooks.**
+13. **Preferences.**
+
+## The skeleton
+
+Every feature document has these eight sections in this order. Foundations may drop a section that does not apply, but still cover interrupts wherever an interaction exists.
+
+```markdown
+# <Feature, sentence case>
+
+## Summary
+One paragraph, then where it lives, how it is reached, what shows it is active, whether it works in restricted states.
+
+## The simple case
+The common path in prose, no variants. Where the user lands afterwards.
+
+## The interaction, event by event
+A Mermaid stateDiagram-v2; transitions labelled with the trigger and (commit) or (discard).
+### Starting
+### Ending at once
+### Becoming extended
+### While extended
+### Finishing
+
+## Modifiers
+| Variant | Set at the start | Changed while extended |
+
+## Cancel and interrupt
+| Event | Before extended | While extended |
+The eleven rows above, then the state the user is left in.
+
+## Interactions with other systems
+The thirteen concerns above, one bold-led paragraph each.
+
+## Edge cases
+
+## Open questions and verification
+Unconfirmed reads, suspected bugs (each also in bug-triage.md), the kept tests that cover this behaviour.
+Verified against Aquamarine commit `<sha>`.
+```
+
+## Where things live in the source
+
+| What | Where |
+|---|---|
+| Client state, writes, outbox, change feed | `clients/app/src/store.ts`, `clients/app/src/api.ts`, `clients/app/src/sealing.ts` |
+| Screens and their interaction state | `clients/app/src/screens/` |
+| Input rules: clicks, drags, keys, notes | `clients/app/src/click_open.ts`, `dnd.ts`, `keys.ts`, `notify.ts`, `ui/menu-defer.ts` |
+| Layout of tabs and panes | `clients/app/src/layout.ts`, `screens/workspace.tsx`, `screens/widgets.tsx` |
+| Editor and Markdown | `clients/app/src/editor/`, `screens/page_editors.tsx`, `screens/pages.tsx` |
+| Workspace folder | `clients/app/src/vault.ts` |
+| Preferences and their defaults | `clients/app/src/preference_fields.js`, `app/models/account/preferences.rb` |
+| Shortcuts | [kit spec §5](../rewrite/kit-spec.md) |
+| Server rules | `app/models/`, `app/controllers/api/v1/`, `config/routes.rb` |
+| Encryption | [privacy model](../privacy-model.md), `clients/app/src/collection_crypto.ts`, `clients/app/src-tauri/src/keys/` |
+| Extension API | [api](../extensions/api.md), [components](../extensions/components.md), [guide](../extensions/guide.md) |
+| Behaviour tests | `clients/app/test/`, `test/`; kept tests listed in the [test purge](../rewrite/test-purge.md) |
+| Feature inventory | [STATUS.md](../../STATUS.md) |
+
+## Structure
+
+Documents are grouped by how the user meets them. Each line is one planned document.
+
+### Foundations
+
+- [foundations/actions-and-input.md](foundations/actions-and-input.md): clicks, double clicks, drags, keys, menus, confirmations and status notes; owns every input threshold and timing.
+- [foundations/records-and-sync.md](foundations/records-and-sync.md): what a record is, how a write travels from this device to the server, the change feed, refusals, conflict copies, offline and sign-out.
+- [foundations/navigation.md](foundations/navigation.md): the start-up gates, screens and routes, tabs and panes as places, what "navigate away" means.
+
+### Start
+
+- start/choose-a-server.md: entering a server address and how the client checks it.
+- start/sign-in.md: email code, GitHub (web and device), passkey; the web sign-in screens.
+- start/profile-and-onboarding.md: the profile step for a new identity and the onboarding steps.
+- start/workspaces.md: creating, choosing, switching, joining by invitation and deleting a workspace.
+- start/choose-a-workspace-folder.md: the desktop step that picks a folder for each workspace.
+- start/sign-out.md: signing out and what is kept or forgotten on this device.
+
+### Shell
+
+- shell/sidebar.md: navigation entries, the page tree in the sidebar, the workspace switcher, collapse.
+- shell/command-palette.md: opening it, matching, server results, running an entry.
+- shell/quick-capture.md: Ctrl+N capture of a task from anywhere.
+- shell/sync-status.md: the sync label, offline and back-online notes, manual refresh.
+- shell/notifications.md: the notifications popover, read and read all.
+- shell/tabs.md: opening, switching, closing, reordering and restoring tabs.
+- shell/panes-and-widgets.md: splitting, resizing and docking panes; the widget tray and each built-in widget.
+- shell/narrow-window.md: the layout below 768 px wide and the drawer.
+
+### Tasks
+
+- tasks/task-views.md: the nine views (list, kanban, grid, planner, skyline, stream, workload, matrix, calendar).
+- tasks/task-filters.md: filters, text search and saved view settings.
+- tasks/task-editor.md: the task sheet and its fields.
+- tasks/title-parsing.md: dates, lengths, tags and projects read from a typed title.
+- tasks/complete-pause-and-reopen.md: completing, pausing, resuming, reopening and deleting a task.
+- tasks/drag-tasks.md: reordering and moving tasks by drag, including onto the calendar.
+- tasks/subtasks.md: subtasks and their place in lists.
+- tasks/recurrence.md: repeating tasks.
+- tasks/inbox.md: the inbox status and the inbox count.
+- tasks/projects.md: creating, ordering, archiving and restoring projects.
+- tasks/autoplan.md: planning the day's tasks into the calendar.
+
+### Calendar
+
+- calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
+- calendar/calendar-events.md: creating, moving, resizing and deleting events.
+
+### Today
+
+- today/today-dashboard.md: the Today cards and arranging them.
+- today/week-report.md: the report view and the report email's content.
+
+### Routines and focus
+
+- routines/routines.md: creating and editing routines and their steps.
+- routines/routine-runs.md: running a routine: advance, defer, abandon, cues.
+- focus/focus-sessions.md: starting, pausing and finishing a focus session.
+
+### Notes
+
+- notes/page-tree.md: the tree of sections, folders and notes; opening, expanding, the context menu.
+- notes/rename-a-page.md: renaming a note, folder or section in the tree. **Pilot.**
+- notes/create-a-page.md: new note, folder and section; blank pages.
+- notes/move-a-page.md: moving by drag and by "Move to"; the nesting rules.
+- notes/delete-and-restore-a-page.md: delete (archive), the Archived list, restore.
+- notes/page-actions.md: icon, favourite, duplicate, open in new tab.
+- notes/page-editor.md: read, edit and source modes; autosave; save states; leaving a page.
+- notes/page-properties.md: frontmatter fields shown above the editor.
+- notes/links-and-backlinks.md: wikilinks, aliases, backlinks, missing pages.
+- notes/references-and-mentions.md: references to tasks, people and extension records inside a note.
+- notes/daily-note.md: opening today's note and the "Daily notes" folder.
+- notes/templates.md: templates and their placeholders.
+- notes/conflict-copies.md: what the user sees when the same note was edited in two places.
+- notes/publishing.md: publishing, settings, unpublishing, the "Changes not published" state.
+- notes/custom-domains.md: adding and checking a publishing domain.
+- notes/import-and-export.md: importing an Obsidian vault or zip; exporting the workspace.
+
+### Search and AI
+
+- search/search.md: searching pages, tasks and records.
+- search/ask.md: asking a question about the workspace's notes.
+- ai/ai-bar.md: the AI bar (Ctrl+J), a conversation, the answer.
+- ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
+- ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
+- ai/ai-history.md: past conversations and their records.
+
+### Settings
+
+- settings/preferences.md: the Appearance, Preferences, Workday, Notifications and Ask groups, field by field.
+- settings/theme.md: the theme editor and custom CSS.
+- settings/members.md: inviting, roles, removing members.
+- settings/tags.md: renaming and deleting tags.
+- settings/passkeys-and-devices.md: passkeys, signed-in devices.
+- settings/webhooks.md: adding, testing and removing webhooks.
+- settings/connections.md: connecting Slack, Todoist and Google Calendar.
+- settings/ask-key.md: the key used for Ask.
+
+### Encryption
+
+- encryption/account-key.md: creating, rotating and recovering the account key.
+- encryption/approve-a-device.md: pairing and approving a new device.
+- encryption/encrypt-a-collection.md: turning on encryption for pages or an extension collection.
+- encryption/locked-records.md: what every screen shows for a record this device cannot open.
+
+### Extensions
+
+- extensions/manage-extensions.md: installing, enabling, updating and removing extensions.
+- extensions/extension-views-and-widgets.md: an extension's tabs and widgets and how they run.
+- extensions/extension-records.md: records an extension stores, their scopes, the generic record editor.
+- extensions/reference-picker.md: picking an extension record to reference from a note.
+- extensions/community-extensions.md: word count, people and recipes.
+
+### Workspace folder
+
+- workspace-folder/workspace-folder.md: the Markdown mirror on disk, edits made there, adoption of an existing folder.
+
+### Browser extension
+
+- browser-extension/capture-from-the-browser.md: the popup, Alt+Shift+A, what is captured.
+- browser-extension/extension-sign-in-and-options.md: connecting it to a server and its options page.
+
+### External
+
+- external/api-tokens.md: creating scoped tokens and what a client can do with each scope.
+- external/mcp-server.md: connecting an MCP client and what it may do.
+- external/integrations.md: Slack, Todoist and Google Calendar as the user meets them after connecting.
+- external/published-pages-for-visitors.md: what a visitor sees at a published page, password pages, missing pages.
+- external/public-site-and-docs.md: the home page and `/docs`.
+- external/email.md: sign-in links, invitations, daily and weekly report emails.
+
+## Kept tests and the documents that own them
+
+Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the document that owns its behaviour. The groups map as follows; a group spread over several documents is split by test when that document is drafted.
+
+| Group | Owning documents |
+|---|---|
+| 1 Authentication and sessions | start/sign-in, start/sign-out, start/profile-and-onboarding |
+| 2 Token scopes and tenant isolation | external/api-tokens, start/workspaces, settings/members |
+| 3 End-to-end encryption | encryption/* |
+| 4 Tasks, projects, routines, focus, calendar, today | tasks/*, calendar/*, today/*, routines/*, focus/*, settings/preferences |
+| 5 Pages, workspace folder, publishing | notes/*, workspace-folder/workspace-folder |
+| 6 Settings | settings/*, foundations/records-and-sync (change feed) |
+| 7 AI | ai/*, search/ask |
+| 8 MCP | external/mcp-server |
+| 9 Extensions | extensions/* |
+| 10 Provider integrations | external/integrations, settings/webhooks |
+| 11 API reference | external/api-tokens |
+| 12 Public site | external/public-site-and-docs |
+| 13 Sign-in, onboarding, probe | start/* |
+| 14 Sync, offline outbox, conflicts | foundations/records-and-sync, notes/conflict-copies |
+| 15 Device keys, encrypted collections | encryption/* |
+| 16 Extensions host and sandbox | extensions/* |
+| 17 Editor and Markdown round trip | notes/page-editor, notes/page-properties, notes/links-and-backlinks |
+| 18 Workspace layout, tabs, tiles | shell/tabs, shell/panes-and-widgets, shell/narrow-window |
+| 19 Task, calendar, today, routine, focus screens | tasks/*, calendar/*, today/*, routines/*, focus/* |
+| 20 Workspace folder mirror | workspace-folder/workspace-folder |
+| 21 Settings, theme, palette, AI panel, notifications | settings/*, shell/command-palette, shell/notifications, ai/ai-bar |
+
+## Coverage
+
+`not started`, `drafted` (written from code and tests), `verified` (a person has run its P1 and P2 rows).
+
+| Document | State |
+|---|---|
+| foundations/actions-and-input | drafted |
+| foundations/records-and-sync | drafted |
+| foundations/navigation | drafted |
+| start/choose-a-server | not started |
+| start/sign-in | not started |
+| start/profile-and-onboarding | not started |
+| start/workspaces | not started |
+| start/choose-a-workspace-folder | not started |
+| start/sign-out | not started |
+| shell/sidebar | not started |
+| shell/command-palette | not started |
+| shell/quick-capture | not started |
+| shell/sync-status | not started |
+| shell/notifications | not started |
+| shell/tabs | not started |
+| shell/panes-and-widgets | not started |
+| shell/narrow-window | not started |
+| tasks/task-views | not started |
+| tasks/task-filters | not started |
+| tasks/task-editor | not started |
+| tasks/title-parsing | not started |
+| tasks/complete-pause-and-reopen | not started |
+| tasks/drag-tasks | not started |
+| tasks/subtasks | not started |
+| tasks/recurrence | not started |
+| tasks/inbox | not started |
+| tasks/projects | not started |
+| tasks/autoplan | not started |
+| calendar/calendar-views | not started |
+| calendar/calendar-events | not started |
+| today/today-dashboard | not started |
+| today/week-report | not started |
+| routines/routines | not started |
+| routines/routine-runs | not started |
+| focus/focus-sessions | not started |
+| notes/page-tree | not started |
+| notes/rename-a-page | drafted |
+| notes/create-a-page | not started |
+| notes/move-a-page | not started |
+| notes/delete-and-restore-a-page | not started |
+| notes/page-actions | not started |
+| notes/page-editor | not started |
+| notes/page-properties | not started |
+| notes/links-and-backlinks | not started |
+| notes/references-and-mentions | not started |
+| notes/daily-note | not started |
+| notes/templates | not started |
+| notes/conflict-copies | not started |
+| notes/publishing | not started |
+| notes/custom-domains | not started |
+| notes/import-and-export | not started |
+| search/search | not started |
+| search/ask | not started |
+| ai/ai-bar | not started |
+| ai/proposed-actions | not started |
+| ai/models-and-servers | not started |
+| ai/ai-history | not started |
+| settings/preferences | not started |
+| settings/theme | not started |
+| settings/members | not started |
+| settings/tags | not started |
+| settings/passkeys-and-devices | not started |
+| settings/webhooks | not started |
+| settings/connections | not started |
+| settings/ask-key | not started |
+| encryption/account-key | not started |
+| encryption/approve-a-device | not started |
+| encryption/encrypt-a-collection | not started |
+| encryption/locked-records | not started |
+| extensions/manage-extensions | not started |
+| extensions/extension-views-and-widgets | not started |
+| extensions/extension-records | not started |
+| extensions/reference-picker | not started |
+| extensions/community-extensions | not started |
+| workspace-folder/workspace-folder | not started |
+| browser-extension/capture-from-the-browser | not started |
+| browser-extension/extension-sign-in-and-options | not started |
+| external/api-tokens | not started |
+| external/mcp-server | not started |
+| external/integrations | not started |
+| external/published-pages-for-visitors | not started |
+| external/public-site-and-docs | not started |
+| external/email | not started |

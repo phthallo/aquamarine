@@ -1,0 +1,146 @@
+# Actions and input
+
+## Summary
+
+Every feature in Aquamarine is used through a small set of input patterns: a click that opens, a double click that opens in a new tab or starts a rename, a press that becomes a drag, keys that move through lists, menus, confirmations, and fields that commit on Enter or when focus leaves. This document owns those patterns and every number they use. Feature documents name which pattern they use and link here instead of restating it.
+
+The patterns are the same on every screen of the desktop app and the web app. The browser extension has its own small popup and is described in its own documents.
+
+## The simple case
+
+A user clicks a note in the sidebar. After a short wait (the double-click window) the note opens in the current tab. They press F2 on a row, type a new title and press Enter; the title changes at once and is sent to the server in the background. They drag a task by more than a few pixels and drop it on another day; it moves there. They press Escape and whatever was in progress stops without changing anything.
+
+## The interaction, event by event
+
+Every action passes through the five phases in the [glossary](../glossary.md#interaction). The patterns below say where the line between "ending at once" and "becoming extended" falls for each kind of input.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Pressed: pointer down on a draggable row
+    Pressed --> Idle: release under 5 px (click)
+    Pressed --> Dragging: move 5 px or more
+    Dragging --> Idle: drop on a target that accepts (commit)
+    Dragging --> Idle: drop elsewhere, Escape, pointer cancelled (discard)
+    Idle --> FieldOpen: field opens (F2, menu item, double click)
+    FieldOpen --> Idle: Escape (discard)
+    FieldOpen --> Idle: Enter or focus leaves (commit, or nothing if unchanged)
+```
+
+### Starting
+
+**Clicks that open.** A click on something that opens a screen (a note in the tree, a task list entry in the sidebar, a search result) is one of three things:
+
+- With "Double-click opens in a new tab" on (the default), a plain left click waits for the double-click window, 225 ms by default, and then opens the target in the current tab. A second click on the same target inside the window opens it in a new tab instead, and the current tab does not change.
+- With that preference off, a click opens at once in the current tab, and a double click is free for the feature's own use (for example renaming a page).
+- These clicks open at once, with no wait: a click with Ctrl, Cmd, Shift or Alt held; a click made by the keyboard (Enter or Space on a focused link or button); a click inside a menu, dialog, list box or editable text.
+
+A new click anywhere ends the previous click's waiting window, so the earlier open runs first, before the new click does anything else.
+
+**Presses that may become drags.** Rows that can be dragged (pages, folders, tasks, tabs, widgets, Today cards) start a possible drag on a left-button press. A press on a close button, a text field or a text area never starts one.
+
+**Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS; Ctrl+K stays with the editor's link command.
+
+**Fields that open in place.** A rename field or an inline editor opens focused with its whole text selected, so typing replaces it.
+
+**Menu items.** An item picked from a context menu or drop-down menu runs after the menu has closed and returned focus to its row. An item that moves focus somewhere else (a rename field, a dialog) therefore keeps that focus. If the menu does not report that it closed, the item runs after 400 ms anyway.
+
+### Ending at once
+
+- A click (press and release with less than 5 px of movement) is a click, not a drag. Nothing moves.
+- A field opened and left with the same text, or with only spaces, changes nothing and sends nothing.
+- A confirmation closed with Cancel, Escape or a click outside changes nothing.
+
+### Becoming extended
+
+- A press becomes a drag when the pointer has moved 5 px or more from where it went down. From that moment the dragged item is fixed, a preview follows the pointer, and drop targets that accept it are marked as the pointer passes over them.
+- A field becomes dirty with the first change to its text.
+- A command becomes extended when it has to wait: for a confirmation, for a picker, or for the server.
+
+### While extended
+
+- During a drag the user can move over any part of the window. Only targets that accept the dragged item are marked. Escape ends the drag at once with nothing moved.
+- While a field is dirty, its text is only on screen. Nothing is saved until it commits. (The page editor is the exception: it saves on its own timer, see the page editor document.)
+- The user can still use the rest of the window while a write waits for the server, because every write is saved locally first ([records and sync](records-and-sync.md)).
+
+### Finishing
+
+- **Drop.** Releasing over a target that accepts the item commits the move. Releasing anywhere else discards it. The click the browser fires after a drag ends is ignored, so the row a drag started on does not also open.
+- **Commit.** Enter commits a field. So does focus leaving it (clicking elsewhere, Tab), unless the feature says otherwise. Escape discards.
+- **Feedback.** Most actions show their result in place. Failures, and actions whose result is not visible where the user is, show a status note at the bottom of the window. A note stays for 2.5 seconds; an error or warning for 6 seconds; a note with a button (such as Undo) for 8 seconds. Only one note shows at a time: a new note replaces the current one and restarts the timer. An action that fails without its own message shows "That didn't work. Try again."
+- **Confirmations.** An action that cannot be undone asks first, in a dialog with the action's own button focused and a Cancel button.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Ctrl or Cmd, Shift, Alt held on a click that opens | Opens at once in the current tab, with no double-click wait. Features may give the modified click its own meaning. | No effect: the click has already happened. |
+| Middle click | On a tab, closes it. Elsewhere follows the browser or system default. | No effect. |
+| Right click | Opens the row's context menu. Never starts a drag. | No effect. |
+| "Double-click opens in a new tab" off | Clicks open at once; a double click does what the feature defines. | No effect on a click in progress. |
+| "Double-click speed" | Sets the double-click window, 150 to 800 ms. | No effect on a click already waiting. |
+| Keyboard instead of pointer | Opens at once; Enter and Space activate the focused row. | Cannot happen. |
+| Narrow window | Same rules; the sidebar is a drawer, closed by Escape, a click on the dimmed content, or opening a screen from the shell. | No effect. |
+| Web app | Same rules. Browser shortcuts the page cannot override (for example Ctrl+W in some browsers) keep their browser meaning. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Closes the open field, menu or dialog with nothing changed. | Ends the drag with nothing moved; discards a dirty field. |
+| Click outside | A pending single click still opens when its window ends. A field that commits on leaving commits. | A drag cannot meet a click. A dirty field commits. |
+| Navigate away | A pending single click opens its target before the new navigation runs. | A dirty field in the old screen commits when it loses focus. |
+| Switch workspace | Nothing to keep. | The screen is rebuilt for the new workspace; a dirty field is lost. Writes still queued are lost too ([records and sync](records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | Nothing to keep. | A drag ends. Fields lose their text unless the feature saves on hide (the page editor does). |
+| Server unreachable | No effect on input. | No effect on input: writes are saved locally and queued. |
+| Signed out | The app returns to the sign-in screen. | The action ends; its text is lost. |
+| Key unavailable | Rows for locked records can still be selected and dragged where the feature allows. | No effect on input. |
+| Changed elsewhere | The row shows the new data. | A drag keeps its item. An open field keeps the user's text. |
+| Deleted elsewhere | The row disappears. | A drag whose item disappears drops onto nothing. A field on a vanished row closes. |
+| Input changes | No effect. | The system cancelling the pointer ends the drag with nothing moved. Any key other than Escape is ignored by the drag. |
+
+The user is left with the screen as it was before the action, except for whatever the action had already committed.
+
+## Interactions with other systems
+
+**Permissions.** No interaction. Input works the same for every role; the feature decides what an action may do.
+
+**Encryption.** No interaction with input itself. Locked records show in place of their content; see the locked records document.
+
+**Offline and sync.** No interaction. Input never waits for the server.
+
+**Other devices and members.** Records changed elsewhere redraw under the pointer. An open field or a drag in progress keeps its own state.
+
+**History and undo.** There is no general undo. Features that offer an Undo button do so in a status note, available for 8 seconds.
+
+**Containers.** No interaction.
+
+**Archived and locked state.** No interaction at this level.
+
+**Workspace folder.** No interaction.
+
+**Publishing.** No interaction.
+
+**Extensions.** Extension views run in a sandbox and receive their own pointer and key input. Shortcuts the app handles first (palette, AI bar, tab keys) do not reach them.
+
+**AI and MCP.** No interaction.
+
+**Notifications and webhooks.** No interaction.
+
+**Preferences.** "Double-click opens in a new tab" (default on) and "Double-click speed" (default 225 ms, 150 to 800 ms) change click behaviour as above.
+
+## Edge cases
+
+- A double click on a target whose first click already opened (with the preference off) opens nothing more; the second click belongs to the feature.
+- A second click on a different target inside the window is not a double click: the first target opens in the current tab and the second click starts its own wait.
+- A press on text inside a draggable row that moves 5 px drags the row; it does not select text.
+- Links and images inside draggable rows do not start the browser's own drag.
+- When two notes are raised quickly, the user sees only the second.
+
+## Open questions and verification
+
+- Whether a field removed from the screen while focused (for example by Escape) also reports losing focus, which would make Escape commit instead of discard, depends on the engine: WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS. Verify on each platform. See [rename a page](../notes/rename-a-page.md#open-questions-and-verification).
+- The full keyboard shortcut list is owned by the [kit spec](../../rewrite/kit-spec.md) §5 and is not repeated here.
+- Kept tests: `clients/app/test/app.test.tsx` "opens in the current tab on a click and in a new tab on a double click, unless turned off"; `clients/app/test/menus.test.tsx` "runs an item that keeps the menu open as soon as it is picked". Drag tests in `workspace.test.js` belong to the tabs and panes documents.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

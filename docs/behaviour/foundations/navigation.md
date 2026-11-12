@@ -1,0 +1,160 @@
+# Navigation
+
+## Summary
+
+Navigation decides which screen the user sees and where. It has three levels. The start-up gates decide whether the user sees the app at all or one of the set-up screens. Inside the app, the window has one main view with a tab strip; each tab shows one screen at one route. Around the main view, panes hold widgets. This document owns the gate order, the list of screens and routes, how tabs open and close, and what "navigate away" means for every other document.
+
+## The simple case
+
+The user opens the app. It shows the screen in the tab that was active last time, or their start page (Today by default). They click Tasks in the sidebar: after the double-click window, the current tab shows Tasks. They double-click Calendar: a new tab opens on Calendar and becomes active. They press Ctrl+W: that tab closes and the one before it becomes active.
+
+## The interaction, event by event
+
+The action is one navigation: from the input that asks for a screen to the screen being shown.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Gate
+    Gate --> Setup: no server chosen
+    Gate --> SignIn: no session
+    Gate --> Profile: new identity
+    Gate --> Workspaces: no workspace chosen
+    Gate --> Folder: desktop, workspace has no folder
+    Gate --> Onboarding: new workspace
+    Gate --> Shell: all of the above settled
+    Shell --> Waiting: click on a sidebar entry or link
+    Waiting --> Shell: window ends (current tab shows it)
+    Waiting --> Shell: second click (new tab shows it)
+    Shell --> Shell: keyboard, palette, modified click (current tab, at once)
+```
+
+### Starting
+
+**The gates.** On launch and after every change of session or workspace, the app shows the first of these that applies:
+
+1. Choose a server (no server address yet).
+2. Sign in (no valid session).
+3. Profile (a new identity, for example from GitHub, with no name yet).
+4. Choose a workspace (signed in, none chosen; one workspace is chosen automatically).
+5. Choose a workspace folder (desktop app only, when this workspace has no folder on this device).
+6. Onboarding (a workspace that has not finished onboarding).
+7. The app.
+
+A gate is left only by completing it. Signing out or a 401 answer returns to the sign-in gate from anywhere. Each gate has its own document under `start/`.
+
+**Screens and routes.** Inside the app every screen has a route:
+
+| Screen | Route | Reached from |
+|---|---|---|
+| Today | `today` | Sidebar, Ctrl+1 |
+| Tasks | `tasks`, `tasks/<view>` | Sidebar, Ctrl+2 |
+| Calendar | `calendar` | Sidebar, Ctrl+3 |
+| Routines | `routines`, `routines/<id>` (a run) | Sidebar, Ctrl+4 |
+| Pages | `pages` | Sidebar, Ctrl+5 |
+| A note | `page/<id>`, `page/new` | Page tree, links, palette, search |
+| Focus | `focus`, `focus/<id>` | A task, the palette |
+| Search | `search`, `search/<query>` | Palette |
+| A tag | `tag/<name>` | A tag chip |
+| Settings | `settings`, `settings/<tab>` | Sidebar, palette |
+| An extension view | `ext/...` | Sidebar, palette |
+
+Older routes still open the screen that replaced them: `inbox` opens the task list filtered to the inbox, `projects` opens Tasks, `report` and `notifications` open Today. An unknown route opens Today.
+
+In the web app the route shows in the address bar after `#/`, so a route can be bookmarked and the browser's Back and Forward move between routes in the current tab. The desktop app has no address bar.
+
+### Ending at once
+
+Opening the route the current tab already shows does nothing. Keyboard navigation, palette entries, and clicks with a modifier key open at once in the current tab ([actions and input](actions-and-input.md#starting)).
+
+### Becoming extended
+
+A plain click on a navigation target waits out the double-click window before the current tab changes. During that window nothing on screen changes.
+
+### While extended
+
+A second click on the same target inside the window cancels the wait and opens a new tab. A click on anything else ends the wait: the first target opens in the current tab first.
+
+### Finishing
+
+The tab shows the new screen. The screen it showed before is closed: anything that screen held only on screen (an unsent field, a scroll position) is gone, and screens that save on close (the page editor) save first. A note page left blank and never typed in is discarded when the user leaves it.
+
+**Tabs.**
+
+- A new tab opens at the end of the strip and becomes active. Ctrl+T, the + button and the palette's "New tab" open one on the start page.
+- Opening a task list with the same filter as an existing tab switches to that tab instead of opening another.
+- Ctrl+W, the tab's × button, a middle click on the tab, or Delete on a focused tab closes it. The tab to its left becomes active if the closed tab was active and last; otherwise the tab now in its place. Closing the only tab replaces it with Today.
+- Ctrl+Tab and Ctrl+Shift+Tab move to the next and previous tab, wrapping around.
+- Tabs can be dragged to reorder them and dropped into panes. See the tabs and panes documents.
+
+**Saved layout.** The tabs, the active tab and the panes are saved as the workspace's `layout` preference 400 ms after the last change, and sync to the user's other devices like any preference. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Ctrl, Cmd, Shift or Alt held on a click | Opens at once in the current tab. | No effect. |
+| Double click | Opens in a new tab (preference on). | Cannot happen: the second click is what ends the wait. |
+| "Double-click opens in a new tab" off | Every click opens at once in the current tab; double clicks open nothing more. | No effect. |
+| "Start page" preference | New tabs, and launch with no saved layout, open on it (Today, Tasks, Calendar, Pages or Routines). | No effect. |
+| Narrow window | One main view; panes are hidden and the sidebar is a drawer. | No effect. |
+| Web app | Routes appear in the address bar; Back and Forward work in the current tab. | No effect. |
+| Desktop app | A workspace folder gate appears for a workspace without a folder. | No effect. |
+| Switch workspace | The other workspace's saved layout and active tab open once it loads. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Closes the drawer in a narrow window; otherwise no effect. | No effect: the waiting open still runs. |
+| Click outside | No effect. | The waiting open runs first, then the new click. |
+| Navigate away | This is navigation. | The waiting open runs first, then the new navigation. |
+| Switch workspace | All screens close; the new workspace's layout opens. | The waiting open may run against the new workspace's tab. Not confirmed. |
+| Window hidden or closed | The layout is saved if its 400 ms delay has passed; a change in the last 400 ms may be lost. | Same. |
+| Server unreachable | Screens open from this device's copy. | No effect. |
+| Signed out | Returns to the sign-in gate. | Same. |
+| Key unavailable | A locked note opens and says it cannot be read on this device. | No effect. |
+| Changed elsewhere | A layout from another device replaces this one unless this device has an unsaved change. | Same. |
+| Deleted elsewhere | A note opened by route that no longer exists shows "This page was deleted." | Same. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Screens are the same for every role. Settings sections that need the owner are described in their own documents.
+
+**Encryption.** Locked notes open to a message instead of their content. Routes and tab names never carry note text to the server, except the saved layout, which holds routes (ids), not titles.
+
+**Offline and sync.** Every screen opens offline from this device's copy.
+
+**Other devices and members.** The layout follows the user across their own devices. It is per user per workspace; other members have their own.
+
+**History and undo.** In the web app, Back and Forward move through routes in the current tab. There is no other navigation history.
+
+**Containers.** Each workspace has its own layout and its own saved active tab.
+
+**Archived and locked state.** An archived note opened by route opens; a removed one shows "This page was deleted."
+
+**Workspace folder.** The layout is mirrored to `.aquamarine/layout.json` in the workspace folder.
+
+**Publishing.** No interaction.
+
+**Extensions.** Extension views have routes under `ext/` and open in tabs like any screen.
+
+**AI and MCP.** The AI bar opens over the current screen and does not change the route.
+
+**Notifications and webhooks.** A notification's link opens its route in the current tab.
+
+**Preferences.** "Start page", "Double-click opens in a new tab", "Double-click speed", and the saved `layout`.
+
+## Edge cases
+
+- Closing the last tab leaves one tab on Today, not the start page.
+- A saved layout that names a route that no longer exists opens Today in that tab.
+- Screens other than the start-page candidates load on first visit, so the first visit to Routines, Focus or Settings may show an empty view briefly.
+
+## Open questions and verification
+
+- Closing the only tab opens Today rather than the start page. Looks unintended; confirm.
+- Whether a waiting single-click open can land in the new workspace after a switch inside the 225 ms window is not confirmed.
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; `clients/app/test/app.test.tsx` gate and click tests. Server: `test/integration/app_controller_test.rb` (the web app route).
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
