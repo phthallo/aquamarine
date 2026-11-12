@@ -1,0 +1,196 @@
+// Kit-style components. Every component takes `label`; build.rs fails the
+// build when a kit component is used without a non-empty `label` binding,
+// because Slint has no required properties.
+
+import { LineEdit, StandardListView, CheckBox } from "std-widgets.slint";
+
+export struct KitListItem {
+    text: string,
+}
+
+export component KitButton {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked();
+
+    min-width: max(44px, txt.preferred-width + 24px);
+    min-height: 44px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    forward-focus: fs;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.description;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        changed has-focus => {
+            if self.has-focus {
+                debug("kit-focus: button", root.label);
+            }
+        }
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            border-radius: 6px;
+            background: !root.enabled ? #b8b8b8 : root.primary ? (ta.pressed ? #0b5f8a : #0f77ad) : (ta.pressed ? #d0d0d0 : #e8e8e8);
+            border-width: fs.has-focus ? 3px : 1px;
+            border-color: fs.has-focus ? #e07000 : #888;
+
+            txt := Text {
+                text: root.label;
+                font-size: 16px;
+                color: root.primary && root.enabled ? white : #111;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                // Without this the label is read twice: once as the
+                // button's name and again as a child text node.
+                accessible-role: none;
+            }
+
+            ta := TouchArea {
+                enabled: root.enabled;
+                clicked => {
+                    fs.focus();
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+export component KitTextField {
+    in property <string> label;
+    in property <string> description;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> le.text;
+    out property <bool> has-focus: le.has-focus;
+    callback edited(string);
+
+    forward-focus: le;
+    min-height: 44px;
+
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.label;
+            font-size: 14px;
+            color: #222;
+            // The field itself carries the label; this caption is visual only.
+            accessible-role: none;
+        }
+
+        le := LineEdit {
+            enabled: root.enabled;
+            placeholder-text: root.placeholder;
+            accessible-label: root.label;
+            accessible-description: root.description;
+            changed has-focus => {
+                if self.has-focus {
+                    debug("kit-focus: text field", root.label);
+                }
+            }
+            edited(t) => {
+                root.edited(t);
+            }
+        }
+    }
+}
+
+export component KitCheckbox {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> enabled: true;
+    in-out property <bool> checked <=> cb.checked;
+    callback toggled();
+
+    forward-focus: cb;
+
+    cb := CheckBox {
+        text: root.label;
+        enabled: root.enabled;
+        accessible-description: root.description;
+        changed has-focus => {
+            if self.has-focus {
+                debug("kit-focus: checkbox", root.label);
+            }
+        }
+        toggled => {
+            root.toggled();
+        }
+    }
+}
+
+export component KitList {
+    in property <string> label;
+    in property <string> description;
+    in property <[StandardListViewItem]> model;
+    in-out property <int> current-item <=> lv.current-item;
+
+    forward-focus: lv;
+    min-height: 120px;
+
+    lv := StandardListView {
+        model: root.model;
+        accessible-label: root.label;
+        accessible-description: root.description;
+        changed has-focus => {
+            if self.has-focus {
+                debug("kit-focus: list", root.label, "item", self.current-item);
+            }
+        }
+        width: 100%;
+        height: 100%;
+    }
+}
+
+// Content of a modal dialog. The host shows it in a PopupWindow with
+// close-policy no-auto-close and a scrim behind it.
+export component KitDialogPanel {
+    in property <string> label;
+    in property <string> description;
+
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    accessible-description: root.description;
+
+    Rectangle {
+        background: white;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #666;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #0006;
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Text {
+            text: root.label;
+            font-size: 20px;
+            font-weight: 700;
+            color: #111;
+            accessible-role: none;
+        }
+
+        @children
+    }
+}

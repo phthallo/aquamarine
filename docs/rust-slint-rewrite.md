@@ -11,7 +11,7 @@ RSS including the WebKit processes, but that was a debug build in dev mode;
 Phase 0 replaces it with a release-build baseline. Must-haves: iOS and
 Android builds, a web build, and accessibility on desktop and mobile. iOS
 is deferred until a Mac is available (see Phase 1), so desktop and Android
-go first. The project is open source
+go first. Android's screen reader support waits for Slint (see Web app). The project is open source
 and licensed GPL-3.0-or-later, which also covers Slint's GPLv3 terms.
 
 Prerequisite: `feat/content-collections` lands on main first, including its
@@ -31,7 +31,14 @@ ships without screen reader support and picks it up when the upstream
 support lands: AccessKit, which Slint uses for accessibility, lists a web
 adapter as planned. Because every kit component already carries an
 accessible role and label, nothing in the app changes when it does. The
-desktop and mobile builds are the accessible ones until then.
+desktop builds are the accessible ones until then.
+
+Android is in the same position. Slint's Android backend has no
+accessibility support (checked on 1.18.1 and master, November 2026), so
+TalkBack sees one blank view. The owner decided Android ships without
+screen reader support and picks it up when Slint adds it, for example
+through AccessKit's Android adapter. See
+`docs/rewrite/spikes/accessibility.md`.
 
 Other differences in the browser, each handled in core or the kit rather
 than in screens:
@@ -276,8 +283,12 @@ Each spike is a small throwaway Slint program. If one fails, a must-have
 fails, and the rewrite stops or the plan changes before any production code
 is written.
 
-- [ ] Accessibility: a kit-style button, text field, list and dialog read
+- [x] Accessibility: a kit-style button, text field, list and dialog read
       correctly with Orca on Wayland and TalkBack on Android.
+      Result: Linux passes with limits (fixed in Slint 1.19; no dialog
+      role). Android fails: Slint has no Android accessibility, so Android
+      ships without a screen reader (see Web app). See
+      `docs/rewrite/spikes/accessibility.md`.
 - [ ] Web: the same kit-style button, text field, list and dialog compiled
       to wasm work with mouse, keyboard and a phone's on-screen keyboard.
       Measure the download size.
@@ -383,7 +394,9 @@ wasm now and for iOS once a Mac is available.
       version (`API_VERSION` in the manifest): HTML builds for old clients
       and JSON builds for new ones. HTML builds are dropped when the Tauri
       client is removed.
-- [ ] Android build, with keys in Keystore and biometric unlock.
+- [ ] Android build, with keys in Keystore and biometric unlock. Ships
+      without screen reader support until Slint's Android backend has it
+      (see Web app).
 - [ ] Web build served by the backend at `/:account/app`, with the browser
       differences listed under Web app.
 - [ ] Packaging and updates: Tauri's bundler builds deb, rpm and AppImage
