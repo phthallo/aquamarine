@@ -192,6 +192,19 @@ var comboSeq = 0;
 // A text box with a list of suggestions under it, driven by the keyboard
 // (Up, Down, Enter, Escape) or the pointer. `suggest` answers a promise of
 // options, so a later answer replaces an earlier one only if it is newer.
+// The icon the app drew for a suggestion, as `svg` markup, or null.
+function suggestionIcon(doc, o) {
+  if (typeof o.svg !== "string") return null;
+  var t = doc.createElement("template");
+  t.innerHTML = o.svg;
+  var svg = t.content.firstElementChild;
+  if (!svg || svg.tagName.toLowerCase() !== "svg") return null;
+  var span = doc.createElement("span");
+  span.className = "ref-icon";
+  span.append(svg);
+  return span;
+}
+
 function combo(input, suggest, choose) {
   var doc = input.ownerDocument;
   var list = doc.createElement("ul");
@@ -214,6 +227,8 @@ function combo(input, suggest, choose) {
       li.setAttribute("role", "option");
       li.id = `${list.id}-${i}`;
       li.textContent = o.label;
+      var icon = suggestionIcon(doc, o);
+      if (icon) li.prepend(icon);
       li.setAttribute("aria-selected", String(i === active));
       li.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(i); });
       return li;
@@ -351,12 +366,88 @@ function tagPicker(input, suggest) {
   input.replaceWith(wrap);
 }
 
+// Replaces `field` with chips for `chosen` ({ value, label }) and a box
+// that offers `find(text, values)`; the form sends each value as `name`.
+function chipChooser(field, name, label, chosen, find) {
+  var doc = field.ownerDocument;
+  var wrap = doc.createElement("div");
+  wrap.className = "ext-combo ext-tag-input";
+  var chips = doc.createElement("ul");
+  chips.className = "ext-chips";
+  var visible = doc.createElement("input");
+  visible.type = "text";
+  visible.placeholder = label;
+  visible.setAttribute("aria-label", label);
+  var hiddens = doc.createElement("div");
+  hiddens.hidden = true;
+
+  var paint = () => {
+    chips.replaceChildren(...chosen.map((o, i) => {
+      var li = doc.createElement("li");
+      li.className = "chip";
+      li.textContent = o.label;
+      var icon = suggestionIcon(doc, o);
+      if (icon) li.prepend(icon);
+      var remove = doc.createElement("button");
+      remove.type = "button";
+      remove.className = "ext-chip-remove";
+      remove.setAttribute("aria-label", `Remove ${o.label}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => { chosen.splice(i, 1); paint(); visible.focus(); });
+      li.append(remove);
+      return li;
+    }));
+    hiddens.replaceChildren(...chosen.map((o) => {
+      var h = doc.createElement("input");
+      h.type = "hidden";
+      h.name = name;
+      h.value = o.value;
+      return h;
+    }));
+  };
+  var list = combo(visible, (text) => find(text, chosen.map((o) => o.value)), (o) => {
+    if (!chosen.some((c) => c.value === o.value)) chosen.push(o);
+    visible.value = "";
+    paint();
+  });
+  visible.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.key !== "Backspace" || visible.value || !chosen.length) return;
+    chosen.pop();
+    paint();
+  });
+  paint();
+  wrap.append(chips, visible, list, hiddens);
+  field.replaceWith(wrap);
+}
+
+// A multiple select becomes chips that find its own options as you type.
+function choicesPicker(select) {
+  var all = [...select.options].map((o) => ({ value: o.value, label: o.textContent || o.value })).filter((o) => o.value);
+  var chosen = all.filter((o) => [...select.selectedOptions].some((s) => s.value === o.value));
+  var label = select.getAttribute("aria-label") || "Choose";
+  chipChooser(select, select.name, label, chosen, (text, taken) => {
+    var needle = text.trim().toLowerCase();
+    return Promise.resolve(all.filter((o) => !taken.includes(o.value) && (!needle || o.label.toLowerCase().includes(needle))));
+  });
+}
+
+// Links to records of any extension: the app suggests them and names the
+// chosen ones in `data-chosen`; the form sends "<extension>/<id>" values.
+function recordPicker(input, suggest) {
+  var chosen = [];
+  try { chosen = JSON.parse(input.dataset.chosen || "[]"); } catch { chosen = []; }
+  chosen = (Array.isArray(chosen) ? chosen : []).filter((o) => o && typeof o.value === "string" && typeof o.label === "string");
+  chipChooser(input, `${input.name}[]`, input.placeholder || "Link a record", chosen, (text, taken) => suggest("record", text, taken));
+}
+
 function enhancePickers(root, suggest) {
   root.querySelectorAll("input[data-picker]").forEach((input) => {
     if (!input.name) return;
     if (input.dataset.picker === "note") notePicker(input, suggest);
     else if (input.dataset.picker === "tags") tagPicker(input, suggest);
+    else if (input.dataset.picker === "records") recordPicker(input, suggest);
   });
+  root.querySelectorAll("select[multiple][data-picker=choices]").forEach((select) => { if (select.name) choicesPicker(select); });
 }
 
 // Photos -----------------------------------------------------------------------
@@ -538,9 +629,37 @@ export function runFrame(root, port, keys, own) {
     doc.adoptedStyleSheets = look.sheets.map((text) => { var s = new Sheet(); s.replaceSync(text); return s; });
   };
 
+  // A render that lands while the person is typing, such as one after a
+  // sync, keeps the field they are in and what they typed.
+  var fieldInUse = () => {
+    var el = doc.activeElement;
+    if (!el || !root.contains(el) || !el.name || !(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|email|url|tel|number|)$/.test(el.type)))) return null;
+    var form = el.form?.dataset.action ?? null;
+    var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === el.name && (f.form?.dataset.action ?? null) === form);
+    return { tag: el.tagName, name: el.name, form, index: same.indexOf(el), value: el.value, edited: el.value !== el.defaultValue, start: el.selectionStart, end: el.selectionEnd };
+  };
+  var restore = (was) => {
+    if (!was) return;
+    var same = [...root.querySelectorAll("[name]")].filter((f) => f.name === was.name && (f.form?.dataset.action ?? null) === was.form);
+    var el = same[was.index];
+    if (!el || el.tagName !== was.tag) return;
+    el.focus();
+    if (was.edited) {
+      // A value set by script may not count as an edit for `change`, which
+      // the browser fires before blur; send it here if it did not come.
+      el.value = was.value;
+      var changed = false;
+      el.addEventListener("change", () => { changed = true; }, { once: true });
+      el.addEventListener("blur", () => { if (!changed && el.value !== el.defaultValue) el.dispatchEvent(new Event("change", { bubbles: true })); }, { once: true });
+    }
+    try { if (was.start != null) el.setSelectionRange(was.start, was.end); } catch { /* number inputs have no selection */ }
+  };
+
   var render = (html) => {
     observer?.disconnect();
+    var was = fieldInUse();
     root.innerHTML = html;
+    restore(was);
     drawCharts(root);
     enhanceMenus(root);
     enhancePickers(root, suggest);
@@ -570,6 +689,8 @@ export function runFrame(root, port, keys, own) {
     var target = e.target;
     var go = target.closest("[data-go]");
     if (go) { e.preventDefault(); port.post({ t: "go", path: go.dataset.go || "" }); return; }
+    var ref = target.closest("[data-ref]");
+    if (ref) { e.preventDefault(); port.post({ t: "ref", ref: ref.dataset.ref || "" }); return; }
     var note = target.closest("[data-note]");
     if (note) { e.preventDefault(); port.post({ t: "note", id: note.dataset.note || "" }); return; }
     var url = target.closest("[data-url]");
@@ -587,7 +708,7 @@ export function runFrame(root, port, keys, own) {
   });
   root.addEventListener("change", (e) => {
     var input = e.target;
-    if (!input.matches("input[data-action], select[data-action]")) return;
+    if (!input.matches("input[data-action], select[data-action], textarea[data-action]")) return;
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;
     port.post({ t: "act", action: input.dataset.action, data });

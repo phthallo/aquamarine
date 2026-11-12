@@ -120,13 +120,21 @@ export function sandboxedFrame(kind: FrameKind): Frame {
   // again and gets the last look and HTML back. A load the app did not
   // start by setting srcdoc (a move, or the frame navigating itself) gets
   // the frame's own document again first, so the port only goes to that.
+  // A new frame paints a blank opaque page until its look and HTML arrive,
+  // which flashes white on a dark theme, so it stays hidden until the frame
+  // reports the keys of its first render.
+  iframe.style.visibility = "hidden";
   iframe.addEventListener("load", () => {
     channel?.port1.close();
     channel = null;
+    iframe.style.visibility = "hidden";
     if (!fresh) { fresh = true; iframe.srcdoc = doc; return; }
     fresh = false;
     channel = new MessageChannel();
-    channel.port1.onmessage = (e) => toHost?.(e.data);
+    channel.port1.onmessage = (e) => {
+      if (e.data?.t === "keys") iframe.style.visibility = "";
+      toHost?.(e.data);
+    };
     iframe.contentWindow?.postMessage({ t: "view", source: SCRIPT }, "*", [channel.port2]);
     const style = styleMessage(kind);
     if (style) send(style);
@@ -180,9 +188,12 @@ export interface FrameHandlers {
   url(url: string): void;
   command(name: string): void;
   act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null): void;
-  suggest(kind: string, text: string, exclude: string[]): unknown[];
+  suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
+  ref?(extensionId: string, recordId: string): void;
   height?(px: number): void;
 }
+
+const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 
 const str = (v: unknown, max = 2000) => (typeof v === "string" && v.length <= max ? v : null);
 const strings = (v: unknown, count: number, max: number) =>
@@ -240,9 +251,10 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         const allowed = activated() && asked.length < SUGGEST_LIMIT;
         if (allowed) asked.push(now);
         const options = allowed ? handlers.suggest(kind, str(m.text, 200) ?? "", strings(m.exclude, 500, 200)) : [];
-        frame.post({ t: "suggested", id: m.id, options });
+        Promise.resolve(options).catch(() => []).then((found) => frame.post({ t: "suggested", id: m.id, options: found }));
         break;
       }
+      case "ref": { const ref = REF.exec(str(m.ref, 200) ?? ""); if (ref && activated()) handlers.ref?.(ref[1], ref[2]); break; }
       case "keys": keys = strings(m.keys, 200, 20); break;
       // Never 0: browsers skip rendering for a cross-origin frame with no
       // visible area, which holds back the resize observer that grows it.

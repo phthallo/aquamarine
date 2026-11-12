@@ -156,6 +156,9 @@ export class Api {
   // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31.
   calendar(from: string, to: string) { return this.get<Calendar>("/calendar", { from, to }); }
   taggedEvents(tag: string) { return this.get<CalendarEvent[]>("/calendar_events", { tag }); }
+  event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
+  // Plain events only: the device's link index finds the encrypted ones.
+  eventsLinking(ref: string) { return this.get<CalendarEvent[]>("/calendar_events", { reference: ref }); }
   // An encrypted event's id is bound into its ciphertext, so this device picks it.
   async createEvent(attrs: Partial<CalendarEvent>) {
     const id = (await this.sealing?.encrypts("calendar_events")) ? crypto.randomUUID() : null;
@@ -181,6 +184,7 @@ export class Api {
 
   // Records
   tasks() { return this.get<Task[]>("/tasks"); }
+  tasksLinking(ref: string) { return this.get<Task[]>("/tasks", { reference: ref }); }
   // Archived projects come too, so the projects screen can restore them.
   projects() { return this.get<Project[]>("/projects", { archived: "1" }); }
   project(id: string) { return this.get<Project>(`/projects/${id}`); }
@@ -383,7 +387,15 @@ export class Api {
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
-  applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
+  // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
+  async applyAiAction(action: AiAction) {
+    if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
+      return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
+    }
+    const id = crypto.randomUUID();
+    const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
+    return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: { id, ciphertext, key_version } });
+  }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }

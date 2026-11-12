@@ -55,8 +55,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
 
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
-    const label = referenceLabel(claim.prefix, match.title);
-    const raw = referenceMarkdown(claim.prefix, match.title, claim.extensionId, match.id);
+    const label = referenceLabel(claim.prefix, match.saved ?? match.title);
+    const raw = referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id);
     const tr = view.state.tr.replaceWith(from, to, schema.nodes.reference.create({ raw, href: referenceHref(claim.extensionId, match.id), label }));
     view.dispatch(tr.insertText(" ", tr.mapping.map(to)).scrollIntoView());
     view.focus();
@@ -125,7 +125,11 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       onKey: picker.key,
       referenceLabel: (href, saved) => {
         const ref = parseReference(href);
-        return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve(saved);
+        return ref && props.references ? props.references.label(ref.extensionId, ref.recordId, saved) : Promise.resolve({ text: saved, icon: null });
+      },
+      referenceSaved: (href, saved) => {
+        const ref = parseReference(href);
+        return ref && props.references ? props.references.saved(ref.extensionId, ref.recordId, saved) : { text: saved, icon: null };
       }
     });
     view.dom.addEventListener("blur", (e) => {
@@ -220,7 +224,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
   let view: SourceView | undefined;
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
     if (!view) return;
-    const insert = `${referenceMarkdown(claim.prefix, match.title, claim.extensionId, match.id)} `;
+    const insert = `${referenceMarkdown(claim.prefix, match.saved ?? match.title, claim.extensionId, match.id)} `;
     view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, scrollIntoView: true, userEvent: "input.complete" });
     view.focus();
   });

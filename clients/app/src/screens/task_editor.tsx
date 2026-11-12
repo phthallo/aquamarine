@@ -8,7 +8,10 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { AlignLeft, CalendarX2, Check, Clock, FileText, Flag, Folder, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
+import { AlignLeft, CalendarX2, Check, Clock, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
+import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
+import { coreRef } from "../links";
+import { openRecord } from "./open_reference";
 
 const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
 const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
@@ -74,6 +77,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const [tags, setTags] = createSignal((task.tags || []).join(", "));
   const [category, setCategory] = createSignal(task.category || "");
   const [location, setLocation] = createSignal(task.location || "");
+  const [refs, setRefs] = createSignal<string[]>(task.record_refs || []);
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
   const [subtasks, setSubtasks] = createSignal<Task[]>([]);
   const [pending, setPending] = createSignal<string[]>([]);
@@ -147,13 +151,18 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       recurrence: recurrence() || null,
       tags: splitTags(tags()),
       category: category().trim(),
-      location: location().trim()
+      location: location().trim(),
+      record_refs: refs()
     };
   }
 
   // Saves first so edits made in the sheet are not lost on the way out.
   async function openPage() {
     if (await save()) window.location.hash = `#/page/${pageId()}`;
+  }
+  async function openRef(ref: string) {
+    const parts = refParts(ref);
+    if (parts && await save()) openRecord(props.store, hashNav, parts[0], parts[1]);
   }
 
   async function save() {
@@ -285,6 +294,14 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       </EditorRow>
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="task" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} />
+      </EditorRow>
+      <EditorRow icon={<Link2 />}>
+        <Field id="task-record_refs" label="Linked">
+          <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={refs()} onChange={setRefs} onOpen={openRef} />
+        </Field>
+        <Show when={id}>
+          <LinkedFrom store={props.store} self={coreRef("task", id!)} onOpen={openRef} />
+        </Show>
       </EditorRow>
       <EditorRow icon={<AlignLeft />}>
         <Field id="task-notes" label="Notes">

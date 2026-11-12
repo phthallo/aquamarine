@@ -8,11 +8,13 @@ class McpWorkspace
   TEXT = { type: "string" }.freeze
   ID = { type: "string", description: "The record's id" }.freeze
   TAGS = { type: "array", items: { type: "string" }, description: "Tag names; replaces the record's tags" }.freeze
+  RECORD_REFS = { type: "array", maxItems: RecordRefs::LIMIT, items: { type: "string" },
+                  description: "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links" }.freeze
 
   TASK_FIELDS = {
     title: TEXT, notes: { type: "string", description: "Markdown" }, priority: { type: "integer", minimum: 0, maximum: 3 },
     due_on: { type: "string", description: "YYYY-MM-DD" }, scheduled_at: { type: "string", description: "ISO 8601 time" },
-    duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS
+    duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS, record_refs: RECORD_REFS
   }.freeze
 
   PAGE_FIELDS = { title: TEXT, body: { type: "string", description: "Markdown; Obsidian frontmatter is kept" }, parent_id: ID, tags: TAGS }.freeze
@@ -28,7 +30,7 @@ class McpWorkspace
 
   EVENT_FIELDS = {
     title: TEXT, starts_at: { type: "string", description: "ISO 8601 time" }, ends_at: { type: "string", description: "ISO 8601 time" },
-    all_day: { type: "boolean" }, location: TEXT, meeting_url: TEXT, tags: TAGS
+    all_day: { type: "boolean" }, location: TEXT, meeting_url: TEXT, tags: TAGS, record_refs: RECORD_REFS
   }.freeze
 
   TOOLS = {
@@ -192,7 +194,9 @@ class McpWorkspace
     collection && @account.core_install&.encrypted?(collection)
   end
 
-  def run(name, args)
+  # `sealed`: an event's id, ciphertext and key_version, encrypted by the app
+  # when the user accepted the AI's events_create on an encrypted calendar.
+  def run(name, args, sealed: nil)
     if (install, tool = extension_tools[name])
       return answer(run_extension(install, tool, args))
     end
@@ -229,7 +233,7 @@ class McpWorkspace
       from = args[:from].present? ? Date.parse(args[:from]) : Time.zone.today
       to = args[:to].present? ? Date.parse(args[:to]) : from + 13
       @account.calendar_events.includes(:tags).occurring(from.beginning_of_day, (to + 1).beginning_of_day).first(500).map { serialize(_1) }
-    when "events_create" then serialize(@account.calendar_events.create!(event_attrs(args)))
+    when "events_create" then serialize(sealed ? create_sealed_event(args, sealed) : @account.calendar_events.create!(event_attrs(args)))
     when "events_update"
       event = @account.calendar_events.find(args[:id])
       event.update!(event_attrs(args))
@@ -357,7 +361,15 @@ class McpWorkspace
     attrs[:page_id] = @account.pages.find(args[:page_id]).id if args[:page_id].present?
     attrs[:parent_id] = @account.tasks.find(args[:parent_id]).id if args[:parent_id].present?
     attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs[:record_refs] = RecordRefs.from_param(args[:record_refs]) if args.key?(:record_refs)
     attrs
+  end
+
+  def create_sealed_event(args, sealed)
+    event = @account.calendar_events.new(event_attrs(args.except(*CalendarEvent.sealed_fields.map(&:to_sym))).merge(id: sealed[:id]))
+    event.assign_ciphertext(sealed[:ciphertext], sealed[:key_version])
+    event.save!
+    event
   end
 
   def event_attrs(args)
@@ -367,6 +379,7 @@ class McpWorkspace
       attrs[key] = Time.zone.parse(args[key].to_s) or raise ArgumentError, "#{key} is not a time"
     end
     attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs[:record_refs] = RecordRefs.from_param(args[:record_refs]).join(",") if args.key?(:record_refs)
     attrs
   end
 

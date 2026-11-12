@@ -38,6 +38,9 @@ import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sideba
 export interface Screen {
   el: HTMLElement;
   update?: () => void;
+  // Shows another route in place and answers true, or answers false to be
+  // rebuilt for it.
+  show?: (route: string) => boolean;
   dispose?: () => void;
   shortcut?: (e: KeyboardEvent) => boolean;
   // The screen's own actions, listed first in the palette.
@@ -178,6 +181,12 @@ export function Shell(props: { store: Store }) {
       return;
     }
     if (next === route() && screen && !force) return;
+    if (!force && screen?.show?.(next)) {
+      setRoute(next);
+      ws.setRoute(next);
+      ws.main.scrollTop = 0;
+      return;
+    }
     screen?.dispose?.();
     setRoute(next);
     ws.setRoute(next);

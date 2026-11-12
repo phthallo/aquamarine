@@ -4,9 +4,10 @@ import type { OnboardingStep, PagePublication, Publication, PublicationSettings 
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor } from "./collection_keys";
+import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, Sealing } from "./sealing";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
@@ -344,7 +345,7 @@ export class Store extends EventTarget {
 
   // Forgets the token and the workspace data on this device.
   dropSession() {
-    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile"]) this.write(key, null);
+    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -352,6 +353,7 @@ export class Store extends EventTarget {
     this.accounts = [];
     this.clearRecords();
     forgetKeys(this)?.catch(() => {});
+    forgetLinkIndex(this);
   }
 
   switchWorkspace(id: string) {
@@ -577,7 +579,7 @@ export class Store extends EventTarget {
     // An encrypted event's text is sealed as a whole, so a change to one
     // field sends them all.
     if (known && EVENT_FIELDS.some((f) => f in attrs)) {
-      attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? ""])), ...attrs };
+      attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? (f === "record_refs" ? [] : "")])), ...attrs };
     }
     const external = known != null && known.source != null && known.source !== "aquamarine";
     this.enqueue({ kind: "event.update", id, attrs, ...(external ? { external } : {}) });
@@ -593,6 +595,14 @@ export class Store extends EventTarget {
       return;
     }
     this.enqueue({ kind: "event.delete", id });
+  }
+
+  // Events of the days this device last fetched, each once.
+  cachedEvents(): CalendarEvent[] {
+    const all = [...[...this.calendars.values()].flatMap((c) => c.days), ...(this.today ? [{ events: this.today.events }] : [])];
+    const byId = new Map<string, CalendarEvent>();
+    for (const day of all) for (const e of day.events) if (!byId.has(e.id)) byId.set(e.id, e);
+    return [...byId.values()];
   }
 
   private findEvent(id: string, days: CalendarDay[]): CalendarEvent | undefined {

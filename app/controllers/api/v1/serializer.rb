@@ -5,7 +5,7 @@ module Api::V1::Serializer
     case record
     when Task
       record.slice(:id, :title, :notes, :status, :priority, :duration_minutes, :due_on, :scheduled_at, :recurrence, :board_column,
-        :location, :category, :project_id, :parent_id, :page_id, :completed_at, :paused_at, :position, :created_at, :updated_at)
+        :location, :category, :record_refs, :project_id, :parent_id, :page_id, :completed_at, :paused_at, :position, :created_at, :updated_at)
         .merge(tags: record.tags.map(&:name), scheduled_end: record.scheduled_end)
     when Project then record.slice(:id, :name, :color, :keyword, :page_id, :position, :archived_at, :updated_at)
     when Page
@@ -23,7 +23,7 @@ module Api::V1::Serializer
                publications: record.publications.map { { title: _1.title, path: _1.path, live: _1.live? } })
     when CalendarEvent
       record.slice(:id, :title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :source, :task_id, :extension_id, :record_id, :recurrence, :updated_at)
-        .merge(tags: record.tags.map(&:name)).merge(sealed_fields(record))
+        .merge(tags: record.tags.map(&:name), record_refs: record.ref_list).merge(sealed_fields(record))
     when FocusSession then record.slice(:id, :task_id, :started_at, :ended_at, :planned_minutes, :outcome, :auto_extend)
       .merge(task_title: record.task&.title, task_scheduled_at: record.task&.scheduled_at)
     when Routine

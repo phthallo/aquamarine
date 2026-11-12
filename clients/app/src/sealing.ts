@@ -7,7 +7,8 @@ import { CORE, keysFor, type KeyOwner, type StoredRecord } from "./collection_ke
 import { derivedFields } from "./markdown";
 
 export const PAGE_FIELDS = ["body"] as const;
-export const EVENT_FIELDS = ["title", "location", "meeting_url"] as const;
+// record_refs is a list in the API and joined with commas when sealed.
+export const EVENT_FIELDS = ["title", "location", "meeting_url", "record_refs"] as const;
 
 type Row = Record<string, any>;
 
@@ -77,6 +78,7 @@ export class Sealing {
       delete row.key_version;
       if (data) for (const f of fields) row[f] = typeof data[f] === "string" ? data[f] : "";
       else row.locked = true;
+      if (records[i].collection === "calendar_events") row.record_refs = data && row.record_refs ? row.record_refs.split(",") : [];
     });
     return json;
   }
@@ -103,7 +105,8 @@ export class Sealing {
     const rest = { ...attrs };
     const data: Record<string, string> = {};
     for (const f of EVENT_FIELDS) {
-      data[f] = typeof rest[f] === "string" ? rest[f] : "";
+      const value = rest[f];
+      data[f] = typeof value === "string" ? value : Array.isArray(value) ? value.join(",") : "";
       delete rest[f];
     }
     return { ...rest, ...(await this.seal("calendar_events", id, data)) };

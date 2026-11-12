@@ -16,6 +16,7 @@ import { note } from "../notify";
 import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
+import { openRecord } from "../screens/open_reference";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -23,7 +24,7 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input"
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -42,8 +43,19 @@ export function viewRoute(extensionId: string, viewId: string, path = "") {
 
 // Builds the screen for ext/<extension>/<view>/<path>.
 export function extensionViewScreen(store: Store, nav: Nav, route: string): Screen {
-  const [, extensionId = "", viewId = "", ...rest] = route.split("/");
-  return mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={extensionId} viewId={viewId} path={rest.join("/")} />, "page ext-view");
+  const parse = (r: string) => { const [, ext = "", view = "", ...rest] = r.split("/"); return { ext, view, path: rest.join("/") }; };
+  const first = parse(route);
+  const [path, setPath] = createSignal(first.path);
+  const screen = mountScreen(() => <ExtensionView store={store} nav={nav} extensionId={first.ext} viewId={first.view} path={path()} />, "page ext-view");
+  // Another path of the same view renders into the same frame, so the old
+  // content stays until the new one replaces it.
+  const show = (next: string) => {
+    const { ext, view, path: nextPath } = parse(next);
+    if (ext !== first.ext || view !== first.view) return false;
+    setPath(nextPath);
+    return true;
+  };
+  return { ...screen, show };
 }
 
 function typing(target: EventTarget | null) {
@@ -76,7 +88,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   }
   // Renders when the extension starts, when its records change and when its
   // pane changes size class, not on every sync.
-  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size], load));
+  createEffect(on([() => !!entry(), () => store().extensionRecordsVersion, size, () => props.path], load));
 
   let frame: Frame | null = null;
   let link: ReturnType<typeof connectFrame> | null = null;
@@ -94,6 +106,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           yes.then((ok) => { if (ok) act(action, data); });
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
+        ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -101,6 +101,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_190000) do
     t.string "extension_id"
     t.string "record_id"
     t.string "recurrence"
+    t.text "record_refs", default: "", null: false
     t.index ["account_id", "extension_id", "record_id"], name: "idx_on_account_id_extension_id_record_id_0663e6a37b"
     t.index ["account_id", "recurrence"], name: "index_calendar_events_on_account_id_and_recurrence", where: "(recurrence IS NOT NULL)"
     t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"
@@ -619,6 +620,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_190000) do
     t.string "location"
     t.string "category"
     t.integer "duration_before_focus"
+    t.string "record_refs", default: [], null: false, array: true
     t.index ["account_id", "due_on"], name: "index_tasks_on_account_id_and_due_on"
     t.index ["account_id", "scheduled_at"], name: "index_tasks_on_account_id_and_scheduled_at"
     t.index ["account_id", "status", "position"], name: "index_tasks_on_account_id_and_status_and_position"

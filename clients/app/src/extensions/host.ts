@@ -22,7 +22,9 @@ import type { CalendarEvent, Page, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
-import { referenceLabel, referencesIn } from "../references";
+import { referenceLabel } from "../references";
+import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
+import { linkIndexFor, refsIn } from "../link_index";
 import * as cc from "../collection_crypto";
 
 const CODE_LIMIT = 512 * 1024;
@@ -40,6 +42,7 @@ const FOLDER = ".aquamarine/extensions";
 const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
 const REFERENCE_LIMIT = 8;
+const LINK_SCAN_LIMIT = 500;
 
 export type Source = "index" | "folder";
 
@@ -55,7 +58,8 @@ export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
 export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
-export interface ReferenceMatch { id: string; title: string; subtitle: string | null }
+// `saved` is the name written into the note when it must not be the title.
+export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
 // What a view's action may answer: a path in the same view to open, and a
 // status line, optionally with a button that runs another action.
 export interface ViewResult { go?: string; toast?: string | { text?: string; undo?: { action?: string; value?: unknown; label?: string } } }
@@ -367,6 +371,21 @@ export class ExtensionHost extends EventTarget {
     this.changed();
   }
 
+  // Scopes an enabled extension's manifest asks for beyond its token's, as
+  // after an update; it does not start until they are granted.
+  missingScopes(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext || !this.list(this.enabledKey).includes(id)) return [];
+    const granted = this.list(this.key("ext_scopes", id));
+    return ext.manifest.scopes.filter((s) => !granted.includes(s));
+  }
+
+  // A new token with the manifest's scopes in place of the old one.
+  async grantScopes(id: string) {
+    await this.disable(id);
+    await this.enable(id);
+  }
+
   // Stops the extension and revokes its token on the server.
   async disable(id: string) {
     this.stop(id);
@@ -407,7 +426,7 @@ export class ExtensionHost extends EventTarget {
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
     const added = manifest.scopes.filter((s) => !granted.includes(s));
-    if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
+    if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
     // An extension granted notes or calendar access reads and writes them
     // decrypted, as the app does; the keys never enter its frame.
@@ -650,16 +669,51 @@ export class ExtensionHost extends EventTarget {
   // Notes that refer to an extension's record: the server finds them in the
   // bodies it can read, this device in the encrypted bodies it decrypted.
   async mentioning(extensionId: string, recordId: string): Promise<Page[]> {
-    const ref = `${extensionId}/${recordId}`;
-    const found = await this.store.api.pagesReferring(ref);
-    const seen = new Set(found.map((p) => p.id));
-    const local = this.store.pageList.filter((p) => !seen.has(p.id) && !p.archived_at && typeof p.body === "string" && referencesIn(p.body).includes(ref));
-    return [...local, ...found].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+    return notesLinking(this.store, `${extensionId}/${recordId}`);
   }
 
-  // The current label of the record a note refers to, or null when it cannot
-  // be read: the extension is off, the record is gone, or its key is locked.
+  // Records of running extensions that link `ref`, through the fields their
+  // manifest's `links` name. Each collection is read as its extension, so
+  // encrypted records are searched on the device; only the newest
+  // LINK_SCAN_LIMIT of each are looked at.
+  async recordsLinking(ref: string): Promise<Backlink[]> {
+    const found = await Promise.all([...this.running.values()].flatMap((ext) => ext.manifest.links.map(async (link) => {
+      // What one record links and how its backlink reads, or null when it
+      // names no record to show.
+      const entry = (id: string, data: Record<string, unknown>) => {
+        const target = link.record ? [data[link.record]].flat()[0] : id;
+        if (typeof target !== "string" || !/^[\w-]{1,64}$/.test(target)) return null;
+        const title = typeof data[link.title] === "string" ? (data[link.title] as string).replace(/\s+/g, " ").trim() : "";
+        const label = title.length > 80 ? `${title.slice(0, 79)}…` : title || ext.manifest.name;
+        return { refs: link.fields.flatMap((f) => refsIn(data[f])), target: `${ext.manifest.id}/${target}`, label };
+      };
+      const keys = await this.collectionKeys(ext, link.collection);
+      if (keys) {
+        const rows = await linkIndexFor(this.store).linking({
+          key: `${ext.manifest.id}/${link.collection} ${JSON.stringify(link)}`,
+          api: ext.api,
+          path: recordsPath(ext, link.collection),
+          extensionId: ext.manifest.id,
+          collection: link.collection,
+          keys,
+          entry
+        }, ref).catch(() => []);
+        return rows.map((e) => ({ ref: e.target, label: e.label, kind: "record" as const }));
+      }
+      const rows = await (HANDLERS["records.list"].call(this, ext, [link.collection, { limit: LINK_SCAN_LIMIT }]) as Promise<StoredRecord[]>).catch(() => []);
+      return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+        const e = entry(row.id, row.data || {});
+        return e && e.refs.includes(ref) ? [{ ref: e.target, label: e.label, kind: "record" as const }] : [];
+      });
+    })));
+    return found.flat();
+  }
+
+  // The current label of a linked record, or null when it cannot be read:
+  // the extension is off, the record is gone, or its key is locked.
   async currentReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
+    const core = parseCoreRef(`${extensionId}/${recordId}`);
+    if (core) return coreLabel(this.store, core.kind, core.id);
     const entry = this.referenceFor(extensionId, label);
     const ext = this.running.get(extensionId);
     if (!entry || !ext) return null;
@@ -786,7 +840,9 @@ const HANDLERS: Record<string, Handler> = {
   async "calendar.update"(ext, [eventId, attrs]) {
     const current = await ownEvent(this.store, ext, eventId);
     const a = eventAttrs(attrs);
-    const text = ["title", "location", "meeting_url"].some((f) => f in a) ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "" } : {};
+    const text = ["title", "location", "meeting_url"].some((f) => f in a)
+      ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", record_refs: current.record_refs ?? [] }
+      : {};
     return this.store.api.updateEvent(current.id, { ...text, ...a });
   },
   async "calendar.delete"(ext, [eventId]) {

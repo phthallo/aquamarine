@@ -5,7 +5,9 @@ class CalendarEvent < ApplicationRecord
   include Synced
   include Sealed
 
-  seals :calendar_events, :title, :location, :meeting_url
+  # record_refs is sealed too: which people or records an event is with is
+  # as private as its title. It holds the refs joined with commas.
+  seals :calendar_events, :title, :location, :meeting_url, :record_refs
 
   SOURCES = %w[aquamarine google].freeze
   RECURRENCES = %w[yearly].freeze
@@ -19,6 +21,15 @@ class CalendarEvent < ApplicationRecord
   validates :extension_id, format: { with: /\A[a-z0-9][a-z0-9-]{1,63}\z/ }, allow_nil: true
   validates :record_id, format: { with: /\A[\w-]{1,64}\z/ }, allow_nil: true
   validate :ends_after_start
+  validate -> { errors.add(:record_refs, "must be at most #{RecordRefs::LIMIT} \"<extension>/<record id>\" links") unless RecordRefs.valid?(ref_list) }, unless: :sealed?
+
+  def ref_list
+    record_refs.to_s.split(",")
+  end
+
+  def ref_list=(refs)
+    self.record_refs = refs.join(",")
+  end
 
   scope :between, ->(from, to) { where("starts_at < ? AND ends_at > ?", to, from).order(:starts_at) }
   scope :external, -> { where.not(source: "aquamarine") }

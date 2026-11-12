@@ -55,9 +55,9 @@ class Ai::Toolbox
   end
 
   def tools
-    # Without a key ring the assistant cannot write encrypted notes or events:
-    # a proposal would keep their text in plain form, and applying it raises
-    # Locked.
+    # Without a key ring the assistant cannot change encrypted notes or
+    # events: undo would keep their old text in plain form. A new event is
+    # sealed by the app when the user accepts it (Ai::Executor).
     @tools ||= workspace_tools.reject { Current.key_ring.nil? && sealed_core_write?(_1.name) } + search_tools + remote_tools
   end
 
@@ -119,7 +119,7 @@ class Ai::Toolbox
   # Tools whose arguments or undo snapshot hold a note's body or an event's text.
   SEALED_TEXT_TOOLS = {
     "notes_create" => "pages", "notes_update" => "pages", "notes_publish" => "pages",
-    "events_create" => "calendar_events", "events_update" => "calendar_events", "events_delete" => "calendar_events"
+    "events_update" => "calendar_events", "events_delete" => "calendar_events"
   }.freeze
 
   def sealed_core_write?(name)

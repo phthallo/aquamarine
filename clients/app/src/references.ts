@@ -33,11 +33,19 @@ export function referenceMarkdown(prefix: string, title: string, extensionId: st
   return `[${referenceLabel(prefix, title).replace(/[[\]\\]/g, "\\$&")}](${referenceHref(extensionId, recordId)})`;
 }
 
-// A prefix the person is typing: at the start of the text or after a space
-// or an opening bracket, followed by the start of a name.
-export function typedReference(before: string, prefixes: string[]): { prefix: string; query: string; length: number } | null {
-  if (!prefixes.length) return null;
+// Words a reference keyword cannot be, since "<word>:" starts a link.
+export const RESERVED_KEYWORDS = ["aquamarine", "data", "file", "ftp", "http", "https", "javascript", "mailto", "tel"];
+
+// A trigger the person is typing, a prefix such as "@" or a keyword such as
+// "people:", at the start of the text or after a space or an opening
+// bracket, followed by the start of a name. `trigger` is a keyword in lower case.
+export function typedReference(before: string, prefixes: string[], keywords: string[] = []): { trigger: string; query: string; length: number } | null {
   const chars = prefixes.map((p) => p.replace(/[$^]/g, "\\$&")).join("");
-  const m = before.match(new RegExp(`(?:^|[\\s(])([${chars}])([^\\s${chars}\\[\\]()]{0,40})$`, "u"));
-  return m ? { prefix: m[1], query: m[2], length: m[1].length + m[2].length } : null;
+  if (chars) {
+    const m = before.match(new RegExp(`(?:^|[\\s(])([${chars}])([^\\s${chars}\\[\\]()]{0,40})$`, "u"));
+    if (m) return { trigger: m[1], query: m[2], length: m[1].length + m[2].length };
+  }
+  if (!keywords.length) return null;
+  const m = before.match(new RegExp(`(?:^|[\\s(])(${keywords.join("|")}):([^\\s\\[\\]()]{0,40})$`, "iu"));
+  return m ? { trigger: `${m[1].toLowerCase()}:`, query: m[2], length: m[1].length + 1 + m[2].length } : null;
 }

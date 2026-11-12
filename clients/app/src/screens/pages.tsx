@@ -20,6 +20,9 @@ import { hostFor } from "../extensions/host";
 import { parseReference } from "../references";
 import { openRecord } from "./open_reference";
 import type { ReferenceSource } from "./reference_picker";
+import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
+import { LinkedFrom, refParts } from "./record_links_field";
+import { fillPill } from "../extensions/icons";
 
 // Opens the record a reference link names in its extension's tab.
 function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
@@ -350,6 +353,7 @@ function PageEditor(props: PageViewProps) {
       >
         <Editor
           store={props.store}
+          pageId={serverId()}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
@@ -370,10 +374,21 @@ function PageEditor(props: PageViewProps) {
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
+function Editor(props: { store: Store; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
   const store = useStore(props.store);
   const host = hostFor(props.store);
-  const references: ReferenceSource | null = host && { claims: () => host.references(), find: (claim, query) => host.findReferences(claim, query), label: (extensionId, recordId, saved) => host.currentReferenceLabel(extensionId, recordId, saved) };
+  const references: ReferenceSource = {
+    claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
+    find: async (claim, query) => {
+      const [found, saved] = await Promise.all([
+        claim.extensionId === CORE ? coreMatches(props.store, claim.keyword as CoreKind, query, props.pageId) : host ? host.findReferences(claim, query) : [],
+        savedName(props.store, claim)
+      ]);
+      return saved ? found.map((m) => ({ ...m, saved })) : found;
+    },
+    label: (extensionId, recordId, saved) => referencePill(props.store, extensionId, recordId, saved),
+    saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
+  };
   const initial = properties(props.body);
   const [tags, setTags] = createSignal(splitTags(initial.tags || "").join(", "));
   const [category, setCategory] = createSignal(initial.category || "");
@@ -426,17 +441,14 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   // The label saved in the note is what other apps show; here a reference
   // shows its record's current name, or that the record cannot be read.
   createEffect(on(html, () => {
-    const host = hostFor(props.store);
     for (const link of prose?.querySelectorAll<HTMLAnchorElement>("a.ref") || []) {
       const ref = parseReference(`aquamarine:${link.dataset.ref}`);
       const saved = link.textContent || "";
       link.dataset.label = saved;
-      const shown = ref && host ? host.currentReferenceLabel(ref.extensionId, ref.recordId, saved) : Promise.resolve(null);
-      shown.then((label) => {
-        if (!link.isConnected) return;
-        link.textContent = label ?? "Not available";
-        link.classList.toggle("missing", label == null);
-        link.title = label == null ? `${saved} cannot be read right now` : "";
+      if (ref) fillPill(link, savedPill(props.store, ref.extensionId, ref.recordId, saved), saved);
+      const shown = ref ? referencePill(props.store, ref.extensionId, ref.recordId, saved) : Promise.resolve(null);
+      shown.then((pill) => {
+        if (link.isConnected) fillPill(link, pill, saved);
       });
     }
   }));
@@ -495,6 +507,10 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
           )}</For>
         </div>
       </Show>
+      <LinkedFrom store={props.store} self={coreRef("note", props.pageId)} onOpen={(ref) => {
+        const parts = refParts(ref);
+        if (parts) openRecord(props.store, props.nav, parts[0], parts[1]);
+      }} />
     </section>
   );
 }

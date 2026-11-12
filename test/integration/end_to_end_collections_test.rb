@@ -236,6 +236,14 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :created
     get "/api/v1/extensions/recipes/records/recipes/#{id}", headers: bearer(token)
     assert_equal "Banana nut bread", json.dig("data", "name")
+
+    # A device keeps its own index of what encrypted records link: it lists
+    # every one's id and updated_at, then reads only those it lacks.
+    get "/api/v1/extensions/recipes/records/recipes", params: { stamps: 1 }, headers: @desktop
+    assert_equal 4, json.size
+    assert_equal [ "id", "updated_at" ], json.first.keys
+    get "/api/v1/extensions/recipes/records/recipes", params: { ids: "#{id},not-a-uuid" }, headers: @desktop
+    assert_equal [ [ id, ciphertext ] ], json.map { [ _1["id"], _1["ciphertext"] ] }
   end
 
   test "a token cannot use a collection it carries no key for" do
@@ -284,7 +292,7 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   def page_text
-    ActiveRecord::Base.connection.select_rows("SELECT body FROM pages UNION ALL SELECT title || coalesce(location, '') || coalesce(meeting_url, '') FROM calendar_events").flatten.join("\n") + stored_text
+    ActiveRecord::Base.connection.select_rows("SELECT body FROM pages UNION ALL SELECT title || coalesce(location, '') || coalesce(meeting_url, '') || record_refs FROM calendar_events").flatten.join("\n") + stored_text
   end
 
   test "sealed pages: the server stores only ciphertext, a key token reads and writes them, and the app's session cannot write plain text" do
@@ -357,14 +365,15 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
   test "sealed calendar events keep their text off the server, and events from Google stay plain" do
     starts = 1.day.from_now.change(hour: 12)
-    lunch = @account.calendar_events.create!(title: "Lunch with Anna", location: "Oslo", starts_at: starts, ends_at: starts + 1.hour)
+    lunch = @account.calendar_events.create!(title: "Lunch with Anna", location: "Oslo", record_refs: "people/anna-1,recipes/soup-2", starts_at: starts, ends_at: starts + 1.hour)
     google = @account.calendar_events.create!(title: "Standup", source: "google", starts_at: starts, ends_at: starts + 1.hour)
-    seal_core("calendar_events", %w[title location meeting_url])
+    seal_core("calendar_events", %w[title location meeting_url record_refs])
     assert_equal "Standup", google.reload.title
     assert lunch.reload.sealed?
     offered = Ai::Toolbox.new(@user, @account).tools.map(&:name)
     assert_includes offered, "events_list"
-    refute_includes offered, "events_delete", "the in-app assistant holds no key, so it cannot propose event changes"
+    refute_includes offered, "events_delete", "the in-app assistant holds no key, so undo could not keep the old text sealed"
+    assert_includes offered, "events_create", "the app encrypts a new event when the user accepts it"
 
     id = SecureRandom.uuid
     ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "calendar_events" ]], { title: "Therapy", location: "", meeting_url: "" }.to_json, sealed_aad(id, "calendar_events", 1))
@@ -372,14 +381,41 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
       params: { id: id, ciphertext: ciphertext, key_version: 1, starts_at: starts.iso8601, ends_at: (starts + 1.hour).iso8601 }.to_json
     assert_response :created, response.body
     assert_nil json["title"]
+    assert_nil json["record_refs"]
     post "/api/v1/calendar_events", headers: @desktop, params: { title: "Plain", starts_at: starts.iso8601, ends_at: (starts + 1.hour).iso8601 }.to_json
     assert_response :forbidden
+    patch "/api/v1/calendar_events/#{id}", headers: @desktop, params: { record_refs: [ "people/anna-1" ] }.to_json
+    assert_response :forbidden, "a plain list of linked records would sit next to the ciphertext"
+    patch "/api/v1/calendar_events/#{id}", headers: @desktop, params: { ciphertext: ciphertext, key_version: 1, record_refs: [ "people/anna-1" ] }.to_json
+    assert_response :bad_request
+    get "/api/v1/calendar_events", headers: @desktop, params: { reference: "people/anna-1" }
+    assert_not_includes json.map { _1["id"] }, id, "the device finds sealed events' links in its own index"
+    get "/api/v1/extensions/aquamarine/encryption/calendar_events/records", headers: @desktop, params: { stamps: 1 }
+    assert_includes json.map { _1["id"] }, id
+    get "/api/v1/extensions/aquamarine/encryption/calendar_events/records", headers: @desktop, params: { ids: id }
+    assert_equal [ ciphertext ], json.map { _1["ciphertext"] }
+
+    @user.update!(ai_enabled: true)
+    run = @user.ai_runs.create!(account: @account, prompt: "x", status: "done")
+    proposal = run.ai_actions.create!(user: @user, account: @account, tool: "events_create", summary: "Create event",
+      arguments: { "title" => "Dentist", "starts_at" => starts.iso8601, "ends_at" => (starts + 1.hour).iso8601 })
+    post "/api/v1/ai/actions/#{proposal.id}/apply", headers: @desktop
+    assert_response :conflict
+    assert_equal "proposed", proposal.reload.status, "an event the app did not encrypt stays proposed"
+    event_id = SecureRandom.uuid
+    sealed = { id: event_id, key_version: 1, ciphertext: CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "calendar_events" ]],
+      { title: "Dentist", location: "", meeting_url: "" }.to_json, sealed_aad(event_id, "calendar_events", 1)) }
+    post "/api/v1/ai/actions/#{proposal.id}/apply", headers: @desktop, params: { sealed: sealed }.to_json
+    assert_response :success, response.body
+    assert_equal "applied", json["status"]
+    assert @account.calendar_events.find(event_id).sealed?
 
     _, token = key_token([ [ Sealed::CORE, "calendar_events" ] ], scopes: %w[read:calendar write:calendar])
     titles = rpc(token, "events_list", { from: starts.to_date.iso8601, to: (starts.to_date + 1).iso8601 })["content"].first["text"]
     assert_includes titles, "Therapy"
     assert_includes titles, "Lunch with Anna"
-    [ "Therapy", "Lunch with Anna", "Oslo" ].each { refute_includes page_text, _1 }
+    assert_includes titles, "Dentist"
+    [ "Therapy", "Lunch with Anna", "Oslo", "Dentist", "anna-1", "soup-2" ].each { refute_includes page_text, _1 }
   end
 
   test "a key-carrying token reaches nothing but pages, calendar events, extension records and MCP" do

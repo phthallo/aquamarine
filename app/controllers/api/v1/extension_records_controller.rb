@@ -10,6 +10,7 @@
 # key-carrying token without this collection's key is refused.
 class Api::V1::ExtensionRecordsController < Api::V1::BaseController
   include ExtensionDataAccess
+  include SealedRows
   before_action :set_install, :require_collection_key
 
   rescue_from ExtensionRecord::Locked do |e|
@@ -21,6 +22,8 @@ class Api::V1::ExtensionRecordsController < Api::V1::BaseController
   end
 
   def index
+    return render json: sealed_stamps(records) if params[:stamps].present?
+    return render json: records.where(id: listed_ids).map { serialize(_1) } if params.key?(:ids)
     filter = params[:filter].present? ? JSON.parse(params[:filter]) : nil
     return render(json: { error: "filter must be a JSON object" }, status: :bad_request) unless filter.nil? || filter.is_a?(Hash)
     if ciphertext_only?

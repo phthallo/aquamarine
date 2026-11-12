@@ -26,9 +26,9 @@ me#update: "Writes any of the workspace preferences under `preferences` and answ
 
 changes#index: "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits."
 
-tasks#index: "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done) or `date` (YYYY-MM-DD, tasks scheduled that day)."
+tasks#index: "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done) or `date` (YYYY-MM-DD, tasks scheduled that day). With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
 tasks#show: "A task with its subtasks."
-tasks#create: "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `board_column`, `location` and `tags`."
+tasks#create: "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
 tasks#update: "Changes a task's fields. Takes the same fields as create."
 tasks#destroy: "Deletes a task."
 tasks#complete: "Marks a task done."
@@ -90,8 +90,9 @@ routine_runs#abandon: "Stops a running run."
 todays#show: "The day's scheduled, due and overdue tasks, events, routines, inbox count and next task. `date` defaults to today."
 calendar#show: "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours."
 
-calendar_events#index: "Events carrying `tag`, or an extension's events (`extension_id`, optionally narrowed to `record_id`), newest first, up to 200. An extension's own token gets its own events."
-calendar_events#create: "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags` and `recurrence` (`yearly` or empty). `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
+calendar_events#index: "Events carrying `tag`, or an extension's events (`extension_id`, optionally narrowed to `record_id`), newest first, up to 200. With `reference` (`<extension>/<record id>`), the plain events linking that record; the app finds end-to-end encrypted ones on the device. An extension's own token gets its own events."
+calendar_events#show: "An event. An extension's own token reads only its own events."
+calendar_events#create: "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
 calendar_events#update: "Changes an event. Takes the same fields as create, except `extension_id`. An extension's own token changes only its own events."
 calendar_events#destroy: "Deletes an event. An extension's own token deletes only its own events."
 
@@ -123,7 +124,7 @@ extensions#index: "The extensions registered in the workspace, with the collecti
 extensions#update: "Registers an extension from `name`, `version`, `collections` and `tools`, or replaces its registration. The app sends this when the extension is enabled."
 extensions#destroy: "Removes an extension's registration. Its records are kept, so registering it again brings them back."
 
-extension_records#index: "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. Needs `read:extensions`, unless the token is the extension's own."
+extension_records#index: "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, the `id` and `updated_at` of every encrypted record instead; with `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
 extension_records#show: "One record."
 extension_records#create: "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
 extension_records#update: "Merges the fields in `data` into the record. A field sent as null is removed."
@@ -133,7 +134,7 @@ extension_files#create: "Stores a file the device encrypted, from `id` (a UUID t
 extension_files#show: "One file's `ciphertext`."
 extension_files#destroy: "Deletes a file."
 
-extension_encryptions#core_records: "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. The app's own sessions only."
+extension_encryptions#core_records: "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. With `stamps=1`, the `id` and `updated_at` of every encrypted one instead; with `ids` (comma-separated, up to 100), those rows. The app's own sessions only."
 extension_encryptions#update: "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
 
 collection_keys#index: "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). `collections_to_rekey` lists the collections (`extension_id`, `collection`) a member who left held keys for; a re-key of each removes it. The app's own sessions only."

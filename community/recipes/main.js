@@ -247,6 +247,7 @@ function recipePage(record) {
       `</dd></div>`
     : "";
   const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
+  const credits = (d.credits || []).length ? `<p class="recipe-source">Credit: ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : "";
   return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
     `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
     (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
@@ -258,9 +259,9 @@ function recipePage(record) {
         `<button data-action="view" data-value="table" aria-pressed="${view === "table"}">Table</button>` +
       `</div>` +
     `</div>` +
-    source +
+    source + credits +
     (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
-    `<section class="section"><h2>Mentioned in</h2>${aquamarine.ui.mentions(record.id, { empty: "No notes mention this recipe yet. Type % in a note to link it." })}</section>` +
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "Nothing links this recipe yet. Type % in a note, or link it from a task, event or person." })}</section>` +
     `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
 }
 
@@ -369,6 +370,7 @@ function editPage(record, draft) {
         field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
         field("keywords", "Keywords", (d.keywords || []).join(", "), "text", " placeholder=\"baking\"") +
       `</div>` +
+      `<div class="ext-field"><span>Credit</span>${aquamarine.ui.recordPicker("credits", d.credits, { placeholder: "Who this recipe is from" })}</div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Steps</h2>` +
       `<p class="muted recipe-hint">Ingredients are grouped by a category guessed from their name. To pick one, end the line with ${CATEGORIES.map(([id]) => `#${id}`).join(", ")}.</p>` +
@@ -428,6 +430,8 @@ function compactUses(steps) {
   return out;
 }
 
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+
 function formToDraft(f) {
   const num = (v) => (v === "" || v == null ? null : Number(v));
   const int = (v) => (v === "" || v == null ? null : Math.round(Number(v)));
@@ -441,6 +445,7 @@ function formToDraft(f) {
     cook_minutes: int(f.cook_minutes),
     source_url: String(f.source_url || "").trim() || null,
     keywords: String(f.keywords || "").split(",").map((k) => k.trim()).filter(Boolean),
+    credits: [...new Set([f.credits].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20),
     steps: formSteps(f),
     photo_pending: [f.photo, f.photo_pending].flat().map((v) => String(v || "")).find((v) => v.startsWith("data:image/")) || null,
     remove_photo: [f.remove_photo].flat().some(Boolean)

@@ -135,6 +135,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "the office", json["location"]
     assert_equal "errand", json["category"]
     assert_nil json["recurrence"]
+    assert_equal [], json["record_refs"]
+
+    patch api_v1_task_path(json["id"]), headers: @headers, params: { record_refs: [ "people/ada-1", "people/ada-1", "recipes/soup" ] }
+    assert_equal [ "people/ada-1", "recipes/soup" ], json["record_refs"]
+    task_id = json["id"]
+    get api_v1_tasks_path, headers: @headers, params: { reference: "recipes/soup" }
+    assert_equal [ task_id ], json.map { _1["id"] }
+    get api_v1_tasks_path, headers: @headers, params: { reference: "recipes/sou" }
+    assert_equal [], json
+    patch api_v1_task_path(task_id), headers: @headers, params: { record_refs: [ "../pages/x" ] }
+    assert_response :unprocessable_entity
+    patch api_v1_task_path(task_id), headers: @headers.merge("Content-Type" => "application/json"), params: { record_refs: [] }.to_json
+    assert_equal [], json["record_refs"]
   end
 
   test "pages list, show and update" do
@@ -395,10 +408,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "High St", json["location"]
     assert_equal "2026-11-06T10:30:00.000Z", json["ends_at"]
 
-    patch api_v1_calendar_event_path(id), headers: @headers, params: { title: "Dentist (moved)", starts_at: "2026-11-06T11:00:00Z", ends_at: "2026-11-06T11:30:00Z", all_day: true }
+    assert_equal [], json["record_refs"]
+
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { title: "Dentist (moved)", starts_at: "2026-11-06T11:00:00Z", ends_at: "2026-11-06T11:30:00Z", all_day: true, record_refs: [ "people/ada-1" ] }
     assert_response :success
     assert_equal "Dentist (moved)", json["title"]
+    assert_equal [ "people/ada-1" ], json["record_refs"]
     assert_equal true, json["all_day"]
+    get api_v1_calendar_events_path, headers: @headers, params: { reference: "people/ada-1" }
+    assert_equal [ id ], json.map { _1["id"] }
+    get api_v1_calendar_events_path, headers: @headers, params: { reference: "people/ada" }
+    assert_equal [], json
+    get api_v1_calendar_event_path(id), headers: @headers
+    assert_equal "Dentist (moved)", json["title"]
 
     patch api_v1_calendar_event_path(id), headers: @headers, params: { tags: [ "Health", "errands" ] }
     assert_equal %w[errands health], json["tags"].sort

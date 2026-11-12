@@ -100,7 +100,7 @@ Rails.application.routes.draw do
       end
       resource :today, only: :show
       resource :calendar, only: :show, controller: "calendar"
-      resources :calendar_events, only: %i[index create update destroy]
+      resources :calendar_events, only: %i[index show create update destroy]
       resources :focus_sessions, only: %i[index show create update] do
         member { post :finish }
       end

@@ -1,7 +1,7 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "minAppVersion": "0.1.0",
   "description": "A People tab for the people in your life: photos, ways to reach them, how you met, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "author": "Aquamarine",
@@ -141,6 +141,7 @@
         "required": ["person_id", "title", "status"],
         "properties": {
           "person_id": { "type": "string" },
+          "person_ids": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Everyone a shared gift is for or from, person_id included" },
           "title": { "type": "string", "minLength": 1, "maxLength": 200 },
           "status": { "enum": ["idea", "given", "received"] },
           "occasion": { "type": "string", "maxLength": 60 },
@@ -161,7 +162,9 @@
           "amount": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000 },
           "reason": { "type": "string", "maxLength": 200 },
           "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          "settled": { "type": "boolean" }
+          "settled": { "type": "boolean" },
+          "with_ids": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "The other people the same bill was split with; each has their own debt" },
+          "total": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000000, "description": "The whole bill this debt is a share of" }
         }
       }
     },
@@ -177,7 +180,8 @@
           "kind": { "enum": ["talked", "call", "message", "met", "meal", "trip", "email", "gift"] },
           "summary": { "type": "string", "maxLength": 5000 },
           "time": { "type": "string", "pattern": "^\\d{2}:\\d{2}$", "description": "HH:MM, for a hangout at a set time" },
-          "event_id": { "type": "string", "maxLength": 64, "description": "The calendar event for a planned hangout" }
+          "event_id": { "type": "string", "maxLength": 64, "description": "The calendar event for a planned hangout" },
+          "refs": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "Records of other extensions this links, as \"<extension>/<record id>\", such as a recipe cooked together" }
         }
       }
     }
@@ -190,13 +194,16 @@
     { "name": "log_interaction", "collection": "interactions", "action": "create", "description": "Record that you talked to, called, messaged, met, emailed or gave a gift to people, with a short summary." },
     { "name": "interactions", "collection": "interactions", "action": "list", "description": "Past interactions, newest first. Filter with { \"person_ids\": [\"<id>\"] } for one person's." },
     { "name": "add_gift", "collection": "gifts", "action": "create", "description": "Save a gift idea for a person, or record a gift given to or received from them." },
-    { "name": "gifts", "collection": "gifts", "action": "list", "description": "Gift ideas and past gifts. Filter with { \"person_id\": \"<id>\" } for one person's, or { \"status\": \"idea\" } for ideas." },
+    { "name": "gifts", "collection": "gifts", "action": "list", "description": "Gift ideas and past gifts. Filter with { \"person_id\": \"<id>\" } and again with { \"person_ids\": [\"<id>\"] } for one person's, shared gifts included, or { \"status\": \"idea\" } for ideas." },
     { "name": "update_gift", "collection": "gifts", "action": "update", "description": "Change a gift, such as setting status to given with the date once an idea is given." },
-    { "name": "add_debt", "collection": "debts", "action": "create", "description": "Record money a person owes you (they_owe) or you owe them (you_owe)." },
+    { "name": "add_debt", "collection": "debts", "action": "create", "description": "Record money a person owes you (they_owe) or you owe them (you_owe). For a bill split between several people, add one debt per person with their share, the others in `with_ids` and the whole bill in `total`." },
     { "name": "debts", "collection": "debts", "action": "list", "description": "Money owed either way. Filter with { \"person_id\": \"<id>\" } for one person's." },
     { "name": "settle_debt", "collection": "debts", "action": "update", "description": "Mark a debt paid back with { \"settled\": true }." }
   ],
   "references": [
-    { "prefix": "@", "collection": "people", "title": "name", "subtitle": "nickname", "view": "people" }
+    { "prefix": "@", "icon": "user", "collection": "people", "title": "name", "subtitle": "nickname", "view": "people" }
+  ],
+  "links": [
+    { "collection": "interactions", "fields": ["refs"], "title": "summary", "record": "person_ids" }
   ]
 }

@@ -153,6 +153,26 @@ export function tagPicker(name, values, { placeholder = "Add a tag" } = {}) {
   return html`<input type="text" class="ext-picker" data-picker="tags" name="${name}" value="${list.join(", ")}" placeholder="${placeholder}">`;
 }
 
+export function choicesPicker(name, options, selected, { label = "Choose" } = {}) {
+  const chosen = new Set(Array.isArray(selected) ? selected.map(String) : []);
+  const items = (Array.isArray(options) ? options : []).map((o) =>
+    html`<option value="${o.value}"${raw(chosen.has(String(o.value)) ? " selected" : "")}>${o.label}</option>`);
+  return html`<select multiple class="ext-picker" data-picker="choices" name="${name}[]" aria-label="${label}">${items}</select>`;
+}
+
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+
+// The app fills in the titles of the records these name; the extension
+// only ever holds "<extension>/<record id>".
+export function recordPicker(name, refs, { placeholder = "Link a person, recipe or other record" } = {}) {
+  const list = (Array.isArray(refs) ? refs : []).filter((r) => typeof r === "string" && RECORD_REF.test(r));
+  return html`<input type="text" class="ext-picker" data-picker="records" name="${name}" value="${list.join(",")}" placeholder="${placeholder}">`;
+}
+
+export function recordLink(ref) {
+  return typeof ref === "string" && RECORD_REF.test(ref) ? html`<button type="button" class="ext-ref" data-ref="${ref}"></button>` : html``;
+}
+
 function control(kind, name, prop, value, required) {
   const req = raw(attr("required", required));
   switch (kind) {
@@ -701,7 +721,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
+    note: noteLink, notePicker, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
   });
   return { api, act };
 }

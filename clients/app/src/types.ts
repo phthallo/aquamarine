@@ -13,6 +13,8 @@ export interface Task {
   notes?: string | null;
   location?: string | null;
   category?: string | null;
+  // Extension records this links, each "<extension>/<record id>".
+  record_refs?: string[];
   priority?: number;
   board_column?: number;
   due_on?: string | null;
@@ -47,6 +49,7 @@ export interface CalendarEvent {
   all_day?: boolean;
   location?: string | null;
   meeting_url?: string | null;
+  record_refs?: string[];
   // "aquamarine" for events made here; anything else came from a connected calendar.
   source?: string;
   // End-to-end encrypted, and this device has no key: the text fields are null.

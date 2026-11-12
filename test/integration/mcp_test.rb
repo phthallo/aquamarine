@@ -183,9 +183,10 @@ class McpTest < ActionDispatch::IntegrationTest
     assert_equal "aquamarine", client.server_implementation["name"]
     assert_equal %w[notes_get notes_list notes_publication_get search tasks_complete tasks_create tasks_get tasks_list tasks_reopen tasks_update], client.tools.map(&:name).sort
 
-    result = client.call_tool(name: "tasks_create", arguments: { title: "Review the MCP slice", due_on: "2026-11-05", tags: [ "review" ] })
+    result = client.call_tool(name: "tasks_create", arguments: { title: "Review the MCP slice", due_on: "2026-11-05", tags: [ "review" ], record_refs: [ "people/ada-1", "aquamarine/note-#{@page.id}" ] })
     created = result.dig("result", "structuredContent")
     assert_equal "Review the MCP slice", created["title"]
+    assert_equal [ "people/ada-1", "aquamarine/note-#{@page.id}" ], created["record_refs"]
     assert_equal [ "review" ], @account.tasks.find(created["id"]).tags.map(&:name)
 
     contents = client.read_resource(uri: "aquamarine://notes/#{@page.id}")

@@ -30,7 +30,7 @@ export function fakeServer(options = {}) {
     collectionsToRekey: /** @type {{ extension_id: string, collection: string }[]} */ ([]),
     // GET /identity_key; null until a test plays a desktop that set one up.
     identity: /** @type {any} */ (null),
-    requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
+    requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
     onboardingStep: /** @type {string | null} */ (null)
@@ -44,12 +44,16 @@ export function fakeServer(options = {}) {
 
   const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+  // A distinct updated_at per write, as the server's would be.
+  let clock = 0;
+  const stamp = () => new Date(Date.UTC(2026, 10, 1) + ++clock).toISOString();
+
   async function fetch(url, init = {}) {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
     const body = init.body ? JSON.parse(init.body) : {};
-    state.requests.push({ method, path, body, headers: init.headers });
+    state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, 422);
@@ -146,8 +150,18 @@ export function fakeServer(options = {}) {
       const only = u.searchParams.get("id");
       return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only)));
     }
+    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("reference")) {
+      const ref = u.searchParams.get("reference");
+      return json(state.events.filter((e) => !e.ciphertext && (e.record_refs || []).includes(ref)));
+    }
+    if (path === "/extensions/aquamarine/encryption/calendar_events/records" && method === "GET") {
+      const sealed = state.events.filter((e) => e.ciphertext);
+      if (u.searchParams.get("stamps")) return json(sealed.map((e) => ({ id: e.id, updated_at: e.updated_at })));
+      const ids = (u.searchParams.get("ids") || "").split(",");
+      return json(sealed.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, updated_at: e.updated_at, ciphertext: e.ciphertext, key_version: e.key_version })));
+    }
     if (path === "/calendar_events" && method === "POST") {
-      const event = { ...body, id: `e${state.events.length + 1}`, source: "aquamarine" };
+      const event = { ...body, id: body.id || `e${state.events.length + 1}`, source: "aquamarine", updated_at: stamp() };
       state.events.push(event);
       return json(event, 201);
     }
@@ -159,10 +173,13 @@ export function fakeServer(options = {}) {
         state.events = state.events.filter((e) => e !== event);
         return json(null, 204);
       }
-      Object.assign(event, body);
+      Object.assign(event, body, { updated_at: stamp() });
       return json(event);
     }
-    if (path === "/tasks" && method === "GET") return json(state.tasks);
+    if (path === "/tasks" && method === "GET") {
+      const ref = u.searchParams.get("reference");
+      return json(ref ? state.tasks.filter((t) => (t.record_refs || []).includes(ref)) : state.tasks);
+    }
     if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));
     if (path === "/projects" && method === "POST") {
       const project = { id: `pr${state.projects.length + 1}`, color: "gray", keyword: null, archived_at: null, position: state.projects.length, ...body };
@@ -419,7 +436,7 @@ export function fakeServer(options = {}) {
       for (const sent of body.records) {
         const record = state.records.find((r) => r.id === sent.id);
         delete record.data;
-        Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version });
+        Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version, updated_at: stamp() });
       }
       state.encrypted[extensionId] = { ...state.encrypted[extensionId], [collection]: body.key_version };
       state.grants.push(...body.grants);
@@ -444,15 +461,22 @@ export function fakeServer(options = {}) {
         if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
         if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
         if (method === "POST") {
-          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version };
+          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() };
           state.records.push(record);
           return json(record, 201);
         }
         if (method === "PATCH") {
           const record = mine.find((r) => r.id === recordId);
-          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version });
+          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           return json(record);
         }
+      }
+      if (!recordId && method === "GET" && u.searchParams.get("stamps")) {
+        return json(mine.filter((r) => r.ciphertext).map((r) => ({ id: r.id, updated_at: r.updated_at || "" })));
+      }
+      if (!recordId && method === "GET" && u.searchParams.has("ids")) {
+        const ids = (u.searchParams.get("ids") || "").split(",");
+        return json(mine.filter((r) => ids.includes(r.id)));
       }
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");

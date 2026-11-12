@@ -262,9 +262,12 @@ accessible name and tooltip.
 ## Icons
 
 Extension HTML cannot contain SVG, so the app draws icons from a fixed
-set: `archive`, `check`, `download`, `more`, `filter`, `pencil`, `plus`,
-`refresh`, `search`, `settings`, `share`, `star`, `trash`, `upload` and
-`x`. The builders take these names as `icon`. Your own markup can use
+set: `archive`, `book`, `briefcase`, `calendar`, `check`, `check-square`,
+`chef-hat`, `download`, `file`, `film`, `filter`, `folder`, `gift`,
+`heart`, `home`, `map-pin`, `more`, `music`, `pencil`, `plus`, `refresh`,
+`search`, `settings`, `share`, `star`, `tag`, `trash`, `upload`, `user`,
+`users`, `utensils` and `x`. A reference claim's `icon` takes the same
+names. The builders take these names as `icon`. Your own markup can use
 `<span data-icon="plus"></span>`.
 
 ## Toasts and Undo
@@ -352,6 +355,38 @@ aquamarine.ui.tagPicker("tags", book.data.tags)
 Chips with a text box that suggests the workspace's tags. Enter or a
 comma adds what was typed, Backspace removes the last chip. It sends
 `tags[]`, so the action gets `tags` as a list.
+
+## ui.recordPicker
+
+```js
+aquamarine.ui.recordPicker("refs", entry.data.refs)
+```
+
+Chips with a text box that finds records of every running extension whose
+manifest lists `references`, such as people or recipes, by their title. It
+sends `refs[]`, a list of `"<extension>/<record id>"`. The app fills in the
+titles, so an extension can link another's records without being able to
+read them.
+
+## ui.recordLink
+
+```js
+aquamarine.ui.recordLink("recipes/0b9e…")
+```
+
+A link that shows the record's current title, with its reference prefix,
+and opens it in its extension's tab. It reads "Unavailable" when that
+extension is off or the record was deleted.
+
+## ui.choicesPicker
+
+```js
+aquamarine.ui.choicesPicker("with", people.map((p) => ({ value: p.id, label: p.data.name })), entry.data.with_ids, { label: "With" })
+```
+
+Chips with a text box that finds the given options as you type. Backspace
+in the empty box removes the last chip. It sends `with[]`, the chosen
+values, so the action gets `with` as a list.
 
 ## ui.sortable
 
@@ -443,15 +478,15 @@ extension does. Deleting a record does not delete its images: call
 ## ui.mentions
 
 ```js
-aquamarine.ui.mentions(record.id, { empty: `No notes mention ${name} yet. Type @ in a note to link them.` })
+aquamarine.ui.mentions(record.id, { empty: `Nothing links ${name} yet.` })
 ```
 
-A list of links to the notes that refer to one of the extension's
-records, for a "Mentioned in" section. A note refers to a record when it
-holds a link inserted by one of the extension's `references` (see
-[Link records from notes](guide.md#7-link-records-from-notes)). The app
-fills the list in, so the extension needs no scope and never sees the
-notes. `empty` is the text shown when there are none. To get the notes
+A list of links to everything that links one of the extension's records,
+for a "Linked from" section: notes, tasks, calendar events, and records of
+extensions whose manifest declares `links` (see
+[Link records](guide.md#7-link-records)). The app
+fills the list in, so the extension needs no scope and never sees what
+links the record. `empty` is the text shown when nothing does. To get the notes
 into your own code, use `notes.mentioning(recordId)` with `read:notes`.
 
 ## Keyboard shortcuts

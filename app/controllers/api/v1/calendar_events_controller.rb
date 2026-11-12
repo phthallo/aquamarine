@@ -10,12 +10,17 @@ class Api::V1::CalendarEventsController < Api::V1::BaseController
       events = events.where(id: params[:id].to_s) if params[:id].to_s.match?(Api::V1::ExtensionRecordsController::UUID)
       return render json: events.limit(LIMIT).map { serialize(_1) }
     end
+    return render json: referring_events(params[:reference].to_s) if params[:reference].present?
     return render json: { error: "tag or extension_id is required" }, status: :bad_request if params[:tag].blank?
     tag = account.tags.find_by(name: Tag.normalize_value_for(:name, params[:tag].to_s))
     return render json: [] unless tag
     tagged = tag.taggings.where(taggable_type: "CalendarEvent").select(:taggable_id)
     events = account.calendar_events.where(id: tagged).includes(:tags).order(starts_at: :desc).limit(LIMIT)
     render json: events.map { serialize(_1) }
+  end
+
+  def show
+    render json: serialize(writable_events.find(params[:id]))
   end
 
   def create
@@ -57,16 +62,25 @@ class Api::V1::CalendarEventsController < Api::V1::BaseController
     token_extension_id ? account.calendar_events.where(extension_id: token_extension_id) : account.calendar_events
   end
 
-  # Title, location and meeting link the device encrypted together.
+  # The plain events linking `ref`. A device finds the encrypted ones in its
+  # own index (see SealedRows).
+  def referring_events(ref)
+    account.calendar_events.where(ciphertext: [ nil, "" ])
+      .where("(',' || record_refs || ',') LIKE ?", "%,#{CalendarEvent.sanitize_sql_like(ref)},%")
+      .includes(:tags).order(starts_at: :desc).limit(LIMIT).map { serialize(_1) }
+  end
+
+  # Title, location, meeting link and linked records the device encrypted together.
   def assign_sealed(event)
     return if params[:ciphertext].blank?
-    raise ActionController::BadRequest, "send the text or ciphertext, not both" if (params.keys & %w[title location meeting_url]).any?
+    raise ActionController::BadRequest, "send the text or ciphertext, not both" if (params.keys & CalendarEvent.sealed_fields).any?
     event.assign_ciphertext(params[:ciphertext], params.require(:key_version))
   end
 
   def event_params
-    permitted = params.permit(:title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :tag_names, :recurrence, tags: [])
+    permitted = params.permit(:title, :starts_at, :ends_at, :all_day, :location, :meeting_url, :tag_names, :recurrence, tags: [], record_refs: [])
     permitted[:recurrence] = permitted[:recurrence].presence if permitted.key?(:recurrence)
+    permitted[:record_refs] = RecordRefs.from_param(permitted[:record_refs]).join(",") if permitted.key?(:record_refs)
     permitted[:tag_names] = permitted.delete(:tags).join(",") if permitted[:tags]
     permitted[:starts_at] = Time.zone.parse(permitted[:starts_at]) if permitted[:starts_at].present?
     permitted[:ends_at] = Time.zone.parse(permitted[:ends_at]) if permitted[:ends_at].present?

@@ -13,6 +13,7 @@
 #
 # Like CollectionKeysController, only the app's own sessions reach this.
 class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
+  include SealedRows
   class Conflict < StandardError; end
   PAGE = 500
 
@@ -22,7 +23,12 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     install = ExtensionInstall.core_for(account)
     collection = params[:collection].to_s
     raise ActiveRecord::RecordNotFound unless install.collection?(collection)
-    rows = install.records(collection).order(:id).limit(PAGE).offset(params[:offset].to_i.clamp(0, nil))
+    return render json: sealed_stamps(install.records(collection)) if params[:stamps].present?
+    rows = if params.key?(:ids)
+      install.records(collection).where(id: listed_ids)
+    else
+      install.records(collection).order(:id).limit(PAGE).offset(params[:offset].to_i.clamp(0, nil))
+    end
     render json: rows.map { |row|
       base = { id: row.id, updated_at: row.updated_at.utc.iso8601(3) }
       row.sealed? ? base.merge(ciphertext: row.ciphertext, key_version: row.key_version) : base.merge(data: row.slice(*row.sealed_fields))

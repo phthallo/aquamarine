@@ -760,6 +760,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .prose a.wikilink.missing { color: var(--ink-3); border-bottom-style: dashed; }
 .doc .prose a.ref { color: var(--link); background: var(--accent-soft); padding: 0 4px; border-radius: 4px; text-decoration: none; cursor: pointer; }
 .doc .prose a.ref.missing { color: var(--ink-3); background: var(--surface-2); font-style: italic; }
+.doc .rich a.ref.ProseMirror-selectednode { outline: 2px solid var(--link); outline-offset: 1px; }
+.ref-icon { display: inline-flex; vertical-align: -2px; margin-right: 3px; }
+.ref-picker .ref-title .ref-icon { color: var(--ink-3); }
 .ref-picker { position: fixed; z-index: 60; width: 280px; max-height: 280px; overflow-y: auto; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14); color: var(--ink); font-family: var(--font); font-size: 13px; }
 .ref-picker .ref-option { display: flex; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
 .ref-picker .ref-option[aria-selected="true"] { background: var(--surface-2); }
@@ -779,7 +782,6 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .props-editor { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 0 0 12px; }
 .doc .props-editor .field label { font-size: 12px; color: var(--ink-3); }
 :is([data-tile="compact"], [data-tile="medium"]) .doc .props-editor { grid-template-columns: 1fr; }
-.doc .rich a.ref.ProseMirror-selectednode { outline: 2px solid var(--link); outline-offset: 1px; }
 /* The pane's size containment makes it the containing block for this fixed box. */
 .doc .page-outline { position: fixed; right: 20px; top: 140px; width: 160px; font-size: 12px; color: var(--ink-3); border-left: 1px solid var(--line); padding-left: 10px; }
 .doc .page-outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -999,6 +1001,14 @@ button.page-row:hover { background: var(--surface-2); }
 .pick .chip button { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity 120ms var(--ease-out), background-color 120ms var(--ease-out); }
 .pick .chip button:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); }
 .pick .chip svg { width: 12px; height: 12px; }
+.pick .chip button.chip-open { padding: 0; border-radius: 0; font: inherit; opacity: 1; }
+.pick .chip button.chip-open:hover { background: none; text-decoration: underline; text-underline-offset: 2px; }
+.pick .chip.unavailable { font-style: italic; color: var(--ink-3); }
+.linked-from { flex-basis: 100%; font-size: 13px; color: var(--ink-3); }
+.linked-from ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.linked-from .link { padding: 0; border: 0; background: none; font: inherit; color: var(--ink-2); cursor: pointer; }
+.linked-from .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.linked-from .kind { margin-left: 4px; }
 .pick ul { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); transform-origin: top; animation: tray-in 120ms var(--ease-out); }
 .pick li { padding: 6px 8px; border-radius: var(--radius); font-size: 13px; cursor: pointer; transition: background-color 120ms var(--ease-out); }
 .pick li[aria-selected="true"] { background: var(--surface-2); }
@@ -1169,6 +1179,8 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-log input[type="date"] { flex: 0 0 auto; width: 150px; }
 .ext-log input[type="number"] { flex: 0 0 auto; width: 110px; }
 .ext-log input[type="text"] { flex: 1 1 200px; }
+.ext-log > .ext-tag-input { flex: 1 1 220px; }
+.ext-notes { display: block; width: 100%; box-sizing: border-box; min-height: 160px; resize: vertical; font: inherit; line-height: 1.5; }
 .ext-log-list { list-style: none; margin: 0; padding: 0; }
 .ext-log-list > li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .ext-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -1235,7 +1247,19 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-time { font-variant-numeric: tabular-nums; }
 .ext-note { display: inline; border: 0; background: var(--accent-soft); padding: 0 4px; border-radius: 3px; font: inherit; color: var(--ink); cursor: pointer; }
 .ext-note:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ext-ref { display: inline; border: 0; background: var(--accent-soft); padding: 0 4px; border-radius: 3px; font: inherit; color: var(--ink); cursor: pointer; }
+.ext-ref:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ext-ref.unavailable { background: none; color: var(--ink-3); font-style: italic; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ext-mention-list .ext-link-kind { margin-left: 6px; color: var(--ink-3); font-size: 12px; }
+.ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; cursor: pointer; }
+.ext-tabs > button:hover { color: var(--ink); }
+.ext-tabs > button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--link); font-weight: 600; }
+.ext-tabs .count { color: var(--ink-3); font-weight: 400; font-size: 12px; }
+.ext-avatar { position: relative; }
+.ext-avatar .ext-image { position: absolute; inset: 0; }
+.ext-avatar .ext-image.round img { width: 100%; height: 100%; }
 .ext-image { display: block; }
 .ext-image img { display: block; max-width: 100%; border-radius: 8px; }
 .ext-image.round img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
@@ -1255,14 +1279,6 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-table .end { text-align: right; font-variant-numeric: tabular-nums; }
 .ext-table tr[data-go] { cursor: pointer; }
 .ext-table tbody tr:hover { background: var(--surface); }
-.ext-tabs { display: flex; gap: 2px; margin: 4px 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.ext-tabs > button { flex: none; padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; cursor: pointer; }
-.ext-tabs > button:hover { color: var(--ink); }
-.ext-tabs > button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--link); font-weight: 600; }
-.ext-tabs .count { color: var(--ink-3); font-weight: 400; font-size: 12px; }
-.ext-avatar { position: relative; }
-.ext-avatar .ext-image { position: absolute; inset: 0; }
-.ext-avatar .ext-image.round img { width: 100%; height: 100%; }
 
 .ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 0 0 16px; }
 .ext-stat { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -1330,6 +1346,10 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-scaler input[type="number"] { width: 64px; min-height: 28px; padding: 2px 6px; text-align: center; }
 .recipe-scaler span { margin: 0 4px; }
 .recipe-source { margin: -6px 0 20px; font-size: 13px; color: var(--ink-3); }
+.recipe-photo { margin: 0 0 16px; }
+.recipe-photo img { width: 100%; max-height: 360px; object-fit: cover; }
+.recipe-thumb { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: 8px; background: var(--surface-2); }
+.recipe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 0; }
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
 .recipe-body > section > h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .recipe-ingredients { position: sticky; top: 16px; }
@@ -1349,10 +1369,6 @@ button.page-row:hover { background: var(--surface-2); }
 .recipe-steps .ext-chips > li { font-size: 12px; }
 .recipe-table-wrap { overflow-x: auto; margin-top: 12px; }
 /* Mid tones that keep 3:1 against both the light and the dark background. */
-.recipe-photo { margin: 0 0 16px; }
-.recipe-photo img { width: 100%; max-height: 360px; object-fit: cover; }
-.recipe-thumb { flex: none; width: 48px; height: 48px; overflow: hidden; border-radius: 8px; background: var(--surface-2); }
-.recipe-thumb img { width: 48px; height: 48px; object-fit: cover; border-radius: 0; }
 .recipe-cat-produce { --cat: #3f9a5a; }
 .recipe-cat-protein { --cat: #c4554d; }
 .recipe-cat-dairy { --cat: #4a86c8; }
