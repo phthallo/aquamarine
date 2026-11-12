@@ -289,9 +289,12 @@ is written.
       role). Android fails: Slint has no Android accessibility, so Android
       ships without a screen reader (see Web app). See
       `docs/rewrite/spikes/accessibility.md`.
-- [ ] Web: the same kit-style button, text field, list and dialog compiled
+- [x] Web: the same kit-style button, text field, list and dialog compiled
       to wasm work with mouse, keyboard and a phone's on-screen keyboard.
       Measure the download size.
+      Result: passes with limits; 1.0 MiB brotli, first frame 131 ms after
+      download, 30 of 31 interaction checks. The phone keyboard still needs
+      a real device. See `docs/rewrite/spikes/web.md`.
 - [ ] IME: CJK input through the Wayland input method into a Slint text
       field.
 - [ ] Drag and drop: reordering tasks and dropping tasks onto days and

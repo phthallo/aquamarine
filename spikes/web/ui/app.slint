@@ -1,0 +1,417 @@
+// Kit-style button, text field, list and dialog for the web spike.
+// Built on Slint primitives (no std-widgets) the way aquamarine-kit is planned.
+
+export enum Screen { list, note, settings }
+
+export struct NoteItem {
+    title: string,
+}
+
+global Tokens {
+    out property <brush> bg: #fbfaf7;
+    out property <brush> surface: #ffffff;
+    out property <brush> ink: #1d1d1b;
+    out property <brush> ink-2: #6b6a66;
+    out property <brush> line: #d9d6cf;
+    out property <brush> accent: #1f7a6d;
+    out property <brush> accent-ink: #ffffff;
+    out property <brush> danger: #b3261e;
+    out property <brush> hover: #f0eee8;
+    out property <brush> selected: #dcefeb;
+    out property <length> radius: 8px;
+    out property <length> touch: 44px;
+}
+
+component KitButton {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+    min-height: Tokens.touch;
+    min-width: max(88px, label.preferred-width + 32px);
+    horizontal-stretch: 0;
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tokens.radius;
+            background: root.danger ? Tokens.danger : root.primary ? Tokens.accent : (ta.has-hover ? Tokens.hover : Tokens.surface);
+            border-width: fs.has-focus ? 2px : 1px;
+            border-color: fs.has-focus ? Tokens.ink : Tokens.line;
+            opacity: ta.pressed ? 0.8 : 1;
+        }
+        label := Text {
+            text: root.text;
+            color: (root.primary || root.danger) ? Tokens.accent-ink : Tokens.ink;
+            font-size: 15px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                fs.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+component KitTextField {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    forward-focus: input;
+
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.label;
+            color: Tokens.ink-2;
+            font-size: 13px;
+        }
+        Rectangle {
+            min-height: Tokens.touch;
+            border-radius: Tokens.radius;
+            background: Tokens.surface;
+            border-width: input.has-focus ? 2px : 1px;
+            border-color: input.has-focus ? Tokens.accent : Tokens.line;
+            TouchArea {
+                mouse-cursor: MouseCursor.text;
+                clicked => { input.focus(); }
+            }
+            input := TextInput {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                vertical-alignment: center;
+                single-line: true;
+                font-size: 16px;
+                color: Tokens.ink;
+                selection-background-color: Tokens.selected;
+                accepted => { root.accepted(self.text); }
+                edited => { root.edited(self.text); }
+            }
+            Text {
+                x: 12px;
+                visible: input.text == "";
+                text: root.placeholder;
+                color: Tokens.ink-2;
+                font-size: 16px;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+        }
+    }
+}
+
+component KitList {
+    in property <[NoteItem]> items;
+    in-out property <int> current: -1;
+    in property <string> label;
+    callback activated(int);
+    property <length> row-height: 48px;
+
+    accessible-role: list;
+    accessible-label: root.label;
+    forward-focus: fs;
+
+    function scroll-to(i: int) {
+        if (i * root.row-height < -flick.content-y) {
+            flick.content-y = -i * root.row-height;
+        } else if ((i + 1) * root.row-height > -flick.content-y + flick.height) {
+            flick.content-y = -((i + 1) * root.row-height - flick.height);
+        }
+    }
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                root.current = min(root.current + 1, root.items.length - 1);
+                root.scroll-to(root.current);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.current = max(root.current - 1, 0);
+                root.scroll-to(root.current);
+                return accept;
+            }
+            if (event.text == Key.Return && root.current >= 0) {
+                root.activated(root.current);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Tokens.radius;
+            border-width: fs.has-focus ? 2px : 1px;
+            border-color: fs.has-focus ? Tokens.accent : Tokens.line;
+            background: Tokens.surface;
+            clip: true;
+            flick := Flickable {
+                content-height: root.items.length * root.row-height;
+                for item[i] in root.items: Rectangle {
+                    y: i * root.row-height;
+                    height: root.row-height;
+                    width: flick.width;
+                    accessible-role: list-item;
+                    accessible-label: item.title;
+                    accessible-item-index: i;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: i == root.current;
+                    background: i == root.current ? Tokens.selected : (rta.has-hover ? Tokens.hover : transparent);
+                    Text {
+                        x: 14px;
+                        text: item.title;
+                        color: Tokens.ink;
+                        font-size: 16px;
+                        vertical-alignment: center;
+                        height: parent.height;
+                        overflow: elide;
+                        width: parent.width - 28px;
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Tokens.line;
+                    }
+                    rta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            fs.focus();
+                            root.current = i;
+                            root.activated(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component KitDialog inherits PopupWindow {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-text: "OK";
+    callback confirmed;
+    callback cancelled;
+
+    close-policy: no-auto-close;
+
+    Rectangle {
+        background: #00000066;
+        TouchArea { }
+    }
+    panel := Rectangle {
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        width: min(parent.width - 32px, 360px);
+        height: layout.preferred-height;
+        border-radius: 12px;
+        background: Tokens.surface;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #0000004d;
+        FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.cancelled();
+                    return accept;
+                }
+                reject
+            }
+            layout := VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+                Text {
+                    text: root.title;
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Tokens.ink;
+                }
+                Text {
+                    text: root.message;
+                    wrap: word-wrap;
+                    color: Tokens.ink-2;
+                    font-size: 15px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    cancel := KitButton {
+                        text: "Cancel";
+                        clicked => { root.cancelled(); }
+                    }
+                    KitButton {
+                        text: root.confirm-text;
+                        danger: true;
+                        clicked => { root.confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+
+    init => { cancel.focus(); }
+}
+
+export component AppWindow inherits Window {
+    title: "Aquamarine web spike";
+    preferred-width: 480px;
+    preferred-height: 640px;
+    background: Tokens.bg;
+    default-font-size: 15px;
+
+    in-out property <Screen> screen: Screen.list;
+    in-out property <[NoteItem]> notes;
+    in-out property <int> note-index: -1;
+    in-out property <bool> dialog-open;
+    in-out property <string> draft;
+    in-out property <string> last-action;
+
+    // Rust owns history: these ask it to push a new entry or go back.
+    callback navigate(Screen, int);
+    callback go-back();
+    callback add-note(string);
+    callback rename-note(int, string);
+    callback request-delete();
+    callback delete-confirmed();
+    callback dialog-cancelled();
+
+    changed dialog-open => {
+        if (self.dialog-open) {
+            confirm.show();
+        } else {
+            confirm.close();
+        }
+    }
+
+    confirm := KitDialog {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        title: "Delete note?";
+        message: "This removes \"" + (root.note-index >= 0 && root.note-index < root.notes.length ? root.notes[root.note-index].title : "") + "\" from the list.";
+        confirm-text: "Delete";
+        confirmed => { root.delete-confirmed(); }
+        cancelled => { root.dialog-cancelled(); }
+    }
+
+    if root.screen == Screen.list: VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Notes";
+                font-size: 24px;
+                font-weight: 700;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+            Rectangle { }
+            KitButton {
+                text: "Settings";
+                clicked => { root.navigate(Screen.settings, -1); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: stretch;
+            new-title := KitTextField {
+                label: "New note";
+                placeholder: "Title";
+                text <=> root.draft;
+                accepted(t) => { root.add-note(t); }
+            }
+            VerticalLayout {
+                alignment: end;
+                horizontal-stretch: 0;
+                KitButton {
+                    text: "Add";
+                    primary: true;
+                    clicked => { root.add-note(root.draft); }
+                }
+            }
+        }
+        KitList {
+            label: "Notes";
+            items: root.notes;
+            vertical-stretch: 1;
+            activated(i) => { root.navigate(Screen.note, i); }
+        }
+        init => { new-title.focus(); }
+    }
+
+    if root.screen == Screen.note: VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            KitButton {
+                text: "Back";
+                clicked => { root.go-back(); }
+            }
+            Rectangle { }
+            KitButton {
+                text: "Delete";
+                danger: true;
+                clicked => { root.request-delete(); }
+            }
+        }
+        title-field := KitTextField {
+            label: "Title";
+            text: root.note-index >= 0 && root.note-index < root.notes.length ? root.notes[root.note-index].title : "";
+            edited(t) => { root.rename-note(root.note-index, t); }
+        }
+        Text {
+            text: "Note " + (root.note-index + 1) + " of " + root.notes.length;
+            color: Tokens.ink-2;
+        }
+        init => { title-field.focus(); }
+    }
+
+    if root.screen == Screen.settings: VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            KitButton {
+                text: "Back";
+                clicked => { root.go-back(); }
+            }
+            Text {
+                text: "Settings";
+                font-size: 24px;
+                font-weight: 700;
+                color: Tokens.ink;
+                vertical-alignment: center;
+            }
+        }
+        KitTextField {
+            label: "Display name";
+            placeholder: "Name";
+        }
+    }
+}

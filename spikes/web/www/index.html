@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Aquamarine web spike</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fbfaf7; overflow: hidden; }
+  #canvas { display: block; outline: none; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<script type="module">
+  performance.mark("boot");
+  import init, * as spike from "/app/pkg/aquamarine_web_spike.js";
+  window.spike = spike;
+  init({ module_or_path: "/app/pkg/aquamarine_web_spike_bg.wasm" }).catch((e) => {
+    // winit's event loop escapes start() by throwing; anything else is a real error.
+    if (!String(e).includes("Using exceptions for control flow")) {
+      window.spikeError = String(e);
+      console.error(e);
+    }
+  }).finally(() => performance.mark("init-returned"));
+</script>
+</body>
+</html>
