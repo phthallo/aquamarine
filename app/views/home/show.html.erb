@@ -1,4 +1,4 @@
-<% content_for :description, "Free, MIT-licensed Markdown notes, tasks and calendar that you host yourself." %>
+<% content_for :description, "Free, GPL-licensed Markdown notes, tasks and calendar that you host yourself." %>
 <% content_for :head do %>
   <%= stylesheet_link_tag "scrollcraft" %>
   <%= javascript_include_tag "scrollcraft", "home", defer: true, nonce: true %>
@@ -186,9 +186,9 @@
 
   <section class="home-ch" id="own" aria-labelledby="own-h">
     <div class="home-wrap home-spread">
-      <h2 id="own-h" data-sc-in>Open source, MIT, one Docker image</h2>
+      <h2 id="own-h" data-sc-in>Open source, GPLv3, one Docker image</h2>
       <dl class="home-facts" data-sc-in data-sc-stagger="50">
-        <div><dt>License</dt><dd>MIT</dd></div>
+        <div><dt>License</dt><dd>GPL-3.0-or-later</dd></div>
         <div><dt>Runs on</dt><dd><%= image_tag "home/icons/docker.svg", alt: "", width: 22, height: 16 %>Docker and <%= image_tag "home/icons/postgres.svg", alt: "", width: 16, height: 16 %>Postgres</dd></div>
         <div><dt>Sign in</dt><dd>GitHub, email code or passkey</dd></div>
         <div><dt>Apps</dt><dd>Web, offline desktop app, browser extension</dd></div>
