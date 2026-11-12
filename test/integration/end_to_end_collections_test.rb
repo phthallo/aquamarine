@@ -138,13 +138,16 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   # person's identity key, `people` (identity key id => holder) and
   # `tokens` (session id => holder).
   def move_to_new_key(collection, extension_id: "recipes", people: {}, tokens: {}, member_tokens: [], revoke: [], headers: @desktop)
-    get "/api/v1/extensions/#{extension_id}/records/#{collection}", headers: @desktop
+    core = extension_id == Sealed::CORE
+    get(core ? "/api/v1/extensions/#{extension_id}/encryption/#{collection}/records" : "/api/v1/extensions/#{extension_id}/records/#{collection}", headers: @desktop)
     rows = json
     old_key = @keys[[ extension_id, collection ]]
-    version = (@account.extension_installs.find_by!(extension_id: extension_id).key_version(collection) || 0) + 1
+    install = core ? ExtensionInstall.core_for(@account) : @account.extension_installs.find_by!(extension_id: extension_id)
+    version = (install.key_version(collection) || 0) + 1
     key = SecureRandom.random_bytes(32)
     records = rows.map do |row|
-      data = row["data"] || JSON.parse(CollectionCrypto.decrypt(old_key, row["ciphertext"], record_aad(row["id"], collection, row["key_version"], extension_id: extension_id)))
+      # As the desktop does, plain fields of a sealed row join its decrypted ones.
+      data = row["ciphertext"] ? (row["data"] || {}).merge(JSON.parse(CollectionCrypto.decrypt(old_key, row["ciphertext"], record_aad(row["id"], collection, row["key_version"], extension_id: extension_id)))) : row["data"]
       { id: row["id"], updated_at: row["updated_at"], ciphertext: CollectionCrypto.encrypt(key, data.to_json, record_aad(row["id"], collection, version, extension_id: extension_id)) }
     end
     grants = { @me.id => @me.enc }.merge(people).map { |id, holder| @me.signed(holder.wrap(key, extension_id, collection, version), holder.public_key, @account.id).merge("identity_key_id" => id) } +
@@ -292,30 +295,38 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
   end
 
   def page_text
-    ActiveRecord::Base.connection.select_rows("SELECT body FROM pages UNION ALL SELECT title || coalesce(location, '') || coalesce(meeting_url, '') || record_refs FROM calendar_events").flatten.join("\n") + stored_text
+    ActiveRecord::Base.connection.select_rows("SELECT title || body || array_to_string(link_titles, ',') || array_to_string(aliases, ',') FROM pages UNION ALL SELECT title || coalesce(location, '') || coalesce(meeting_url, '') || record_refs FROM calendar_events").flatten.join("\n") + stored_text
   end
 
   test "sealed pages: the server stores only ciphertext, a key token reads and writes them, and the app's session cannot write plain text" do
-    diary = @account.pages.create!(title: "Diary", body: "Lunch with [[Anna]] #friends")
+    diary = @account.pages.create!(title: "Diary", body: "---\naliases: [Journal]\n---\nLunch with [[Anna]] #friends")
     anna = @account.pages.create!(title: "Anna")
-    refute rpc(@app_session.token, "notes_update", { id: diary.id, body: "Lunch with [[Anna]] #friends, she moved to Oslo" })["isError"]
-    seal_core("pages", %w[body])
-    assert_equal [ anna.id ], diary.reload.linked_pages.pluck(:id), "links parsed before sealing stay"
-    refute_includes page_text, "Oslo", "turning encryption on redacts the undo log"
+    refute rpc(@app_session.token, "notes_update", { id: diary.id, body: "---\naliases: [Journal]\n---\nLunch with [[Anna]] #friends, she moved to Oslo" })["isError"]
+    seal_core("pages", %w[title body])
+    assert_empty diary.reload.linked_pages, "the server keeps no links between sealed pages"
+    assert_empty PageLink.where(target_page: diary)
+    [ "Oslo", "Diary", "Anna", "Journal" ].each { refute_includes page_text, _1, "titles, links and aliases are sealed or dropped" }
 
     get "/api/v1/pages/#{diary.id}", headers: @desktop
     assert_nil json["body"]
+    assert_nil json["title"]
     assert json["ciphertext"].present?
     patch "/api/v1/pages/#{diary.id}", params: { body: "plain text" }.to_json, headers: @desktop
+    assert_response :forbidden
+    patch "/api/v1/pages/#{diary.id}", params: { title: "plain title" }.to_json, headers: @desktop
     assert_response :forbidden
     post "/api/v1/pages/#{diary.id}/duplicate", headers: @desktop
     assert_response :forbidden
 
     # The device seals its edit and sends what it parsed.
-    ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "pages" ]], { body: "Dinner with [[Diary]] #family" }.to_json, sealed_aad(diary.id, "pages", 1))
-    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 1, links: [ "Diary" ], tag_names: "family" }.to_json, headers: @desktop
+    ciphertext = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "pages" ]], { title: "Diary", body: "Dinner with [[Diary]] #family" }.to_json, sealed_aad(diary.id, "pages", 1))
+    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 1, title: "Diary" }.to_json, headers: @desktop
+    assert_response :bad_request, "a title goes inside the ciphertext"
+    patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 1, links: [ "Diary" ], aliases: [ "Journal" ], tag_names: "family" }.to_json, headers: @desktop
     assert_response :success, response.body
-    assert_equal [ diary.id ], diary.reload.linked_pages.pluck(:id)
+    assert_empty diary.reload.link_titles
+    assert_empty diary.aliases
+    assert_empty diary.linked_pages
     assert_equal [ "family" ], diary.tags.map(&:name)
     patch "/api/v1/pages/#{diary.id}", params: { ciphertext: ciphertext, key_version: 2 }.to_json, headers: @desktop
     assert_response :unprocessable_entity
@@ -326,41 +337,87 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes])
     get "/api/v1/pages/#{diary.id}", headers: bearer(token)
     assert_equal "Dinner with [[Diary]] #family", json["body"]
-    patch "/api/v1/pages/#{diary.id}", params: { body: "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)" }.to_json, headers: bearer(token)
+    assert_equal "Diary", json["title"]
+    patch "/api/v1/pages/#{diary.id}", params: { title: "Logbook", body: "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)" }.to_json, headers: bearer(token)
     assert_equal "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)", json["body"]
+    assert_equal "Logbook", json["title"]
     assert_empty diary.reload.record_refs, "a body the server seals keeps its references to itself"
-    assert_equal [ anna.id ], diary.reload.linked_pages.pluck(:id)
+    assert_empty diary.link_titles
+    assert_empty diary.linked_pages
     result = rpc(token, "notes_update", { id: diary.id, body: "Brunch in Bergen" })
     refute result["isError"], result.inspect
     assert_includes rpc(token, "notes_get", { id: diary.id })["content"].first["text"], "Bergen"
     get "/api/v1/pages", params: { q: "Bergen" }, headers: @desktop
     assert_empty json, "the server cannot search a sealed body"
+    found = rpc(token, "notes_list", { query: "logbook" }).dig("structuredContent", "items")
+    assert_equal [ [ diary.id, "Logbook" ] ], found.map { [ _1["id"], _1["title"] ] }, "a key token finds sealed notes by title"
+    get "/api/v1/pages/daily", headers: bearer(token)
+    assert_response :created
+    daily = json["id"]
+    get "/api/v1/pages/daily", headers: bearer(token)
+    assert_response :ok, "a sealed daily note is found by its decrypted title"
+    assert_equal daily, json["id"]
+    get "/api/v1/pages/daily", headers: @desktop
+    assert_response :forbidden, "without the key the device makes the note itself"
 
     stored = page_text
-    [ "Dinner", "Breakfast", "Bergen" ].each { refute_includes stored, _1 }
+    [ "Dinner", "Breakfast", "Bergen", "Logbook" ].each { refute_includes stored, _1 }
     get "/api/v1/settings/export", params: { format: "zip" }, headers: @desktop
     assert_response :forbidden, "a zip of sealed pages would be empty notes"
   end
 
   test "publishing a sealed page takes the body the device sends, and leaves the page sealed" do
     page = @account.pages.create!(title: "Recipe", body: "secret sauce")
-    seal_core("pages", %w[body])
-    put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: {}.to_json
-    assert_response :forbidden
-    post "/api/v1/pages/#{page.id}/publication/check", headers: @desktop, params: { body: "See [[Nowhere]]" }.to_json
-    assert_response :success
-    assert_match(/Nowhere/, response.body, "the check reads the body the device sent")
+    pantry = @account.pages.create!(title: "Pantry")
+    Publication.publish!(pantry, by: @user)
+    elsewhere = Account.create!(name: "Elsewhere").pages.create!(title: "Theirs")
+    seal_core("pages", %w[title body])
     put "/api/v1/pages/#{page.id}/publication", headers: @desktop, params: { body: "Shared sauce" }.to_json
+    assert_response :forbidden, "the title comes with the body"
+    post "/api/v1/pages/#{page.id}/publication/check", headers: @desktop,
+      params: { title: "Recipe", body: "See [[Pantry]] and [[Theirs]]", link_targets: { "pantry" => pantry.id, "theirs" => elsewhere.id } }.to_json
+    assert_response :success
+    assert_equal [ [ "Theirs", "missing" ] ], json["items"].map { [ _1["title"], _1["reason"] ] }, "links resolve to the device's ids, and only to this workspace's notes"
+    put "/api/v1/pages/#{page.id}/publication", headers: @desktop,
+      params: { title: "Sauce", body: "Shared sauce from [[Pantry]]", link_targets: { "pantry" => pantry.id } }.to_json
     assert_response :success, response.body
-    assert_equal "Shared sauce", page.reload.publication.body
-    assert_equal "", page.body
+    assert_equal [ "Sauce", "Shared sauce from [[Pantry]]" ], [ page.reload.publication.title, page.publication.body ]
+    assert_equal [ pantry.id ], page.publication.linked_page_ids
+    assert_equal [ "", "" ], [ page.title, page.body ]
     refute page.publication.stale?
 
     publisher = @identity.sessions.create!(kind: "device", name: "Publisher", scopes: %w[read:notes publish:notes])
     put "/api/v1/pages/#{page.id}/publication", headers: bearer(publisher.token).merge("X-Aquamarine-Account" => @account.id), params: { body: "Buy my course" }.to_json
     assert_response :forbidden, "only the person's own app sends a decrypted body"
     assert rpc(publisher.token, "notes_publish", { id: page.id })["isError"], "without the key there is no text to publish"
-    assert_equal "Shared sauce", page.publication.reload.body
+    assert_equal "Shared sauce from [[Pantry]]", page.publication.reload.body
+  end
+
+  test "a page sealed before titles were keeps its title readable until a re-key seals it" do
+    page = @account.pages.create!(title: "Old title", body: "old body")
+    seal_core("pages", %w[title body])
+    # As pages were sealed before: the body alone in the ciphertext, the title plain.
+    legacy = CollectionCrypto.encrypt(@keys[[ Sealed::CORE, "pages" ]], { body: "old body" }.to_json, sealed_aad(page.id, "pages", 1))
+    page.update_columns(ciphertext: legacy, title: "Old title")
+    require Rails.root.join("db/migrate/20261111210000_queue_rekey_for_plain_page_titles").to_s
+    ActiveRecord::Migration.suppress_messages { QueueRekeyForPlainPageTitles.new.up }
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_equal [ { "extension_id" => Sealed::CORE, "collection" => "pages", "reason" => "sealed_fields" } ], json["collections_to_rekey"]
+
+    get "/api/v1/pages/#{page.id}", headers: @desktop
+    assert_equal [ "Old title", nil ], [ json["title"], json["body"] ]
+    session, token, holder = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes])
+    get "/api/v1/pages/#{page.id}", headers: bearer(token)
+    assert_equal [ "Old title", "old body" ], [ json["title"], json["body"] ]
+
+    move_to_new_key("pages", extension_id: Sealed::CORE, tokens: { session.id => holder })
+    assert_response :success, response.body
+    assert_equal "", page.reload.read_attribute(:title)
+    refute_includes page_text, "Old title"
+    get "/api/v1/collection_keys", headers: @desktop
+    assert_empty json["collections_to_rekey"]
+    get "/api/v1/pages/#{page.id}", headers: bearer(token)
+    assert_equal [ "Old title", "old body" ], [ json["title"], json["body"] ]
   end
 
   test "sealed calendar events keep their text off the server, and events from Google stay plain" do

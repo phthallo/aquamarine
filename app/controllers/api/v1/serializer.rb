@@ -68,10 +68,11 @@ module Api::V1::Serializer
 
   # A sealed row the request cannot open answers its ciphertext, with its
   # sealed fields null rather than blank so a client never takes them for
-  # empty text.
+  # empty text. A field sealed after the row was (a page's title) is still
+  # in its plain column until the collection moves to a new key.
   def sealed_fields(record)
     return {} if record.readable?
-    record.sealed_fields.to_h { [ _1.to_sym, nil ] }.merge(ciphertext: record.ciphertext, key_version: record.key_version)
+    record.sealed_fields.to_h { [ _1.to_sym, record.read_attribute(_1).presence ] }.merge(ciphertext: record.ciphertext, key_version: record.key_version)
   end
 
   # `stale` means the page changed since the snapshot was taken.

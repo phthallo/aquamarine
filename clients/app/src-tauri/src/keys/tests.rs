@@ -231,6 +231,16 @@ fn a_new_key_goes_only_to_tokens_a_trusted_key_signed() {
     assert_eq!(body.uncertified_tokens, vec![tokens[2].public_key.clone(), tokens[3].public_key.clone()]);
 }
 
+// A page sealed before titles were keeps its title plain; the re-key folds
+// it in, and a field the ciphertext already holds is never overwritten.
+#[test]
+fn a_rekey_folds_plain_fields_into_the_sealed_ones() {
+    let plain = serde_json::json!({ "title": "Old title", "body": "stale" });
+    let merged = with_plain_fields(br#"{"body":"sealed body"}"#, plain.as_object().unwrap()).unwrap();
+    let merged: Value = serde_json::from_slice(&merged).unwrap();
+    assert_eq!(merged, serde_json::json!({ "title": "Old title", "body": "sealed body" }));
+}
+
 #[test]
 fn a_device_grant_opens_only_for_its_key() {
     let (me, other) = (Person::new(), Person::new());

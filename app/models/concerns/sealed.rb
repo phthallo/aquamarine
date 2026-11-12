@@ -90,7 +90,10 @@ module Sealed
     @opened = false
     return unless key
     values = JSON.parse(CollectionCrypto.decrypt(key, ciphertext, sealed_aad))
+    # A row sealed before a field joined the sealed ones keeps that field
+    # in its plain column until the collection moves to a new key.
     sealed_fields.each do |field|
+      next unless values.key?(field)
       write_attribute(field, values[field].to_s)
       clear_attribute_change(field)
     end

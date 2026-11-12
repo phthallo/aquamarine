@@ -204,8 +204,9 @@ class McpWorkspace
     result = case name
     when "notes_list"
       scope = @account.pages.active.includes(:tags)
-      scope = scope.search(args[:query]) if args[:query].present?
-      scope.recent.limit((args[:limit] || 50).to_i.clamp(1, 200)).map { serialize(_1).except(:body, :ciphertext) }
+      limit = (args[:limit] || 50).to_i.clamp(1, 200)
+      pages = args[:query].present? ? Page.matching(scope, args[:query], limit) : scope.recent.limit(limit)
+      pages.map { serialize(_1).except(:body, :ciphertext) }
     when "notes_get" then serialize(@account.pages.find(args[:id]))
     when "notes_create" then serialize(@account.pages.create!(page_attrs(args)))
     when "notes_update"
@@ -341,7 +342,7 @@ class McpWorkspace
 
   def search(query)
     {
-      pages: allowed?("read:notes") ? @account.pages.active.includes(:tags).search(query).recent.limit(20).map { serialize(_1).except(:body, :ciphertext) } : [],
+      pages: allowed?("read:notes") ? Page.matching(@account.pages.active.includes(:tags), query, 20).map { serialize(_1).except(:body, :ciphertext) } : [],
       tasks: allowed?("read:tasks") ? @account.tasks.includes(:tags).search(query).order(status: :asc, updated_at: :desc).limit(20).map { serialize(_1) } : [],
       projects: allowed?("read:projects") ? @account.projects.active.where("name ILIKE ?", "%#{Project.sanitize_sql_like(query)}%").map { serialize(_1) } : [],
       routines: allowed?("read:routines") ? @account.routines.active.where("name ILIKE ?", "%#{Routine.sanitize_sql_like(query)}%").map { serialize(_1) } : []

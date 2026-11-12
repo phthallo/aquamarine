@@ -704,31 +704,47 @@ describe("end-to-end encrypted note bodies", () => {
     server.state.grants.push(await grant("a1", "aquamarine", "pages", pagesKey, key, me, key.id));
     server.state.encrypted.aquamarine = { pages: 1 };
     const id = crypto.randomUUID();
-    const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ body }), cc.recordAad("a1", "aquamarine", "pages", id, 1));
-    server.state.pages = [{ id, title: "Diary", ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" }];
+    const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ title: "Diary", body }), cc.recordAad("a1", "aquamarine", "pages", id, 1));
+    server.state.pages = [
+      { id, title: null, ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" },
+      { id: "bob", title: "Bob", body: "", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }
+    ];
     await keys.ready(true);
     await keys.trustApproval();
     await store.refresh();
     return { server, store, id, pagesKey };
   }
 
-  it("opens a body on this device, sends edits only as ciphertext with what it parsed, and publishes the decrypted text", async () => {
+  it("opens a title and body on this device, sends edits only as ciphertext, and publishes the decrypted text", async () => {
     const { server, store, id, pagesKey } = await encryptedPage("Lunch with [[Anna]] #friends");
-    expect((await store.loadPage(id)).body).toBe("Lunch with [[Anna]] #friends");
+    expect(await store.loadPage(id)).toMatchObject({ title: "Diary", body: "Lunch with [[Anna]] #friends" });
     const from = server.state.requests.length;
 
     await store.updatePage(id, { body: "---\naliases: [D]\n---\nDinner with [[Bob|B]] #family `#code`" });
     await store.flush();
     const patch = server.state.requests.slice(from).find((r) => r.method === "PATCH")!.body;
-    expect(patch).toMatchObject({ key_version: 1, links: ["Bob"], aliases: ["D"], tag_names: "friends,family" });
-    expect(patch).not.toHaveProperty("body");
-    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("Dinner");
-    expect(JSON.parse(await cc.decrypt(pagesKey, patch.ciphertext, cc.recordAad("a1", "aquamarine", "pages", id, 1))).body).toContain("Dinner");
+    expect(patch).toMatchObject({ key_version: 1, tag_names: "friends,family" });
+    for (const plain of ["body", "title", "links", "aliases"]) expect(patch).not.toHaveProperty(plain);
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toMatch(/Dinner|Diary/);
+    const sealed = JSON.parse(await cc.decrypt(pagesKey, patch.ciphertext, cc.recordAad("a1", "aquamarine", "pages", id, 1)));
+    expect(sealed).toMatchObject({ title: "Diary", body: expect.stringContaining("Dinner") });
     expect(store.pages.get(id)!.body).toContain("Dinner");
 
     expect((await store.search("dinner")).pages.map((p) => p.id)).toEqual([id]);
     await store.publish(id, {}, false);
-    expect(server.state.requests.at(-1)!.body.body).toContain("Dinner with [[Bob|B]]");
+    expect(server.state.requests.at(-1)!.body).toMatchObject({ title: "Diary", body: expect.stringContaining("Dinner with [[Bob|B]]"), link_targets: { bob: "bob" } });
+  });
+
+  it("makes the daily note on this device, since the server cannot find it by its encrypted title", async () => {
+    const { server, store } = await encryptedPage("");
+    const from = server.state.requests.length;
+    const daily = await store.dailyPage();
+    expect(daily.title).toBe(store.today!.date);
+    expect(await store.dailyPage()).toBe(store.pages.get(daily.id));
+    await store.flush();
+    const sent = server.state.requests.slice(from);
+    expect(sent.map((r) => r.path)).not.toContain("/pages/daily");
+    expect(JSON.stringify(sent)).not.toContain(store.today!.date);
   });
 
   it("finds mentions in encrypted bodies on this device and never sends which records a note refers to", async () => {

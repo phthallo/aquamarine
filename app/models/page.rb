@@ -4,7 +4,7 @@ class Page < ApplicationRecord
   include Taggable
   include Sealed
 
-  seals :pages, :body
+  seals :pages, :title, :body
 
   WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/
   # A reference to an extension's record, kept as "<extension>/<record id>".
@@ -28,6 +28,10 @@ class Page < ApplicationRecord
   has_many :projects, dependent: :nullify
   has_many :routine_steps, dependent: :nullify
   has_one :publication
+
+  # Where a sealed page's [[links]] go, as the device that decrypted it
+  # resolved them for publishing: lowercased link text => page id. Not saved.
+  attr_accessor :device_link_targets
 
   validates :title, length: { maximum: 200 }
   validates :icon, length: { maximum: 8 }
@@ -80,13 +84,31 @@ class Page < ApplicationRecord
   # the workspace has one. Returns [page, created].
   def self.daily_note(account, date)
     title = date.iso8601
-    existing = account.pages.active.notes.where(template: false).find_by(title: title)
+    existing = titled(account.pages.active.notes.where(template: false), title)
     return [ existing, false ] if existing
-    folder = account.pages.active.roots.where(template: false, kind: %w[page folder]).find_by(title: DAILY_FOLDER) ||
+    folder = titled(account.pages.active.roots.where(template: false, kind: %w[page folder]), DAILY_FOLDER) ||
       account.pages.create!(title: DAILY_FOLDER, kind: "folder")
-    template = account.pages.active.templates.find_by(title: DAILY_TEMPLATE)
+    template = titled(account.pages.active.templates, DAILY_TEMPLATE)
     page = account.pages.create!(title: title, parent: folder, body: template ? template.rendered_body(title) : "")
     [ page, true ]
+  end
+
+  # The first page of `scope` titled `title`. Sealed titles are compared
+  # after they are decrypted, which needs the request's key ring.
+  def self.titled(scope, title)
+    scope.find_by(title: title) ||
+      (Current.key_ring && scope.where.not(ciphertext: [ nil, "" ]).order(:created_at).find { _1.title == title })
+  end
+
+  # The newest `limit` pages of `scope` whose title or body holds `query`.
+  # Sealed pages are searched after they are decrypted, which needs the
+  # request's key ring.
+  def self.matching(scope, query, limit)
+    found = scope.search(query).recent.limit(limit).to_a
+    return found unless Current.key_ring
+    needle = query.to_s.strip.downcase
+    sealed = scope.where.not(ciphertext: [ nil, "" ]).recent.select { _1.readable? && "#{_1.title}\n#{_1.body}".downcase.include?(needle) }
+    (found + sealed).uniq.sort_by(&:updated_at).reverse.first(limit)
   end
 
   def display_title
@@ -139,12 +161,18 @@ class Page < ApplicationRecord
     body.scan(WIKILINK).flatten.map(&:strip).uniq
   end
 
+  # Links and aliases name other notes, so a sealed page keeps none;
+  # devices resolve them from the titles they decrypt.
+  def assign_ciphertext(value, version)
+    super
+    self.link_titles = []
+    self.aliases = []
+  end
+
   # Keeps the derived columns of a body a device sealed: the device parsed
-  # the links, frontmatter and inline tags before encrypting it.
-  def assign_sealed_body(ciphertext, version, links: [], aliases: [], category: nil, date: nil, tag_names: nil)
+  # the frontmatter and inline tags before encrypting it.
+  def assign_sealed_body(ciphertext, version, category: nil, date: nil, tag_names: nil)
     assign_ciphertext(ciphertext, version)
-    self.link_titles = Array(links).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(500)
-    self.aliases = Array(aliases).map(&:to_s).map(&:strip).reject(&:blank?).uniq.first(50)
     self.category = category.to_s.presence
     self.note_date = date.to_s.presence
     self.tag_names = tag_names unless tag_names.nil?
@@ -172,8 +200,10 @@ class Page < ApplicationRecord
   end
 
   # Rebuilds the link rows for this page; imports call it once every note exists.
+  # A sealed page links nothing on the server, which cannot read titles.
   def refresh_links
-    targets = wikilink_titles.filter_map { |t| account.pages.active.notes.by_title_or_alias(t).first }
+    titles = sealed? ? [] : wikilink_titles
+    targets = titles.filter_map { |t| account.pages.active.notes.by_title_or_alias(t).first }
     outgoing_links.where.not(target_page_id: targets.map(&:id)).destroy_all
     targets.each { |target| outgoing_links.find_or_create_by!(target_page: target, account: account) }
   end
@@ -189,10 +219,11 @@ class Page < ApplicationRecord
   # Links, category and date are kept in columns so listing pages parses no bodies.
   def apply_frontmatter
     props = properties
-    self.link_titles = wikilink_titles
+    named = !sealing?
+    self.link_titles = named ? wikilink_titles : []
     self.category = props["category"].to_s.presence
     self.note_date = props["date"].to_s.presence
-    self.aliases = Array(props["aliases"] || props["alias"]).map(&:to_s).map(&:strip).reject(&:blank?).uniq
+    self.aliases = named ? Array(props["aliases"] || props["alias"]).map(&:to_s).map(&:strip).reject(&:blank?).uniq : []
     listed = props["tags"] || props["tag"]
     listed = listed.to_s.split(",") unless listed.is_a?(Array)
     names = (listed.map { _1.to_s.strip.delete_prefix("#") } + inline_tag_names).reject(&:blank?).uniq

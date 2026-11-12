@@ -45,6 +45,10 @@ export interface SignInResult {
   accounts?: Me["accounts"];
 }
 
+// An encrypted page's text for publishing: `link_targets` maps each
+// lowercased [[link]] to the note it goes to.
+export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
+
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the
 // workspace goes in a header so one token serves every workspace.
 export class Api {
@@ -203,11 +207,15 @@ export class Api {
     const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) };
     if (!this.sealing || !(await this.sealing.encrypts("pages"))) return this.post<Page>("/pages", attrs);
     const id = crypto.randomUUID();
-    return this.post<Page>("/pages", { ...(await this.sealing.page(id, attrs)), id });
+    return this.post<Page>("/pages", { ...(await this.sealing.page(id, attrs, {})), id });
   }
   // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
   async updatePage(id: string, attrs: Partial<Page>, tags: string[] = []) {
-    return this.patch<Page>(`/pages/${id}`, this.sealing ? await this.sealing.page(id, attrs, tags) : attrs);
+    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, attrs);
+    // An encrypted title and body are sent together, so the one this write
+    // leaves out comes from the server's copy, not from a stale local one.
+    const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
+    return this.patch<Page>(`/pages/${id}`, await this.sealing.page(id, attrs, current, tags));
   }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
@@ -215,15 +223,15 @@ export class Api {
   }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
   publication(pageId: string) { return this.get<Publication>(`/pages/${pageId}/publication`); }
-  // `body`: an end-to-end encrypted page's text, which the server cannot read.
-  publicationCheck(pageId: string, body?: string) {
+  // `text`: an end-to-end encrypted page's text, which the server cannot read.
+  publicationCheck(pageId: string, text?: PublishedText) {
     const path = `/pages/${pageId}/publication/check`;
-    return body == null ? this.get<{ items: PublicationCheckItem[] }>(path) : this.post<{ items: PublicationCheckItem[] }>(path, { body });
+    return text == null ? this.get<{ items: PublicationCheckItem[] }>(path) : this.post<{ items: PublicationCheckItem[] }>(path, text);
   }
   // Snapshots the page as it is now. Links that will go grey need
   // `confirm`, or the server answers 409.
-  publish(pageId: string, settings: PublicationSettings, confirm: boolean, body?: string) {
-    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm, ...(body == null ? {} : { body }) } });
+  publish(pageId: string, settings: PublicationSettings, confirm: boolean, text?: PublishedText) {
+    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm, ...text } });
   }
   // Changes settings and keeps the snapshot.
   updatePublication(pageId: string, settings: PublicationSettings) { return this.patch<Publication>(`/pages/${pageId}/publication`, settings); }

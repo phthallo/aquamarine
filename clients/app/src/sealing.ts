@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import { CORE, keysFor, type KeyOwner, type StoredRecord } from "./collection_keys";
 import { derivedFields } from "./markdown";
 
-export const PAGE_FIELDS = ["body"] as const;
+export const PAGE_FIELDS = ["title", "body"] as const;
 // record_refs is a list in the API and joined with commas when sealed.
 export const EVENT_FIELDS = ["title", "location", "meeting_url", "record_refs"] as const;
 
@@ -76,26 +76,34 @@ export class Sealing {
       const data = opened[i];
       delete row.ciphertext;
       delete row.key_version;
-      if (data) for (const f of fields) row[f] = typeof data[f] === "string" ? data[f] : "";
-      else row.locked = true;
+      // A page sealed before titles were keeps its plain title until the
+      // pages move to a new key.
+      if (data) for (const f of fields) { if (typeof data[f] === "string") row[f] = data[f]; else row[f] ??= ""; }
+      else {
+        row.locked = true;
+        // The rest of the app reads a page title as text; a locked one shows as untitled.
+        if (records[i].collection === "pages") row.title ??= "";
+      }
       if (records[i].collection === "calendar_events") row.record_refs = data && row.record_refs ? row.record_refs.split(",") : [];
     });
     return json;
   }
 
-  // The body of a page write: `body` sealed, with what the server would
-  // have parsed from it. `tags` are the page's tags before the write, which
-  // the server keeps, as it does with tags parsed from a plain body.
-  async page(id: string, attrs: Row, tags: string[] = []) {
-    if (typeof attrs.body !== "string" || !(await this.encrypts("pages"))) return attrs;
-    const { body, ...rest } = attrs;
-    const sealed = await this.seal("pages", id, { body });
+  // The body of a page write: title and body sealed together, with what the
+  // server would have parsed from the body. The text is replaced as a
+  // whole, so `current` gives whichever of the two `attrs` leaves out.
+  // `tags` are the page's tags before the write, which the server keeps, as
+  // it does with tags parsed from a plain body.
+  async page(id: string, attrs: Row, current: { title?: string | null; body?: string | null } = {}, tags: string[] = []) {
+    if (!PAGE_FIELDS.some((f) => f in attrs) || !(await this.encrypts("pages"))) return attrs;
+    const { title: newTitle, body: newBody, ...rest } = attrs;
+    const title = "title" in attrs ? newTitle : current.title;
+    const body = "body" in attrs ? newBody : current.body;
+    if (typeof body !== "string") throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.", { locked: true });
+    const sealed = await this.seal("pages", id, { title: typeof title === "string" ? title : "", body });
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;
-    return {
-      ...rest, ...sealed, links: parsed.links, aliases: parsed.aliases, category: parsed.category, date: parsed.date,
-      tag_names: [...new Set([...listed, ...parsed.tags])].join(",")
-    };
+    return { ...rest, ...sealed, category: parsed.category, date: parsed.date, tag_names: [...new Set([...listed, ...parsed.tags])].join(",") };
   }
 
   // The body of an event write. A sealed event's text is replaced as a

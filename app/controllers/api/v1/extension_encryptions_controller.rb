@@ -31,7 +31,7 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
     end
     render json: rows.map { |row|
       base = { id: row.id, updated_at: row.updated_at.utc.iso8601(3) }
-      row.sealed? ? base.merge(ciphertext: row.ciphertext, key_version: row.key_version) : base.merge(data: row.slice(*row.sealed_fields))
+      row.sealed? ? base.merge(ciphertext: row.ciphertext, key_version: row.key_version, **unsealed_fields(row)) : base.merge(data: row.slice(*row.sealed_fields))
     }
   end
 
@@ -82,7 +82,7 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
       install.redact_ai_history(collection) if version == 1
       CollectionKey.where(account: account).for_collection(install.extension_id, collection).where("key_version < ?", version).delete_all
       revoked.destroy_all
-      account.update_columns(collections_to_rekey: account.collections_to_rekey - [ { "extension_id" => install.extension_id, "collection" => collection } ])
+      account.update_columns(collections_to_rekey: account.collections_to_rekey.reject { _1["extension_id"] == install.extension_id && _1["collection"] == collection })
       render json: serialize(install)
     end
   rescue CollectionKeyGrants::Invalid => e
@@ -92,6 +92,13 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
   end
 
   private
+
+  # Fields of a row sealed before they joined the sealed ones (a page's
+  # title), still plain; the device adds them to the data it re-encrypts.
+  def unsealed_fields(row)
+    plain = row.sealed_fields.to_h { [ _1, row.read_attribute(_1).to_s ] }.reject { _2.empty? }
+    plain.any? ? { data: plain } : {}
+  end
 
   def held(install, collection, version)
     CollectionKey.where(account: account).for_collection(install.extension_id, collection).where(key_version: version)

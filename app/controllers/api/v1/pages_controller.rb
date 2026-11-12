@@ -73,14 +73,13 @@ class Api::V1::PagesController < Api::V1::BaseController
     @page = account.pages.find(params[:id])
   end
 
-  # A body the device encrypted, with what it parsed from it: `links`,
-  # `aliases`, `category`, `date` and `tag_names`.
+  # A title and body the device encrypted together, with what it parsed
+  # from the body: `category`, `date` and `tag_names`.
   def assign_sealed(page)
     return if params[:ciphertext].blank?
-    raise ActionController::BadRequest, "send body or ciphertext, not both" if params.key?(:body)
+    raise ActionController::BadRequest, "send the title and body or ciphertext, not both" if params.key?(:body) || params.key?(:title)
     page.assign_sealed_body(params[:ciphertext], params.require(:key_version),
-      links: params[:links], aliases: params[:aliases], category: params[:category], date: params[:date],
-      tag_names: params[:tag_names])
+      category: params[:category], date: params[:date], tag_names: params[:tag_names])
   end
 
   # The record id is bound into the ciphertext, so a device sealing a new

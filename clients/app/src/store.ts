@@ -6,6 +6,8 @@ import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, Sealing } from "./sealing";
+import { derivedFields } from "./markdown";
+import type { PublishedText } from "./api";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -152,6 +154,8 @@ export class Store extends EventTarget {
   private _refreshAgain = false;
   // Outbox writes already retried after a refusal for want of encryption.
   private _resealed = new WeakSet<Entry>();
+  // The last load of encrypted pages, which gives this device their titles.
+  private _encryptedLoad: Promise<void> | null = null;
   // The snapshot as last written to storage.
   private _snapshot: string | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
@@ -414,8 +418,12 @@ export class Store extends EventTarget {
       this.today = today;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
-      // Bodies come from the page endpoint; the list leaves them out.
-      this.replaceRecords(this.pages, pages.map((p) => ({ ...this.pages.get(p.id), ...p })));
+      // Bodies come from the page endpoint; the list leaves them out, and
+      // gives an encrypted title as null until loadEncryptedBodies opens it.
+      this.replaceRecords(this.pages, pages.map((p) => {
+        const known = this.pages.get(p.id);
+        return { ...known, ...p, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+      }));
       this.replaceRecords(this.routines, routines);
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
@@ -426,7 +434,7 @@ export class Store extends EventTarget {
       this.syncedAt = new Date();
       this.snapshot();
       // Best effort: pages open one at a time without it.
-      void this.loadEncryptedBodies(generation).catch(() => {});
+      this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
@@ -1160,20 +1168,26 @@ export class Store extends EventTarget {
   async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
     await this.flush();
     if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
-    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.bodyToPublish(pageId)));
+    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.textToPublish(pageId)));
   }
 
   publicationCheck(pageId: string) {
-    return this.bodyToPublish(pageId).then((body) => this.api.publicationCheck(pageId, body));
+    return this.textToPublish(pageId).then((text) => this.api.publicationCheck(pageId, text));
   }
 
   // The server cannot read an encrypted page, so publishing one sends the
-  // text this device decrypted.
-  private async bodyToPublish(pageId: string) {
+  // title and body this device decrypted, and the note each [[link]] goes
+  // to, since the server cannot read the titles to resolve them.
+  private async textToPublish(pageId: string): Promise<PublishedText | undefined> {
     if (!(await this.encryptsPages())) return undefined;
     const page = await this.loadPage(pageId);
     if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
-    return page.body;
+    const link_targets: Record<string, string> = {};
+    for (const title of derivedFields(page.body).links) {
+      const target = this.pageByTitle(title);
+      if (target && (target.kind ?? "page") === "page") link_targets[title.toLowerCase()] = target.id;
+    }
+    return { title: page.title, body: page.body, link_targets };
   }
 
   async updatePublication(pageId: string, settings: PublicationSettings) {
@@ -1227,41 +1241,41 @@ export class Store extends EventTarget {
     return copy;
   }
 
-  // Today's daily note: the one already on this device, else the server's,
-  // else one made here when the server cannot be reached, under the same
-  // folder and from the same template the server would use. A template
-  // whose body was never fetched to this device starts the note blank.
+  // Today's daily note: the one already on this device, else the server's.
+  // It is made here, under the same folder and from the same template the
+  // server would use, when the server cannot read titles (encrypted pages)
+  // or cannot be reached.
   async dailyPage() {
-    const known = this.today?.date ? this.pageByTitle(this.today.date) : null;
+    const date = this.today?.date;
+    if (date && (await this.encryptsPages())) {
+      if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+      // Titles are only known once the encrypted pages are open here.
+      await this._encryptedLoad;
+      const known = this.pageByTitle(date);
+      return known && !known.template ? known : this.makeDailyPage(date);
+    }
+    const known = date ? this.pageByTitle(date) : null;
     if (known && !known.template) return known;
     try {
       const page = await this.api.dailyPage();
       this.pages.set(page.id, page);
       this.snapshot();
       this.changed();
-      // The server starts a note blank from an encrypted template.
-      if (page.created && !page.body && (await this.encryptsPages())) {
-        const body = await this.dailyTemplateBody(page.title).catch(() => "");
-        if (body) return this.updatePage(page.id, { body });
-      }
       return page;
     } catch (e) {
-      if (!(e instanceof ApiError && e.unreachable && this.today?.date)) throw e;
+      if (!(e instanceof ApiError && e.unreachable && date)) throw e;
       this.fail(e);
-      const date = this.today.date;
-      const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
-        || this.createPage(DAILY_FOLDER, "", null, "folder");
-      const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-      const body = template?.body ? renderTemplate(template.body, date, date) : "";
-      return this.createPage(date, body, folder.id);
+      return this.makeDailyPage(date);
     }
   }
 
-  private async dailyTemplateBody(title: string) {
+  // A template whose body was never fetched to this device starts the note blank.
+  private makeDailyPage(date: string) {
+    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
+      || this.createPage(DAILY_FOLDER, "", null, "folder");
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-    if (!template) return "";
-    const body = (await this.loadPage(template.id)).body;
-    return body ? renderTemplate(body, title, title) : "";
+    const body = template?.body ? renderTemplate(template.body, date, date) : "";
+    return this.createPage(date, body, folder.id);
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
@@ -1524,7 +1538,8 @@ export class Store extends EventTarget {
       if (!page || this.outbox.some((e) => "id" in e && e.id === row.id)) continue;
       // An edit saved while the bodies were loading is newer than this row.
       if (page.updated_at && row.updated_at && Date.parse(page.updated_at) > Date.parse(row.updated_at)) continue;
-      this.pages.set(row.id, { ...page, body: typeof row.data?.body === "string" ? row.data.body : "", locked: false });
+      const title = typeof row.data?.title === "string" ? { title: row.data.title } : {};
+      this.pages.set(row.id, { ...page, ...title, body: typeof row.data?.body === "string" ? row.data.body : "", locked: false });
     }
     this.snapshot();
     this.changed();

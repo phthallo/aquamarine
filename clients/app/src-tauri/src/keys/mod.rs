@@ -767,6 +767,17 @@ pub struct Row {
     key_version: Option<u32>,
 }
 
+// A sealed row can come with `data` too: fields sealed after the row was,
+// still plain on the server (a page's title). They join the decrypted ones,
+// which win when both have a field.
+fn with_plain_fields(opened: &[u8], plain: &serde_json::Map<String, serde_json::Value>) -> Result<Zeroizing<Vec<u8>>> {
+    let mut fields: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(opened).map_err(Error::other)?;
+    for (k, v) in plain {
+        fields.entry(k.clone()).or_insert_with(|| v.clone());
+    }
+    Ok(Zeroizing::new(serde_json::to_vec(&fields).map_err(Error::other)?))
+}
+
 #[derive(Deserialize)]
 pub struct TokenHolder {
     // None for another member's token, which the server lists without an id.
@@ -859,7 +870,11 @@ fn rekey(
         let plain = match (&row.ciphertext, row.key_version) {
             (Some(ciphertext), Some(v)) => {
                 let old = held(inner, &account_id, &extension_id, &collection, v)?;
-                crypto::decrypt(old, ciphertext, &messages::record_aad(&account_id, &extension_id, &collection, &row.id, v))?
+                let opened = crypto::decrypt(old, ciphertext, &messages::record_aad(&account_id, &extension_id, &collection, &row.id, v))?;
+                match &row.data {
+                    Some(serde_json::Value::Object(plain)) => with_plain_fields(&opened, plain)?,
+                    _ => opened,
+                }
             }
             _ => Zeroizing::new(serde_json::to_vec(row.data.as_ref().unwrap_or(&serde_json::json!({}))).map_err(Error::other)?),
         };
