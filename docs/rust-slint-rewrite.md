@@ -254,12 +254,13 @@ No app code changes.
       (what the user sees and what happens at each edge, including stopping
       halfway), plus the kept tests. This is the acceptance checklist for the
       rewrite.
-- [ ] Privacy model: a short document stating, per field, what the server
+- [x] Privacy model: a short document stating, per field, what the server
       sees (sealed, plaintext or published), who holds which keys, and what
       each token scope can reach. The server decrypts sealed fields when the
       request's key ring holds the collection key
       (`app/models/concerns/sealed.rb`), and published snapshots are stored
       as plaintext. Every later phase is checked against this document.
+      Result: `docs/privacy-model.md`, with 14 open questions.
 
 ## Phase 1: Feasibility spikes
 
