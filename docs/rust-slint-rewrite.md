@@ -204,7 +204,7 @@ Points where it stops and waits for the owner:
 
 No app code changes.
 
-- [ ] Add a LICENSE file: GPL-3.0-or-later for the whole repo.
+- [x] Add a LICENSE file: GPL-3.0-or-later for the whole repo.
 - [ ] Performance baseline: build a release Tauri client and measure idle
       RSS (including the WebKit processes), cold start time, typing latency
       in a long note, and scrolling a long task list, plus the Rails
@@ -213,9 +213,10 @@ No app code changes.
       baseline. Set a target for each measure from the baseline. The targets
       are checked at the end of every later phase, and the rewrite is not
       finished until they are met.
-- [ ] Theme audit: list what the preset CSS in `theme_styles.ts` does beyond
+- [x] Theme audit: list what the preset CSS in `theme_styles.ts` does beyond
       colour tokens, for every preset, to define the theme schema. The list
       under Themes was taken from the Spotify and Discord presets only.
+      Result: `docs/rewrite/theme-audit.md`, with 12 open questions.
 - [ ] Duplication inventory: sweep `clients/app/src`, `app/` and
       `clients/extension` for duplicated components, helpers, styles and
       patterns. The file scope is confirmed with the owner before any
