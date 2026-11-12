@@ -97,7 +97,7 @@ screens are built from components that already passed.
 The kit's contents come from the Phase 0 duplication inventory. Known so
 far:
 
-- 121 raw `<button>` elements in `clients/app/src`, even though `ui/button`
+- 122 raw `<button>` elements in `clients/app/src`, even though `ui/button`
   exists.
 - Pickers, menus and charts reimplemented in `extensions/frame.js`.
 - The `ext-*` vocabulary in `extensions/ui.js`.
@@ -217,7 +217,7 @@ No app code changes.
       colour tokens, for every preset, to define the theme schema. The list
       under Themes was taken from the Spotify and Discord presets only.
       Result: `docs/rewrite/theme-audit.md`, with 12 open questions.
-- [ ] Duplication inventory: sweep `clients/app/src`, `app/` and
+- [x] Duplication inventory: sweep `clients/app/src`, `app/` and
       `clients/extension` for duplicated components, helpers, styles and
       patterns. The file scope is confirmed with the owner before any
       subagents run. The output is the kit spec: every distinct component,
@@ -233,6 +233,7 @@ No app code changes.
         `types.ts`.
 
       The TypeScript itself is not refactored, since it is being replaced.
+      Result: `docs/rewrite/kit-spec.md`, with 33 open questions.
 - [ ] Test purge, before anything is ported. Scope: the Rails suite (`test/`,
       about 5.6k lines) and the vitest suite (`clients/app/test/`). Cut tests
       that are:
