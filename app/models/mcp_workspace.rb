@@ -274,6 +274,8 @@ class McpWorkspace
     failure(e.message, **e.details)
   rescue ActiveRecord::RecordInvalid => e
     failure(e.record.errors.full_messages.to_sentence)
+  rescue ActiveRecord::RecordNotUnique
+    failure("a record with that id already exists")
   rescue ArgumentError, Date::Error, ExtensionRecord::Locked => e
     failure(e.message)
   end

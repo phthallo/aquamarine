@@ -466,6 +466,11 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :success, response.body
     assert_equal "applied", json["status"]
     assert @account.calendar_events.find(event_id).sealed?
+    again = run.ai_actions.create!(user: @user, account: @account, tool: "events_create", summary: "Create event",
+      arguments: { "title" => "Dentist", "starts_at" => starts.iso8601, "ends_at" => (starts + 1.hour).iso8601 })
+    post "/api/v1/ai/actions/#{again.id}/apply", headers: @desktop, params: { sealed: sealed }.to_json
+    assert_response :success, response.body
+    assert_equal [ "failed", "a record with that id already exists" ], json.values_at("status", "error")
 
     _, token = key_token([ [ Sealed::CORE, "calendar_events" ] ], scopes: %w[read:calendar write:calendar])
     titles = rpc(token, "events_list", { from: starts.to_date.iso8601, to: (starts.to_date + 1).iso8601 })["content"].first["text"]

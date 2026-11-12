@@ -75,8 +75,8 @@ class Ai::Executor
       @action.update!(status: "failed", error: text.first(500))
     else
       @action.update!(status: "applied", applied_at: Time.current, result: @response.structured_content, undo: undo)
-      @action.forget_sealed_text! if sealed
     end
+    @action.forget_sealed_text! if sealed
   rescue ActiveRecord::RecordNotFound
     @action.update!(status: "failed", error: "not found")
   end
