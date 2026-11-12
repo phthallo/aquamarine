@@ -1,0 +1,141 @@
+# Complete, pause and reopen
+
+## Summary
+
+A task is open or done. Completing marks it done, with the time it was completed. Reopening puts a done task back among the open ones. Pausing sets an open task aside without finishing it; resuming takes the pause off. Deleting removes the task, and its subtasks, for good.
+
+Completing and reopening are one click on the check button at the left of a task row or card, or Space or X on a focused row, or the "Done" and "Reopen" buttons in the task editor ([task editor](task-editor.md)). Pausing and deleting are only in the task editor. Dragging a card into or out of Kanban's "Done" column also completes or reopens ([drag tasks](drag-tasks.md)). A task that repeats makes its next occurrence when it is completed ([recurrence](recurrence.md)).
+
+## The simple case
+
+The user clicks the check button on "Pack" in the Today list. The button fills, the row dims, and the task leaves the open lists at once. In the background the write is sent ([records and sync](../foundations/records-and-sync.md)). When the server accepts it, nothing visible changes. They click the same button again: the task is back among the open tasks.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open
+    Open --> Done: check button, Space or X, "Done", or drop on Done (commit)
+    Done --> Open: check button, Space or X, "Reopen", or drop out of Done (commit)
+    Open --> Paused: "Pause" (commit)
+    Paused --> Open: "Resume", or a focus session starts on it (commit)
+    Paused --> Done: completing clears the pause
+    Open --> Gone: "Delete" then the confirmation's "Delete"
+    Open --> Open: "Delete" then Cancel, Escape or click outside (discard)
+    Gone --> [*]
+```
+
+### Starting
+
+- **Complete or reopen.** Click the round check button on a row or card. A task row has the label "Done" for an open task and "Reopen" for a done one. On a row focused with the arrow keys or J and K, Space or X presses it ([actions and input](../foundations/actions-and-input.md#starting)). Rows are in Today, task lists, search results, the tag screen and task widgets.
+- **The task editor.** "Done" completes and "Reopen" reopens. "Pause" and "Resume" pause and resume. "Delete" starts a delete. Each closes the dialog when it works.
+- **Focus.** Finishing a focus session as done completes its task. Checking the last subtask in Focus completes the task too ([focus sessions](../focus/focus-sessions.md)).
+
+### Ending at once
+
+"Delete" opens a confirmation. Cancel, Escape or a click outside closes it and changes nothing. Every other control acts without asking.
+
+### Becoming extended
+
+Complete, reopen, pause and resume are single writes with no extended phase. The delete confirmation is the only wait: the task editor stays open behind it until the user answers.
+
+### While extended
+
+In the confirmation, the "Delete" button has the keyboard. The text reads "Delete “<title>”?" with "Its subtasks are deleted too." under it, and the buttons "Delete" and "Cancel".
+
+### Finishing
+
+**Complete.** The task is marked done on this device at once, with the current time as completed time. One write is queued. When the server accepts it:
+
+- the task is done, its completed time is set, any pause is cleared, and in Kanban it is in the "Done" column;
+- if the task repeats, a new task for the next date exists; it reaches this device with the next sync ([recurrence](recurrence.md));
+- any waiting integration is told.
+
+**Reopen.** The task is marked open on this device at once. When the server accepts it, a task with a scheduled time becomes planned and one without goes to the inbox ([inbox](inbox.md)). Its completed time is cleared. In Kanban a task from "Done" returns to "Doing". Until the answer arrives the task shows as unscheduled, so a scheduled task can briefly count in the inbox.
+
+**Pause and resume.** The task gets or loses a paused time. Nothing else about it changes: it stays in the same lists, with the same dates. The task has no marker in task lists. The task editor's button changes between "Pause" and "Resume", and the Focus screen says "Paused" for it and offers "Resume". A done task has no "Pause" button; completing a paused task clears the pause. Starting a focus session on a paused task resumes it.
+
+**Delete.** After the user confirms, the task and its subtasks are removed from this device at once and one write is queued. When the server accepts it, the task, its subtasks, its calendar events and its links are gone, and focus sessions that used it stay without the task. A task that was created on this device and never sent is simply forgotten with its queued writes.
+
+If the server refuses any of these, the task goes back to the server's version and an error note shows for 6 seconds ([records and sync](../foundations/records-and-sync.md#finishing)). A delete refused because the task is already gone from the server just leaves it gone.
+
+There is no undo for any of these. To undo a completion, reopen the task; to undo a delete, make the task again.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Check button vs Space or X | Same effect. | Not applicable. |
+| Task has subtasks | Completing the task does not complete its subtasks ([subtasks](subtasks.md)). Deleting deletes them. | No effect. |
+| Task repeats | Completing also makes the next occurrence. Reopening does not remove it. | No effect. |
+| Task is paused | Completing clears the pause. | No effect. |
+| Task created offline, not yet sent | Complete, reopen and pause are queued behind its create. Delete forgets it. | Same. |
+| Offline | Same; changes wait in the outbox. | Same. |
+| Narrow window | Same. | No effect. |
+| Encrypted workspace | Same; tasks are not encrypted. | No effect. |
+| Member (not owner) | Same as owner. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | In the task editor, closes it. On a focused row, leaves the list. Nothing changes. | In the delete confirmation, means Cancel. |
+| Click outside | No effect on the task. | In the delete confirmation, means Cancel. |
+| Navigate away | A write already made continues. | The confirmation is modal; the task editor stays until answered. |
+| Switch workspace | A write being sent may still land; its answer is ignored. | The confirmation and dialog go with the screen. Writes still queued are lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | The queued write is kept on this device and sent next time. | A pending confirmation is gone and nothing is deleted. |
+| Server unreachable | The change shows at once and waits in the outbox. | Same. |
+| Signed out | The app returns to sign-in; queued changes are lost. | Same. |
+| Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
+| Changed elsewhere | A task done elsewhere appears done within 30 seconds. | A button pressed on the stale card sends its write anyway. See Open questions. |
+| Deleted elsewhere | The row disappears. | A write for a task the server no longer has is refused and the task stays gone. |
+| Input changes | No effect. | No effect. |
+
+After any of these the user is on the same screen with the task in the state the last accepted action left it in.
+
+## Interactions with other systems
+
+**Permissions.** Any member can complete, reopen, pause or delete any task. An API token needs a scope that writes tasks.
+
+**Encryption.** No interaction. Tasks are plaintext on the server ([privacy model](../../privacy-model.md)).
+
+**Offline and sync.** Each action is one queued write, sent in order ([records and sync](../foundations/records-and-sync.md)). The next occurrence of a repeating task appears only after the server has accepted the completion.
+
+**Other devices and members.** They see the change within 30 seconds. A device with a write waiting for the same task keeps its own version until it is answered.
+
+**History and undo.** No undo. The AI and MCP clients can complete and reopen tasks and the AI offers undo for its own changes ([proposed actions](../ai/proposed-actions.md)).
+
+**Containers.** Completing leaves the task in its project. Deleting a task changes the open count on its project chip ([projects](projects.md)).
+
+**Archived and locked state.** A done task is not archived; it stays in the workspace and shows in lists that include done tasks ([task filters](task-filters.md)).
+
+**Workspace folder.** On the desktop app a done task moves to `Tasks/Done.md` after the next sync. A line deleted from a task list file in the folder deletes the task ([workspace folder](../workspace-folder/workspace-folder.md)).
+
+**Publishing.** No interaction.
+
+**Extensions.** No interaction, except extensions that read tasks seeing the new state.
+
+**AI and MCP.** Their completions, reopens and deletes arrive through the change feed.
+
+**Notifications and webhooks.** Completing fires `task.completed`. Reopening fires `task.updated`. Deleting fires nothing. A completed task that was captured from Slack gets a reply in its thread, and a task pushed to Google Calendar or Todoist is updated or removed there ([integrations](../external/integrations.md)).
+
+**Preferences.** No preference changes these actions.
+
+## Edge cases
+
+- **Completing twice.** Pressing the check button on a task that is already done on the server completes it again. For a repeating task this makes a second occurrence ([recurrence](recurrence.md)).
+- **Quick toggling.** Complete then reopen then complete sends three writes in order.
+- **Subtasks have a check box only in the task editor and Focus,** not in lists ([subtasks](subtasks.md)).
+- **Kanban.** A done task is always in the "Done" column. Reopening from the check button moves it to "Doing".
+- **Completed time.** The server sets it; the time shown right after pressing is this device's clock.
+- **A task paused for a long time** is unchanged in every list. Pause is a flag for Focus ([focus sessions](../focus/focus-sessions.md)).
+
+## Open questions and verification
+
+- **Looks like a bug (medium): completing an already done repeating task makes another occurrence.** Two devices, or a stale card, can each complete the same task, giving duplicate next occurrences.
+- **Looks like a bug (low): reopening a repeating task leaves the occurrence made by completing it,** so the list then holds both. The AI's undo removes it; the check button does not.
+- **Looks like a bug (low): a reopened scheduled task is briefly counted as inbox** until the server answers.
+- **Product question:** should paused tasks be marked in task lists?
+- Kept tests: `test/models/task_test.rb` "complete and reopen". `test/integration/api_test.rb` "tasks pause, resume, unschedule, reorder and autoplan". `clients/app/test/task_editor.test.tsx` "asks before deleting and resolves once the task is gone". No kept test covers pausing in the client, the reopen-to-"Doing" rule in Kanban or the delete of a task that was never sent.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

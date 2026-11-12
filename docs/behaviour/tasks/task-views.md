@@ -1,0 +1,175 @@
+# Task views
+
+## Summary
+
+The Tasks screen shows the workspace's tasks in one of nine views: "List", "Kanban", "Grid", "Planner", "Skyline", "Stream", "Workload", "Matrix" and "Calendar". All nine show the same tasks. They differ in how they group them and in what dropping a card on a group does. Every view shows root tasks only; subtasks never appear as cards ([subtasks](subtasks.md)).
+
+The view is chosen in the "View" drop-down in the screen's header. The choice is saved as the "Task view" preference, so the next tab, the web app and other devices open the same view. Which tasks a view shows is decided by the filter ([task filters](task-filters.md)). The project row above the views is described in [projects](projects.md). Moving a card by drag is described in [drag tasks](drag-tasks.md); this document names where each view accepts a drop.
+
+The same views also run inside a pane as a task list widget, with a "Filters" toggle instead of the header ([panes and widgets](../shell/panes-and-widgets.md)).
+
+## The simple case
+
+The user opens Tasks. The List view shows "Overdue", "Today", "This week", "Later" and "No date" groups, each with a count. They pick "Kanban" in the "View" drop-down. The cards regroup into "Backlog", "Next", "Doing" and "Done" columns at once, the address becomes `tasks/kanban`, and the choice is sent to the server in the background. They click the "+" in the "Next" column header. The task editor opens ([task editor](task-editor.md)); they type a title and press Enter, and a new card appears in "Next".
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Showing: Tasks opens (route, preference, else List)
+    Showing --> Showing: pick another view (saved at once)
+    Showing --> Showing: Back, Forward or Today in Planner or Calendar (moves the date range)
+    Showing --> Editor: click a card, or Enter on a focused card
+    Showing --> Editor: "+" in a group, empty space in a group, empty day in Calendar
+    Showing --> Toggled: click a card's check button
+    Showing --> Dragging: drag a card
+    Dragging --> Showing: drop on a group that accepts it (commit)
+    Dragging --> Showing: drop elsewhere or Escape (discard)
+    Editor --> Showing: saved or dismissed
+    Toggled --> Showing: done or reopened
+```
+
+### Starting
+
+A view starts in one of these ways:
+
+- **Opening Tasks** from the sidebar, Ctrl+2, the palette or a link. The view is the one named in the route (`tasks/<view>`), else the "Task view" preference, else "List". An unknown view name in the route opens "List".
+- **Picking a view** in the "View" drop-down. The screen redraws at once. The route of the tab becomes `tasks/<view>` without adding a history entry, and the preference is written if it differs.
+- **Moving the range** in Planner or Calendar with "Back" (‹), "Forward" (›) or "Today". Planner moves a week at a time; Calendar a month at a time. "Today" returns to the current week or month.
+- **A card** is clicked, or focused and opened with Enter.
+- **A card's check button** is clicked, or the row is focused and Space or X is pressed ([actions and input](../foundations/actions-and-input.md#starting)).
+- **An add control**: the "+" button in a group or column header ("Add task" to a screen reader), a click on the empty part of a group or column, or a click on a day in Calendar that is not on a card.
+
+A press on a card that moves is a drag; see [drag tasks](drag-tasks.md).
+
+### Ending at once
+
+Opening a view the screen already shows does nothing. Clicking a card's title or body opens the task editor and changes nothing else. Dismissing the task editor without saving leaves every card as it was.
+
+### Becoming extended
+
+A view is a place to look, so most of it has no extended phase. The phases that exist:
+
+- A card dragged more than a few pixels becomes a drag ([drag tasks](drag-tasks.md)).
+- An add control opens the task editor with the group's starting fields filled in; the task is created when the editor saves.
+- The check button changes the task at once and sends one write.
+
+### While extended
+
+- The view keeps redrawing as the tasks change: a task completed, moved or added on another device appears in its new group within 30 seconds ([records and sync](../foundations/records-and-sync.md#the-change-feed)).
+- The date range of Planner and Calendar is kept only on screen. Switching to another view and back keeps it while the screen stays open; leaving the screen forgets it.
+- Typing in the filter bar or the project row changes which cards are shown without leaving the view.
+
+### Finishing
+
+Each view's content is described below. In every view a card shows a check button ("Done", or "Reopen" for a finished task), the title, "!" after the title for medium priority and "!!" for high, and under it the day, the clock time, the length, the project and the tags where there is room. A day earlier than today for an unfinished task is marked late. The day text is "Today", "Tomorrow", "Yesterday", or the date as "18 Nov" (with the year when it is not this year). Clock times use the workspace time zone and the "Clock" preference.
+
+A task's day is its due date; if it has none, the day it is scheduled on, in the workspace time zone; if neither, it has no day.
+
+**List.** Groups in this order; an empty group is left out:
+
+| Group | Holds | A new task starts with |
+|---|---|---|
+| "Overdue" | Day before today | Nothing (no add control) |
+| "Today" | Day is today | Due today |
+| "This week" | Later this week, up to the last day of the week | Due tomorrow, or today if tomorrow is in the next week |
+| "Later" | Any later day | Due the first day of next week |
+| "No date" | No day | Nothing extra |
+
+Within a group, cards are ordered by day, then scheduled time, then position. The week ends on Sunday when "Week starts" is Monday and on Saturday when it is Sunday. When no task is open, "No date" still shows, empty, so there is one place to add a task. A "Done" group at the end shows the 20 most recently completed tasks, if the filter lets done tasks through. It has no add control. List accepts no drops.
+
+**Kanban.** Four columns, "Backlog", "Next", "Doing" and "Done", by each task's board column (a task without one is in "Backlog"). Cards are in position order. A task made here starts in that column. Completing a task moves it to "Done"; reopening moves it to "Doing" at the furthest. Each column accepts drops ([drag tasks](drag-tasks.md)).
+
+**Grid.** One column per active project in project order, then "No project". Only unfinished tasks. A task made here starts in that project (none in "No project"). Each column accepts drops, which change the project.
+
+**Planner.** Seven day columns starting at the first day shown (today at first), each headed with the weekday and date. The header shows the range, for example "Today to 18 Nov", with "Back", "Today" and "Forward". Every task whose day falls in the week is shown, finished or not. A task made here is due that day. Each column accepts drops, which move the task to that day.
+
+**Skyline.** Five columns: "Today" (today and overdue), "This week", "This month", "This year" and "Someday" (later years and no date). Only unfinished tasks. A task made here is due today, tomorrow, the first day of next week, the first day of next month (none in December, so it gets no date), or no date, in that order. No column accepts drops.
+
+**Stream.** Three columns: "Missed" (unfinished, day before today), "Upcoming" (unfinished, day today or later) and "Completed" (the 30 most recently completed). A task made in "Upcoming" is due today. No column accepts drops. An unfinished task with no day is in neither "Missed" nor "Upcoming"; see Open questions.
+
+**Workload.** Columns "XS" (15 minutes or less), "S" (up to 30), "M" (up to 60), "L" (up to 120), "XL" (longer) and "Unsized" (no length). Each header shows the total length of the cards in it. Only unfinished tasks. A task made here gets a length of 15, 30, 60, 120 or 240 minutes by column, and none in "Unsized". No column accepts drops.
+
+**Matrix.** Four cells: "Urgent and important", "Important", "Urgent" and "Neither". A task is important at medium priority or higher and urgent when its day is today, overdue or within the next two days; a task with no day is not urgent. Only unfinished tasks. A task made here gets the cell's priority and day. Each cell accepts drops ([drag tasks](drag-tasks.md)).
+
+**Calendar.** A month grid of six weeks, starting on the "Week starts" day, headed with the month and year ("November 2026"). Days outside the month are dimmed and today is marked. Each task with a day appears as a compact card on it, finished or not (as far as the filter allows). Clicking a day away from a card adds a task due that day. Each day accepts drops, which move the task to that day. This is the month of due dates; the calendar screen with events is described in [calendar views](../calendar/calendar-views.md).
+
+Clicking a tag chip on a card opens that tag's screen. Clicking a project chip opens the task list filtered to that project. Right-clicking a tag chip opens its colour menu.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Ctrl, Cmd, Shift or Alt on a click that opens a screen | Not applicable to cards: a card click opens the task editor at once. | No effect. |
+| "Task view" preference | Decides the view when the route names none. | Changing it elsewhere does not change a screen already open. |
+| "Week starts" preference | Decides where the week ends in List and Skyline, and the first column of Calendar. | Takes effect on the next draw. |
+| "Clock" and workspace time zone | Decide the clock times and the day of a scheduled task. | Take effect on the next draw. |
+| Narrow window | Boards become a strip that scrolls sideways. | No effect. |
+| Pane widget (compact) | No header; a "Filters" toggle shows the filter bar. The view and filter belong to the widget. | Changing them does not change the preference. |
+| Offline | Same; changes are saved locally. | Same. |
+| Encrypted workspace | Same; tasks are not encrypted. | No effect. |
+| Member (not owner) | Same as owner. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | On a focused card, leaves the list (the card loses focus). Otherwise no effect. | In the task editor, closes it with nothing saved. Ends a card drag with nothing moved. |
+| Click outside | No effect. | The task editor closes with nothing saved when the click is on the dimmed area. |
+| Navigate away | The screen closes; the date range is forgotten. | An open task editor is a dialog over the screen; navigation keyboard shortcuts do not act while it is open. |
+| Switch workspace | The screen is rebuilt for the other workspace. | Same. Writes still queued are lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | Nothing to keep. | A drag ends with nothing moved. Not confirmed for the native drag. |
+| Server unreachable | Cards show from this device's copy. | Toggles, moves and adds are saved locally and queued. |
+| Signed out | The app returns to sign-in. | Same; the task editor and its text are lost. |
+| Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
+| Changed elsewhere | The card moves to its new group. | A card being dragged keeps its place in the drag; the drop writes over the other change. |
+| Deleted elsewhere | The card disappears. | A drag of that card drops onto nothing. An open task editor on it shows "This task was deleted." |
+| Input changes | No effect. | A drag the browser cancels ends with nothing moved. |
+
+After any of these the user is on the same screen, in the same view, with the cards as the last committed change left them.
+
+## Interactions with other systems
+
+**Permissions.** Any member can see and change any task. An API token needs a scope that reads tasks to list them and one that writes tasks to change them.
+
+**Encryption.** No interaction. Tasks are never encrypted, so every view always shows them ([privacy model](../../privacy-model.md)).
+
+**Offline and sync.** Views draw from this device's copy and work offline. Every change a view makes is queued ([records and sync](../foundations/records-and-sync.md)).
+
+**Other devices and members.** Their changes arrive within 30 seconds, or when the window becomes visible, and regroup the cards. A card with a write waiting keeps this device's version.
+
+**History and undo.** No undo. Moving a card back is another move.
+
+**Containers.** Projects group tasks in Grid and in the project row ([projects](projects.md)). Pages, folders and sections do not apply.
+
+**Archived and locked state.** Tasks in an archived project still show in every view; Grid lists them under "No project". There is no archived state for tasks.
+
+**Workspace folder.** On the desktop app the tasks are also written to `Tasks/Inbox.md`, `Tasks/Planned.md` and `Tasks/Done.md` in the workspace folder after each sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+
+**Publishing.** No interaction.
+
+**Extensions.** Extensions that read tasks see the same records. Extension views have their own layout.
+
+**AI and MCP.** Tasks the AI or an MCP client changes appear through the change feed.
+
+**Notifications and webhooks.** A card's check button fires the `task.completed` webhook once the server accepts it; other changes fire `task.updated`.
+
+**Preferences.** "Task view" (the view), "Week starts", "Clock" and the workspace time zone.
+
+## Edge cases
+
+- **Done tasks are hidden by default.** The default filter is "Open", so "Done" in Kanban is empty and the "Done" group in List is not shown until the filter is changed to "All" or "Done" ([task filters](task-filters.md)).
+- **Dropping on Kanban's "Done" with the default filter** completes the task, and it then leaves the board because done tasks are filtered out.
+- **A task with a scheduled time and no due date** takes its day from the scheduled time in the workspace time zone, which may differ from the device's day.
+- **Subtasks** are never cards. A task that has subtasks shows no progress in any view.
+- **A task in an archived or deleted project** shows under "No project" in Grid, because Grid has a column only for active projects.
+
+## Open questions and verification
+
+- **Looks like a bug: unfinished tasks with no day are not shown in Stream.** "Missed" needs a day before today and "Upcoming" needs a day today or later, so an undated open task is in neither column. Not confirmed whether intended.
+- **Looks like a bug: Kanban hides the Done column's contents by default.** Dropping a card there makes it vanish because of the default filter. Not confirmed whether intended.
+- **Planner and Calendar anchor** is not saved or shared between tabs. Not confirmed whether it should be.
+- **Tag chip colours** in cards are set by the workspace's tag colours; the cut test for exact class names is not part of this document.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "takes the day from the due date, else the scheduled time"; "sorts tasks into skyline columns"; "sizes work by duration"; "calls a task urgent within two days"; "ends the week on Sunday or Saturday"; "names nearby days"; "reads and keeps clock times in the workspace timezone"; "renders every view with every root task and no subtasks"; "puts tasks in the right kanban and matrix cells"; "wires the open and toggle callbacks and marks cards draggable only when moves are allowed"; "adds a task placed where the click was, in every view"; "shows the month around the anchor and navigates". No kept test covers the Stream undated case, the "Done" group limit of 20 or the Workload add lengths.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

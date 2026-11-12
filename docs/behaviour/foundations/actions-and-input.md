@@ -37,9 +37,9 @@ stateDiagram-v2
 
 A new click anywhere ends the previous click's waiting window, so the earlier open runs first, before the new click does anything else.
 
-**Presses that may become drags.** Rows that can be dragged (pages, folders, tasks, tabs, widgets, Today cards) start a possible drag on a left-button press. A press on a close button, a text field or a text area never starts one.
+**Presses that may become drags.** Rows that can be dragged (pages, folders, tasks, tabs, widgets, Today cards) start a possible drag on a left-button press. A press on a close button, a text field or a text area never starts one. Task cards in the task views are the exception: they use the browser's own drag, with the browser's threshold, and are carried over to the app's drop targets in the sidebar and panes ([drag tasks](../tasks/drag-tasks.md)).
 
-**Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS; Ctrl+K stays with the editor's link command.
+**Keys.** Single-letter shortcuts and list keys work only when no text field, menu or dialog has the keyboard. Inside a text field, every key goes to the field, except the shortcuts listed as working everywhere in the [kit spec](../../rewrite/kit-spec.md) shortcut table (§5), which owns the full list of shortcuts. The palette opens with Alt+K on Linux and Windows and Cmd+K on macOS. The earlier chords Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F still open it, except that inside the page editor Ctrl/Cmd+K is the editor's link command and never reaches the app ([command palette](../shell/command-palette.md)).
 
 **Fields that open in place.** A rename field or an inline editor opens focused with its whole text selected, so typing replaces it.
 

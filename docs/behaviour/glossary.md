@@ -82,7 +82,11 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Widget.** A small view placed in a pane or on the Today dashboard: table of contents, links, tags, calendar, task list, a note, a task, a routine, counts, recent pages, or an extension's widget.
 
-**Sidebar.** The column at the left with the navigation entries, favourites, and the page tree.
+**Sidebar.** The column at the left with the navigation entries, the workspace switcher and the page tree.
+
+**Footer bar.** The bar along the bottom of the window, below the sidebar and the main view, that holds the sync status. It stays visible in a narrow window.
+
+**Sync status.** The button at the left of the footer bar that shows where sync stands ("Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing", "Sync failed"). See [sync status](shell/sync-status.md).
 
 **Route.** The address of a screen inside the app, shown after `#/` in the web app's URL (for example `page/<id>`, `tasks/kanban`).
 
@@ -110,9 +114,35 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Backlink.** A note that links to the current one.
 
-**Daily note.** The note for a date, kept in the "Daily notes" folder.
+**Daily note.** The note for a date, titled with the ISO date. A new one is made in the "Daily notes" folder; an existing one is found by its title wherever it sits in the tree.
+
+**Favorite.** A mark on a page, set with "Add to favorites". It shows as a star on the Pages screen's tree rows. There is no favorites list. Spelled "favorite", as the UI spells it.
 
 **Template.** A note whose body is copied into new notes, with `{{date}}` and `{{title}}` filled in.
+
+## Tasks and time
+
+**Autoplan.** The command that places open tasks into free time on the calendar. See [autoplan](tasks/autoplan.md).
+
+**Calendar event.** A record with a start and an end shown on the calendar, made in the app or read from a connected calendar. Distinct from a task placed on the calendar.
+
+**Capture.** Text typed or sent quickly (Ctrl+N, the browser extension, an integration) that the server turns into one or more tasks, reading dates, lengths, tags and projects from each line. See [quick capture](shell/quick-capture.md) and [title parsing](tasks/title-parsing.md).
+
+**Focus session.** A timed period of work, usually on one task, that can be paused, extended and finished. See [focus sessions](focus/focus-sessions.md).
+
+**Inbox.** The status of a task that is not scheduled. The inbox count is the number of such tasks. See [inbox](tasks/inbox.md).
+
+**Project.** A named group of tasks with a colour and an optional capture keyword. See [projects](tasks/projects.md).
+
+**Routine, routine run.** A routine is an ordered list of steps for a recurring part of the day; a run is one pass through its steps. See [routines](routines/routines.md) and [routine runs](routines/routine-runs.md).
+
+**Task.** A record for one thing to do, with a title, status and optional dates, length, priority, project, tags, subtasks and recurrence.
+
+## Extensions
+
+**Extension.** A package that adds views, widgets, palette commands and records to a workspace. Built-in extensions ship with the client; community extensions are installed. See [manage extensions](extensions/manage-extensions.md).
+
+**Extension record.** A record an extension stores in one of its collections. Not queued: extensions call the server directly. See [extension records](extensions/extension-records.md).
 
 ## Devices and security
 
@@ -132,4 +162,4 @@ One paragraph per term. Every document uses these words with these meanings. A w
 
 **Browser extension.** The separate extension in `clients/extension` that captures the current web page as a task or note.
 
-**Narrow window.** A window less than 768 px wide, where the sidebar becomes a drawer.
+**Narrow window.** A window less than 768 px wide, where the sidebar becomes a drawer and panes are shown one at a time.

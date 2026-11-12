@@ -1,0 +1,128 @@
+# Tags
+
+## Summary
+
+The "Tags" tab of Settings lists every tag in the workspace with how many items use it, and lets the user rename a tag, give it a colour and delete it. A tag is made by writing `#name` on a task or in a note; this tab only manages existing ones. Settings and its tabs are described in [preferences](preferences.md); how tags get onto notes is in [page properties](../notes/page-properties.md).
+
+Tag changes made here go straight to the server and wait for its answer; they are not queued. The colour shows on tag chips everywhere once the server accepts.
+
+Each row has a name field (at most 40 characters), a line "N uses" or "1 use", seven colour swatches ("Gray", "Blue", "Teal", "Green", "Amber", "Rose", "Violet") and a "Delete" button. With no tags the tab says "Add #tags to tasks and pages and they appear here."
+
+## The simple case
+
+The user opens Settings, then "Tags". They click the "Rose" swatch on the row for `reading`. The swatch is marked chosen and every `#reading` chip in the app turns rose. They click into the name field, change `reading` to `books`, and press Enter. The row and every chip now say `books`.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Listed
+    Listed --> Dirty: edit the name
+    Dirty --> Waiting: Enter or focus leaves
+    Dirty --> Listed: unchanged or blank (nothing sent)
+    Listed --> Waiting: click a swatch
+    Waiting --> Listed: server accepts
+    Waiting --> Listed: server refuses (error note)
+    Listed --> Confirming: Delete
+    Confirming --> Waiting: confirm
+    Confirming --> Listed: cancel
+```
+
+### Starting
+
+Opening the tab reads the tag list. Until it arrives the tab is empty. If the read fails, the tab shows the error text in place of the list.
+
+### Ending at once
+
+Leaving the name field with the same name, or with only spaces, sends nothing and the field keeps what was typed (see Open questions). Clicking the swatch already chosen sends the same colour again; nothing changes.
+
+### Becoming extended
+
+Editing the name makes the field dirty. The old name still shows everywhere else.
+
+### While extended
+
+Typing edits the field. Single-letter shortcuts do not act. Colour swatches move with the arrow keys; each arrow press changes the colour at once.
+
+### Finishing
+
+**Rename.** On Enter or when focus leaves, the name is trimmed and sent. When the server accepts, the row shows the server's name and every chip shows the new name in the old tag's colour. If the server refuses (for example the name is taken), an error note shows with the server's message and the field keeps what the user typed while the list still holds the old name.
+
+**Recolour.** Each click on a swatch is sent. When the server accepts, chips change colour.
+
+**Delete.** Asks `Delete #<name> from <N> items?` (or "1 item") with "Delete" and "Cancel". On accepting, the row disappears when the server accepts. Deleting removes the tag and its links to tasks and notes. The `#name` text already written in note bodies and task titles stays.
+
+Renaming or deleting does not rewrite note bodies or task titles. A note that still contains `#books` after a rename to `books` from `reading` still says `#reading`, and saving that note makes the old tag again.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Keyboard | Arrow keys move through swatches and pick as they go. | No effect. |
+| Name unchanged or blank | Nothing is sent. | No effect. |
+| Narrow window | Same. | No effect. |
+| Web app or desktop app | Same. | No effect. |
+| Encrypted workspace | Same. Tag names are not encrypted. | No effect. |
+| Member, admin or owner | Same for all. | No effect. |
+| Token scope | `read:tags` to list, `write:tags` to change. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | A confirmation dialog treats it as Cancel. Otherwise no effect. | Does not revert the name field; its text commits when focus leaves. |
+| Click outside | A confirmation dialog treats it as Cancel. | Commits the name. |
+| Navigate away | The tab closes; nothing is lost. | The typed name is lost unless focus left first. A request already sent completes. |
+| Switch workspace | The list is read again. | The typed name is lost. |
+| Window hidden or closed | Nothing to keep. | Hiding commits the name; closing loses it. |
+| Server unreachable | The tab shows the error in place of the list. | The change fails with an error note; nothing is queued. |
+| Signed out | The app returns to sign-in. | Same; the typed name is lost. |
+| Key unavailable | Cannot happen. | Cannot happen. |
+| Changed elsewhere | Shown when the tab is opened again. | A rename or delete already done elsewhere is refused as not found; an error note shows. |
+| Deleted elsewhere | The row stays until the tab is reopened. | The action is refused as not found. |
+| Input changes | No effect. | No effect. |
+
+After any of these the user is left on the Tags tab, with the list as the last accepted answers made it.
+
+## Interactions with other systems
+
+**Permissions.** Any member can rename, recolour and delete tags. A token needs `write:tags`.
+
+**Encryption.** None. Tags are stored readable even in an encrypted workspace.
+
+**Offline and sync.** Not queued. Offline, the tab shows an error or the list it already read. After a change is accepted, other devices read the tag list again at their next sync.
+
+**Other devices and members.** Everyone shares the tags. Other devices' chips change colour and name within about 30 seconds.
+
+**History and undo.** None. Deleting loses the colour; making the tag again gives the default colour.
+
+**Containers.** Tags belong to the workspace, not to a page or folder.
+
+**Archived and locked state.** Items count toward "uses" whether or not they are archived. Not confirmed for locked notes.
+
+**Workspace folder.** Tags live in note frontmatter in the folder. Renaming a tag here does not rewrite the files.
+
+**Publishing.** No interaction.
+
+**Extensions.** An extension with `read:tags` can read the list.
+
+**AI and MCP.** An MCP client with `write:tags` can rename and delete tags.
+
+**Notifications and webhooks.** None. Tag changes do not fire a webhook.
+
+**Preferences.** None.
+
+## Edge cases
+
+- **Rename to an existing name.** Refused with the server's message; no merge.
+- **Names.** The field accepts 40 characters. Whether other characters are limited is not confirmed.
+- **Tag still in text.** After rename or delete the old `#name` text stays in titles and note bodies; it makes the tag again the next time the note is saved, and in tasks it shows as plain text.
+- **Zero uses.** A tag with no uses stays in the list until deleted.
+
+## Open questions and verification
+
+- **Looks like a bug: rename and delete leave the old tag in text.** `app/controllers/api/v1/settings/tags_controller.rb` renames the record only; `app/models/page.rb` adds back tags written in the body on every save, so a deleted or renamed tag returns. Product question: should rename and delete rewrite note bodies and task titles?
+- **Looks like a bug: a refused rename leaves the typed text.** The field keeps the refused name while the list holds the old one.
+- Kept tests: `test/integration/api_settings_data_test.rb` "tags list with use counts, rename and delete". No kept client test covers this tab.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

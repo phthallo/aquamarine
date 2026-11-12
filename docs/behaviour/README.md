@@ -2,7 +2,7 @@
 
 This folder describes, feature by feature and from the user's point of view, what Aquamarine shows, what the user can do, and what happens when they do it, including when they stop halfway or something else interrupts them. It is the acceptance checklist for the Rust and Slint rewrite ([plan](../rust-slint-rewrite.md), Phase 0): a rewritten feature is done when it behaves as its document says, or when the document records a deliberate change.
 
-The documents are drafted from the code and tests at the commit named in [goal.md](goal.md) and are then checked against the running product ([verification](verification/README.md)). Suspected defects are collected in [bug-triage.md](bug-triage.md).
+The documents are drafted from the code and tests at the commit named in [goal.md](goal.md) and are then checked against the running product ([verification](verification/README.md)). Suspected defects are collected in [bug-triage.md](bug-triage.md), and product decisions the code cannot settle in [owner-questions.md](owner-questions.md).
 
 Start with [goal.md](goal.md), then [glossary.md](glossary.md), then the [pilot](notes/rename-a-page.md) and the three [foundations](#foundations).
 
@@ -154,7 +154,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Start
 
 - start/choose-a-server.md: entering a server address and how the client checks it.
-- start/sign-in.md: email code, GitHub (web and device), passkey; the web sign-in screens.
+- start/sign-in.md: email code and GitHub (web and device) in the client; email code, GitHub and passkey on the web sign-in screens. The client has no passkey sign-in.
 - start/profile-and-onboarding.md: the profile step for a new identity and the onboarding steps.
 - start/workspaces.md: creating, choosing, switching, joining by invitation and deleting a workspace.
 - start/choose-a-workspace-folder.md: the desktop step that picks a folder for each workspace.
@@ -178,7 +178,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - tasks/task-editor.md: the task sheet and its fields.
 - tasks/title-parsing.md: dates, lengths, tags and projects read from a typed title.
 - tasks/complete-pause-and-reopen.md: completing, pausing, resuming, reopening and deleting a task.
-- tasks/drag-tasks.md: reordering and moving tasks by drag, including onto the calendar.
+- tasks/drag-tasks.md: moving tasks by drag between views, days, projects, panes and onto the calendar. Reordering by drag has no UI.
 - tasks/subtasks.md: subtasks and their place in lists.
 - tasks/recurrence.md: repeating tasks.
 - tasks/inbox.md: the inbox status and the inbox count.
@@ -188,7 +188,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 ### Calendar
 
 - calendar/calendar-views.md: day and week views, navigation, the connected calendars shown.
-- calendar/calendar-events.md: creating, moving, resizing and deleting events.
+- calendar/calendar-events.md: creating, editing and deleting events. Events cannot be moved or resized by drag; only tasks are dragged onto the calendar.
 
 ### Today
 
@@ -208,7 +208,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - notes/create-a-page.md: new note, folder and section; blank pages.
 - notes/move-a-page.md: moving by drag and by "Move to"; the nesting rules.
 - notes/delete-and-restore-a-page.md: delete (archive), the Archived list, restore.
-- notes/page-actions.md: icon, favourite, duplicate, open in new tab.
+- notes/page-actions.md: icon, favorite, duplicate, open in new tab.
 - notes/page-editor.md: read, edit and source modes; autosave; save states; leaving a page.
 - notes/page-properties.md: frontmatter fields shown above the editor.
 - notes/links-and-backlinks.md: wikilinks, aliases, backlinks, missing pages.
@@ -236,7 +236,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - settings/members.md: inviting, roles, removing members.
 - settings/tags.md: renaming and deleting tags.
 - settings/passkeys-and-devices.md: passkeys, signed-in devices.
-- settings/webhooks.md: adding, testing and removing webhooks.
+- settings/webhooks.md: adding, disabling, enabling and removing webhooks. There is no test delivery.
 - settings/connections.md: connecting Slack, Todoist and Google Calendar.
 - settings/ask-key.md: the key used for Ask.
 
@@ -310,83 +310,83 @@ Each kept test in the [test purge](../rewrite/test-purge.md) is linked from the 
 | foundations/actions-and-input | drafted |
 | foundations/records-and-sync | drafted |
 | foundations/navigation | drafted |
-| start/choose-a-server | not started |
-| start/sign-in | not started |
-| start/profile-and-onboarding | not started |
-| start/workspaces | not started |
-| start/choose-a-workspace-folder | not started |
-| start/sign-out | not started |
-| shell/sidebar | not started |
-| shell/command-palette | not started |
-| shell/quick-capture | not started |
-| shell/sync-status | not started |
-| shell/notifications | not started |
-| shell/tabs | not started |
-| shell/panes-and-widgets | not started |
-| shell/narrow-window | not started |
-| tasks/task-views | not started |
-| tasks/task-filters | not started |
-| tasks/task-editor | not started |
-| tasks/title-parsing | not started |
-| tasks/complete-pause-and-reopen | not started |
-| tasks/drag-tasks | not started |
-| tasks/subtasks | not started |
-| tasks/recurrence | not started |
-| tasks/inbox | not started |
-| tasks/projects | not started |
-| tasks/autoplan | not started |
-| calendar/calendar-views | not started |
-| calendar/calendar-events | not started |
-| today/today-dashboard | not started |
-| today/week-report | not started |
-| routines/routines | not started |
-| routines/routine-runs | not started |
-| focus/focus-sessions | not started |
-| notes/page-tree | not started |
+| start/choose-a-server | drafted |
+| start/sign-in | drafted |
+| start/profile-and-onboarding | drafted |
+| start/workspaces | drafted |
+| start/choose-a-workspace-folder | drafted |
+| start/sign-out | drafted |
+| shell/sidebar | drafted |
+| shell/command-palette | drafted |
+| shell/quick-capture | drafted |
+| shell/sync-status | drafted |
+| shell/notifications | drafted |
+| shell/tabs | drafted |
+| shell/panes-and-widgets | drafted |
+| shell/narrow-window | drafted |
+| tasks/task-views | drafted |
+| tasks/task-filters | drafted |
+| tasks/task-editor | drafted |
+| tasks/title-parsing | drafted |
+| tasks/complete-pause-and-reopen | drafted |
+| tasks/drag-tasks | drafted |
+| tasks/subtasks | drafted |
+| tasks/recurrence | drafted |
+| tasks/inbox | drafted |
+| tasks/projects | drafted |
+| tasks/autoplan | drafted |
+| calendar/calendar-views | drafted |
+| calendar/calendar-events | drafted |
+| today/today-dashboard | drafted |
+| today/week-report | drafted |
+| routines/routines | drafted |
+| routines/routine-runs | drafted |
+| focus/focus-sessions | drafted |
+| notes/page-tree | drafted |
 | notes/rename-a-page | drafted |
-| notes/create-a-page | not started |
-| notes/move-a-page | not started |
-| notes/delete-and-restore-a-page | not started |
-| notes/page-actions | not started |
-| notes/page-editor | not started |
-| notes/page-properties | not started |
-| notes/links-and-backlinks | not started |
-| notes/references-and-mentions | not started |
-| notes/daily-note | not started |
-| notes/templates | not started |
-| notes/conflict-copies | not started |
-| notes/publishing | not started |
-| notes/custom-domains | not started |
-| notes/import-and-export | not started |
-| search/search | not started |
-| search/ask | not started |
-| ai/ai-bar | not started |
-| ai/proposed-actions | not started |
-| ai/models-and-servers | not started |
-| ai/ai-history | not started |
-| settings/preferences | not started |
-| settings/theme | not started |
-| settings/members | not started |
-| settings/tags | not started |
-| settings/passkeys-and-devices | not started |
-| settings/webhooks | not started |
-| settings/connections | not started |
-| settings/ask-key | not started |
-| encryption/account-key | not started |
-| encryption/approve-a-device | not started |
-| encryption/encrypt-a-collection | not started |
-| encryption/locked-records | not started |
-| extensions/manage-extensions | not started |
-| extensions/extension-views-and-widgets | not started |
-| extensions/extension-records | not started |
-| extensions/reference-picker | not started |
-| extensions/community-extensions | not started |
-| workspace-folder/workspace-folder | not started |
-| browser-extension/capture-from-the-browser | not started |
-| browser-extension/extension-sign-in-and-options | not started |
-| external/api-tokens | not started |
-| external/mcp-server | not started |
-| external/integrations | not started |
-| external/published-pages-for-visitors | not started |
-| external/public-site-and-docs | not started |
-| external/email | not started |
+| notes/create-a-page | drafted |
+| notes/move-a-page | drafted |
+| notes/delete-and-restore-a-page | drafted |
+| notes/page-actions | drafted |
+| notes/page-editor | drafted |
+| notes/page-properties | drafted |
+| notes/links-and-backlinks | drafted |
+| notes/references-and-mentions | drafted |
+| notes/daily-note | drafted |
+| notes/templates | drafted |
+| notes/conflict-copies | drafted |
+| notes/publishing | drafted |
+| notes/custom-domains | drafted |
+| notes/import-and-export | drafted |
+| search/search | drafted |
+| search/ask | drafted |
+| ai/ai-bar | drafted |
+| ai/proposed-actions | drafted |
+| ai/models-and-servers | drafted |
+| ai/ai-history | drafted |
+| settings/preferences | drafted |
+| settings/theme | drafted |
+| settings/members | drafted |
+| settings/tags | drafted |
+| settings/passkeys-and-devices | drafted |
+| settings/webhooks | drafted |
+| settings/connections | drafted |
+| settings/ask-key | drafted |
+| encryption/account-key | drafted |
+| encryption/approve-a-device | drafted |
+| encryption/encrypt-a-collection | drafted |
+| encryption/locked-records | drafted |
+| extensions/manage-extensions | drafted |
+| extensions/extension-views-and-widgets | drafted |
+| extensions/extension-records | drafted |
+| extensions/reference-picker | drafted |
+| extensions/community-extensions | drafted |
+| workspace-folder/workspace-folder | drafted |
+| browser-extension/capture-from-the-browser | drafted |
+| browser-extension/extension-sign-in-and-options | drafted |
+| external/api-tokens | drafted |
+| external/mcp-server | drafted |
+| external/integrations | drafted |
+| external/published-pages-for-visitors | drafted |
+| external/public-site-and-docs | drafted |
+| external/email | drafted |

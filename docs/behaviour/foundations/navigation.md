@@ -81,12 +81,12 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 **Tabs.**
 
 - A new tab opens at the end of the strip and becomes active. Ctrl+T, the + button and the palette's "New tab" open one on the start page.
-- Opening a task list with the same filter as an existing tab switches to that tab instead of opening another.
+- Opening a task list with a filter in a new tab, when an open tab has the same route and a filter with the same keys (the values may differ), retargets that tab to the new filter and switches to it instead of opening another ([tabs](../shell/tabs.md)).
 - Ctrl+W, the tab's × button, a middle click on the tab, or Delete on a focused tab closes it. The tab to its left becomes active if the closed tab was active and last; otherwise the tab now in its place. Closing the only tab replaces it with Today.
 - Ctrl+Tab and Ctrl+Shift+Tab move to the next and previous tab, wrapping around.
 - Tabs can be dragged to reorder them and dropped into panes. See the tabs and panes documents.
 
-**Saved layout.** The tabs, the active tab and the panes are saved as the workspace's `layout` preference 400 ms after the last change, and sync to the user's other devices like any preference. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
+**Saved layout.** The tabs, the active tab and the panes are saved as the workspace's `layout` preference 400 ms after the last change, and sync like any preference. Preferences belong to the workspace, so the layout is shared by every member's devices, not only the user's own. On launch without a route, the saved active tab opens. A layout arriving from another device replaces this device's layout only when this device has no unsaved layout change and no divider is being dragged.
 
 ## Modifiers
 
@@ -96,7 +96,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 | Double click | Opens in a new tab (preference on). | Cannot happen: the second click is what ends the wait. |
 | "Double-click opens in a new tab" off | Every click opens at once in the current tab; double clicks open nothing more. | No effect. |
 | "Start page" preference | New tabs, and launch with no saved layout, open on it (Today, Tasks, Calendar, Pages or Routines). | No effect. |
-| Narrow window | One main view; panes are hidden and the sidebar is a drawer. | No effect. |
+| Narrow window | One pane at a time, picked with a switcher in the top bar; dividers are hidden and the sidebar is a drawer ([narrow window](../shell/narrow-window.md)). | No effect. |
 | Web app | Routes appear in the address bar; Back and Forward work in the current tab. | No effect. |
 | Desktop app | A workspace folder gate appears for a workspace without a folder. | No effect. |
 | Switch workspace | The other workspace's saved layout and active tab open once it loads. | No effect. |
@@ -125,7 +125,7 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 **Offline and sync.** Every screen opens offline from this device's copy.
 
-**Other devices and members.** The layout follows the user across their own devices. It is per user per workspace; other members have their own.
+**Other devices and members.** The layout is stored in the workspace's preferences, which every member shares: a layout change on one member's device reaches every other device signed in to the workspace, other members' included ([preferences](../settings/preferences.md)).
 
 **History and undo.** In the web app, Back and Forward move through routes in the current tab. There is no other navigation history.
 
@@ -155,6 +155,6 @@ The tab shows the new screen. The screen it showed before is closed: anything th
 
 - Closing the only tab opens Today rather than the start page. Looks unintended; confirm.
 - Whether a waiting single-click open can land in the new workspace after a switch inside the 225 ms window is not confirmed.
-- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; `clients/app/test/app.test.tsx` gate and click tests. Server: `test/integration/app_controller_test.rb` (the web app route).
+- Kept tests: `clients/app/test/workspace.test.js` "opens, switches and closes tabs, reporting each change"; "opens the saved active tab when launched without a route"; "opens the other workspace's saved active tab after a switch and saves nothing into it"; "opens the saved active tab when the layout is already synced"; `clients/app/test/app.test.tsx` gate and click tests. Server: `test/controllers/app_controller_test.rb` (the web app route).
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

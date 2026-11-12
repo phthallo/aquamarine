@@ -41,11 +41,11 @@ These are settled by the foundations. Downstream documents link to them and must
 
 ### Input ([actions and input](foundations/actions-and-input.md))
 
-1. Drag threshold: 5 px. A press on a close button, text field or text area never starts a drag. Escape or a pointer cancel ends a drag with nothing moved. The click after a drag is ignored.
+1. Drag threshold: 5 px. A press on a close button, text field or text area never starts a drag. Escape or a pointer cancel ends a drag with nothing moved. The click after a drag is ignored. Exception: task cards in the task views use the browser's own drag, with the browser's threshold ([drag tasks](tasks/drag-tasks.md)).
 2. Double-click window: the "Double-click speed" preference, default 225 ms, range 150 to 800 ms. With "Double-click opens in a new tab" on (default), a plain left click on something that opens waits out the window, then opens in the current tab; a second click on the same target opens a new tab instead. With it off, clicks open at once and double clicks are free for the feature.
 3. Clicks with Ctrl, Cmd, Shift or Alt, keyboard activation, and clicks in menus, dialogs, list boxes or editable text open at once.
 4. Single-letter shortcuts and list keys act only when no text field, menu or dialog has the keyboard. List keys: Up/Down or K/J move, Home/End jump, Enter opens, Space or X checks off a task, F starts focus on it, Escape leaves the list.
-5. The palette opens with Alt+K on Linux and Windows, Cmd+K on macOS. The full shortcut table is owned by the [kit spec](../rewrite/kit-spec.md) §5.
+5. The palette opens with Alt+K on Linux and Windows, Cmd+K on macOS. The earlier chords Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F also open it, except that inside the page editor Ctrl/Cmd+K is the editor's link command. The full shortcut table is owned by the [kit spec](../rewrite/kit-spec.md) §5.
 6. Menu items run after the menu has closed and returned focus, or after 400 ms if it never reports closing.
 7. Status notes: 2.5 s; errors and warnings 6 s; with a button such as Undo 8 s. One at a time; a new note replaces the old. A failure without a message shows "That didn't work. Try again."
 8. Confirmations: the action's button focused, plus Cancel; Escape and clicking outside mean Cancel.
@@ -56,21 +56,21 @@ These are settled by the foundations. Downstream documents link to them and must
 10. Server unreachable: sending stops, the write stays queued; status "Offline · N waiting" and the note "Can't reach the server. Changes are kept on this device and sync when it's back."; "Back online." when it resumes.
 11. Refused (any error other than unreachable or 401): the write is dropped, the record reverts to the server's version (a record created here disappears), an error note shows the server's message, later writes still go.
 12. A record with a write waiting keeps this device's version against the change feed and refreshes. An older answer never undoes a newer local edit.
-13. Only note body edits are checked for conflicts. If the server's body changed since this device read it and differs, the server's body becomes a new top-level note "<title> (conflict copy)" and this device's body goes on the original. Everything else is last write wins.
+13. Only note body edits sent from the outbox are checked for conflicts. If the note on the server was updated in any way since this device read it (the check compares its updated time) and the server's body differs from the body being sent, the server's body becomes a new top-level note "<title> (conflict copy)" and this device's body goes on the original. Everything else is last write wins.
 14. Sync every 30 s and when the window becomes visible; sync sends the outbox, then reads the change feed. A copy older than 24 h is refetched in full on start; the feed is kept 90 days. The last 12 calendar ranges are kept for offline use.
 15. Sign-out and a 401 forget the token, records and outbox on this device. Switching or deleting a workspace also empties the outbox, without warning (suspected bug).
 16. A 403 "locked" refusal (encryption turned on elsewhere) reloads keys and retries the write once.
 17. Preference writes fold into the one still waiting and are laid over the server's values until sent.
-18. Not queued (they wait for the server): sign-in, onboarding steps, workspace create and delete, publishing, extension records.
+18. Not queued (they wait for the server): sign-in, onboarding steps, workspace create and delete, publishing, extension records, routine run actions (start, resume, Done, Skip, Later, Stop), autoplan, title parsing, and settings forms that call the server directly.
 
 ### Navigation ([navigation](foundations/navigation.md))
 
 19. Gate order: server, sign-in, profile, workspace, workspace folder (desktop only), onboarding, app.
 20. Ctrl+1 to Ctrl+5: Today, Tasks, Calendar, Routines, Pages. Unknown routes open Today. Old routes `inbox`, `projects`, `report`, `notifications` open their replacements.
-21. Ctrl+T and "+" open a new tab on the start page; Ctrl+W, ×, middle click or Delete close a tab; closing the only tab leaves Today; Ctrl+Tab and Ctrl+Shift+Tab cycle and wrap. A task list with the same filter as an open tab switches to that tab.
-22. The layout (tabs, active tab, panes) is the `layout` preference, saved 400 ms after the last change and synced. A layout from another device replaces this one only when this device has no unsaved change and no divider drag in progress.
+21. Ctrl+T and "+" open a new tab on the start page; Ctrl+W, ×, middle click or Delete close a tab; closing the only tab leaves Today; Ctrl+Tab and Ctrl+Shift+Tab cycle and wrap. Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it.
+22. The layout (tabs, active tab, panes) is the `layout` preference, saved 400 ms after the last change and synced. Preferences, the layout included, belong to the workspace and are shared by every member. A layout from another device replaces this one only when this device has no unsaved change and no divider drag in progress.
 23. Leaving a screen closes it: text only on screen is lost; the page editor saves first; a never-typed-in new note is discarded.
-24. Narrow window: under 768 px wide; the sidebar is a drawer.
+24. Narrow window: under 768 px wide; the sidebar is a drawer; panes are shown one at a time, picked with a switcher in the top bar.
 
 ### Notes ([rename a page](notes/rename-a-page.md) and the source)
 
@@ -78,7 +78,7 @@ These are settled by the foundations. Downstream documents link to them and must
 26. Page title at most 200 characters (server). The client does not limit it.
 27. In an encrypted workspace, a page's title and body are sealed together; a title-only change sends the body too, and fails on a note this device cannot open.
 28. Wikilinks resolve by title or alias; renaming does not rewrite links.
-29. Daily notes are found by their ISO date title in the "Daily notes" folder; the "Daily note" template fills new ones.
+29. Daily notes are found by their ISO date title anywhere in the tree (any active note that is not a template); a new one is made in the "Daily notes" folder, and the "Daily note" template fills it.
 30. Workspace folder file names come from the title with `\ / : * ? " < > |` replaced by `-`; a file moves when its title or parent changes. Sections have no folder on disk.
 
 ## Who owns which state in the notes area
@@ -92,7 +92,7 @@ Notes are the hardest area: one record (the page) is shown and changed by the tr
 | A drag of a page or folder; nesting rules | During the drag; rules on server and client | notes/move-a-page |
 | A new note before its first save; blank-note discard; new folder or section titles | The open editor or tree | notes/create-a-page |
 | Archived state, the Archived list, restore, the take-down confirmation | The page record | notes/delete-and-restore-a-page |
-| Icon, favourite, duplicate | The page record | notes/page-actions |
+| Icon, favorite, duplicate | The page record | notes/page-actions |
 | Editor mode (read, edit, source); save state ("Editing", "Saving", "Saved", "Not saved"); the 800 ms autosave; title edits in the editor; external changes applied to an open editor | The open editor, per tab or widget | notes/page-editor |
 | Frontmatter properties (tags, aliases, other fields) | The page body | notes/page-properties |
 | Link targets, backlinks, missing links | Derived from bodies, titles and aliases on this device | notes/links-and-backlinks |

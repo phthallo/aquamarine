@@ -4,7 +4,7 @@
 
 Everything the user makes in Aquamarine is a record (see the [glossary](../glossary.md#records-and-sync)): tasks, projects, pages, routines, focus sessions, calendar events, notifications, preferences and extension records. Each belongs to one workspace. The server holds the record of truth; each device keeps a copy of the current workspace's records so the app opens with data and keeps working while the server cannot be reached.
 
-Every change the user makes follows the same path: it is applied on this device at once, queued in the outbox, sent in order, and then accepted, refused, or (for note bodies) answered with a conflict copy. Changes made elsewhere arrive through the change feed. This document owns that path, its timings, and what is kept or lost when the session or workspace changes. The sync status in the sidebar footer shows where it stands ("Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing", "Sync failed").
+Every change the user makes follows the same path: it is applied on this device at once, queued in the outbox, sent in order, and then accepted, refused, or (for note bodies) answered with a conflict copy. Changes made elsewhere arrive through the change feed. This document owns that path, its timings, and what is kept or lost when the session or workspace changes. The sync status in the footer bar along the bottom of the window ([sync status](../shell/sync-status.md)) shows where it stands ("Synced 2 min ago · 3 waiting", "Offline · 3 waiting", "Syncing", "Sync failed").
 
 ## The simple case
 
@@ -35,7 +35,7 @@ A write starts when a feature commits a change. The change is applied to the rec
 
 The same instant, the write joins the end of the outbox, and the outbox (together with this device's copy of the records) is saved on this device. It survives closing the app or reloading the page.
 
-A few writes do not go through the outbox and wait for the server instead: onboarding steps, sign-in, workspace creation and deletion, publishing, and settings forms that call the server directly. Their documents say so.
+A few writes do not go through the outbox and wait for the server instead: onboarding steps, sign-in, workspace creation and deletion, publishing, extension records, routine run actions (start, resume, Done, Skip, Later, Stop), autoplan, title parsing, and settings forms that call the server directly. Their documents say so.
 
 ### Ending at once
 
@@ -59,7 +59,7 @@ A write becomes extended when it cannot be sent at once: the server is unreachab
 - **Refused.** Any answer other than "unreachable" or "signed out" refuses the write: invalid data, not allowed, not found, too long. The write leaves the outbox, the record on this device goes back to the server's version (a record created here and refused disappears; a record the server no longer has disappears), and an error note shows the server's message for 6 seconds. Writes after it are still sent.
 - **Encryption turned on elsewhere.** If the server refuses a write because the workspace has since become encrypted, the client reloads the keys and tries that write once more, sealed. If that fails too, the write is refused as above.
 - **Trash after publishing elsewhere.** If a delete of a page meets a page that another device published since, the delete is refused with "Not moved to trash: this page was published from another device."
-- **Conflict copy.** Only a note body edit is checked for conflicts. If the note's body on the server changed since this device last read it, and differs from the body being sent, the server's body is saved as a new note titled "<title> (conflict copy)" at the top level of the tree, then this device's body is saved on the original note. Both appear after the next sync. Title, icon, tags and every other field, and every other kind of record, are last-write-wins with no copy. See the conflict copies document.
+- **Conflict copy.** Only a note body edit sent from the outbox is checked for conflicts. If the note on the server was updated in any way since this device last read it (the check compares its updated time, so a title, tag, folder or favorite change elsewhere counts), and the server's body differs from the body being sent, the server's body is saved as a new note titled "<title> (conflict copy)" at the top level of the tree, then this device's body is saved on the original note. Both appear after the next sync. Title, icon, tags and every other field, and every other kind of record, are last-write-wins with no copy. See the conflict copies document.
 
 ### The change feed
 
@@ -104,7 +104,7 @@ After an interrupt the user is left with this device's copy as the outcome above
 
 **Offline and sync.** This document owns it.
 
-**Other devices and members.** Their changes arrive within 30 seconds through the change feed, or when the window becomes visible. While this device has a write waiting for the same record, their change is not shown until that write is answered.
+**Other devices and members.** Their changes arrive within 30 seconds through the change feed, or when the window becomes visible. While this device has a write waiting for the same record, their change is not shown until that write is answered. Preferences belong to the workspace, not the person: a preference change by one member reaches every member ([preferences](../settings/preferences.md)).
 
 **History and undo.** The outbox is not a history. A refused write cannot be retried by the user; they make the change again.
 

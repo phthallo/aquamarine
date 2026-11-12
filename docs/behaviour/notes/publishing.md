@@ -1,0 +1,158 @@
+# Publishing
+
+## Summary
+
+Publishing makes a read-only copy of a note available to anyone with the address, signed in or not. The copy is a snapshot: edits to the note stay private until the user publishes again. The note shows a globe button in the page editor's toolbar; a dot on the button means the note has changed since it was last published. The button opens a panel with the state, the address, what to show on the page, and access settings (domain, address, password, expiry).
+
+A published note has one of five states, shown at the top of the panel: "Not published", "Published", "Changes not published", "Expired" and "Taken down". The same actions are in the palette when a note is open: "Publish page" (or "Publish settings" when it is live), "Copy public link" and "Unpublish page" (only when live). Only notes can be published. Folders and sections cannot, and the globe is not shown on archived notes.
+
+Custom domains, which give a published note a different host, belong to [custom domains](custom-domains.md). The page editor owns everything else about the open note ([page editor](page-editor.md)).
+
+## The simple case
+
+The user opens "Trip plan" and clicks the globe. The panel says "Not published". A short list "Check before publishing:" may name links that will not work. The user clicks "Publish". The panel now says "Published" with the address, for example `aquamarine.example/p/trip-plan-x7k2q9`, a copy button and an open button, and a status note says "Published". The user copies the link and sends it. A visitor opens it and sees the note's title and text in the author's theme. The user edits the note; the globe gets a dot and the panel says "Changes not published", and the visitor still sees the old text. The user opens the panel and clicks "Republish", and the visitor now sees the new text.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotPublished
+    NotPublished --> Published: Publish
+    Published --> Stale: note edited
+    Stale --> Published: Republish
+    Published --> NotPublished: Unpublish
+    Stale --> NotPublished: Unpublish
+    Published --> Expired: expiry time passes
+    Expired --> Published: Republish
+    Published --> TakenDown: note archived
+    TakenDown --> Published: note restored, address still free
+    TakenDown --> TakenDown: note restored, address taken (stays offline)
+```
+
+### Starting
+
+The user clicks the globe in the toolbar, or chooses "Publish page" or "Publish settings" in the palette, which opens the same panel. A plain click acts at once. The panel is a popover under the button; Escape or clicking outside closes it.
+
+On opening, the panel reads the note's publication from the server and runs a link check. Until they answer, the state shows from what this device already knows.
+
+### Ending at once
+
+Closing the panel without choosing anything changes nothing. Changes typed into the address or password field and not committed are lost on close. A note that is not published keeps no settings: everything chosen before the first publish is held only in the open panel.
+
+### Becoming extended
+
+Before the first publish, every choice (what to show, domain, address, password, expiry) is kept in the panel and goes out with the publish. After the note is published, each change is sent at once, by itself: the toggles and the dropdowns save as chosen, the address saves on Enter or when the field loses focus, and the password saves with the "Set" button or Enter.
+
+Pressing "Publish" or "Republish" disables the buttons while the request runs. First this device sends any waiting edits of the note and waits for them to be accepted, so the snapshot has the latest text ([records and sync](../foundations/records-and-sync.md)). If the note still has edits that could not be sent, nothing is published and an error note says "Not published: this page has edits that haven't synced yet."
+
+### While extended
+
+- The "Check before publishing:" list names each `[[link]]` or `![[embed]]` that visitors would see as grey text, with a reason: "no such page", "file not included", "in trash", "not published", "unpublished", "expired", "expires before this page", "needs a password". When properties are shown, one line "Properties: <names>" with the reason "visible to readers" lists the note's frontmatter keys. Only a "needs a password" item and the properties line are informational; all the others block. When any item blocks, the grey text note "Readers see links and embeds that won't work as grey text." shows and the button reads "Publish anyway". Publishing is then sent as confirmed.
+- "Show on page" has seven toggle buttons: "Author", "Edited date", "Publish date", "Contents", "Word count", "Properties" and "Aquamarine badge". All are on except "Properties" by default. The badge shows "Written with Aquamarine" in the corner.
+- "Domain" appears only when the workspace has a verified domain. "Main address" is the app's own host. The address field shows "/p/" before the text on the main address and "/" on a domain.
+- "Address" (placeholder "from the title") takes lowercase letters, digits and single dashes; other characters turn into dashes as typed. At least 3 characters are needed ("Use at least 3 letters or numbers"); at most 80. Dashes at both ends are removed. Escape inside the field throws away the typed text and does not close the panel.
+- "Password" (placeholder "None", or "Set. Type to change"). Four characters at least. "Remove" appears when a password is set and the field is empty.
+- "Expires" offers "Never", "1 day", "7 days" and "30 days", counted from now; once an expiry is set, its date and time are shown as the selected entry.
+
+### Finishing
+
+**Publish.** The server takes a snapshot: the note's title, its text with comments removed (Obsidian `%% %%` and HTML comments outside code), the links resolved to notes, the author's theme and settings, and the time. A new publication gets the address `<title in lowercase with dashes, at most 60 characters>-<6 random letters and digits>`, or "untitled-...". The panel changes to "Published" and shows the address; the status note says "Published". The note's globe button shows the new state at once.
+
+**Republish** replaces the snapshot and keeps the address, password, expiry, domain and settings. Republishing a note that had expired removes the expiry. Republishing a note that was unpublished or taken down brings it back at its old address if no one took it meanwhile; otherwise it gets a new address.
+
+**Change a setting** keeps the snapshot as it is. Changing the address on a live note says "Address changed. The old one redirects here." Changing the domain says "Moved. The old address redirects here." Changing or removing the password signs out everyone who had entered it, and the status note says "Password set" when set.
+
+**Unpublish** takes the public copy down. If other live published notes link to this one, a confirmation asks "Unpublish “<title>”?" with "Links to it from <names> turn grey. Publishing again puts it back at the same address." and the buttons "Unpublish" and Cancel. Without linkers, it unpublishes at once. The state returns to "Not published". The address is held for 30 days so no one else can take it; publishing again within that time puts the note back at the same address.
+
+**What a visitor sees.** The title, the snapshot text in the author's theme (theme, accent, font, density, theme tokens and custom CSS as set when published), and the details that are switched on: author name, edited date, publish date, a contents outline, word and character counts with the number of published notes linking here, the properties, and the badge. Links to other notes work when that note is published and live right now, and turn into grey text otherwise; this is decided each time the page is opened, not when it was published. Embeds of notes that are not published show "Embedded page not shared"; embedded files and images show "File not available" or "Image not available". A reference to a record shows only its label as grey text. Visitors never get the stored text; private note titles never reach them.
+
+A visitor opening an address with a different case, or an old address after a change, is redirected (permanently) to the current one. The pages of a protected or expiring publication are marked not to be indexed by search engines; others carry a description and sharing title taken from the text.
+
+**Password.** A visitor sees the title "Password required" and a password form in the author's theme and no text from the note. A wrong password shows "Wrong password.". More than 10 tries in 5 minutes from one address for one page show "Too many tries. Try again in a few minutes." A right password opens the page and remembers it on that browser for 30 days, until the author changes or removes the password.
+
+**Gone pages.** An address nobody has held shows "There’s no page at this address.". A page taken down by archive, or whose publication was deleted, shows "This page was removed.". An unpublished or expired page shows "This page is no longer shared.".
+
+> Technical note: the public copy is rendered in the browser by the app's Markdown renderer from JSON the server embeds; browsers without scripting get the raw text.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Globe button or palette | Opens the same panel. | No effect. |
+| Ctrl, Cmd, Shift or Alt with the click | No effect. | No effect. |
+| "Double-click opens in a new tab" | No effect. | No effect. |
+| Narrow window, web app, desktop app | Same. The copy link works on the web; the desktop app uses the system clipboard. Not confirmed on every engine. | No effect. |
+| Not yet published | Settings wait in the panel. | Nothing is saved until "Publish". |
+| Already published | Each setting saves at once. | Last write wins. |
+| Encrypted workspace, key on this device | The device sends the decrypted title, body and link targets with the request. The note stays sealed on the server. The text becomes public on purpose. | The same on republish. |
+| Encrypted workspace, note locked on this device | Refused: "This page is end-to-end encrypted and this device has no key for it." | Cannot happen. |
+| Member (not owner) | Same as owner. The first publisher stays credited as author, even after leaving. | No effect. |
+| Note in a folder or section | Allowed; folders are not published, and trashing a folder does not take down the notes in it. | No effect. |
+| Folder or section | No globe; the server refuses with "Only pages can be published.". | Cannot happen. |
+| Conflict copy | Refused: "A conflict copy cannot be published." | Cannot happen. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Closes the panel. In the address field, discards the typed address only. | Cannot cancel the request. The panel closes; the request goes on. |
+| Click outside | Closes the panel. An address left half typed saves on focus loss before it closes. | Same. |
+| Navigate away | The panel closes. | The request goes on; the result is applied to the note's state. |
+| Switch workspace | The panel closes. | The request completes in the old workspace. Not confirmed whether the status note shows. |
+| Window hidden or closed | Settings not yet published are lost. | If the request reached the server, the publication exists. If not, nothing happened. Publishing is never queued. |
+| Server unreachable | The panel shows the state this device knows. Publishing shows an error note and does nothing. | Same; the request fails with an error note. |
+| Signed out | The app returns to sign-in. | The result is dropped. |
+| Key unavailable | Publishing a sealed note this device cannot open is refused with the message above. | Cannot happen. |
+| Changed elsewhere | The panel shows the state when it opened. A publish from another device shows after the next sync. | A link that became private since the list was read: the server answers "Some links changed. Check the list and publish again." and the list is read again. |
+| Deleted elsewhere | The server refuses and an error note shows. | Same. |
+| Input changes | Cannot happen. | Cannot happen. |
+
+After any of these the note is in the state it was in before, or in the new state if the server accepted the request.
+
+## Interactions with other systems
+
+**Permissions.** Any member can publish, change and unpublish. An API token needs its own publishing scope. The unlock cookie belongs to the visitor, not to a member.
+
+**Encryption.** The server cannot read a sealed note's title or body, so the device sends the decrypted title, body and, for each `[[link]]`, the note it goes to. These are used for the check and the snapshot and never saved to the note. Only the person's own signed-in app may send them; a token with a narrower scope is refused ("this page is end-to-end encrypted; publish it from the app"). Whether a sealed note has changed since publishing is judged by its saved time, since the text cannot be compared. See [privacy model](../../privacy-model.md) and [locked records](../encryption/locked-records.md).
+
+**Offline and sync.** Publishing is not queued; it waits for the server and fails offline. Before it, queued edits of that note are sent first. See [records and sync](../foundations/records-and-sync.md).
+
+**Other devices and members.** The state and address arrive on other devices by sync. Settings changed on two devices are last write wins.
+
+**History and undo.** No undo and no version history of snapshots. Republishing replaces the old snapshot.
+
+**Containers.** Moving a published note does not change its address. Trashing a folder does not take its notes offline. A published note that is archived goes offline; see below.
+
+**Archived and locked state.** Archiving a published note asks "Delete “<title>” and unpublish it?" with "<address> stops working." and, if linked, "Links to it from <names> turn grey." and "Restoring it from Archived puts it back online."; the button is "Delete and unpublish". Restoring brings it back online at the same address if no one has taken it meanwhile; if the address went to another note, the restored note stays offline and must be published again ([delete and restore a page](delete-and-restore-a-page.md)). A page taken down by archive shows "This page was removed." to visitors. Locked: see Encryption.
+
+**Workspace folder.** Publishing does not appear in files. A note edited in the folder shows "Changes not published".
+
+**Extensions.** Extensions do not publish. A published note's references show only as labels.
+
+**AI and MCP.** The API and MCP publish and unpublish with the same confirmations as the app: links that would turn grey need `confirm`, and taking down notes that others link to needs `confirm_takedown`.
+
+**Notifications and webhooks.** Saving a publication announces a change to its note on the change feed. Whether the `page.updated` webhook fires for it is not confirmed.
+
+**Preferences.** The snapshot copies the author's theme and custom CSS at publish time, and the main-address host comes from the server's settings. Changing the theme later does not change a published note until it is published again.
+
+## Edge cases
+
+- **Edited back to the same text.** "Changes not published" compares the note's current title and text with the snapshot's (comments removed), so editing and undoing leaves no dot.
+- **Comments.** Comments in the note are removed from the snapshot, except those inside code fences that open a block. A comment inside inline code is also removed. An HTML block that spans blank lines turns off code detection for the whole note.
+- **Reserved addresses.** `p`, `docs`, `api`, `mcp`, `session`, `profile`, `accounts`, `integrations`, `up`, `client` and `assets` are refused.
+- **Address already taken.** A chosen address held by another note is refused ("Slug is already taken"); a generated address is replaced by another.
+- **Held addresses.** For 30 days after a note is unpublished or its address changes, no other note can take that address on that host.
+- **Size.** A snapshot over 1 MB is refused.
+- **Expired notes** show "This page is no longer shared." and stay listed in the panel as "Expired" until republished.
+- **Rename.** Renaming a published note does not change the public title; the dot shows. The address never follows the title ([rename a page](rename-a-page.md#edge-cases)).
+- **Deleting a workspace** with published notes asks for confirmation first.
+- **Leaving the workspace.** The first publisher's name stays on the notes they published.
+- **Properties.** Aliased links in shown properties show only their alias, and their targets are checked like body links.
+
+## Open questions and verification
+
+- **Not confirmed.** Whether the copy button works on every desktop engine (it uses the browser clipboard, `clients/app/src/screens/publish.tsx`); what the panel's state reads for a restored note whose address went to another note; whether a password shorter than 4 characters is stopped in the field or only refused by the server (`app/models/publication.rb`); whether the panel state is right on first open before the publication is read; whether a setting change fires a webhook.
+- **Product call.** Whether the public title and text should follow edits automatically (live), and whether to show who can still see an old address.
+- Kept tests, `test/integration/publishing_test.rb`: "a published page is a snapshot until it is published again"; "private page titles never reach the visitor and links follow what is live now"; "publishing with links that will not work needs confirming"; "trashing a published page needs confirming and restoring it brings it back"; "restoring after the slug went to another page leaves it offline"; "trashing a folder never takes the pages in it offline"; "unpublishing a page other published pages link to needs confirming"; "deleting a workspace with published pages needs confirming"; "a password keeps the page behind a form until it is entered, and changing it asks again"; "an expired page is gone until it is published again"; "changing settings keeps the snapshot"; "comments are left out of the snapshot and fenced code is kept as typed"; "an HTML block that spans blank lines turns off code detection"; "counts, author and toggles"; "shown properties hide aliased link titles and their links are checked"; "the first publisher stays credited after leaving the workspace"; "unpublished, removed, unknown and differently cased addresses"; "a custom slug must be free and valid, and the old address redirects to it"; "only pages can be published and publishing needs its own scope". Client tests: `clients/app/test/store.test.js` is covered by [records and sync](../foundations/records-and-sync.md) ("publishes a page with the edits still queued on this device"), and the palette ones by [command palette](../shell/command-palette.md). The domain tests are owned by [custom domains](custom-domains.md), the sealed-note test by [encrypt a collection](../encryption/encrypt-a-collection.md) and the MCP test by [MCP server](../external/mcp-server.md). No kept test covers the panel itself, the copy button, or the password form's rate limit.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

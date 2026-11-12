@@ -1,0 +1,149 @@
+# Page tree
+
+## Summary
+
+The page tree is the nested list of sections, folders and notes. It shows what the workspace holds and is how the user opens a note, opens and closes folders and sections, and reaches the actions on a page (rename, icon, favorite, duplicate, move, delete) through a context menu.
+
+The tree appears twice: in the sidebar under the "Pages" heading, and on the Pages screen (Ctrl+5) with extra detail on each note row. Each tree keeps its own state; both show the same pages. Only active pages are in the tree. Archived pages are listed on the Pages screen only ([delete and restore a page](delete-and-restore-a-page.md)). The tree works offline from this device's copy of the records, and in an encrypted workspace it shows every page, including notes this device cannot open.
+
+## The simple case
+
+The user sees loose folders and notes first, then each section with what it holds. Sections start open and folders closed. They click the "Specs" folder and it opens, showing its notes. They click the note "API"; after the double-click window the note opens in the current tab ([actions and input](../foundations/actions-and-input.md#starting)). The tree stays as it was. In the sidebar tree the open note's row is marked as the current page.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Waiting: plain click on a note row (double-click opens a tab is on)
+    Waiting --> Idle: window ends (note opens in the current tab)
+    Waiting --> Idle: second click (note opens in a new tab)
+    Idle --> Idle: click or Enter on a folder or section (toggle)
+    Idle --> MenuOpen: right click, context-menu key, or the actions button
+    MenuOpen --> Idle: Escape or click outside (discard)
+    MenuOpen --> Idle: item picked (commit, runs after the menu closes)
+    Idle --> Pressed: pointer down on a note or folder row
+    Pressed --> Idle: release under 5 px (click)
+    Pressed --> Idle: drag, see move a page
+```
+
+### Starting
+
+- **What the tree shows.** Top level first: folders, then notes, then the sections. Inside any container: folders, then notes. Within each group, rows are sorted by the page's position, then by title (case-insensitive, by the system's locale rules). The app never sets a position, so rows are in title order unless something else set one ([move a page](move-a-page.md#edge-cases)). A page with no title shows "Untitled".
+- **Notes.** A note row is a link with the note's icon (a document glyph when it has none) and its title. A note that has notes under it shows them indented below it; there is no arrow to close them.
+- **Folders.** A folder row shows an arrow, its icon (an open or closed folder glyph when it has none) and its title. A closed folder with contents shows a count of what it holds. A folder is closed until the user opens it. Opening or closing is remembered on this device.
+- **Sections.** A section row shows an arrow and its title, with no icon. A section is open until the user closes it. An open section with nothing in it shows "Drag pages or folders here". An empty workspace shows "No pages yet".
+- **Pages screen detail.** Each note row also shows a star when the note is a favorite, up to three of its tags, and when it was last edited. The Pages screen tree does not mark the open note.
+- **Opening a menu.** Right click, the context-menu key, or the "…" button at the right of a row (its label is "<title> actions"). The menu depends on the kind of row, see Finishing.
+- **Keyboard.** Folders and sections take focus with Tab. Enter opens or closes them, F2 starts a rename ([rename a page](rename-a-page.md)). Notes are links: Tab reaches them and Enter opens them. The tree has no arrow-key or Space handling. Not confirmed whether the list keys from [actions and input](../foundations/actions-and-input.md) reach it.
+
+### Ending at once
+
+- A click on a folder or section opens or closes it at once. It does not wait for the double-click window.
+- A click on a note row opens the note ([actions and input](../foundations/actions-and-input.md#starting) for when and where). The row is a link, so Ctrl, Cmd, Shift and Alt clicks and Enter open at once in the current tab.
+- Closing a menu with Escape or a click outside changes nothing.
+
+### Becoming extended
+
+- A plain click on a note row with "Double-click opens in a new tab" on waits out the double-click window. Nothing on screen changes during it.
+- A press that moves 5 px or more on a note or folder row becomes a drag ([move a page](move-a-page.md)). Section rows cannot be dragged.
+- A rename field replaces a row's title ([rename a page](rename-a-page.md)).
+
+### While extended
+
+While the window runs, a second click on the same note opens it in a new tab and the current tab does not change. While a menu is open, the rest of the window cannot be clicked: the first click outside closes the menu.
+
+### Finishing
+
+**Opening a note.** The tab shows the note in the page editor ([page editor](page-editor.md)). The tree does not open the folders above it, so a note opened from a link or the palette may be hidden inside a closed folder.
+
+**Opening and closing a folder or section.** The arrow turns, the contents show or hide, and the choice is saved on this device. The sidebar tree and the Pages screen tree each read the saved choice when they are built and then keep their own copy. Opening a folder in one does not open it in the other until that one is built again.
+
+**Context menu items.**
+
+| Row | Items |
+|---|---|
+| Note | "Open"; "Open in new tab"; "Rename" (F2); "Add icon" or "Change icon"; "Add to favorites" or "Remove from favorites"; "Duplicate"; "Move to"; "Delete" |
+| Folder | "New page"; "New folder"; "Rename" (F2); "Add icon" or "Change icon"; "Move to"; "Delete" |
+| Section | "New page"; "New folder"; "Rename" (F2); "Delete" |
+
+"Move to" is missing when the page has nowhere to go (always for a section). A menu item runs after the menu has closed ([actions and input](../foundations/actions-and-input.md#starting)). What each item does: [rename](rename-a-page.md), [create](create-a-page.md), [move](move-a-page.md), [delete](delete-and-restore-a-page.md), [icon, favorite, duplicate and open in new tab](page-actions.md). "New page" and "New folder" on a folder or section open it first.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Ctrl, Cmd, Shift or Alt on a note click | Opens at once in the current tab. | No effect. |
+| Double click on a note, preference on (default) | Opens in a new tab. | No effect. |
+| Double click on a note, preference off | The first click opens it; the second starts a rename. | No effect. |
+| Double click on a folder or section | Opens and closes it again, then starts a rename. | No effect. |
+| Middle click on a note | Follows the system default for a link. Not confirmed. | No effect. |
+| Right click | Opens the menu. Never starts a drag. | No effect. |
+| Narrow window | The sidebar tree is in the drawer. Same behaviour. | No effect. |
+| Web app | Same. The open and closed choices are kept in this browser. | No effect. |
+| Encrypted workspace, note locked on this device | The row shows like any note. Its title shows as "Untitled" when this device has never read it. Opening it shows a message instead of the text. | No effect. |
+| Note being created on this device | The row shows at once. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | Closes an open menu or rename field. With nothing open, no effect. | Ends a drag with nothing moved. A waiting click still opens its note. |
+| Click outside | Closes an open menu. A waiting click still opens when its window ends. | A drag cannot meet a click. |
+| Navigate away | A waiting click opens its note first, then the new navigation runs ([navigation](../foundations/navigation.md#while-extended)). The Pages screen tree is closed with its screen. | Same. |
+| Switch workspace | The tree is rebuilt from the new workspace. Open and closed choices are kept by page id, so they do not carry over. | A drag ends. A rename field is lost. |
+| Window hidden or closed | No effect. The open and closed choices are already saved. | A drag ends. |
+| Server unreachable | No effect. The tree is drawn from this device's copy. | Same. |
+| Signed out | The app returns to sign-in; the tree is gone. | Same. |
+| Key unavailable | Locked notes stay in the tree. | Same. |
+| Changed elsewhere | The tree redraws within 30 seconds with the new titles, icons, tags and places. A row you have a write waiting for keeps this device's version ([records and sync](../foundations/records-and-sync.md)). | A drag keeps its item. A rename field keeps its text. |
+| Deleted elsewhere | The row disappears. | A menu on the row stays open until closed. Not confirmed what picking an item does. A drag of the row drops onto nothing. |
+| Input changes | No effect. | The system cancelling the pointer ends a drag with nothing moved. |
+
+After any of these the user is left on the same screen with the tree as the records now stand.
+
+## Interactions with other systems
+
+**Permissions.** Every member sees the whole tree and can use every item. A token scope applies only to API clients, not to this screen.
+
+**Encryption.** Page titles are sealed in an encrypted workspace. The tree shows titles this device has opened. A locked note shows its last known title, or "Untitled". See [locked records](../encryption/locked-records.md). Moving, deleting, icons and favorites need no key and work on locked notes. Rename and duplicate do not ([rename a page](rename-a-page.md), [page actions](page-actions.md)).
+
+**Offline and sync.** The tree is drawn from this device's copy. Writes made from the menu are queued ([records and sync](../foundations/records-and-sync.md)). The server sends the folders and sections in full but at most the 200 most recently edited notes, archived ones included. A workspace with more notes shows only those 200 until the others change. See Open questions.
+
+**Other devices and members.** Their changes arrive within 30 seconds. The open and closed choices are never shared; each device has its own.
+
+**History and undo.** No undo from the tree. Delete shows a status note without an Undo button.
+
+**Containers.** Sections hold folders and notes. Folders hold folders and notes. A note can hold notes (shown indented under it) when the nesting was made by an import, the workspace folder, the API or the AI; the tree itself cannot make that. A page whose parent is archived or missing shows at the top level.
+
+**Archived and locked state.** Archived pages are not shown. Locked notes are shown, see Encryption.
+
+**Workspace folder.** The tree order is not written to disk. Sections are written to `.aquamarine/sections.json`. See [workspace folder](../workspace-folder/workspace-folder.md).
+
+**Publishing.** No visible mark in the tree. A published note shows no globe or dot here.
+
+**Extensions.** No interaction.
+
+**AI and MCP.** A row can be selected as context for the AI bar by its page reference. Pages the AI creates or moves appear after the next sync.
+
+**Notifications and webhooks.** No interaction in the tree. Changes made from it fire the webhooks of the underlying write.
+
+**Preferences.** "Double-click opens in a new tab" and "Double-click speed" decide how a note click and double click behave.
+
+## Edge cases
+
+- **Duplicate titles** show as separate rows in title order.
+- **Many rows.** The tree draws every active page. There is no search or filter in it.
+- **A row opened by route stays marked** in the sidebar tree only while it is visible. Opening a note hidden in a closed folder marks nothing.
+- **Dragging a row from another screen** (search results, a tag's page list, the Recent pages widget) onto the tree moves that page ([move a page](move-a-page.md)).
+- **Sections cannot be reordered.** Their order is title order.
+
+## Open questions and verification
+
+- **Looks like a bug: the app loads at most 200 notes.** The server's page list returns every folder and section but only the 200 most recently edited notes, and archived notes count against the same 200. The client never asks for more. A workspace with more than 200 notes has older notes missing from the tree, from link resolution and from backlinks until they are edited. `app/controllers/api/v1/pages_controller.rb:12-14`, `clients/app/src/api.ts:202`. Not confirmed on a large workspace.
+- **Looks like a bug: the sidebar tree and the Pages screen tree overwrite each other's open and closed choices.** Each saves its whole copy on every toggle, so a toggle in one can undo an earlier toggle made in the other. `clients/app/src/screens/page_tree.tsx:45-58`.
+- The code has no favorites list anywhere. A favorite shows as a star on the Pages screen row and as a toggle in menus. See [page actions](page-actions.md).
+- Middle click on a note row, arrow keys and Space in the tree are not confirmed.
+- Kept tests: `clients/app/test/pages.test.tsx` "shows loose pages, then sections holding closed folders that open on click". The rename test belongs to [rename a page](rename-a-page.md). No kept test covers the context menu, the "Move to" list or the open and closed memory.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

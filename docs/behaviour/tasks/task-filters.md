@@ -1,0 +1,143 @@
+# Task filters
+
+## Summary
+
+A filter decides which tasks a task view shows. It has seven parts: a text search, a status, a tag, a project, a lowest priority, and a first and last day. The filter bar sits above the views and is closed until the user opens it with the filter button. The project row in the header ([projects](projects.md)) edits the same filter.
+
+There are two kinds of filter. The main Tasks tab uses the workspace's global filter, which is saved as a preference (it has no control in Settings) and follows the user to other devices. Any other task list (a pane widget, or a tab opened from a link such as Today's counts) keeps its own filter on that tab or widget and does not touch the global one. The default filter shows every task that is not done.
+
+## The simple case
+
+The user opens Tasks and presses the filter button in the header. The bar opens with a "Search" field, drop-downs for status, tag, project and priority, and two date fields. They choose "High" in the priority drop-down. The list at once shows only high priority tasks, and the filter button turns on. Half a second later the filter is saved to the workspace. Next time Tasks opens, on this or another device, it still shows only high priority tasks. They press "Clear" and every open task shows again.
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed: bar closed (filter may still apply)
+    Closed --> Open: filter button
+    Open --> Closed: filter button
+    Open --> Changed: any field changes
+    Changed --> Changed: another change (applies at once)
+    Changed --> Saved: 400 ms after the last change (global filter only)
+    Changed --> Open: Clear
+    Saved --> Open: preference written
+```
+
+### Starting
+
+- **The filter button** in the header ("Filter") opens and closes the bar. In a pane widget the toggle reads "Filters", or "Filters · 2" when two parts differ from the default. The bar starts closed every time the screen opens, even when a filter is set; the button shows as on while a filter applies.
+- **The project row** above the views: "All", "Inbox" and each project's chip set the status and project parts at once ([projects](projects.md)).
+- **A link** that opens the task list with a filter: a tag or project chip, the inbox count, and Today's "Left today" and "Overdue" counts. These open a task list tab with that filter ([inbox](inbox.md), [navigation](../foundations/navigation.md)).
+
+### Ending at once
+
+Opening the bar and closing it again without a change does nothing. Choosing the value a part already has changes nothing and sends nothing.
+
+### Becoming extended
+
+The first change to any part makes a changed filter. It applies to the views at once, with no wait: each keystroke in "Search" re-filters the cards.
+
+The parts and their choices:
+
+| Part | Control | Choices | Matches |
+|---|---|---|---|
+| Text | "Search" field ("Search tasks") | Any text | Title, notes, location, category or a tag name contains the text, ignoring case and spaces at the ends |
+| Status | "Status" | "Open", "All", "Inbox", "Planned", "Done" | "Open" is every task that is not done; "Inbox" is not done and not scheduled; "Planned" is scheduled and not done |
+| Tag | "Tag" | "Any tag" and every tag on any task, shown as `#name` | The task has exactly that tag |
+| Project | "Project" | "Any project" and each active project | The task is in that project |
+| Priority | "Priority" | "Any priority", "Low and up", "Medium and up", "High" | The task's priority is at least the choice |
+| Day range | "From" and "To" date fields | Any dates | The task's day (its due date, else the day it is scheduled on) is on or after "From" and on or before "To". A task with no day is left out whenever either date is set |
+
+All the parts must match. "Clear" appears once any part differs from the default and resets all seven.
+
+### While extended
+
+- Every change applies to the views at once. Nothing else on the screen moves except the cards.
+- For the global filter, each change restarts a 400 ms timer. Changes in that time are one write of the whole filter. Until it is sent, the screen shows the user's version even if another device changes the preference.
+- Changing the view, opening a card or dragging a card does not change the filter.
+- The project row can change the filter while the bar is open; the bar shows the new values.
+
+### Finishing
+
+For the global filter, 400 ms after the last change the filter is written as the task filter preference, which has no control in Settings. It is queued like any preference, and a burst of changes becomes one write ([records and sync](../foundations/records-and-sync.md)). When the write is accepted nothing visible changes. When it is refused, an error note shows and the screen keeps the unsaved filter until the screen closes.
+
+For a local filter, nothing is written to the preference. The tab or widget keeps the filter, and the layout saves it with the tab or widget 400 ms later ([navigation](../foundations/navigation.md)). Opening a task list with a filter, when an open tab has the same route and a filter with the same keys, retargets that tab to the new filter and switches to it ([tabs](../shell/tabs.md)).
+
+A stored filter with an unknown status, a missing part or a non-text value is repaired when it is read: an unknown status becomes "Open", and a missing part becomes empty. The server keeps only the seven known parts, each cut to 200 characters.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Main Tasks tab | Uses and saves the global filter. | No effect. |
+| Another tab or a pane widget | Starts from the filter it was opened with; its changes stay on the tab or widget. | No effect. |
+| Project chip clicked | Sets the project, resets status to "Open", keeps the other parts. | A later change in the bar replaces it. |
+| "Inbox" chip clicked | Sets status to "Inbox", clears the project, keeps the other parts. | Same. |
+| "All" chip clicked | Resets status to "Open" and clears the project. | Same. |
+| Narrow window | Same; the bar wraps. | No effect. |
+| Offline | Same; the preference write waits ([records and sync](../foundations/records-and-sync.md)). | Same. |
+| Encrypted workspace | Same; tasks and preferences are not encrypted. | No effect. |
+| Member (not owner) | Same as owner. Not confirmed whether members share one saved filter. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | A focused search field keeps the key; no effect on the filter. | Same. Escape does not undo a change. |
+| Click outside | No effect. | The change already applies and is kept. |
+| Navigate away | The bar closes with the screen. | A global change made less than 400 ms earlier is dropped and never saved. The next visit shows the old saved filter. |
+| Switch workspace | The other workspace's filter loads. | The change and its timer are lost. |
+| Window hidden or closed | Nothing to keep. | A global change within the last 400 ms is lost. A saved change waits in the outbox and is kept ([records and sync](../foundations/records-and-sync.md)). |
+| Server unreachable | No effect. | The write is queued; the screen already shows the new filter. |
+| Signed out | The app returns to sign-in. | The change is lost. |
+| Key unavailable | Cannot happen. | Cannot happen. Tasks and preferences are not encrypted. |
+| Changed elsewhere | A new saved filter from another device replaces the shown one. | The user's unsaved filter stays on screen until it is saved, then replaces the other device's. |
+| Deleted elsewhere | If the chosen project is deleted, cards of that project are gone and the project part still applies, showing nothing. | Same. |
+| Input changes | No effect. | No effect. |
+
+## Interactions with other systems
+
+**Permissions.** Any member can change the filter. Whether members share one saved filter is not confirmed.
+
+**Encryption.** No interaction. The filter is never encrypted.
+
+**Offline and sync.** Filtering works offline on this device's tasks. The preference write is queued and folded into any preference write still waiting.
+
+**Other devices and members.** The global filter reaches the user's other devices after the write is accepted, within 30 seconds. A device that is showing unsaved changes keeps them.
+
+**History and undo.** No undo. "Clear" resets the filter; there is no way to restore the previous one.
+
+**Containers.** Project and tag are parts of the filter. Folders and sections do not apply.
+
+**Archived and locked state.** The project drop-down lists active projects only. A filter that names an archived project still applies.
+
+**Workspace folder.** No interaction.
+
+**Publishing.** No interaction.
+
+**Extensions.** No interaction. Extensions have their own filters.
+
+**AI and MCP.** The AI and MCP clients do not see or use the saved filter.
+
+**Notifications and webhooks.** No interaction.
+
+**Preferences.** The task filter preference (`task_filter`) holds the global filter. "Task view" is separate ([task views](task-views.md)).
+
+## Edge cases
+
+- **The filter bar is closed while a filter applies.** The user sees fewer tasks than expected; only the highlighted filter button says why.
+- **Tag list.** The "Tag" drop-down lists tags that are on at least one task. A saved tag that is on no task any more has no entry but still applies.
+- **A saved status of "Planned" or "Inbox"** hides every other task from the Tasks tab on every device until it is cleared.
+- **Filters do not look at subtasks.** Views show root tasks only ([subtasks](subtasks.md)); text in a subtask does not match its parent.
+- **"Search" is not the workspace search.** It only filters tasks already on this device and does not search pages ([search](../search/search.md)).
+- **Text is cut to 200 characters** when saved as a preference.
+
+## Open questions and verification
+
+- **Looks like a bug: a filter change made less than 400 ms before leaving the screen is lost.** Leaving the screen cancels the save timer without sending the write.
+- **Looks like a bug: the project row resets the status.** Choosing a project chip while the status is "Done" or "All" returns the status to "Open", hiding the done tasks the user was looking at. Not confirmed whether intended.
+- **Whether members share one global filter** or each has their own is not confirmed.
+- Kept tests in `clients/app/test/task_filters.test.tsx`: "hides done tasks by default and shows them on request"; "filters by tag, project, priority and date range"; "searches title, notes and tags"; "normalizes unknown values"; "reports every change with the whole filter and clears". In `clients/app/test/views_screen.test.tsx`: "saves the global filter as a preference and applies it to the main tab"; "keeps a local filter to its own screen". No kept test covers the location and category matches, the 200 character limit or the save timer being cancelled on leaving.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

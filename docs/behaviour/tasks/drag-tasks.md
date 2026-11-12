@@ -1,0 +1,145 @@
+# Drag tasks
+
+## Summary
+
+A task can be dragged and dropped to change one thing about it: its day, project, board column, priority, scheduled time or place on screen. What a drop does depends on where the task is dropped, not on where it started. There are two kinds of drag, which look alike but start differently:
+
+- **Cards in the task views** ([task views](task-views.md)) use the browser's own drag. A card is dragged by pressing on it and moving.
+- **Task rows and calendar blocks** (in Today, search results, tag screens, task widgets and the calendar) use the app's pointer drag, which starts after 5 px of movement ([actions and input](../foundations/actions-and-input.md#becoming-extended)).
+
+Both kinds can be dropped on the same places outside the task views: the sidebar's Today entry, the project row's "Inbox" and project chips, a calendar day column, and the edge of a pane. Tasks cannot be reordered by drag: no list or column has a place to drop a task between two others.
+
+## The simple case
+
+The user drags a card from the "Backlog" column of Kanban to "Doing". The column lights up as the pointer enters it. They let go. The card is in "Doing" at once and the change is sent to the server in the background ([records and sync](../foundations/records-and-sync.md)).
+
+## The interaction, event by event
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pressed: press on a card, row or block
+    Pressed --> Idle: release (a click)
+    Pressed --> Dragging: card moves; row or block moves 5 px
+    Dragging --> Dropped: release over a target that accepts
+    Dragging --> Idle: release elsewhere, Escape, pointer cancelled (discard)
+    Dropped --> Idle: change saved locally and queued (commit)
+```
+
+### Starting
+
+- **A card in a task view** is draggable when the view can move cards, which is true on the Tasks screen and in a task list widget. The press does not start a drag until the browser decides the pointer has moved far enough; the distance is the browser's, not the 5 px of the app's own drag. A card carries the task's id.
+- **A task row or calendar block**: a left-button press on the row or block, then a move of 5 px. A press on a text field, close button or the check button does not start a drag. A press that stays under 5 px is a click and opens the task ([actions and input](../foundations/actions-and-input.md)).
+- **The "next up" card** on Today is dragged the same way.
+
+A drag of a task that is already done from a row does nothing when dropped on a day, project, "Inbox" or calendar slot. Cards in Kanban can be dragged when done.
+
+### Ending at once
+
+Releasing under the threshold is a click. Pressing a card and releasing without moving opens the task editor ([task editor](task-editor.md)). The click that ends a pointer drag is ignored, so the row does not also open.
+
+### Becoming extended
+
+Once the drag is under way a preview of the task's title follows the pointer. Places that accept a task are marked as the pointer passes over them: a highlighted column or day in a view, the sidebar entry, a project chip, a time range in the calendar, or the edge of a pane. Places that do not accept a task are not marked.
+
+### While extended
+
+- The pointer can go over any part of the window and over other panes. Only accepting places react.
+- Escape ends a pointer drag at once with nothing moved. For a card, Escape cancels the browser's drag.
+- Any other key is ignored.
+- The rest of the app keeps running; tasks that change elsewhere redraw.
+
+### Finishing
+
+Releasing over a place that accepts the task makes the change, saves it on this device and queues one write (two for a card moved out of Kanban's "Done"). Releasing anywhere else changes nothing. The places and their effects:
+
+| Drop place | Effect |
+|---|---|
+| Kanban column | Sets the board column. Dropping on "Done" completes the task; dropping a done task on another column reopens it and sets the column ([complete, pause and reopen](complete-pause-and-reopen.md)). The order within a column does not change. |
+| Grid column | Sets the project; "No project" clears it. |
+| Planner day or Calendar view day | Moves the task to that day. A task with a scheduled time keeps its clock time (in the workspace time zone) and the due date moves too if it had one. A task without a scheduled time gets that due date. |
+| Matrix cell | Sets the priority and day for the cell: "Important" cells raise the priority to at least medium, other cells lower it to at most low. "Urgent" cells move the task to today if its day is later than two days from today. Cells that are not urgent move an urgent task to a week from today. |
+| Sidebar "Today" entry | A task without a scheduled time is due today. A scheduled task moves to today at the same clock time. |
+| Project row, "Inbox" chip | A scheduled task is unscheduled and returns to the inbox; its due date stays. An unscheduled task is unchanged ([inbox](inbox.md)). |
+| Project row, a project chip | Sets the project, unless it is that project already ([projects](projects.md)). |
+| Calendar day column | Schedules the task at the quarter-hour slot under the pointer, keeping its length. The slot shows as a time range while hovering ([calendar events](../calendar/calendar-events.md)). |
+| Edge or middle of a pane | Adds a task widget showing that task ([panes and widgets](../shell/panes-and-widgets.md)). Nothing about the task changes. |
+
+List, Skyline, Stream and Workload accept no drops. A card dropped on any other place in the window does nothing.
+
+## Modifiers
+
+| Variant | Set at the start | Changed while extended |
+|---|---|---|
+| Card in a task view | Browser drag; works with the mouse. | No effect. |
+| Row or block | Pointer drag with a 5 px threshold. | No effect. |
+| Right click | Opens the context menu; never starts a drag. | No effect. |
+| Done task | A row cannot be moved to a day, project, "Inbox" or slot. A Kanban card can. | No effect. |
+| Task view cannot move cards | Cards are not draggable. | No effect. |
+| Narrow window | Same; panes are shown one at a time ([narrow window](../shell/narrow-window.md)), so only the pane on screen can take a drop. Not confirmed. | No effect. |
+| Offline | Same; the change is saved locally. | Same. |
+| Encrypted workspace | Same. | No effect. |
+| Member (not owner) | Same as owner. | No effect. |
+
+## Cancel and interrupt
+
+| Event | Before extended | While extended |
+|---|---|---|
+| Escape | A press without movement is unaffected. | Ends the drag with nothing moved. |
+| Click outside | Not applicable: a click is not a drag. | A drag cannot meet a click. |
+| Navigate away | A pending click opens before the new navigation. | The drag ends with the screen; nothing is moved. |
+| Switch workspace | Nothing to keep. | The screen is rebuilt; the drag ends. A drop already made and still queued is lost ([records and sync](../foundations/records-and-sync.md#cancel-and-interrupt)). |
+| Window hidden or closed | Nothing to keep. | The drag ends with nothing moved. A drop already made is kept. |
+| Server unreachable | No effect on input. | The drop works and is queued. |
+| Signed out | The app returns to sign-in. | The drag ends. |
+| Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
+| Changed elsewhere | The card or row shows the new data. | A drag keeps its task; the drop writes over the other change. |
+| Deleted elsewhere | The card or row disappears. | The drop has no task to move and does nothing visible. |
+| Input changes | Not applicable. | The system cancelling the pointer ends a pointer drag with nothing moved. Any key other than Escape is ignored. |
+
+The user is left on the same screen with the task where it was, or where the drop put it.
+
+## Interactions with other systems
+
+**Permissions.** Any member can move any task. An API token needs a scope that writes tasks.
+
+**Encryption.** No interaction. Tasks are not encrypted.
+
+**Offline and sync.** A drop is one queued write. See [records and sync](../foundations/records-and-sync.md).
+
+**Other devices and members.** They see the new place within 30 seconds. A device with a write waiting for the same task keeps its own version.
+
+**History and undo.** No undo. Drag the task back.
+
+**Containers.** Dropping on a project chip moves the task between projects ([projects](projects.md)). Dropping on a pane creates a widget, not a move.
+
+**Archived and locked state.** Archived projects have no chips and cannot be dropped on.
+
+**Workspace folder.** The task's list file in the workspace folder follows after the next sync ([workspace folder](../workspace-folder/workspace-folder.md)).
+
+**Publishing.** No interaction.
+
+**Extensions.** Extension views do not receive task drags. Not confirmed.
+
+**AI and MCP.** The AI bar reads a dragged task as a reference to that task ([AI bar](../ai/ai-bar.md)).
+
+**Notifications and webhooks.** Each accepted move fires `task.updated`, or `task.completed` for a drop on Kanban's "Done". A task moved into the calendar is pushed to a connected Google Calendar ([integrations](../external/integrations.md)).
+
+**Preferences.** "Week starts" and "Clock" change how days read in the views. The "Double-click speed" preference does not affect drags.
+
+## Edge cases
+
+- **Dropping a task where it already is** (the same column, project or day) still sends a write in Kanban, Grid, Planner, Calendar and Matrix. It changes nothing for the user.
+- **A scheduled task dropped on the sidebar's Today** uses this device's clock to keep its time of day; the views use the workspace time zone. If they differ, the time can move.
+- **Dragging out of "Done" in Kanban** reopens the task before moving it, in two writes.
+- **A drag from Kanban to the "Inbox" chip** unschedules the task but does not change its column.
+- **Dropping on a project chip while the filter hides the task afterward** removes the card from view.
+
+## Open questions and verification
+
+- **Looks like a bug (low): task reordering by drag is missing.** The code to reorder rows by drag and a queued "reorder tasks" write exist, but no screen uses them. The README describes this document as covering reordering. Product question: should lists be reorderable, and in which views?
+- **Looks like a bug (low): a native drag to the sidebar or a pane is bridged from the browser's drag.** If the bridge is not cleared (the drag ends outside the window), later drops may behave as a task drag. Not confirmed.
+- **Not confirmed:** how far a card must move to start the browser's drag, which differs by platform.
+- **Not confirmed:** Matrix drops on a done task.
+- Kept tests in `clients/app/test/task_views.test.tsx`: "moves a due date, or a scheduled time keeping its clock time"; "completes on the Done column and reopens when leaving it". The calendar drag-to-slot test belongs to [calendar events](../calendar/calendar-events.md). No kept test covers the sidebar, project chip, pane or Matrix drops.
+
+Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

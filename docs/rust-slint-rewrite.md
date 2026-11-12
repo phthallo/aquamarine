@@ -265,10 +265,14 @@ No app code changes.
       Result: 5 Rails tests and 2 vitest tests cut, 1 Rails test merged into
       another; the ledger, follow-ups and behaviour map are in
       [rewrite/test-purge.md](rewrite/test-purge.md).
-- [ ] Behaviour spec: run the `product-description` skill over every feature
+- [x] Behaviour spec: run the `product-description` skill over every feature
       (what the user sees and what happens at each edge, including stopping
       halfway), plus the kept tests. This is the acceptance checklist for the
       rewrite.
+      Result: `docs/behaviour/`, 84 documents drafted from code and tests,
+      84 suspected bugs in `bug-triage.md` and 44 questions in
+      `owner-questions.md`. Each document becomes `verified` when its P1
+      and P2 rows have been run by hand.
 - [x] Privacy model: a short document stating, per field, what the server
       sees (sealed, plaintext or published), who holds which keys, and what
       each token scope can reach. The server decrypts sealed fields when the
