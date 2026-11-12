@@ -5,7 +5,9 @@ Product decisions the feature documents cannot settle from the code. Grouped by 
 ## Sync and data safety
 
 1. Switching workspace, deleting a workspace and signing out (including the gates' unconfirmed "Sign out" buttons) drop queued writes: keep and send them, or warn with the count first? ([bug 1](bug-triage.md#1-switching-workspace-discards-queued-writes))
+   **Answered 2026-11-11:** warn with the count of unsent writes first, then drop them if the user goes ahead.
 2. Should a conflict copy be announced with a status note? Today it appears silently.
+   **Answered 2026-11-11:** yes.
 3. Should the browser extension queue captures made offline? Today they are dropped.
 
 ## Notes
