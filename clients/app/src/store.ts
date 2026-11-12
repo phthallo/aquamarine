@@ -6,7 +6,7 @@ import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, Sealing } from "./sealing";
-import { derivedFields } from "./markdown";
+import { derivedFields, linkTargets } from "./markdown";
 import type { PublishedText } from "./api";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
@@ -1184,8 +1184,8 @@ export class Store extends EventTarget {
     if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
     const link_targets: Record<string, string> = {};
     for (const title of derivedFields(page.body).links) {
-      const target = this.pageByTitle(title);
-      if (target && (target.kind ?? "page") === "page") link_targets[title.toLowerCase()] = target.id;
+      const target = this.linkTarget(title);
+      if (target) link_targets[title.toLowerCase()] = target.id;
     }
     return { title: page.title, body: page.body, link_targets };
   }
@@ -1604,6 +1604,42 @@ export class Store extends EventTarget {
     return this.pageList.find((p) => p.title.toLowerCase() === wanted) || null;
   }
 
+  // The note a [[link]] goes to: a title before an alias, and a note in the
+  // trash only when no other has the name. Encrypted notes are resolved
+  // here; the server cannot read their titles.
+  linkTarget(name: string): Page | null {
+    return this.linkResolver()(name);
+  }
+
+  // linkTarget for many names at once, such as every link in a body.
+  linkResolver(): (name: string) => Page | null {
+    const names = this.linkNames();
+    return (name) => { const id = names.get(name.trim().toLowerCase()); return (id && this.pages.get(id)) || null; };
+  }
+
+  // The lowercased names `page` links to.
+  linksOf(page: Page) { return [...namesOf(page).links]; }
+
+  // Pages with a link that goes to `page`.
+  backlinksOf(page: Page): Page[] {
+    const names = this.linkNames();
+    return [...this.pages.values()]
+      .filter((p) => p.id !== page.id && [...namesOf(p).links].some((name) => names.get(name) === page.id))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  // Lowercased name => note id, ranked as linkTarget says.
+  private linkNames() {
+    const notes = [...this.pages.values()].filter(isNote);
+    const names = new Map<string, string>();
+    const add = (name: string, id: string) => { if (name && !names.has(name)) names.set(name, id); };
+    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
+      for (const p of group) add(p.title.trim().toLowerCase(), p.id);
+      for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
+    }
+    return names;
+  }
+
   // Persistence ------------------------------------------------------------
 
   // Storage writes are synchronous, so an unchanged snapshot is not written again.
@@ -1692,6 +1728,24 @@ function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
 // Records from before kinds existed have none and are notes.
 export function isNote(page: Page) {
   return !page.kind || page.kind === "page";
+}
+
+// The lowercased names a page links to and its aliases: from the body once
+// it is on this device, else from the server's columns, which an encrypted
+// note leaves empty. Page objects are replaced, never changed, on update.
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[] }>();
+function namesOf(page: Page) {
+  let names = NAMES.get(page);
+  if (!names) {
+    const loaded = page.body != null;
+    const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
+    names = {
+      links: loaded ? linkTargets(page.body!) : new Set((page.links || []).map((t) => t.trim().toLowerCase())),
+      aliases: aliases.map((a) => a.trim().toLowerCase()).filter(Boolean)
+    };
+    NAMES.set(page, names);
+  }
+  return names;
 }
 
 const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };

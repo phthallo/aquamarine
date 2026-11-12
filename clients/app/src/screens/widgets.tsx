@@ -8,7 +8,7 @@ import type { Widget } from "../layout";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
 import { fmtRelative, isoDate } from "../format";
-import { render, outline, linkTargets } from "../markdown";
+import { render, outline } from "../markdown";
 import { TaskRow } from "./tasks";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
@@ -155,16 +155,11 @@ function TocWidget(props: WidgetProps) {
   );
 }
 
-const targetsOf = (p: Page) => (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase())));
-
 function LinksWidget(props: WidgetProps) {
   const { store, page } = useActivePage(props);
-  const out = () => { const p = page()!; return p.body != null ? [...linkTargets(p.body)] : (p.links || []).map((t) => t.toLowerCase()); };
-  const back = () => {
-    const p = page()!;
-    const title = p.title.trim().toLowerCase();
-    return ([...store().pages.values()] as Page[]).filter((q) => q.id !== p.id && targetsOf(q).has(title)).sort((a, b) => a.title.localeCompare(b.title));
-  };
+  const out = () => store().linksOf(page()!);
+  const back = () => store().backlinksOf(page()!) as Page[];
+  const target = createMemo(() => store().linkResolver());
   const Link = (p: { label: string; target: Page | null }) => (
     <a href="#" class={p.target ? "" : "missing"} onClick={(e) => { e.preventDefault(); p.target ? props.nav.page(p.target.id) : props.nav.newPage(p.label); }} {...(p.target ? draggable({ type: "page", page_id: p.target.id }, p.target.title) : {})}>{p.target?.title || p.label}</a>
   );
@@ -172,7 +167,7 @@ function LinksWidget(props: WidgetProps) {
     <div class="widget-body">
       <Show when={page()} fallback={<Empty text="No note open" />}>
         <h3>Links out {out().length}</h3>
-        <For each={out()} fallback={<Empty text="None" />}>{(t) => <Link label={t} target={store().pageByTitle(t) as Page | null} />}</For>
+        <For each={out()} fallback={<Empty text="None" />}>{(t) => <Link label={t} target={target()(t) as Page | null} />}</For>
         <h3>Linked from {back().length}</h3>
         <For each={back()} fallback={<Empty text="None" />}>{(p) => <Link label={p.title} target={p} />}</For>
       </Show>
@@ -272,12 +267,13 @@ function TasksWidget(props: WidgetProps) {
 function NoteWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const page = () => (store().pages.get(props.config.page_id!) as Page | undefined) || null;
+  const linkTarget = createMemo(() => store().linkResolver());
   createEffect(() => ensureBody(props.store, page()));
   function click(e: MouseEvent) {
     const link = (e.target as HTMLElement).closest("a");
     if (!link || link.dataset.wiki == null) return;
     e.preventDefault();
-    const target = store().pageByTitle(link.dataset.wiki) as Page | null;
+    const target = store().linkTarget(link.dataset.wiki) as Page | null;
     target ? props.nav.page(target.id) : props.nav.newPage(link.dataset.wiki);
   }
   return (
@@ -286,7 +282,7 @@ function NoteWidget(props: WidgetProps) {
         <>
           <Show when={p().body != null} fallback={<Empty text="Loading" />}>
             <Show when={p().body!.trim()} fallback={<Empty text="Empty note" />}>
-              <div class="prose" innerHTML={render(p().body!, { exists: (t) => store().pageByTitle(t) != null })} onClick={click} />
+              <div class="prose" innerHTML={render(p().body!, { exists: (t) => linkTarget()(t) != null })} onClick={click} />
             </Show>
           </Show>
           <a class="open" href="#" onClick={(e) => { e.preventDefault(); props.nav.page(p().id); }}>Open</a>

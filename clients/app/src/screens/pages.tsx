@@ -10,7 +10,7 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
+import { render, properties, setProperties, outline, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -209,7 +209,7 @@ function PageEditor(props: PageViewProps) {
   const edit = () => switchTo("edit");
 
   function openWiki(name: string) {
-    const target = props.store.pageByTitle(name);
+    const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else props.nav.newPage(name);
   }
@@ -238,15 +238,10 @@ function PageEditor(props: PageViewProps) {
     if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
   }
 
-  // Pages that link to this one by title. The server lists each page's
-  // link targets so bodies need not be loaded; a loaded body wins.
+  // Pages with a link to this one, by its title or an alias.
   const backlinks = createMemo(() => {
-    const wanted = title().trim().toLowerCase();
-    if (!wanted) return [] as Page[];
-    const targets = (p: Page) => (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase())));
-    return ([...store().pages.values()] as Page[])
-      .filter((p) => p.id !== serverId() && targets(p).has(wanted))
-      .sort((a, b) => a.title.localeCompare(b.title));
+    const p = store().pages.get(serverId()!) as Page | undefined;
+    return p ? (store().backlinksOf(p) as Page[]) : [];
   });
 
   let openPublish: (() => void) | undefined;
@@ -376,6 +371,7 @@ function PageEditor(props: PageViewProps) {
 // shows in the other.
 function Editor(props: { store: Store; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
   const store = useStore(props.store);
+  const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
   const references: ReferenceSource = {
     claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
@@ -414,7 +410,7 @@ function Editor(props: { store: Store; pageId: string | null; source: boolean; b
       <Suspense>
         <Show
           when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => store().pageByTitle(t) != null} onOpen={props.onOpen} references={references} ref={props.ref} />}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} ref={props.ref} />}
         >
           <SourceEditor body={props.body} onBody={typed} references={references} ref={props.ref} />
         </Show>
@@ -426,7 +422,7 @@ function Editor(props: { store: Store; pageId: string | null; source: boolean; b
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body));
-  const html = () => render(props.body, { exists: (t: string) => store().pageByTitle(t) != null });
+  const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
 

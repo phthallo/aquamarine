@@ -1,13 +1,10 @@
-import { linkTargets } from "~/markdown";
 import type { Store } from "~/store";
 import type { Page } from "~/types";
 import { confirm } from "./confirm";
 
 // Live published pages whose links lead to `page`.
 export function publishedLinkers(store: Store, page: Page) {
-  const wanted = page.title.trim().toLowerCase();
-  return [...store.pages.values()].filter((p) => p.id !== page.id && !p.archived_at && p.publication?.live &&
-    (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase()))).has(wanted));
+  return store.backlinksOf(page).filter((p) => !p.archived_at && p.publication?.live);
 }
 
 // Up to three items, then a count, so a confirmation stays readable when

@@ -178,6 +178,8 @@ export interface Page {
   updated_at?: string;
   tags: string[];
   links: string[];
+  // From the frontmatter; the server keeps none for an encrypted note.
+  aliases?: string[];
   // End-to-end encrypted, and this device has no key: `body` is null.
   locked?: boolean;
   [key: string]: unknown;

@@ -735,6 +735,15 @@ describe("end-to-end encrypted note bodies", () => {
     expect(server.state.requests.at(-1)!.body).toMatchObject({ title: "Diary", body: expect.stringContaining("Dinner with [[Bob|B]]"), link_targets: { bob: "bob" } });
   });
 
+  it("resolves links to an encrypted note's title and aliases on this device", async () => {
+    const { store, id } = await encryptedPage("---\naliases: [Journal]\n---\nSee [[Bob]]");
+    await store.loadPage(id);
+    await store.updatePage("bob", { body: "Back to [[journal]] and [[Diary]]" });
+    expect(store.linkTarget("JOURNAL")?.id).toBe(id);
+    expect(store.backlinksOf(store.pages.get(id)!).map((p) => p.id)).toEqual(["bob"]);
+    expect(store.backlinksOf(store.pages.get("bob")!).map((p) => p.id)).toEqual([id]);
+  });
+
   it("makes the daily note on this device, since the server cannot find it by its encrypted title", async () => {
     const { server, store } = await encryptedPage("");
     const from = server.state.requests.length;

@@ -10,7 +10,7 @@ module Api::V1::Serializer
     when Project then record.slice(:id, :name, :color, :keyword, :page_id, :position, :archived_at, :updated_at)
     when Page
       record.slice(:id, :kind, :title, :icon, :body, :parent_id, :position, :template, :favorite, :archived_at, :updated_at)
-        .merge(tags: record.tags.map(&:name), links: record.link_titles, category: record.category, date: record.note_date,
+        .merge(tags: record.tags.map(&:name), links: record.link_titles, aliases: record.aliases, category: record.category, date: record.note_date,
           publication: record.publication && publication_summary(record.publication))
         .merge(sealed_fields(record))
     when Publication
