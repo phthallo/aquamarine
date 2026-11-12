@@ -144,7 +144,7 @@ export function ThemeEditor(props: { store: Store }) {
 
   return (
     <>
-      <Row label="Preset" hint="Colours change the palette; styles also restyle the layout after other apps. Your custom CSS still applies on top. Font and density stay as they are." block>
+      <Row label="Preset" hint="Colours change the palette; styles also restyle the layout after other apps. Your custom CSS still applies on top. Font, density and panels stay as they are." block>
         <For each={GROUPS}>{(g) => (
           <div class="preset-group">
             <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
@@ -211,7 +211,7 @@ export function ThemeEditor(props: { store: Store }) {
           </div>
         </div>
       </div>
-      <Row label="Saved themes" hint="A theme keeps the preset, accent, font, density, colours and custom CSS." block>
+      <Row label="Saved themes" hint="A theme keeps the preset, accent, font, density, panels, colours and custom CSS." block>
         <div class="row">
           <input type="text" placeholder="Name" aria-label="Theme name" maxlength={60} value={name()} onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && saveCurrent()} />
           <Button size="sm" variant="outline" onClick={saveCurrent} disabled={!name().trim()}>Save current</Button>

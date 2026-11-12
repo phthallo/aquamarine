@@ -1,5 +1,5 @@
-// The look of the app, as the preferences describe it. Four data attributes
-// on <html> pick the base theme, accent, font and density; `theme_tokens`
+// The look of the app, as the preferences describe it. Data attributes on
+// <html> pick the base theme, accent, font, density and panels; `theme_tokens`
 // then overrides the design system's variables per colour scheme,
 // `theme_style` adds a preset's own CSS, and `custom_css` is appended last
 // so it beats all three. Presets and saved themes
@@ -30,12 +30,12 @@ export const TOKENS: Token[] = [
   { key: "radius", label: "Corner radius", kind: "length" }
 ];
 
-export const LOOK_KEYS = ["theme", "accent", "font", "density"] as const;
-export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable" };
+export const LOOK_KEYS = ["theme", "accent", "font", "density", "panels"] as const;
+export const LOOK_DEFAULTS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush" };
 
-export interface Look { theme: string; accent: string; font: string; density: string }
+export interface Look { theme: string; accent: string; font: string; density: string; panels: string }
 
-// A snapshot of the look: the four base preferences, the token overrides
+// A snapshot of the look: the base preferences, the token overrides
 // per scheme, and the custom CSS.
 export interface ThemeSnapshot { look: Look; tokens: SchemeTokens; css: string; style: string }
 
@@ -221,7 +221,7 @@ export function snapshotPrefs(snap: ThemeSnapshot): Record<string, unknown> {
   return { ...snap.look, theme_tokens: snap.tokens, custom_css: snap.css, theme_style: snap.style };
 }
 
-// A preset keeps the font and density; it sets the base theme and replaces
+// A preset keeps the font, density and panels; it sets the base theme and replaces
 // the overrides for its own scheme, clearing the other, and swaps in its own
 // CSS. The custom CSS is left alone. The accent preference has no control
 // any more, so it goes back to the default rather than tinting presets

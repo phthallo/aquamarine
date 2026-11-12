@@ -28,7 +28,7 @@ import type { Page, Task } from "./types";
 const META = ".aquamarine";
 const TASK_FILES: Record<string, string> = { inbox: "Tasks/Inbox.md", planned: "Tasks/Planned.md", done: "Tasks/Done.md" };
 const TASK_PATHS = new Set(Object.values(TASK_FILES));
-const APPEARANCE = ["theme", "accent", "font", "density", "theme_tokens", "theme_style", "themes", "time_format", "week_start", "start_page"];
+const APPEARANCE = ["theme", "accent", "font", "density", "panels", "theme_tokens", "theme_style", "themes", "time_format", "week_start", "start_page"];
 const FRONTMATTER = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/;
 const PRIORITY = ["", "🔽", "🔼", "⏫"];
 const LEGACY_PATH_KEY = "vault_path";
