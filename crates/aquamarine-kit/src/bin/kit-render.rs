@@ -11,9 +11,10 @@ const USAGE: &str = "\
 usage:
   kit-render list
   kit-render render <name> --out <file.png> [--state <state>] [--size <size>] [--scale <factor>]
-                    [--theme <stock theme id or file.json>] [--scheme light|dark]
+                    [--theme <stock theme id or file.json>] [--scheme light|dark] [--direction ltr|rtl]
   kit-render themes
-  kit-render gallery <out-dir> [--scale <factor>]
+  kit-render gallery <out-dir> [--size <size>[,<size>...]] [--scale <factor>]
+                     [--theme <stock theme id or file.json>] [--scheme light|dark] [--direction ltr|rtl]
   kit-render compare <actual.png> <reference.png> [--diff <file.png>] [--channel <0-255>] [--pixels <count>]
 
 states: default hover focus pressed disabled loading error
@@ -89,8 +90,16 @@ fn look(theme: Option<&str>, scheme: Option<&str>) -> Result<theme::ResolvedThem
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let (positional, flags) = split(args)?;
     let known: &[&str] = match positional.first() {
-        Some(&"render") => &["out", "state", "size", "scale", "theme", "scheme"],
-        Some(&"gallery") => &["scale"],
+        Some(&"render") => &[
+            "out",
+            "state",
+            "size",
+            "scale",
+            "theme",
+            "scheme",
+            "direction",
+        ],
+        Some(&"gallery") => &["size", "scale", "theme", "scheme", "direction"],
         Some(&"compare") => &["diff", "channel", "pixels"],
         _ => &[],
     };
@@ -101,6 +110,11 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     if !(scale.is_finite() && scale > 0.0) {
         return Err(format!("bad --scale {scale}"));
     }
+    let right_to_left = match flag(&flags, "direction") {
+        None | Some("ltr") => false,
+        Some("rtl") => true,
+        Some(d) => return Err(format!("bad --direction {d:?}")),
+    };
 
     match positional.as_slice() {
         ["list"] => {
@@ -120,14 +134,33 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             let viewport = flag(&flags, "size").map_or(Some(render::DESKTOP), Viewport::from_name);
             let viewport = viewport.ok_or("unknown --size")?;
             let look = look(flag(&flags, "theme"), flag(&flags, "scheme"))?;
-            let image = render::render_with(name, state, viewport, scale, &look)
-                .map_err(|e| e.to_string())?;
+            let shot = render::Shot {
+                state,
+                viewport,
+                scale,
+                right_to_left,
+            };
+            let image = render::render_shot(name, shot, &look).map_err(|e| e.to_string())?;
             compare::save_png(&image, &PathBuf::from(out)).map_err(|e| e.to_string())?;
             println!("{out}");
         }
         ["gallery", out_dir] => {
-            let written =
-                render::gallery(&PathBuf::from(out_dir), scale).map_err(|e| e.to_string())?;
+            let viewports = match flag(&flags, "size") {
+                None => render::VIEWPORTS.to_vec(),
+                Some(list) => list
+                    .split(',')
+                    .map(|s| Viewport::from_name(s).ok_or(format!("unknown --size {s:?}")))
+                    .collect::<Result<_, _>>()?,
+            };
+            let look = look(flag(&flags, "theme"), flag(&flags, "scheme"))?;
+            let written = render::gallery(
+                &PathBuf::from(out_dir),
+                &viewports,
+                scale,
+                right_to_left,
+                &look,
+            )
+            .map_err(|e| e.to_string())?;
             println!("wrote {} images to {out_dir}", written.len());
         }
         ["compare", actual, reference] => {

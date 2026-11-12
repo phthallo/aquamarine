@@ -1,0 +1,390 @@
+// Parts every kit component shares: sizes, the bevel, the focus ring, icons
+// and the text helpers Rust provides.
+
+import { Theme, Device, Region, Edge } from "../theme.slint";
+
+export enum ControlSize { small, medium, large }
+
+export enum IconName {
+    none,
+    check,
+    minus,
+    plus,
+    x,
+    chevron-left,
+    chevron-right,
+    chevron-down,
+    chevron-up,
+    search,
+    calendar,
+    clock,
+    more,
+    eye,
+    eye-off,
+    image,
+    trash,
+    dot,
+}
+
+// The width class of the tile or pane a component sits in, following
+// clients/app/src/ui/responsive.ts: compact below 420 px, full from 640 px.
+export enum TileSize { compact, medium, full }
+
+export enum TextKind { text, email, url, password, number }
+
+// When an AdaptiveButton drops its label, or an ActionBar action moves into
+// the overflow menu: in a compact tile, in a compact or medium one, or never.
+export enum Collapse { compact, medium, never }
+
+export global Collapsing {
+    public pure function collapsed(collapse: Collapse, tile: TileSize) -> bool {
+        if collapse == Collapse.never {
+            return false;
+        }
+        return tile == TileSize.compact || (collapse == Collapse.medium && tile == TileSize.medium);
+    }
+}
+
+// One action of an ActionBar.
+export struct Action {
+    id: string,
+    label: string,
+    icon: IconName,
+    collapse: Collapse,
+    primary: bool,
+    danger: bool,
+    disabled: bool,
+}
+
+// One entry of a Select, a menu or a suggestion list.
+export struct OptionItem {
+    label: string,
+    // A second line, such as a note's folder.
+    detail: string,
+    icon: IconName,
+    disabled: bool,
+}
+
+// Text helpers that need Unicode tables. `aquamarine_kit::text::install`
+// sets them on a component; until then they return 0 or false, which leaves
+// the plain TextInput behaviour.
+export global KitText {
+    // Byte length of the emoji sequence (several code points drawn as one
+    // glyph) that ends at byte `offset`, or 0.
+    pure callback emoji-before(text: string, offset: int) -> int;
+    // Byte offset of the grapheme boundary after `offset`, or before it when
+    // `forward` is false.
+    pure callback step(text: string, offset: int, forward: bool) -> int;
+    // Whether the first character with a strong direction is right to left.
+    pure callback right-to-left(text: string) -> bool;
+    // Whether `text` is not a well-formed value of `kind`. Empty text is
+    // never malformed; whether a value is required is checked separately.
+    pure callback malformed(kind: TextKind, text: string) -> bool;
+}
+
+// Control heights: small, medium and large, then the 44 px touch target
+// (WCAG 2.5.5) whatever the size.
+export global Metrics {
+    public pure function height(size: ControlSize) -> length {
+        let h = size == ControlSize.small ? Theme.row - 4px : size == ControlSize.large ? Theme.row + 4px : Theme.row;
+        return Device.touch ? max(h, 44px) : h;
+    }
+    public pure function padding(size: ControlSize) -> length {
+        return size == ControlSize.small ? 10px : size == ControlSize.large ? 20px : 14px;
+    }
+    // The smallest hit area for a control drawn smaller than that, such as
+    // a 16 px checkbox.
+    public pure function target() -> length {
+        return Device.touch ? 44px : 24px;
+    }
+}
+
+// A focus scope that tells keyboard focus from focus by pointer: the ring
+// shows for Tab, programmatic and popup focus, not after a click or tap.
+export component KitFocus inherits FocusScope {
+    in-out property <bool> by-pointer;
+    out property <bool> ring: self.has-focus && !self.by-pointer;
+
+    // Focus from a pointer press inside the component. A press also hides a
+    // ring left by earlier keyboard focus.
+    public function focus-by-pointer() {
+        self.by-pointer = true;
+        if !self.has-focus {
+            self.focus();
+        }
+    }
+
+    focus-gained(reason) => {
+        if reason == FocusReason.pointer-click {
+            self.by-pointer = true;
+        } else if reason == FocusReason.tab-navigation {
+            self.by-pointer = false;
+        }
+    }
+    focus-lost(reason) => {
+        if reason != FocusReason.popup-activation {
+            self.by-pointer = false;
+        }
+    }
+}
+
+// The keyboard focus ring: two pixels in the focus colour, three pixels
+// outside the control. Place it last so it draws over the control; parents
+// must leave three pixels of room around it.
+export component FocusRing {
+    in property <bool> show;
+    in property <length> radius;
+    in property <Region> region: Region.main;
+    in property <length> inset: -3px;
+
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+
+    if root.show: Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: root.width - 2 * root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: root.radius > 0 ? root.radius - root.inset : 0;
+        border-width: 2px;
+        border-color: Theme.at(root.region).palette.focus;
+    }
+}
+
+// One Tab stop for a group of controls. Arrow keys move focus between the
+// items, Left and Right following the screen, and skip items that cannot
+// take focus; the group remembers the last focused item. Each item binds
+// its tab stop to `current == index`, sets `current` when it gains focus,
+// and focuses itself, setting `landing` back to -1, when `landing` names it.
+// Moves land on the next tick: an item inside a repeater can only be
+// focused from its own change handler.
+export component RovingGroup inherits FocusScope {
+    in property <int> count;
+    in property <bool> vertical;
+    in-out property <int> current;
+    in-out property <int> landing: -1;
+    pure callback usable(index: int) -> bool;
+
+    property <int> seek: -1;
+    property <int> step: 1;
+    property <bool> take;
+    property <int> hops;
+    property <bool> stranded: root.count > 0 && (root.current < 0 || root.current >= root.count || !root.usable(root.current));
+
+    focus-on-tab-navigation: false;
+    focus-on-click: false;
+
+    function seek-from(index: int, step: int, take: bool) {
+        root.hops = 0;
+        root.step = step;
+        root.take = take;
+        if root.usable(index) {
+            root.found(index);
+        } else {
+            root.seek = index;
+        }
+    }
+
+    function found(index: int) {
+        root.seek = -1;
+        root.current = index;
+        if root.take {
+            root.landing = index;
+        }
+    }
+
+    pure function direction(key: string) -> int {
+        if key == Key.Home || key == (root.vertical ? Key.DownArrow : Device.right-to-left ? Key.LeftArrow : Key.RightArrow) {
+            return 1;
+        }
+        if key == Key.End || key == (root.vertical ? Key.UpArrow : Device.right-to-left ? Key.RightArrow : Key.LeftArrow) {
+            return -1;
+        }
+        return 0;
+    }
+
+    init => {
+        if root.stranded {
+            root.seek-from(max(0, min(root.current, root.count - 1)), 1, false);
+        }
+    }
+    changed stranded => {
+        if self.stranded {
+            root.seek-from(max(0, min(root.current, root.count - 1)), 1, false);
+        }
+    }
+    changed seek => {
+        if self.seek >= 0 {
+            let next = Math.mod(self.seek + self.step + self.count, self.count);
+            self.hops += 1;
+            if self.hops >= self.count {
+                self.seek = -1;
+            } else if self.usable(next) {
+                self.found(next);
+            } else {
+                self.seek = next;
+            }
+        }
+    }
+
+    // Focus given to the group itself goes on to the current item.
+    focus-gained => {
+        root.seek-from(max(0, min(root.current, root.count - 1)), 1, true);
+    }
+    key-pressed(e) => {
+        let step = root.direction(e.text);
+        if step == 0 || root.count <= 0 || e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+            return reject;
+        }
+        root.seek-from(e.text == Key.Home ? 0 : e.text == Key.End ? root.count - 1 : Math.mod(root.current + step + root.count, root.count), step, true);
+        accept
+    }
+}
+
+// A Windows 95 style bevel: two one-pixel lines on each side, light on the
+// top and left and dark on the bottom and right when raised, the other way
+// round when sunken.
+export component Bevel {
+    in property <Edge> edge;
+
+    property <bool> raised: root.edge == Edge.raised;
+    property <color> outer-top-left: root.raised ? #ffffff : #808080;
+    property <color> inner-top-left: root.raised ? #dfdfdf : #0a0a0a;
+    property <color> outer-bottom-right: root.raised ? #0a0a0a : #ffffff;
+    property <color> inner-bottom-right: root.raised ? #808080 : #dfdfdf;
+
+    accessible-role: none;
+
+    if root.edge != Edge.flat: Rectangle {
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: root.width - 2px;
+            height: 1px;
+            background: root.inner-top-left;
+        }
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: 1px;
+            height: root.height - 2px;
+            background: root.inner-top-left;
+        }
+
+        Rectangle {
+            x: 1px;
+            y: root.height - 2px;
+            width: root.width - 2px;
+            height: 1px;
+            background: root.inner-bottom-right;
+        }
+
+        Rectangle {
+            x: root.width - 2px;
+            y: 1px;
+            width: 1px;
+            height: root.height - 2px;
+            background: root.inner-bottom-right;
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: 1px;
+            background: root.outer-top-left;
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 1px;
+            height: root.height;
+            background: root.outer-top-left;
+        }
+
+        Rectangle {
+            x: 0;
+            y: root.height - 1px;
+            width: root.width;
+            height: 1px;
+            background: root.outer-bottom-right;
+        }
+
+        Rectangle {
+            x: root.width - 1px;
+            y: 0;
+            width: 1px;
+            height: root.height;
+            background: root.outer-bottom-right;
+        }
+    }
+}
+
+// Line icons drawn on a 24 by 24 grid with round caps, in the style of the
+// Lucide set the app uses. Decorative: the control that shows one carries
+// the accessible name.
+export component Icon {
+    in property <IconName> name;
+    in property <color> color;
+    in property <length> size: 16px;
+    // Line width on the 24 unit grid.
+    in property <float> weight: 2;
+
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+
+    if root.name != IconName.none: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: root.size * root.weight / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: root.name == IconName.more || root.name == IconName.dot ? root.color : transparent;
+        commands: root.name == IconName.check ? "M20 6 L9 17 L4 12"
+            : root.name == IconName.minus ? "M5 12 L19 12"
+            : root.name == IconName.plus ? "M12 5 L12 19 M5 12 L19 12"
+            : root.name == IconName.x ? "M18 6 L6 18 M6 6 L18 18"
+            : root.name == IconName.chevron-left ? "M15 18 L9 12 L15 6"
+            : root.name == IconName.chevron-right ? "M9 18 L15 12 L9 6"
+            : root.name == IconName.chevron-down ? "M6 9 L12 15 L18 9"
+            : root.name == IconName.chevron-up ? "M18 15 L12 9 L6 15"
+            : root.name == IconName.search ? "M11 3 A8 8 0 1 0 11 19 A8 8 0 1 0 11 3 Z M21 21 L16.65 16.65"
+            : root.name == IconName.calendar ? "M5 4 L19 4 Q21 4 21 6 L21 20 Q21 22 19 22 L5 22 Q3 22 3 20 L3 6 Q3 4 5 4 Z M16 2 L16 6 M8 2 L8 6 M3 10 L21 10"
+            : root.name == IconName.clock ? "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z M12 6 L12 12 L16 14"
+            : root.name == IconName.more ? "M12 10.5 A1.5 1.5 0 1 0 12 13.5 A1.5 1.5 0 1 0 12 10.5 Z M19 10.5 A1.5 1.5 0 1 0 19 13.5 A1.5 1.5 0 1 0 19 10.5 Z M5 10.5 A1.5 1.5 0 1 0 5 13.5 A1.5 1.5 0 1 0 5 10.5 Z"
+            : root.name == IconName.eye ? "M2 12 C2 12 5 5 12 5 C19 5 22 12 22 12 C22 12 19 19 12 19 C5 19 2 12 2 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z"
+            : root.name == IconName.eye-off ? "M2 12 C2 12 5 5 12 5 C19 5 22 12 22 12 C22 12 19 19 12 19 C5 19 2 12 2 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z M3 3 L21 21"
+            : root.name == IconName.image ? "M5 3 L19 3 Q21 3 21 5 L21 19 Q21 21 19 21 L5 21 Q3 21 3 19 L3 5 Q3 3 5 3 Z M9 7 A2 2 0 1 0 9 11 A2 2 0 1 0 9 7 Z M21 15 L16 10 L5 21"
+            : root.name == IconName.trash ? "M3 6 L21 6 M19 6 L19 20 Q19 22 17 22 L7 22 Q5 22 5 20 L5 6 M8 6 L8 4 Q8 2 10 2 L14 2 Q16 2 16 4 L16 6"
+            : "M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 Z";
+    }
+}
+
+// Three dots that pulse in turn, for loading and searching states.
+export component LoadingDots {
+    in property <color> color;
+
+    width: 30px;
+    height: 6px;
+    accessible-role: none;
+
+    for i in 3: Rectangle {
+        // A period that divides the render harness's 60 s clock step, so
+        // every gallery render shows the same frame.
+        property <float> phase: Math.mod(animation-tick() / 1ms + i * 400, 1200) / 1200;
+        x: i * 12px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.color;
+        opacity: 0.35 + 0.65 * Math.abs(1 - 2 * self.phase);
+    }
+}

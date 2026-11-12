@@ -1,33 +1,813 @@
-// Gallery stages. Each puts one kit component at the centre of the window,
-// which is where the render harness points for the hover and pressed states.
+// Gallery stages: one per kit component, each a grid of cells that show
+// one variant or case. The render harness sets `Gallery` (cell size, the
+// state flags and the cell to focus), then renders hover, pressed and focus
+// one cell at a time.
 
-import { KitButton, KitRegion, KitHeading, KitCard, ButtonVariant, Theme, Region } from "kit.slint";
+import {
+    Theme, Device, Region, KitText, KitRegion, KitHeading, KitCard, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem,
+    Button, ButtonVariant, IconButton, AdaptiveButton, Stepper, StepperStyle, ActionBar,
+    CheckButton, CheckButtonStyle, Switch, Checkbox, CheckboxGroup, SegmentedControl, SegmentStyle, ColorSwatches, Swatch,
+    TextField, SearchField, TextArea, Select, DateField, TimeField, DateTimeField,
+    Field, FieldLayout, Form, FormActions, Picker, ChipInput, ChipInputKind, ImageInput, ListToolbar,
+} from "kit.slint";
 
-export { Theme }
+export { Theme, Device, KitText }
 
-export component KitButtonStage inherits Window {
+export global Gallery {
+    in property <length> cell-width: 360px;
+    in property <length> cell-height: 120px;
+    in property <int> focus-cell: -1;
     in property <bool> enabled: true;
     in property <bool> loading;
     in property <bool> error;
+    in-out property <int> cell-count;
+    // How many times the first button, the first text field and the form
+    // fired, for the behaviour tests.
+    in-out property <int> button-clicks;
+    in-out property <int> field-accepts;
+    in-out property <int> form-submits;
+}
 
-    background: Theme.main.palette.bg;
+// Long and non-Latin labels every stage uses to check overflow and shaping.
+export global Words {
+    out property <string> german: "Datenschutzeinstellungen dauerhaft speichern";
+    out property <string> arabic: "حفظ الملاحظة";
+    out property <string> emoji: "Feiern 🎉 👩‍👩‍👧";
+}
+
+// One case in a stage. The control area starts 28 px down and ends 8 px
+// above the bottom; the harness points at its centre.
+component Cell {
+    in property <int> index;
+    in property <string> caption;
+    // Stretch the control across the cell, as fields are in a form.
+    in property <bool> fill;
+    property <bool> focused: Gallery.focus-cell == root.index;
+    // Bound by each cell to focus its control.
+    callback take-focus();
+
+    width: Gallery.cell-width;
+    height: Gallery.cell-height;
+
+    init => {
+        Gallery.cell-count = max(Gallery.cell-count, root.index + 1);
+    }
+    changed focused => {
+        if self.focused {
+            root.take-focus();
+        }
+    }
+
+    Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 24px;
+        text: root.caption;
+        font-family: Theme.font-family;
+        font-size: 11px;
+        color: Theme.main.palette.ink-3;
+        overflow: elide;
+    }
 
     VerticalLayout {
+        y: 28px;
+        height: parent.height - 36px;
+        padding-left: 12px;
+        padding-right: 12px;
         alignment: center;
         HorizontalLayout {
-            alignment: center;
-            KitButton {
-                label: "Save note";
-                enabled: root.enabled;
-                loading: root.loading;
-                error: root.error;
+            alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.center;
+            @children
+        }
+    }
+}
+
+component Stage inherits Window {
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    FlexboxLayout {
+        alignment: start;
+        cross-axis-line-alignment: start;
+        @children
+    }
+}
+
+export component ButtonStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "default";
+        take-focus => { c0.focus(); }
+        c0 := Button {
+            label: "Save note";
+            enabled: Gallery.enabled;
+            loading: Gallery.loading;
+            error: Gallery.error;
+            clicked => { Gallery.button-clicks += 1; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "primary, icon";
+        take-focus => { c1.focus(); }
+        c1 := Button { label: "Add task"; icon: IconName.plus; variant: ButtonVariant.primary; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 2;
+        caption: "quiet";
+        take-focus => { c2.focus(); }
+        c2 := Button { label: "Archive"; variant: ButtonVariant.quiet; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 3;
+        caption: "danger, icon";
+        take-focus => { c3.focus(); }
+        c3 := Button { label: "Delete"; icon: IconName.trash; variant: ButtonVariant.danger; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 4;
+        caption: "link";
+        take-focus => { c4.focus(); }
+        c4 := Button { label: "Show all"; variant: ButtonVariant.link; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 5;
+        caption: "icon only";
+        take-focus => { c5.focus(); }
+        c5 := Button { label: "Search"; icon: IconName.search; icon-only: true; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 6;
+        caption: "small, large";
+        take-focus => { c6.focus(); }
+        HorizontalLayout {
+            spacing: 8px;
+            c6 := Button { label: "Small"; size: ControlSize.small; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+            Button { label: "Large"; size: ControlSize.large; variant: ButtonVariant.primary; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+        }
+    }
+    Cell {
+        index: 7;
+        caption: "long German";
+        fill: true;
+        take-focus => { c7.focus(); }
+        c7 := Button { label: Words.german; variant: ButtonVariant.primary; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 8;
+        caption: "Arabic";
+        take-focus => { c8.focus(); }
+        c8 := Button { label: Words.arabic; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+    Cell {
+        index: 9;
+        caption: "emoji";
+        take-focus => { c9.focus(); }
+        c9 := Button { label: Words.emoji; enabled: Gallery.enabled; loading: Gallery.loading; error: Gallery.error; }
+    }
+}
+
+export component IconButtonStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "plain";
+        take-focus => { c0.focus(); }
+        c0 := IconButton { label: "More actions"; icon: IconName.more; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "toggle off";
+        take-focus => { c1.focus(); }
+        c1 := IconButton { label: "Pin"; icon: IconName.dot; toggle: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "toggle on";
+        take-focus => { c2.focus(); }
+        c2 := IconButton { label: "Pin"; icon: IconName.dot; toggle: true; checked: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "expanded";
+        take-focus => { c3.focus(); }
+        c3 := IconButton { label: "Show details"; icon: IconName.chevron-down; expandable: true; expanded: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 4;
+        caption: "small, large";
+        take-focus => { c4.focus(); }
+        HorizontalLayout {
+            spacing: 8px;
+            c4 := IconButton { label: "Close"; icon: IconName.x; size: ControlSize.small; enabled: Gallery.enabled; }
+            IconButton { label: "Add"; icon: IconName.plus; size: ControlSize.large; enabled: Gallery.enabled; }
+        }
+    }
+}
+
+export component AdaptiveButtonStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "full tile";
+        take-focus => { c0.focus(); }
+        c0 := AdaptiveButton { label: "New page"; icon: IconName.plus; tile: TileSize.full; enabled: Gallery.enabled; loading: Gallery.loading; }
+    }
+    Cell {
+        index: 1;
+        caption: "compact tile: icon only";
+        take-focus => { c1.focus(); }
+        c1 := AdaptiveButton { label: "New page"; icon: IconName.plus; tile: TileSize.compact; enabled: Gallery.enabled; loading: Gallery.loading; }
+    }
+    Cell {
+        index: 2;
+        caption: "medium tile, collapse medium";
+        take-focus => { c2.focus(); }
+        c2 := AdaptiveButton { label: Words.german; icon: IconName.calendar; variant: ButtonVariant.primary; tile: TileSize.medium; collapse: Collapse.medium; enabled: Gallery.enabled; loading: Gallery.loading; }
+    }
+}
+
+export component StepperStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "icons";
+        take-focus => { c0.focus(); }
+        c0 := Stepper { label: "Week"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "text";
+        take-focus => { c1.focus(); }
+        c1 := Stepper { label: "Month"; style: StepperStyle.text; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "no today, medium";
+        take-focus => { c2.focus(); }
+        c2 := Stepper { label: "Day"; show-today: false; size: ControlSize.medium; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "German";
+        take-focus => { c3.focus(); }
+        c3 := Stepper { label: "Woche"; today-label: "Heute anzeigen"; enabled: Gallery.enabled; }
+    }
+}
+
+export component ActionBarStage inherits Stage {
+    property <[Action]> actions: [
+        { id: "share", label: "Share", icon: IconName.dot, collapse: Collapse.never },
+        { id: "move", label: Words.german, icon: IconName.chevron-right, collapse: Collapse.medium },
+        { id: "delete", label: "Delete", icon: IconName.trash, collapse: Collapse.compact, danger: true },
+    ];
+
+    Cell {
+        index: 0;
+        caption: "full tile";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := ActionBar { label: "Page actions"; actions: root.actions; tile: TileSize.full; }
+    }
+    Cell {
+        index: 1;
+        caption: "medium tile";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := ActionBar { label: "Page actions"; actions: root.actions; tile: TileSize.medium; }
+    }
+    Cell {
+        index: 2;
+        caption: "compact tile";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := ActionBar { label: "Page actions"; actions: root.actions; tile: TileSize.compact; }
+    }
+}
+
+export component CheckButtonStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "task";
+        take-focus => { c0.focus(); }
+        c0 := CheckButton { label: "Buy milk"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "task, done";
+        take-focus => { c1.focus(); }
+        c1 := CheckButton { label: "Buy milk"; checked: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "subtask";
+        take-focus => { c2.focus(); }
+        c2 := CheckButton { label: "Oat milk"; style: CheckButtonStyle.subtask; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "subtask, done";
+        take-focus => { c3.focus(); }
+        c3 := CheckButton { label: "Oat milk"; style: CheckButtonStyle.subtask; checked: true; enabled: Gallery.enabled; }
+    }
+}
+
+export component SwitchStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "off";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Switch { label: "Dark mode"; enabled: Gallery.enabled; error: Gallery.error ? "Could not save" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "on, hint";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Switch { label: "Sync"; hint: "Uses mobile data"; checked: true; enabled: Gallery.enabled; error: Gallery.error ? "Could not save" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "long German";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Switch { label: Words.german; checked: true; enabled: Gallery.enabled; error: Gallery.error ? "Could not save" : ""; }
+    }
+    Cell {
+        index: 3;
+        caption: "Arabic, emoji";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := Switch { label: Words.arabic + " " + Words.emoji; enabled: Gallery.enabled; error: Gallery.error ? "Could not save" : ""; }
+    }
+}
+
+export component CheckboxStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "unchecked";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Checkbox { label: "Remember me"; enabled: Gallery.enabled; error: Gallery.error ? "Accept the terms to continue" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "checked, hint";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Checkbox { label: "Email me"; hint: "At most once a week"; checked: true; enabled: Gallery.enabled; error: Gallery.error ? "Accept the terms to continue" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "indeterminate";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Checkbox { label: "All pages"; indeterminate: true; enabled: Gallery.enabled; error: Gallery.error ? "Accept the terms to continue" : ""; }
+    }
+    Cell {
+        index: 3;
+        caption: "long German";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := Checkbox { label: Words.german; enabled: Gallery.enabled; error: Gallery.error ? "Accept the terms to continue" : ""; }
+    }
+}
+
+export component CheckboxGroupStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "group";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := CheckboxGroup {
+            label: "Notify me about";
+            enabled: Gallery.enabled;
+            error: Gallery.error ? "Choose at least one" : "";
+            options: [
+                { label: "Mentions", checked: true },
+                { label: "Replies", hint: "Only in threads you follow" },
+                { label: Words.german, disabled: true },
+            ];
+        }
+    }
+}
+
+export component SegmentedStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "text";
+        take-focus => { c0.focus(); }
+        c0 := SegmentedControl { label: "View"; enabled: Gallery.enabled; options: [{ label: "List" }, { label: "Board" }, { label: "Calendar" }]; }
+    }
+    Cell {
+        index: 1;
+        caption: "icon";
+        take-focus => { c1.focus(); }
+        c1 := SegmentedControl { label: "Sort"; style: SegmentStyle.icon; selected: 1; enabled: Gallery.enabled; options: [{ label: "Up", icon: IconName.chevron-up }, { label: "Down", icon: IconName.chevron-down }]; }
+    }
+    Cell {
+        index: 2;
+        caption: "pill";
+        take-focus => { c2.focus(); }
+        c2 := SegmentedControl { label: "Show"; style: SegmentStyle.pill; enabled: Gallery.enabled; options: [{ label: "Open" }, { label: "Done" }]; }
+    }
+    Cell {
+        index: 3;
+        caption: "small, German and Arabic";
+        take-focus => { c3.focus(); }
+        c3 := SegmentedControl { label: "Sprache"; size: ControlSize.small; selected: 2; enabled: Gallery.enabled; options: [{ label: "Deutsch" }, { label: "Englisch" }, { label: Words.arabic }]; }
+    }
+}
+
+export component SwatchesStage inherits Stage {
+    property <[Swatch]> swatches: [
+        { name: "Blue", color: #2f5fd0 },
+        { name: "Green", color: #1f8a4c },
+        { name: "Orange", color: #d9761a },
+        { name: "Red", color: #c8382f },
+        { name: "Purple", color: #7a4fc9 },
+        { name: "Grey", color: #6b7280 },
+    ];
+
+    Cell {
+        index: 0;
+        caption: "none chosen";
+        take-focus => { c0.focus(); }
+        c0 := ColorSwatches { label: "Colour"; swatches: root.swatches; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "green chosen";
+        take-focus => { c1.focus(); }
+        c1 := ColorSwatches { label: "Colour"; swatches: root.swatches; selected: 1; enabled: Gallery.enabled; }
+    }
+}
+
+export component TextFieldStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "placeholder";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := TextField {
+            label: "Title";
+            placeholder: "Untitled";
+            enabled: Gallery.enabled;
+            error: Gallery.error ? "Title is taken" : "";
+            accepted => { Gallery.field-accepts += 1; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "value, hint";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := TextField { label: "Name"; hint: "Shown to people you share with"; text: "Ada Lovelace"; enabled: Gallery.enabled; error: Gallery.error ? "Title is taken" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "required, empty, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := TextField { label: "Email"; kind: TextKind.email; required: true; show-problems: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "malformed email";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := TextField { label: "Email"; kind: TextKind.email; text: "ada@example"; show-problems: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 4;
+        caption: "password";
+        fill: true;
+        take-focus => { c4.focus(); }
+        c4 := TextField { label: "Password"; kind: TextKind.password; text: "correct horse"; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 5;
+        caption: "number, unit, small";
+        fill: true;
+        take-focus => { c5.focus(); }
+        c5 := TextField { label: "Servings"; kind: TextKind.number; unit: "people"; text: "4"; size: ControlSize.small; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 6;
+        caption: "read-only, large";
+        fill: true;
+        take-focus => { c6.focus(); }
+        c6 := TextField { label: "Workspace folder"; read-only: true; text: "/home/ada/Notes"; size: ControlSize.large; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 7;
+        caption: "long German";
+        fill: true;
+        take-focus => { c7.focus(); }
+        c7 := TextField { label: Words.german; text: Words.german + " " + Words.german; enabled: Gallery.enabled; error: Gallery.error ? "Title is taken" : ""; }
+    }
+    Cell {
+        index: 8;
+        caption: "Arabic";
+        fill: true;
+        take-focus => { c8.focus(); }
+        c8 := TextField { label: "العنوان"; text: Words.arabic; enabled: Gallery.enabled; error: Gallery.error ? "Title is taken" : ""; }
+    }
+    Cell {
+        index: 9;
+        caption: "emoji";
+        fill: true;
+        take-focus => { c9.focus(); }
+        c9 := TextField { label: "Title"; text: Words.emoji; enabled: Gallery.enabled; error: Gallery.error ? "Title is taken" : ""; }
+    }
+}
+
+export component SearchFieldStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "empty";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := SearchField { label: "Search pages"; enabled: Gallery.enabled; searching: Gallery.loading; }
+    }
+    Cell {
+        index: 1;
+        caption: "query";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := SearchField { label: "Search pages"; text: "recipes"; enabled: Gallery.enabled; searching: Gallery.loading; }
+    }
+    Cell {
+        index: 2;
+        caption: "small, Arabic";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := SearchField { label: "بحث"; text: Words.arabic; size: ControlSize.small; enabled: Gallery.enabled; searching: Gallery.loading; }
+    }
+}
+
+export component TextAreaStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "placeholder";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := TextArea { label: "Notes"; placeholder: "Write something"; enabled: Gallery.enabled; error: Gallery.error ? "Too long" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "several lines";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := TextArea { label: "Notes"; min-lines: 2; text: "First line\nSecond line with " + Words.german + "\n" + Words.emoji; enabled: Gallery.enabled; error: Gallery.error ? "Too long" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "mono, required, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := TextArea { label: "Query"; mono: true; required: true; show-problems: true; min-lines: 2; enabled: Gallery.enabled; }
+    }
+}
+
+export component SelectStage inherits Stage {
+    property <[OptionItem]> options: [{ label: "Inbox" }, { label: "Projects" }, { label: Words.german }, { label: "Archive", disabled: true }];
+
+    Cell {
+        index: 0;
+        caption: "placeholder";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := Select { label: "Folder"; options: root.options; enabled: Gallery.enabled; error: Gallery.error ? "Folder was deleted" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "chosen";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Select { label: "Folder"; options: root.options; selected: 1; enabled: Gallery.enabled; error: Gallery.error ? "Folder was deleted" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "required, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Select { label: "Folder"; options: root.options; required: true; show-problems: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "allow none, long option, small";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := Select { label: "Folder"; options: root.options; allow-none: true; selected: 2; size: ControlSize.small; enabled: Gallery.enabled; }
+    }
+}
+
+export component DateFieldStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "date, empty";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := DateField { label: "Due"; enabled: Gallery.enabled; error: Gallery.error ? "Due before start" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "date, set";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := DateField { label: "Due"; has-value: true; date: { year: 2026, month: 11, day: 12 }; enabled: Gallery.enabled; error: Gallery.error ? "Due before start" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "date, required, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := DateField { label: "Due"; required: true; show-problems: true; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 3;
+        caption: "time, set";
+        fill: true;
+        take-focus => { c3.focus(); }
+        c3 := TimeField { label: "Reminder"; has-value: true; time: { hour: 9, minute: 30 }; enabled: Gallery.enabled; error: Gallery.error ? "Due before start" : ""; }
+    }
+    Cell {
+        index: 4;
+        caption: "date and time";
+        fill: true;
+        take-focus => { c4.focus(); }
+        c4 := DateTimeField { label: "Starts"; has-value: true; date: { year: 2026, month: 1, day: 5 }; time: { hour: 14, minute: 0 }; enabled: Gallery.enabled; error: Gallery.error ? "Due before start" : ""; }
+    }
+}
+
+export component PickerStage inherits Stage {
+    property <[OptionItem]> people: [
+        { label: "Ada Lovelace", detail: "Team" },
+        { label: "Grace Hopper" },
+        { label: Words.german, detail: "Archiv" },
+        { label: "Alan Turing", disabled: true },
+    ];
+
+    Cell {
+        index: 0;
+        caption: "empty, focus shows suggestions";
+        fill: true;
+        take-focus => {
+            c0.focus();
+            c0.open-suggestions();
+        }
+        c0 := Picker { label: "Assignee"; placeholder: "Type a name"; suggestions: root.people; searching: Gallery.loading; enabled: Gallery.enabled; error: Gallery.error ? "Not a member" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "chosen";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := Picker { label: "Assignee"; text: "Grace Hopper"; suggestions: root.people; enabled: Gallery.enabled; error: Gallery.error ? "Not a member" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "required, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := Picker { label: "Assignee"; required: true; show-problems: true; suggestions: root.people; enabled: Gallery.enabled; }
+    }
+}
+
+export component ChipInputStage inherits Stage {
+    property <[OptionItem]> tags: [{ label: "cooking" }, { label: "travel" }, { label: "work" }];
+
+    Cell {
+        index: 0;
+        caption: "tags";
+        fill: true;
+        take-focus => {
+            c0.focus();
+            c0.open-suggestions();
+        }
+        c0 := ChipInput { label: "Tags"; chips: [{ label: "recipes" }, { label: Words.emoji }]; suggestions: root.tags; searching: Gallery.loading; enabled: Gallery.enabled; error: Gallery.error ? "Too many tags" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "records, long chip";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := ChipInput { label: "Linked pages"; kind: ChipInputKind.records; chips: [{ label: Words.german, icon: IconName.dot }, { label: Words.arabic, icon: IconName.dot }]; enabled: Gallery.enabled; error: Gallery.error ? "Too many tags" : ""; }
+    }
+    Cell {
+        index: 2;
+        caption: "choices, required, checked";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := ChipInput { label: "Diet"; kind: ChipInputKind.choices; placeholder: "Add a choice"; required: true; show-problems: true; enabled: Gallery.enabled; }
+    }
+}
+
+export component ImageInputStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "empty";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := ImageInput { label: "Cover"; hint: "PNG or JPEG"; loading: Gallery.loading; enabled: Gallery.enabled; error: Gallery.error ? "That file is not an image" : ""; }
+    }
+}
+
+export component FieldStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "stacked";
+        fill: true;
+        take-focus => { c0.focus(); }
+        Field {
+            label: "Week starts on";
+            hint: "Used by the calendar";
+            error: Gallery.error ? "Could not save" : "";
+            c0 := SegmentedControl { label: "Week starts on"; enabled: Gallery.enabled; options: [{ label: "Monday" }, { label: "Sunday" }]; }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "inline";
+        fill: true;
+        take-focus => { c1.focus(); }
+        Field {
+            label: Words.german;
+            hint: "Applies to every workspace";
+            layout: FieldLayout.inline;
+            required: true;
+            error: Gallery.error ? "Could not save" : "";
+            c1 := Switch { label: Words.german; enabled: Gallery.enabled; }
+        }
+    }
+}
+
+export component FormStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "form, Save checks the fields";
+        fill: true;
+        take-focus => { title.focus(); }
+        form := Form {
+            label: "New page";
+            valid: title.valid && folder.valid;
+            saving: Gallery.loading;
+            error: Gallery.error ? "Could not save. Check your connection and try again." : "";
+            submitted => { Gallery.form-submits += 1; }
+            title := TextField { label: "Title"; required: true; show-problems: form.attempted; enabled: Gallery.enabled; }
+            folder := Select { label: "Folder"; required: true; show-problems: form.attempted; options: [{ label: "Inbox" }, { label: "Projects" }]; enabled: Gallery.enabled; }
+            FormActions {
+                show-delete: true;
+                saving: form.saving;
+                enabled: Gallery.enabled;
+                save => { form.submit(); }
             }
         }
     }
 }
 
-// The four regions of the app window with the placeholder and stand-in
-// components in them, for comparing a theme with the web client's preset.
+export component FormActionsStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "save and cancel";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := FormActions { saving: Gallery.loading; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 1;
+        caption: "with delete";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := FormActions { show-delete: true; saving: Gallery.loading; enabled: Gallery.enabled; }
+    }
+    Cell {
+        index: 2;
+        caption: "German";
+        fill: true;
+        take-focus => { c2.focus(); }
+        c2 := FormActions { save-label: "Speichern"; cancel-label: "Abbrechen"; delete-label: "Endgültig löschen"; show-delete: true; saving: Gallery.loading; enabled: Gallery.enabled; }
+    }
+}
+
+export component ListToolbarStage inherits Stage {
+    Cell {
+        index: 0;
+        caption: "search, sort, filters";
+        fill: true;
+        take-focus => { c0.focus(); }
+        c0 := ListToolbar {
+            label: "Recipes";
+            searching: Gallery.loading;
+            sorts: [{ label: "Newest" }, { label: "Name" }];
+            sort: 0;
+            filters: [{ label: "Course", options: [{ label: "Starter" }, { label: "Main" }], selected: -1 }];
+            has-more: true;
+        }
+    }
+}
+
+// The four regions of the app window with kit components in them, for
+// comparing a theme with the web client's preset.
 export component ThemePreviewStage inherits Window {
     property <length> side-width: 220px;
     property <length> status-height: 24px;
@@ -56,8 +836,9 @@ export component ThemePreviewStage inherits Window {
 
             HorizontalLayout {
                 alignment: start;
-                KitButton {
+                Button {
                     label: "New page";
+                    variant: ButtonVariant.primary;
                     region: Region.sidebar;
                 }
             }
@@ -121,21 +902,21 @@ export component ThemePreviewStage inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
-                KitButton {
+                Button {
                     label: "Add task";
+                    variant: ButtonVariant.primary;
                 }
 
-                KitButton {
+                Button {
                     label: "Filter";
-                    variant: ButtonVariant.default;
                 }
 
-                KitButton {
+                Button {
                     label: "Archive";
                     variant: ButtonVariant.quiet;
                 }
 
-                KitButton {
+                Button {
                     label: "Delete";
                     variant: ButtonVariant.danger;
                 }

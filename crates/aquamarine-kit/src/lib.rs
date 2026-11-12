@@ -8,4 +8,5 @@ pub mod compare;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod shortcuts;
+pub mod text;
 pub mod theme;

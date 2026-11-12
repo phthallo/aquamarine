@@ -27,7 +27,6 @@ use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEv
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
 
 use crate::theme::{self, Preferences, ResolvedTheme};
-use crate::{KitButtonStage, ThemePreviewStage};
 
 const INTER: &[u8] = include_bytes!("../fonts/Inter-VariableFont.ttf");
 
@@ -124,46 +123,146 @@ impl Viewport {
     }
 }
 
-/// A component or screen the harness can render. Property states are set by
-/// `build`; hover, focus and pressed are produced by the harness with
-/// synthetic window events at the centre of the window.
+impl Viewport {
+    /// Phones and small tiles take touch input; the others a mouse.
+    pub fn touch(self) -> bool {
+        self == PHONE || self == SMALL_TILE
+    }
+}
+
+/// What one render shows: the state, the size, the scale in physical pixels
+/// per logical pixel, and whether the interface language is right to left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub state: State,
+    pub viewport: Viewport,
+    pub scale: f32,
+    pub right_to_left: bool,
+}
+
+impl Shot {
+    pub fn new(state: State, viewport: Viewport, scale: f32) -> Shot {
+        Shot {
+            state,
+            viewport,
+            scale,
+            right_to_left: false,
+        }
+    }
+}
+
+/// A component or screen the harness can render.
+///
+/// Kit components are gallery stages: a grid of cells of `cell_height`
+/// logical pixels, one per variant. Disabled, loading and error are set on
+/// every cell through the `Gallery` global. Hover, pressed and focus are
+/// produced one cell at a time on a fresh instance (pointer events at the
+/// cell's control, or `Gallery.focus-cell`) and pasted into one image.
+/// Entries with no cell height take the pointer at the window centre and
+/// Tab for focus.
 pub struct Entry {
     pub name: &'static str,
+    pub cell_height: f32,
     build: Build,
 }
 
-type Build = fn(State, &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError>;
+struct Setup<'a> {
+    look: &'a ResolvedTheme,
+    state: State,
+    touch: bool,
+    right_to_left: bool,
+    cell_width: f32,
+    cell_height: f32,
+}
 
-pub const CATALOG: &[Entry] = &[
-    Entry {
-        name: "kit-button",
-        build: build_kit_button,
-    },
-    Entry {
-        name: "theme-preview",
-        build: build_theme_preview,
-    },
-];
+struct Built {
+    _component: Box<dyn Any>,
+    cells: usize,
+    focus_cell: Box<dyn Fn(i32)>,
+}
+
+type Build = fn(&Setup) -> Result<Built, PlatformError>;
+
+fn stage<C>(component: C, setup: &Setup) -> Result<Built, PlatformError>
+where
+    C: ComponentHandle + 'static,
+    for<'a> crate::Theme<'a>: slint::Global<'a, C>,
+    for<'a> crate::Device<'a>: slint::Global<'a, C>,
+    for<'a> crate::KitText<'a>: slint::Global<'a, C>,
+    for<'a> crate::Gallery<'a>: slint::Global<'a, C>,
+{
+    theme::apply(&component, setup.look);
+    crate::text::install(&component);
+    let device = component.global::<crate::Device>();
+    device.set_touch(setup.touch);
+    device.set_right_to_left(setup.right_to_left);
+    let gallery = component.global::<crate::Gallery>();
+    gallery.set_cell_width(setup.cell_width);
+    gallery.set_cell_height(setup.cell_height);
+    gallery.set_enabled(setup.state != State::Disabled);
+    gallery.set_loading(setup.state == State::Loading);
+    gallery.set_error(setup.state == State::Error);
+    let cells = usize::try_from(gallery.get_cell_count()).unwrap_or(0);
+    component.show()?;
+    let weak = component.as_weak();
+    Ok(Built {
+        _component: Box::new(component),
+        cells,
+        focus_cell: Box::new(move |i| {
+            if let Some(c) = weak.upgrade() {
+                c.global::<crate::Gallery>().set_focus_cell(i);
+            }
+        }),
+    })
+}
+
+macro_rules! catalog {
+    ($($name:literal => $stage:ident, $cell_height:literal;)*) => {
+        pub const CATALOG: &[Entry] = &[
+            $(Entry {
+                name: $name,
+                cell_height: $cell_height,
+                build: |setup| stage(crate::$stage::new()?, setup),
+            },)*
+        ];
+    };
+}
+
+catalog! {
+    "button" => ButtonStage, 120.0;
+    "icon-button" => IconButtonStage, 120.0;
+    "adaptive-button" => AdaptiveButtonStage, 104.0;
+    "stepper" => StepperStage, 104.0;
+    "action-bar" => ActionBarStage, 104.0;
+    "check-button" => CheckButtonStage, 104.0;
+    "switch" => SwitchStage, 120.0;
+    "checkbox" => CheckboxStage, 120.0;
+    "checkbox-group" => CheckboxGroupStage, 300.0;
+    "segmented-control" => SegmentedStage, 120.0;
+    "color-swatches" => SwatchesStage, 120.0;
+    "text-field" => TextFieldStage, 140.0;
+    "search-field" => SearchFieldStage, 104.0;
+    "text-area" => TextAreaStage, 200.0;
+    "select" => SelectStage, 140.0;
+    "date-field" => DateFieldStage, 140.0;
+    "picker" => PickerStage, 140.0;
+    "chip-input" => ChipInputStage, 160.0;
+    "image-input" => ImageInputStage, 160.0;
+    "field" => FieldStage, 200.0;
+    "form" => FormStage, 360.0;
+    "form-actions" => FormActionsStage, 120.0;
+    "list-toolbar" => ListToolbarStage, 200.0;
+    "theme-preview" => ThemePreviewStage, 0.0;
+}
 
 pub fn entry(name: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.name == name)
 }
 
-fn build_kit_button(state: State, theme: &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError> {
-    let stage = KitButtonStage::new()?;
-    theme::apply(&stage, theme);
-    stage.set_enabled(state != State::Disabled);
-    stage.set_loading(state == State::Loading);
-    stage.set_error(state == State::Error);
-    stage.show()?;
-    Ok(Box::new(stage))
-}
-
-fn build_theme_preview(_: State, theme: &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError> {
-    let stage = ThemePreviewStage::new()?;
-    theme::apply(&stage, theme);
-    stage.show()?;
-    Ok(Box::new(stage))
+/// The gallery grid at a window width: cells per row and the cell width.
+fn grid(window_width: f32) -> (usize, f32) {
+    let per_row = ((window_width / 360.0).floor() as usize).max(1);
+    (per_row, window_width / per_row as f32)
 }
 
 /// The stock default theme with default preferences in the light scheme,
@@ -294,15 +393,16 @@ impl Harness {
         Ok((component, window))
     }
 
+    /// Draws `window` at `size` logical pixels after `poke`.
     fn capture(
         &self,
         window: &MinimalSoftwareWindow,
-        state: State,
-        viewport: Viewport,
+        poke: Poke,
+        size: (f32, f32),
         scale: f32,
     ) -> RgbImage {
-        let width = (viewport.width as f32 * scale).round() as u32;
-        let height = (viewport.height as f32 * scale).round() as u32;
+        let width = (size.0 * scale).round() as u32;
+        let height = (size.1 * scale).round() as u32;
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
             scale_factor: scale,
         });
@@ -318,18 +418,17 @@ impl Harness {
         self.settle();
         draw(&mut buffer);
 
-        let centre =
-            LogicalPosition::new(viewport.width as f32 / 2.0, viewport.height as f32 / 2.0);
-        match state {
-            State::Hover => window.dispatch_event(WindowEvent::PointerMoved { position: centre }),
-            State::Pressed => {
-                window.dispatch_event(WindowEvent::PointerMoved { position: centre });
+        match poke {
+            Poke::Nothing => {}
+            Poke::Hover(position) => window.dispatch_event(WindowEvent::PointerMoved { position }),
+            Poke::Press(position) => {
+                window.dispatch_event(WindowEvent::PointerMoved { position });
                 window.dispatch_event(WindowEvent::PointerPressed {
-                    position: centre,
+                    position,
                     button: PointerEventButton::Left,
                 });
             }
-            State::Focus => {
+            Poke::Tab => {
                 window.dispatch_event(WindowEvent::KeyPressed {
                     text: Key::Tab.into(),
                 });
@@ -337,7 +436,6 @@ impl Harness {
                     text: Key::Tab.into(),
                 });
             }
-            State::Default | State::Disabled | State::Loading | State::Error => {}
         }
 
         // Transitions start when a frame first reads the changed property,
@@ -348,6 +446,27 @@ impl Harness {
 
         let bytes = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
         RgbImage::from_raw(width, height, bytes).expect("buffer matches its size")
+    }
+}
+
+/// The input sent between the first frame and the captured one.
+#[derive(Clone, Copy)]
+enum Poke {
+    Nothing,
+    Hover(LogicalPosition),
+    Press(LogicalPosition),
+    Tab,
+}
+
+impl Poke {
+    /// The input that puts a whole window in `state`, at `point`.
+    fn for_state(state: State, point: LogicalPosition) -> Poke {
+        match state {
+            State::Hover => Poke::Hover(point),
+            State::Pressed => Poke::Press(point),
+            State::Focus => Poke::Tab,
+            State::Default | State::Disabled | State::Loading | State::Error => Poke::Nothing,
+        }
     }
 }
 
@@ -376,8 +495,12 @@ pub fn live<C>(build: impl FnOnce() -> Result<C, PlatformError>) -> Result<Live<
 }
 
 impl<C> Live<C> {
+    /// Renders the window at `viewport`. Hover and pressed point at the
+    /// window centre; focus presses Tab.
     pub fn render(&self, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
-        with_harness(|h| Ok(h.capture(&self.window, state, viewport, scale)))
+        let size = (viewport.width as f32, viewport.height as f32);
+        let centre = LogicalPosition::new(size.0 / 2.0, size.1 / 2.0);
+        with_harness(|h| Ok(h.capture(&self.window, Poke::for_state(state, centre), size, scale)))
     }
 }
 
@@ -395,24 +518,128 @@ pub fn render_with(
     scale: f32,
     look: &ResolvedTheme,
 ) -> Result<RgbImage, Error> {
+    render_shot(name, Shot::new(state, viewport, scale), look)
+}
+
+/// Renders the catalog entry `name` as `shot` describes, with the theme
+/// `look`. A gallery stage grows taller than the viewport to fit its cells.
+pub fn render_shot(name: &str, shot: Shot, look: &ResolvedTheme) -> Result<RgbImage, Error> {
     let entry = entry(name).ok_or_else(|| Error::UnknownComponent(name.to_string()))?;
-    live(|| (entry.build)(state, look))?.render(state, viewport, scale)
+    let width = shot.viewport.width as f32;
+    let (per_row, cell_width) = grid(width);
+    let setup = |state| Setup {
+        look,
+        state,
+        touch: shot.viewport.touch(),
+        right_to_left: shot.right_to_left,
+        cell_width,
+        cell_height: entry.cell_height,
+    };
+
+    with_harness(|h| {
+        if entry.cell_height <= 0.0 {
+            let (_built, window) = h.open(|| (entry.build)(&setup(shot.state)))?;
+            let size = (width, shot.viewport.height as f32);
+            let centre = LogicalPosition::new(size.0 / 2.0, size.1 / 2.0);
+            return Ok(h.capture(
+                &window,
+                Poke::for_state(shot.state, centre),
+                size,
+                shot.scale,
+            ));
+        }
+
+        let per_cell = matches!(shot.state, State::Hover | State::Pressed | State::Focus);
+        let base_state = if per_cell { State::Default } else { shot.state };
+        let (built, window) = h.open(|| (entry.build)(&setup(base_state)))?;
+        let rows = built.cells.div_ceil(per_row);
+        let size = (
+            width,
+            (shot.viewport.height as f32).max(rows as f32 * entry.cell_height),
+        );
+        let mut image = h.capture(&window, Poke::Nothing, size, shot.scale);
+        let cells = built.cells;
+        drop(built);
+        if !per_cell {
+            return Ok(image);
+        }
+
+        for cell in 0..cells {
+            let x = (cell % per_row) as f32 * cell_width;
+            let y = (cell / per_row) as f32 * entry.cell_height;
+            let (built, window) = h.open(|| (entry.build)(&setup(State::Default)))?;
+            // The centre of the control area of a gallery Cell.
+            let point = LogicalPosition::new(
+                x + cell_width / 2.0,
+                y + 28.0 + (entry.cell_height - 36.0) / 2.0,
+            );
+            let poke = match shot.state {
+                State::Hover => Poke::Hover(point),
+                State::Pressed => Poke::Press(point),
+                _ => {
+                    (built.focus_cell)(cell as i32);
+                    Poke::Nothing
+                }
+            };
+            let cell_image = h.capture(&window, poke, size, shot.scale);
+            paste(
+                &mut image,
+                &cell_image,
+                (x, y, cell_width, entry.cell_height),
+                shot.scale,
+            );
+        }
+        Ok(image)
+    })
+}
+
+/// Copies the logical rectangle `rect` (x, y, width, height) of `from` into
+/// `into`, which has the same size.
+fn paste(into: &mut RgbImage, from: &RgbImage, rect: (f32, f32, f32, f32), scale: f32) {
+    let (x, y, w, h) = rect;
+    let x0 = (x * scale).round() as u32;
+    let y0 = (y * scale).round() as u32;
+    let x1 = (((x + w) * scale).round() as u32).min(into.width());
+    let y1 = (((y + h) * scale).round() as u32).min(into.height());
+    for py in y0..y1 {
+        for px in x0..x1 {
+            into.put_pixel(px, py, *from.get_pixel(px, py));
+        }
+    }
 }
 
 /// The gallery path of one render, relative to the output directory.
-pub fn gallery_path(name: &str, state: State, viewport: Viewport, scale: f32) -> PathBuf {
-    PathBuf::from(name).join(format!("{}-{}@{scale}x.png", viewport.name, state.name()))
+pub fn gallery_path(name: &str, shot: Shot) -> PathBuf {
+    let rtl = if shot.right_to_left { "-rtl" } else { "" };
+    PathBuf::from(name).join(format!(
+        "{}-{}{rtl}@{}x.png",
+        shot.viewport.name,
+        shot.state.name(),
+        shot.scale
+    ))
 }
 
-/// Renders every catalog entry in every state at every viewport into
-/// `out_dir`, and returns the files written.
-pub fn gallery(out_dir: &Path, scale: f32) -> Result<Vec<PathBuf>, Error> {
+/// Renders every catalog entry in every state at each of `viewports` into
+/// `out_dir` with the theme `look`, and returns the files written.
+pub fn gallery(
+    out_dir: &Path,
+    viewports: &[Viewport],
+    scale: f32,
+    right_to_left: bool,
+    look: &ResolvedTheme,
+) -> Result<Vec<PathBuf>, Error> {
     let mut written = Vec::new();
     for entry in CATALOG {
-        for viewport in VIEWPORTS {
+        for &viewport in viewports {
             for state in State::ALL {
-                let image = render(entry.name, state, viewport, scale)?;
-                let path = out_dir.join(gallery_path(entry.name, state, viewport, scale));
+                let shot = Shot {
+                    state,
+                    viewport,
+                    scale,
+                    right_to_left,
+                };
+                let image = render_shot(entry.name, shot, look)?;
+                let path = out_dir.join(gallery_path(entry.name, shot));
                 crate::compare::save_png(&image, &path)?;
                 written.push(path);
             }

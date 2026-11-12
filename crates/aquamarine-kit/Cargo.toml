@@ -23,10 +23,24 @@ slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2
 image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# Grapheme boundaries and paragraph direction for the kit text fields.
+unicode-segmentation = "1.13.3"
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data", "std"] }
+# The std-widgets date and time popups embed SVG icons, and ImageInput shows
+# picked images. Slint's windowing backends turn these on; the kit needs
+# them without a backend for the headless renders.
+i-slint-core = { version = "=1.18.1", default-features = false, features = ["image-decoders", "svg"] }
 
 [build-dependencies]
 slint-build = "=1.18.1"
 i-slint-compiler = "=1.18.1"
+
+[dev-dependencies]
+# The label lint runs in build.rs; its test parses Slint the same way.
+i-slint-compiler = "=1.18.1"
+# Element queries by accessible name and IME composition events. Only the
+# in-process API is used, not the testing backend's platform or clock.
+i-slint-backend-testing = { version = "=1.18.1", default-features = false }
 
 [[bin]]
 name = "kit-render"

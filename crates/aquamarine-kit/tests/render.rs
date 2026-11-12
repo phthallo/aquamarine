@@ -5,7 +5,7 @@ use aquamarine_kit::render::{self, SMALL_TILE, State};
 use image::Rgb;
 
 fn reference_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference/kit-button-small-tile-default.png")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference/button-small-tile-default.png")
 }
 
 fn png_bytes(image: &image::RgbImage) -> Vec<u8> {
@@ -21,8 +21,8 @@ fn png_bytes(image: &image::RgbImage) -> Vec<u8> {
 
 #[test]
 fn rendering_is_deterministic() {
-    let first = render::render("kit-button", State::Default, SMALL_TILE, 1.0).unwrap();
-    let second = render::render("kit-button", State::Default, SMALL_TILE, 1.0).unwrap();
+    let first = render::render("button", State::Default, SMALL_TILE, 1.0).unwrap();
+    let second = render::render("button", State::Default, SMALL_TILE, 1.0).unwrap();
     assert_eq!(png_bytes(&first), png_bytes(&second));
 
     let exact = Tolerance {
@@ -38,16 +38,53 @@ fn rendering_is_deterministic() {
     );
 
     // The loading dots animate; the pinned clock must hold them on one frame.
-    let loading = render::render("kit-button", State::Loading, SMALL_TILE, 1.5).unwrap();
-    let again = render::render("kit-button", State::Loading, SMALL_TILE, 1.5).unwrap();
+    let loading = render::render("button", State::Loading, SMALL_TILE, 1.5).unwrap();
+    let again = render::render("button", State::Loading, SMALL_TILE, 1.5).unwrap();
     assert_eq!(png_bytes(&loading), png_bytes(&again));
+}
+
+/// Focus rings on toggles and the problem colour on text fields, mirrored
+/// for right to left, against stored references.
+#[test]
+fn batch_one_components_match_their_references() {
+    // Known blank: the Slint 1.18 software renderer draws no colour emoji,
+    // so the "emoji" cells in these references and in button-small-tile-
+    // default.png show empty space where the emoji go. Regenerate them after
+    // moving to Slint 1.19, which draws colour emoji.
+    let cases = [
+        ("switch", State::Focus, false),
+        ("checkbox", State::Default, true),
+        ("text-field", State::Error, true),
+    ];
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kit-references");
+    for (name, state, right_to_left) in cases {
+        let shot = render::Shot {
+            right_to_left,
+            ..render::Shot::new(state, SMALL_TILE, 1.0)
+        };
+        let image = render::render_shot(name, shot, &render::default_look()).unwrap();
+        let file = render::gallery_path(name, shot)
+            .to_string_lossy()
+            .replace('/', "-");
+        let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/reference")
+            .join(&file);
+        let result = compare::check(&image, &reference, &out.join(&file), Tolerance::default())
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(
+            result.passed(),
+            "{file}: {} pixels differ; see {}",
+            result.differing_pixels,
+            out.display()
+        );
+    }
 }
 
 #[test]
 fn every_state_changes_the_pixels() {
-    let default = render::render("kit-button", State::Default, SMALL_TILE, 1.0).unwrap();
+    let default = render::render("button", State::Default, SMALL_TILE, 1.0).unwrap();
     for state in State::ALL.into_iter().filter(|s| *s != State::Default) {
-        let image = render::render("kit-button", state, SMALL_TILE, 1.0).unwrap();
+        let image = render::render("button", state, SMALL_TILE, 1.0).unwrap();
         let result = compare::compare(&image, &default, Tolerance::default());
         assert!(
             !result.passed(),

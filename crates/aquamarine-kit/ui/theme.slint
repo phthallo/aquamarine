@@ -98,8 +98,53 @@ export struct HeadingLook {
     divider: color,
 }
 
+// Icon-only buttons. They hover like quiet buttons.
+export struct IconButtonLook {
+    fill: color,
+    ink: color,
+    edge: Edge,
+    pressed-edge: Edge,
+    pressed-scale: float,
+}
+
+// Chips, and the chips inside a chip input.
+export struct ChipLook {
+    fill: color,
+    ink: color,
+    border-width: length,
+    border-color: color,
+    radius: length,
+    weight: int,
+    edge: Edge,
+    tag-marker-color: color,
+}
+
+// Text fields, text areas, selects, date fields and pickers.
+export struct FieldLook {
+    fill: color,
+    ink: color,
+    border-width: length,
+    border-color: color,
+    radius: length,
+    search-radius: length,
+    edge: Edge,
+}
+
+// The round completion toggle (check button), checkboxes and switches.
+export struct CheckLook {
+    border-width: length,
+    fill: color,
+    edge: Edge,
+    on-fill: color,
+    on-ink: color,
+}
+
 export struct RegionLook {
     palette: Palette,
+    icon-button: IconButtonLook,
+    chip: ChipLook,
+    field: FieldLook,
+    check: CheckLook,
     fill: Fill,
     // A gradient drawn over `fill` from the top edge down to `band-length`.
     band-from: color,
@@ -119,6 +164,17 @@ export struct Motion {
     long: duration,
 }
 
+// What the device and locale need from every component. Rust sets these
+// once per window; screens never read them.
+export global Device {
+    // Touch input: controls grow to a 44 px target and long-press stands in
+    // for right-click.
+    in property <bool> touch;
+    // The interface language is written right to left: rows mirror and
+    // arrow keys follow the screen.
+    in property <bool> right-to-left;
+}
+
 export global Theme {
     in property <RegionLook> main;
     in property <RegionLook> sidebar;
@@ -127,10 +183,14 @@ export global Theme {
     in property <string> font-family;
     // Page, prose and card headings.
     in property <string> heading-font-family;
+    // Code and monospace text areas.
+    in property <string> mono-font-family;
     in property <length> font-size;
     in property <length> space;
     in property <length> row;
     in property <Motion> motion;
+    // The resolved scheme, for the std-widgets popups the kit wraps.
+    in property <bool> dark;
 
     public pure function at(region: Region) -> RegionLook {
         if region == Region.sidebar {

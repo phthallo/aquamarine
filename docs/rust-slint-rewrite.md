@@ -409,6 +409,7 @@ wasm now and for iOS once a Mac is available.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [ ] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
+      Batch 1 of 3 (buttons, toggles, text input, forms): done
 - [ ] Extension renderer: JSON tree to kit components, slot registration,
       and validation that rejects unknown nodes and props.
 - [ ] Kit reference docs for the SDK.

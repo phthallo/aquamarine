@@ -1,9 +1,10 @@
-use aquamarine_kit::KitButtonStage;
+use aquamarine_kit::ButtonStage;
 use aquamarine_kit::render::{self, DESKTOP, SMALL_TILE, State};
 use aquamarine_kit::theme::{
     self, Accent, Density, Preferences, ResolvedTheme, SchemePreference, ThemeFile,
     schema::FontRole,
 };
+use i_slint_backend_testing::ElementHandle;
 use image::{Rgb, RgbImage};
 use slint::{Color, ComponentHandle as _};
 
@@ -139,15 +140,19 @@ fn region_overrides_apply_only_inside_their_region() {
 fn switching_theme_redraws_the_same_instance() {
     let first = light(&theme::default_theme(), Preferences::default());
     let stage = render::live(|| {
-        let stage = KitButtonStage::new()?;
+        let stage = ButtonStage::new()?;
         theme::apply(&stage, &first);
         stage.show()?;
         Ok(stage)
     })
     .unwrap();
-    // Above the label, inside the 44 px button centred in the tile.
-    let (x, y) = (200, 185);
     let before = stage.render(State::Default, SMALL_TILE, 1.0).unwrap();
+    // In the primary button's padding, before its label.
+    let button = ElementHandle::find_by_accessible_label(&stage.component, "Add task")
+        .next()
+        .unwrap();
+    let (at, size) = (button.absolute_position(), button.size());
+    let (x, y) = ((at.x + 6.0) as u32, (at.y + size.height / 2.0) as u32);
     assert_eq!(pixel(&before, x, y), 0x2f5fd0);
     assert_eq!(pixel(&before, 10, 10), 0xffffff);
 

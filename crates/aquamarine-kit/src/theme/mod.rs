@@ -80,6 +80,7 @@ where
     let global = component.global::<crate::Theme>();
     global.set_font_family(stack(&theme.font));
     global.set_heading_font_family(stack(&theme.heading_font));
+    global.set_mono_font_family(stack(&theme.mono_font));
     global.set_main(theme.main.clone());
     global.set_sidebar(theme.sidebar.clone());
     global.set_status_bar(theme.status_bar.clone());
@@ -88,4 +89,5 @@ where
     global.set_space(theme.space);
     global.set_row(theme.row);
     global.set_motion(theme.motion.clone());
+    global.set_dark(theme.scheme == Scheme::Dark);
 }

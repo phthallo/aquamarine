@@ -1,0 +1,406 @@
+// Date and time fields. The value shows in a field box; Enter, Space or a
+// click opens the std-widgets date or time picker, which also takes typed
+// input. Delete or Backspace clears a field that may be empty.
+
+import { DatePickerPopup, TimePickerPopup, Date, Time, Palette as StdPalette } from "std-widgets.slint";
+
+export { Date, Time }
+import { Theme, Device, Region, Palette, FieldLook } from "../theme.slint";
+import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName } from "base.slint";
+import { FieldFrame, FieldBox, FieldWords } from "frame.slint";
+
+export global DateText {
+    public pure function two(n: int) -> string {
+        return n < 10 ? "0" + n : "" + n;
+    }
+    // ISO 8601, the format the app stores and the date input showed.
+    public pure function date(d: Date) -> string {
+        return d.year + "-" + DateText.two(d.month) + "-" + DateText.two(d.day);
+    }
+    public pure function time(t: Time) -> string {
+        return DateText.two(t.hour) + ":" + DateText.two(t.minute);
+    }
+}
+
+// The box with the value, the icon and the keys, shared by the three fields.
+component PickerBox {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <IconName> icon;
+    in property <bool> enabled;
+    in property <bool> invalid;
+    in property <bool> clearable;
+    in property <ControlSize> size;
+    in property <Region> region;
+    out property <bool> has-focus: focus.has-focus;
+    callback open();
+    callback clear();
+    callback blurred();
+
+    property <Palette> palette: Theme.at(root.region).palette;
+    property <FieldLook> look: Theme.at(root.region).field;
+
+    height: Metrics.height(root.size);
+    min-width: 120px;
+    forward-focus: focus;
+    accessible-role: none;
+
+    FieldBox {
+        width: 100%;
+        height: 100%;
+        focused: focus.has-focus && !focus.by-pointer;
+        invalid: root.invalid;
+        hovered: touch.has-hover;
+        enabled: root.enabled;
+        region: root.region;
+
+        focus := KitFocus {
+            enabled: root.enabled;
+            key-pressed(e) => {
+                if e.text == " " || e.text == "\n" || e.text == Key.DownArrow {
+                    root.open();
+                    return accept;
+                }
+                if root.clearable && (e.text == Key.Delete || e.text == Key.Backspace) {
+                    root.clear();
+                    return accept;
+                }
+                reject
+            }
+            focus-lost(reason) => {
+                if reason != FocusReason.popup-activation {
+                    root.blurred();
+                }
+            }
+
+            FlexboxLayout {
+                flex-direction: Device.right-to-left ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                flex-wrap: no-wrap;
+                padding-left: Metrics.padding(root.size) - 4px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: stretch;
+                cross-axis-alignment: center;
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.value != "" ? root.value : root.placeholder;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size;
+                    color: root.value != "" ? root.look.ink : root.palette.ink-3;
+                    horizontal-alignment: Device.right-to-left ? right : left;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                Icon {
+                    name: root.icon;
+                    color: root.palette.ink-3;
+                    size: 16px;
+                }
+            }
+
+            touch := TouchArea {
+                enabled: root.enabled;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        focus.focus-by-pointer();
+                    }
+                }
+                clicked => {
+                    root.open();
+                }
+            }
+        }
+
+        FocusRing {
+            show: focus.ring;
+            radius: root.look.radius;
+            region: root.region;
+        }
+    }
+}
+
+export component DateField {
+    in property <string> label;
+    in property <bool> hide-label;
+    in property <string> hint;
+    in property <string> placeholder: @tr("No date");
+    in property <bool> required;
+    in property <bool> enabled: true;
+    in property <string> error;
+    in property <bool> show-problems;
+    in property <ControlSize> size: ControlSize.medium;
+    in property <Region> region: Region.main;
+    // Whether a date is set; false is the empty state.
+    in-out property <bool> has-value;
+    in-out property <Date> date;
+    out property <bool> valid: !root.required || root.has-value;
+    out property <string> problem: root.error != "" ? root.error : (root.was-left || root.show-problems) && !root.valid ? @tr("Required") : "";
+    out property <bool> open: popup.is-open;
+    callback changed();
+
+    property <bool> was-left;
+
+    function open-picker() {
+        if root.enabled {
+            StdPalette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+            popup.show();
+        }
+    }
+
+    horizontal-stretch: 1;
+    preferred-width: 200px;
+    forward-focus: box;
+
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.has-value ? DateText.date(root.date) : "";
+    accessible-description: FieldWords.description(root.problem, root.hint, root.required);
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: popup.is-open;
+    accessible-action-expand => {
+        root.open-picker();
+    }
+    accessible-action-default => {
+        root.open-picker();
+    }
+
+    FieldFrame {
+        width: 100%;
+        height: 100%;
+        label: root.label;
+        hide-label: root.hide-label;
+        required: root.required;
+        hint: root.hint;
+        problem: root.problem;
+        enabled: root.enabled;
+        region: root.region;
+
+        box := PickerBox {
+            value: root.has-value ? DateText.date(root.date) : "";
+            placeholder: root.placeholder;
+            icon: IconName.calendar;
+            enabled: root.enabled;
+            invalid: root.problem != "";
+            clearable: !root.required && root.has-value;
+            size: root.size;
+            region: root.region;
+            open => {
+                root.open-picker();
+            }
+            clear => {
+                root.has-value = false;
+                root.changed();
+            }
+            blurred => {
+                root.was-left = true;
+            }
+        }
+    }
+
+    popup := DatePickerPopup {
+        x: Device.right-to-left ? root.width - self.width : 0;
+        y: root.height + 4px;
+        title: root.label;
+        date: root.has-value ? root.date : { year: 2026, month: 1, day: 1 };
+        accepted(d) => {
+            root.date = d;
+            root.has-value = true;
+            popup.close();
+            root.changed();
+            box.focus();
+        }
+        canceled => {
+            popup.close();
+            box.focus();
+        }
+    }
+}
+
+export component TimeField {
+    in property <string> label;
+    in property <bool> hide-label;
+    in property <string> hint;
+    in property <string> placeholder: @tr("No time");
+    in property <bool> required;
+    in property <bool> enabled: true;
+    in property <bool> use-24-hour-format: true;
+    in property <string> error;
+    in property <bool> show-problems;
+    in property <ControlSize> size: ControlSize.medium;
+    in property <Region> region: Region.main;
+    in-out property <bool> has-value;
+    in-out property <Time> time;
+    out property <bool> valid: !root.required || root.has-value;
+    out property <string> problem: root.error != "" ? root.error : (root.was-left || root.show-problems) && !root.valid ? @tr("Required") : "";
+    out property <bool> open: popup.is-open;
+    callback changed();
+
+    property <bool> was-left;
+
+    function open-picker() {
+        if root.enabled {
+            StdPalette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+            popup.show();
+        }
+    }
+
+    horizontal-stretch: 1;
+    preferred-width: 160px;
+    forward-focus: box;
+
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.has-value ? DateText.time(root.time) : "";
+    accessible-description: FieldWords.description(root.problem, root.hint, root.required);
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: popup.is-open;
+    accessible-action-expand => {
+        root.open-picker();
+    }
+    accessible-action-default => {
+        root.open-picker();
+    }
+
+    FieldFrame {
+        width: 100%;
+        height: 100%;
+        label: root.label;
+        hide-label: root.hide-label;
+        required: root.required;
+        hint: root.hint;
+        problem: root.problem;
+        enabled: root.enabled;
+        region: root.region;
+
+        box := PickerBox {
+            value: root.has-value ? DateText.time(root.time) : "";
+            placeholder: root.placeholder;
+            icon: IconName.clock;
+            enabled: root.enabled;
+            invalid: root.problem != "";
+            clearable: !root.required && root.has-value;
+            size: root.size;
+            region: root.region;
+            open => {
+                root.open-picker();
+            }
+            clear => {
+                root.has-value = false;
+                root.changed();
+            }
+            blurred => {
+                root.was-left = true;
+            }
+        }
+    }
+
+    popup := TimePickerPopup {
+        x: Device.right-to-left ? root.width - self.width : 0;
+        y: root.height + 4px;
+        title: root.label;
+        use-24-hour-format: root.use-24-hour-format;
+        time: root.has-value ? root.time : { hour: 9, minute: 0, second: 0 };
+        accepted(t) => {
+            root.time = t;
+            root.has-value = true;
+            popup.close();
+            root.changed();
+            box.focus();
+        }
+        canceled => {
+            popup.close();
+            box.focus();
+        }
+    }
+}
+
+// A date and a time side by side under one caption, each with its own
+// accessible name.
+export component DateTimeField {
+    in property <string> label;
+    in property <string> date-label: @tr("Date");
+    in property <string> time-label: @tr("Time");
+    in property <string> hint;
+    in property <bool> required;
+    in property <bool> enabled: true;
+    in property <string> error;
+    in property <bool> show-problems;
+    in property <ControlSize> size: ControlSize.medium;
+    in property <Region> region: Region.main;
+    in-out property <bool> has-value;
+    in-out property <Date> date;
+    in-out property <Time> time;
+    out property <bool> valid: date-part.valid && time-part.valid;
+    callback changed();
+
+    horizontal-stretch: 1;
+    preferred-width: 360px;
+    forward-focus: date-part;
+
+    accessible-role: groupbox;
+    accessible-label: root.label;
+
+    FieldFrame {
+        width: 100%;
+        height: 100%;
+        label: root.label;
+        required: root.required;
+        hint: root.hint;
+        problem: root.error;
+        enabled: root.enabled;
+        region: root.region;
+
+        // Placed by hand, three fifths and two fifths: a flex row cannot
+        // measure the fields' wrapping problem text, and a box layout cannot
+        // swap the two for right-to-left text without losing their ids.
+        Rectangle {
+            property <length> gap: 8px;
+            property <length> date-width: (self.width - self.gap) * 3 / 5;
+
+            min-width: date-part.min-width + time-part.min-width + self.gap;
+            min-height: max(date-part.preferred-height, time-part.preferred-height);
+            max-height: self.min-height;
+
+            date-part := DateField {
+                x: Device.right-to-left ? parent.width - self.width : 0;
+                y: 0;
+                width: parent.date-width;
+                label: root.date-label;
+                hide-label: true;
+                required: root.required;
+                enabled: root.enabled;
+                show-problems: root.show-problems;
+                size: root.size;
+                region: root.region;
+                has-value <=> root.has-value;
+                date <=> root.date;
+                changed => {
+                    root.changed();
+                }
+            }
+
+            time-part := TimeField {
+                x: Device.right-to-left ? 0 : parent.date-width + parent.gap;
+                y: 0;
+                width: parent.width - parent.date-width - parent.gap;
+                label: root.time-label;
+                hide-label: true;
+                required: root.required;
+                enabled: root.enabled && root.has-value;
+                show-problems: root.show-problems;
+                size: root.size;
+                region: root.region;
+                has-value <=> root.has-value;
+                time <=> root.time;
+                changed => {
+                    root.changed();
+                }
+            }
+        }
+    }
+}

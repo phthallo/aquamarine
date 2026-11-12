@@ -3,10 +3,13 @@
 
 use super::color::{ColorExpr, Palette, Rgba, Token};
 use super::schema::{
-    Background, ButtonTokens, ButtonVariantTokens, ColorTokens, Corners, Divider, FontRole, Hover,
-    Pressed, Radius, RegionTokens, SchemeChoice, Separator, Shadow, ThemeFile,
+    Background, ButtonTokens, ButtonVariantTokens, ChipStyle, ColorTokens, Corners, Divider,
+    FontRole, Hover, Pressed, Radius, RegionTokens, SchemeChoice, Separator, Shadow, ThemeFile,
 };
-use crate::{ButtonLook, ButtonSet, CardLook, Fill, HeadingLook, Motion, RegionLook, ShadowLook};
+use crate::{
+    ButtonLook, ButtonSet, CardLook, CheckLook, ChipLook, FieldLook, Fill, HeadingLook,
+    IconButtonLook, Motion, RegionLook, ShadowLook,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +138,7 @@ pub struct ResolvedTheme {
     /// installed family of each.
     pub font: Vec<String>,
     pub heading_font: Vec<String>,
+    pub mono_font: Vec<String>,
     pub font_size: f32,
     pub space: f32,
     pub row: f32,
@@ -222,6 +226,7 @@ pub fn resolve(theme: &ThemeFile, prefs: &Preferences, system_dark: bool) -> Res
         tab_strip: ctx.region(&global, r.tab_strip.as_ref(), RegionKind::Edge),
         font,
         heading_font,
+        mono_font: stack(FontRole::Mono),
         font_size: g.font_size.map_or(15.0, |s| s.0),
         space,
         row,
@@ -536,6 +541,10 @@ impl Context<'_> {
             separator_color: separator_color.to_slint(),
             edge: edge(t.and_then(|t| t.edge).unwrap_or_default()),
             button: self.buttons(&p),
+            icon_button: self.icon_button(&p),
+            chip: self.chip(&p),
+            field: self.field(&p),
+            check: self.check(&p),
             card: self.card(&p),
             heading: self.heading(&p),
             palette: palette_look(&p),
@@ -697,6 +706,117 @@ impl Context<'_> {
         }
         if let Some(pr) = t.pressed {
             b.pressed = pr;
+        }
+    }
+
+    fn icon_button(&self, p: &Palette) -> IconButtonLook {
+        let t = self
+            .theme
+            .components
+            .icon_button
+            .clone()
+            .unwrap_or_default();
+        let resolve =
+            |c: &Option<ColorExpr>, stock: Rgba| c.as_ref().map_or(stock, |c| c.resolve(p));
+        let edge_value = t.edge.unwrap_or_default();
+        let (pressed_scale, pressed_edge) = match t.pressed.unwrap_or(Pressed::Scale) {
+            Pressed::Scale => (0.97, edge_value),
+            Pressed::Sunken => (1.0, super::schema::Edge::Sunken),
+            Pressed::None => (1.0, edge_value),
+        };
+        IconButtonLook {
+            fill: resolve(&t.bg, Rgba::TRANSPARENT).to_slint(),
+            ink: resolve(&t.ink, p.get(Token::Ink2)).to_slint(),
+            edge: edge(edge_value),
+            pressed_edge: edge(pressed_edge),
+            pressed_scale,
+        }
+    }
+
+    fn chip(&self, p: &Palette) -> ChipLook {
+        let t = self.theme.components.chip.clone().unwrap_or_default();
+        let outline = t.style == Some(ChipStyle::Outline);
+        let fill = match (&t.bg, outline) {
+            (Some(bg), _) => bg.resolve(p),
+            (None, true) => Rgba::TRANSPARENT,
+            (None, false) => p.get(Token::Surface),
+        };
+        let marker = t
+            .tag_marker_color
+            .as_ref()
+            .map_or(p.get(Token::Ink3), |c| c.resolve(p));
+        let opacity = t.tag_marker_opacity.map_or(0.6, |o| o.0);
+        ChipLook {
+            fill: fill.to_slint(),
+            ink: t
+                .ink
+                .as_ref()
+                .map_or(p.get(Token::Ink2), |c| c.resolve(p))
+                .to_slint(),
+            border_width: if outline { 1.0 } else { 0.0 },
+            border_color: p.get(Token::Line).to_slint(),
+            radius: self.corner(t.radius.map_or(999.0, |r| self.radius(r))),
+            weight: t.weight.map_or(400, |w| i32::from(w.0)),
+            edge: edge(t.edge.unwrap_or_default()),
+            tag_marker_color: marker.with_alpha(marker.a * opacity).to_slint(),
+        }
+    }
+
+    fn field(&self, p: &Palette) -> FieldLook {
+        let c = &self.theme.components;
+        let t = c.text_input.clone().unwrap_or_default();
+        let radius = t.radius.map_or(self.radius, |r| self.radius(r));
+        let search = c
+            .search_box
+            .as_ref()
+            .and_then(|s| s.radius)
+            .map_or(radius, |r| self.radius(r));
+        FieldLook {
+            fill: t
+                .bg
+                .as_ref()
+                .map_or(p.get(Token::Bg), |c| c.resolve(p))
+                .to_slint(),
+            ink: t
+                .ink
+                .as_ref()
+                .map_or(p.get(Token::Ink), |c| c.resolve(p))
+                .to_slint(),
+            border_width: t.border_width.map_or(1.0, |w| w.0),
+            // The stock line colour is under 3:1 against the background, too
+            // faint for the edge of an input (WCAG 1.4.11).
+            border_color: p.get(Token::LineStrong).to_slint(),
+            radius: self.corner(radius),
+            search_radius: self.corner(search),
+            edge: edge(t.edge.unwrap_or_default()),
+        }
+    }
+
+    fn check(&self, p: &Palette) -> CheckLook {
+        let t = self
+            .theme
+            .components
+            .check_button
+            .clone()
+            .unwrap_or_default();
+        CheckLook {
+            border_width: t.border_width.map_or(1.5, |w| w.0),
+            fill: t
+                .bg
+                .as_ref()
+                .map_or(p.get(Token::Bg), |c| c.resolve(p))
+                .to_slint(),
+            edge: edge(t.edge.unwrap_or_default()),
+            on_fill: t
+                .on_bg
+                .as_ref()
+                .map_or(p.get(Token::Accent), |c| c.resolve(p))
+                .to_slint(),
+            on_ink: t
+                .on_ink
+                .as_ref()
+                .map_or(p.get(Token::AccentInk), |c| c.resolve(p))
+                .to_slint(),
         }
     }
 
