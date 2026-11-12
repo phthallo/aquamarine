@@ -16,7 +16,6 @@ pub(crate) mod flag {
     pub const EMPHASIS: u8 = 2;
     pub const STRIKE: u8 = 4;
     pub const CODE: u8 = 8;
-    pub const MARKER: u8 = 16;
     pub const LINK: u8 = 32;
     pub const HIGHLIGHT: u8 = 64;
 }
@@ -28,6 +27,8 @@ pub(crate) enum Block {
     Heading(u8),
     Code,
     Frontmatter,
+    /// Any line in source mode.
+    Source,
 }
 
 impl Block {
@@ -37,6 +38,7 @@ impl Block {
             Block::Heading(level) => u16::from(level.clamp(1, 6)),
             Block::Code => 7,
             Block::Frontmatter => 8,
+            Block::Source => 9,
         }
     }
 
@@ -45,6 +47,7 @@ impl Block {
             1..=6 => Block::Heading(code as u8),
             7 => Block::Code,
             8 => Block::Frontmatter,
+            9 => Block::Source,
             _ => Block::Body,
         }
     }
@@ -119,7 +122,7 @@ impl EditorFonts {
                 italic: false,
                 tone: Tone::Ink,
             },
-            Block::Code => TextStyle {
+            Block::Code | Block::Source => TextStyle {
                 family: self.mono.clone(),
                 size: self.size * CODE_SCALE,
                 weight: 400,
@@ -150,7 +153,7 @@ impl EditorFonts {
         if flags & flag::HIGHLIGHT != 0 {
             style.tone = Tone::Accent;
         }
-        if flags & (flag::MARKER | flag::STRIKE) != 0 {
+        if flags & flag::STRIKE != 0 {
             style.tone = Tone::Muted;
         }
         style

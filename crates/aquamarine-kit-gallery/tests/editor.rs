@@ -119,7 +119,11 @@ fn typing_edits_the_source_and_undo_takes_it_back() {
         .next()
         .unwrap();
     stage.render(State::Default, DESKTOP, 1.0).unwrap();
-    assert_eq!(surface.accessible_value().unwrap(), typed);
+    let value = surface.accessible_value().unwrap();
+    assert!(
+        value.starts_with("Trip plans\n\nNow Ask Anna B about the train times"),
+        "{value:?}"
+    );
 
     key(window, Key::Backspace);
     key(window, "\n");
@@ -140,17 +144,92 @@ fn shift_arrows_select_across_paragraphs_and_cut_removes_it() {
     click_offset(&stage.component, &host, "Trip plans", TRIP_EDITOR, at);
     with(window, Key::Shift, Key::UpArrow);
     with(window, Key::Shift, Key::UpArrow);
-    let selected = host
-        .update(TRIP_EDITOR, |e| e.selected_text().to_string())
+    let (selected, range) = host
+        .update(TRIP_EDITOR, |e| (e.selected_text(), e.selection()))
         .unwrap();
-    assert!(selected.contains('\n'), "{selected:?}");
-    assert!(selected.ends_with("The `"), "{selected:?}");
+    assert_eq!(
+        selected,
+        "\nAsk [[Anna|Anna B]] about the **train times** and *hotel*.\nThe "
+    );
 
     with(window, Key::Control, "x");
     frame();
-    let after = source(&host, TRIP_EDITOR);
-    assert_eq!(after.len(), TRIP.len() - selected.len());
-    assert!(!after.contains("The `"));
+    assert_eq!(
+        source(&host, TRIP_EDITOR),
+        format!("{}{}", &TRIP[..range.start], &TRIP[range.end..])
+    );
+}
+
+/// The `TextInput` the editor surface hands to screen readers.
+fn exposed_input(stage: &NoteEditorStage, label: &str) -> (String, usize, usize) {
+    use i_slint_core::accessibility::{AccessibleStringProperty, find_exposed_text_input};
+    use i_slint_core::item_tree::ItemRc;
+    use i_slint_core::window::WindowInner;
+
+    fn find(item: ItemRc, label: &str) -> Option<ItemRc> {
+        if item
+            .accessible_string_property(AccessibleStringProperty::Label)
+            .as_deref()
+            == Some(label)
+        {
+            return Some(item);
+        }
+        let mut child = item.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            if let Some(found) = find(c, label) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let root = ItemRc::new(WindowInner::from_pub(stage.window()).component(), 0);
+    let surface = find(root, label).unwrap_or_else(|| panic!("no element labelled {label:?}"));
+    let (_, input) = find_exposed_text_input(&surface).expect("an exposed text input");
+    let input = input.as_pin_ref();
+    (
+        input.text().to_string(),
+        input.anchor_position_byte_offset() as usize,
+        input.cursor_position_byte_offset() as usize,
+    )
+}
+
+#[test]
+fn screen_readers_read_the_shown_text_and_the_selection() {
+    let (stage, host) = open();
+    frame();
+    let (text, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert!(
+        text.starts_with("Trip plans\n\nAsk Anna B about the train times and hotel.\nThe booking code is in my email.\n"),
+        "{text:?}"
+    );
+    assert_eq!(&text[anchor..focus], "times and hotel.\nThe ");
+
+    // A screen reader moves the selection.
+    let surface = ElementHandle::find_by_accessible_label(&stage.component, "Trip plans")
+        .next()
+        .unwrap();
+    let hotel = text.find("hotel").unwrap();
+    surface.set_accessible_selection_offsets(hotel as i32, (hotel + 5) as i32);
+    frame();
+    let selected = host.update(TRIP_EDITOR, |e| e.selected_text()).unwrap();
+    assert_eq!(selected, "*hotel*");
+    let (_, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert_eq!((anchor, focus), (hotel, hotel + 5));
+
+    // Source mode reads the Markdown as written, on the same bytes.
+    let range = host
+        .update(TRIP_EDITOR, |e| {
+            e.run_action("editor.toggle-source");
+            e.selection()
+        })
+        .unwrap();
+    frame();
+    // The opening marker sits on the caret stop before "hotel".
+    assert_eq!(&TRIP[range.clone()], "*hotel");
+    let (text, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert_eq!(text, TRIP);
+    assert_eq!((anchor, focus), (range.start, range.end));
 }
 
 #[test]
@@ -229,11 +308,18 @@ fn clicking_a_checkbox_toggles_its_task() {
 
 #[test]
 fn the_stage_matches_its_reference() {
-    let image = render::render("note-editor", State::Default, LARGE_TILE, 1.0).unwrap();
-    let file = "note-editor-large-tile-default@1x.png";
+    // Normal mode hides the Markdown syntax; source mode shows all of it.
+    for name in ["note-editor", "note-editor-source"] {
+        match_reference(name);
+    }
+}
+
+fn match_reference(name: &str) {
+    let image = render::render(name, State::Default, LARGE_TILE, 1.0).unwrap();
+    let file = format!("{name}-large-tile-default@1x.png");
     let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/reference")
-        .join(file);
+        .join(&file);
     let out = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("kit-references")
         .join(file);

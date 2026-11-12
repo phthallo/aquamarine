@@ -107,6 +107,7 @@ The rich editor (`editor/rich.ts`) and the source editor (`editor/source.ts`) us
 | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Undo / redo | text (editor) | `editor/rich.ts:298` | |
 | ↩ ⇥ ⇧⇥ | Enter, Tab, Shift+Tab | Split, indent, outdent a list item | text (editor) | `editor/rich.ts:305` | |
 | ⌘K | Ctrl+K | Insert a link | text (editor) | `editor/rich.ts:337`, `editor/source.ts:37` | C1 |
+| ⇧⌘M | Ctrl+Shift+M | Switch between normal and source mode | text (editor) | new in the rewrite: `editor.toggle-source` | ⌘E / Ctrl+E is Pages and Focus (C3); Ctrl+Shift+E is the IBus emoji picker on Linux |
 
 ## Extension API
 
@@ -125,7 +126,7 @@ Community extensions in the repository bind no shortcuts.
 
 ## Counts
 
-- 87 rows: 20 shell and workspace, 28 screens, 18 lists, trees and pickers, 13 editor, 8 extension API (one of them the browser extension, outside the app).
+- 88 rows: 20 shell and workspace, 28 screens, 18 lists, trees and pickers, 14 editor (one new in the rewrite), 8 extension API (one of them the browser extension, outside the app).
 - 3 removed: Ctrl/Cmd+K, Ctrl/Cmd+P and Ctrl/Cmd+Shift+F as palette chords. Alt+K, and Cmd+K on macOS, stays.
 - 8 conflicts today, C1 to C8.
 

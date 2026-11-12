@@ -1,8 +1,8 @@
 //! The note as paragraphs. Each source line is one paragraph. A paragraph is
-//! cut into segments: text shown as written, markers hidden from the display
-//! (a heading's `# `), and inline items the layout reserves a box for
-//! (references and task checkboxes). Inline Markdown keeps its markers
-//! visible, dimmed, so the display is the source apart from those two.
+//! cut into segments: text shown as written, Markdown syntax hidden from the
+//! display (a heading's `# `, `**`, `` ` ``, `==`, link brackets and URLs,
+//! comments), and inline items the layout reserves a box for (references and
+//! task checkboxes). In source mode every line is one text segment.
 
 use std::ops::Range;
 
@@ -10,6 +10,38 @@ use aquamarine_core::markdown;
 use comrak::nodes::NodeValue;
 
 use super::style::{Block, flag};
+
+/// Inline syntax with hidden markers, in paragraph offsets. A comment is all
+/// `open`, with an empty `close`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    /// The style flag it gives its text; 0 for a comment.
+    pub kind: u8,
+    pub open: Range<usize>,
+    pub close: Range<usize>,
+}
+
+impl Mark {
+    pub fn outer(&self) -> Range<usize> {
+        self.open.start..self.close.end
+    }
+
+    pub fn inner(&self) -> Range<usize> {
+        self.open.end..self.close.start
+    }
+
+    pub fn shift(&self, by: usize) -> Mark {
+        Mark {
+            kind: self.kind,
+            open: self.open.start + by..self.open.end + by,
+            close: self.close.start + by..self.close.end + by,
+        }
+    }
+
+    pub fn is_marker(&self, b: usize) -> bool {
+        self.open.contains(&b) || self.close.contains(&b)
+    }
+}
 
 /// Whether a line starts inside frontmatter or a fenced code block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +85,22 @@ pub(crate) struct Para {
     pub fence_in: Fence,
     pub fence_out: Fence,
     pub block: Block,
+    /// Shown as raw Markdown, in source mode.
+    pub source: bool,
     pub disp: String,
     pub segs: Vec<Seg>,
     /// Inline style flags for each display byte.
     pub flags: Vec<u8>,
+    pub marks: Vec<Mark>,
+    /// Link targets, by the link's source range.
+    pub links: Vec<(Range<usize>, String)>,
+    /// Where the line's text starts after its heading marker, task checkbox
+    /// or list bullet.
+    pub lead: usize,
 }
 
 impl Para {
-    fn parse(line: &str, start: usize, index: usize, fence_in: Fence) -> Para {
+    fn parse(line: &str, start: usize, index: usize, fence_in: Fence, source: bool) -> Para {
         let (block, fence_out) = classify(line, index, fence_in);
         let mut para = Para {
             start,
@@ -68,11 +108,15 @@ impl Para {
             fence_in,
             fence_out,
             block,
+            source,
             disp: String::new(),
             segs: Vec::new(),
             flags: Vec::new(),
+            marks: Vec::new(),
+            links: Vec::new(),
+            lead: 0,
         };
-        if matches!(block, Block::Code | Block::Frontmatter) {
+        if source || matches!(block, Block::Code | Block::Frontmatter) {
             para.segs.push(Seg::Text {
                 src: 0..line.len(),
                 disp: 0,
@@ -82,29 +126,67 @@ impl Para {
             return para;
         }
 
-        let mut hidden = 0;
+        let mut heading = 0;
         let mut items = Vec::new();
         if let Block::Heading(level) = block {
-            hidden = usize::from(level) + 1;
+            heading = usize::from(level) + 1;
+            para.lead = heading;
         } else if let Some((at, checked)) = task_marker(line) {
             items.push((at..at + 6, ItemKind::Task { checked }, String::new()));
+            para.lead = at + 6;
+        } else if let Some((len, _)) = list_prefix(line) {
+            para.lead = len;
         }
-        let content = items.first().map_or(hidden, |(r, _, _)| r.end);
-        let (refs, spans) = inline(line);
+        let content = items.first().map_or(heading, |(r, _, _)| r.end);
+        let (refs, spans, marks, links) = inline(line);
         items.extend(refs.into_iter().filter(|(r, _, _)| r.start >= content));
         items.sort_by_key(|(r, _, _)| r.start);
-
-        if hidden > 0 {
-            para.segs.push(Seg::Hidden {
-                src: 0..hidden,
-                disp: 0,
-            });
-        }
-        let mut at = hidden;
-        for (range, kind, label) in items {
-            if range.start < at {
-                continue;
+        let mut kept: Vec<(Range<usize>, ItemKind, String)> = Vec::new();
+        for item in items {
+            if kept.last().is_none_or(|(r, _, _)| r.end <= item.0.start) {
+                kept.push(item);
             }
+        }
+        let items = kept;
+
+        let overlaps_item = |r: &Range<usize>| {
+            items
+                .iter()
+                .any(|(i, _, _)| r.start < i.end && i.start < r.end)
+        };
+        para.marks = marks
+            .into_iter()
+            .filter(|m| {
+                m.open.start >= content && !overlaps_item(&m.open) && !overlaps_item(&m.close)
+            })
+            .collect();
+        para.links = links;
+        let mut hidden: Vec<Range<usize>> = para
+            .marks
+            .iter()
+            .flat_map(|m| [m.open.clone(), m.close.clone()])
+            .filter(|r| !r.is_empty())
+            .collect();
+        if heading > 0 {
+            hidden.push(0..heading);
+        }
+        hidden.sort_by_key(|r| r.start);
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        for r in hidden {
+            match runs.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => runs.push(r),
+            }
+        }
+
+        let mut pieces: Vec<_> = runs
+            .into_iter()
+            .map(|r| (r, None))
+            .chain(items.into_iter().map(|(r, k, l)| (r, Some((k, l)))))
+            .collect();
+        pieces.sort_by_key(|(r, _)| r.start);
+        let mut at = 0;
+        for (range, item) in pieces {
             if at < range.start {
                 para.segs.push(Seg::Text {
                     src: at..range.start,
@@ -112,19 +194,28 @@ impl Para {
                 });
                 para.disp.push_str(&line[at..range.start]);
             }
-            para.segs.push(Seg::Item {
-                src: range.clone(),
-                disp: para.disp.len(),
-                kind,
-                label,
+            let disp = para.disp.len();
+            para.segs.push(match item {
+                Some((kind, label)) => Seg::Item {
+                    src: range.clone(),
+                    disp,
+                    kind,
+                    label,
+                },
+                None => Seg::Hidden {
+                    src: range.clone(),
+                    disp,
+                },
             });
             at = range.end;
         }
-        para.segs.push(Seg::Text {
-            src: at..line.len(),
-            disp: para.disp.len(),
-        });
-        para.disp.push_str(&line[at..]);
+        if at < line.len() {
+            para.segs.push(Seg::Text {
+                src: at..line.len(),
+                disp: para.disp.len(),
+            });
+            para.disp.push_str(&line[at..]);
+        }
 
         para.flags = vec![0; para.disp.len()];
         for (range, bits) in spans {
@@ -146,29 +237,72 @@ impl Para {
         self.start + self.len
     }
 
-    /// The first caret stop: after a hidden heading marker.
-    pub fn first_stop(&self) -> usize {
-        match self.segs.first() {
-            Some(Seg::Hidden { src, .. }) => src.end,
-            _ => 0,
+    /// The block whose style the paragraph is drawn in.
+    pub fn look(&self) -> Block {
+        if self.source {
+            Block::Source
+        } else {
+            self.block
         }
     }
 
+    /// The hidden run that `off` is inside of or at either edge of.
+    pub fn hidden_at(&self, off: usize) -> Option<Range<usize>> {
+        self.segs.iter().find_map(|s| match s {
+            Seg::Hidden { src, .. } if src.start <= off && off <= src.end => Some(src.clone()),
+            _ => None,
+        })
+    }
+
+    /// Whether source byte `b` is hidden syntax.
+    pub fn hides(&self, b: usize) -> bool {
+        self.segs
+            .iter()
+            .any(|s| matches!(s, Seg::Hidden { src, .. } if src.contains(&b)))
+    }
+
+    /// The caret stop for a hidden run. The caret takes the style of the
+    /// text before it, so it sits before the run, inside a style that ends
+    /// there. At the start of a line it takes the style of the text after
+    /// it, so it sits after the run. Links never grow: at either edge of a
+    /// link the caret is outside it.
+    fn stop_for(&self, run: &Range<usize>) -> usize {
+        let inside = |r: &Range<usize>| !r.is_empty() && run.start <= r.start && r.end <= run.end;
+        let links = self.marks.iter().filter(|m| m.kind == flag::LINK);
+        let (mut opens, mut closes) = (false, false);
+        for m in links {
+            opens |= inside(&m.open);
+            closes |= inside(&m.close);
+        }
+        if closes || (run.start <= self.lead && !opens) {
+            run.end
+        } else {
+            run.start
+        }
+    }
+
+    /// The first caret stop: after a hidden heading marker.
+    pub fn first_stop(&self) -> usize {
+        self.snap(0, true)
+    }
+
     /// Where the written content starts: after a heading marker or a task
-    /// checkbox.
+    /// checkbox, and any hidden syntax that follows them.
     pub fn content_start(&self) -> usize {
-        for seg in &self.segs {
-            match seg {
-                Seg::Hidden { src, .. } => return src.end,
+        let at = self
+            .segs
+            .iter()
+            .find_map(|s| match s {
+                Seg::Hidden { src, .. } if src.start == 0 => Some(src.end),
                 Seg::Item {
                     src,
                     kind: ItemKind::Task { .. },
                     ..
-                } => return src.end,
-                _ => {}
-            }
-        }
-        0
+                } => Some(src.end),
+                _ => None,
+            })
+            .unwrap_or(0);
+        self.snap(at, true)
     }
 
     /// Display offset for a paragraph-relative source offset, and whether
@@ -218,10 +352,10 @@ impl Para {
                 && d >= *disp
                 && d <= disp + src.len()
             {
-                return src.start + d - disp;
+                return self.snap(src.start + d - disp, true);
             }
         }
-        self.len
+        self.snap(self.len, true)
     }
 
     /// The inline item whose source ends exactly at `off`.
@@ -239,20 +373,63 @@ impl Para {
         })
     }
 
-    /// The nearest caret stop to `off`: never inside a hidden marker or an
-    /// inline item.
+    /// The caret stop for `off`: never inside hidden syntax or an inline
+    /// item, and one stop for each place on screen.
     pub fn snap(&self, off: usize, forward: bool) -> usize {
+        let off = off.min(self.len);
         for seg in &self.segs {
             match seg {
-                Seg::Hidden { src, .. } if off < src.end => return src.end,
+                Seg::Hidden { src, .. } if src.start <= off && off <= src.end => {
+                    return self.stop_for(src);
+                }
                 Seg::Item { src, .. } if off > src.start && off < src.end => {
                     return if forward { src.end } else { src.start };
                 }
                 _ => {}
             }
         }
-        off.min(self.len)
+        off
     }
+
+    /// The URL of the link whose text holds `off`.
+    pub fn link_at(&self, off: usize) -> Option<&str> {
+        self.links
+            .iter()
+            .find(|(r, _)| r.start <= off && off <= r.end)
+            .map(|(_, url)| url.as_str())
+    }
+}
+
+/// The length of a list line's marker and the marker the next line starts
+/// with: `- `, `- [ ] `, or the next number.
+pub(crate) fn list_prefix(line: &str) -> Option<(usize, String)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    let pad = &line[..indent];
+    let b = rest.as_bytes();
+    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1] == b' ' {
+        let bullet = b[0] as char;
+        let task = b.len() >= 6
+            && b[2] == b'['
+            && matches!(b[3], b' ' | b'x' | b'X')
+            && b[4] == b']'
+            && b[5] == b' ';
+        return Some(if task {
+            (indent + 6, format!("{pad}{bullet} [ ] "))
+        } else {
+            (indent + 2, format!("{pad}{bullet} "))
+        });
+    }
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..10).contains(&digits)
+        && matches!(b.get(digits), Some(b'.' | b')'))
+        && b.get(digits + 1) == Some(&b' ')
+    {
+        let n: u64 = rest[..digits].parse().ok()?;
+        let delim = b[digits] as char;
+        return Some((indent + digits + 2, format!("{pad}{}{delim} ", n + 1)));
+    }
+    None
 }
 
 /// The block a line belongs to, and the fence state after it.
@@ -310,12 +487,24 @@ fn task_marker(line: &str) -> Option<(usize, bool)> {
 
 type Items = Vec<(Range<usize>, ItemKind, String)>;
 type Spans = Vec<(Range<usize>, u8)>;
+type Links = Vec<(Range<usize>, String)>;
 
-/// References and inline styles of one line, from aquamarine-core's parser.
-fn inline(line: &str) -> (Items, Spans) {
+fn mark(kind: u8, outer: Range<usize>, open: usize, close: usize) -> Mark {
+    Mark {
+        kind,
+        open: outer.start..outer.start + open,
+        close: outer.end - close..outer.end,
+    }
+}
+
+/// References, inline styles, the syntax to hide and the links of one
+/// line, from aquamarine-core's parser.
+fn inline(line: &str) -> (Items, Spans, Vec<Mark>, Links) {
     let doc = markdown::parse(line);
     let mut items = Vec::new();
     let mut spans = Vec::new();
+    let mut marks = Vec::new();
+    let mut links = Vec::new();
 
     for link in doc.wikilinks() {
         items.push((
@@ -344,8 +533,8 @@ fn inline(line: &str) -> (Items, Spans) {
         spans.push((link.range.clone(), flag::LINK));
         if let Some(close) = close {
             let r = &link.range;
-            spans.push((r.start..r.start + label_start, flag::MARKER));
-            spans.push((r.start + close..r.end, flag::MARKER));
+            marks.push(mark(flag::LINK, r.clone(), label_start, r.len() - close));
+            links.push((r.start + label_start..r.start + close, link.url.clone()));
         }
     }
     for code in doc.code() {
@@ -353,22 +542,21 @@ fn inline(line: &str) -> (Items, Spans) {
         let text = &line[code.clone()];
         let ticks = text.bytes().take_while(|&b| b == b'`').count();
         if ticks > 0 && text.len() >= 2 * ticks {
-            spans.push((code.start..code.start + ticks, flag::MARKER));
-            spans.push((code.end - ticks..code.end, flag::MARKER));
+            marks.push(mark(flag::CODE, code.clone(), ticks, ticks));
         }
     }
     for comment in doc.comments() {
-        spans.push((comment.clone(), flag::MARKER));
+        marks.push(mark(0, comment.clone(), comment.len(), 0));
     }
     for highlight in doc.highlights() {
         spans.push((highlight.clone(), flag::HIGHLIGHT));
         if highlight.len() >= 4 {
-            spans.push((highlight.start..highlight.start + 2, flag::MARKER));
-            spans.push((highlight.end - 2..highlight.end, flag::MARKER));
+            marks.push(mark(flag::HIGHLIGHT, highlight.clone(), 2, 2));
         }
     }
 
     let offset = doc.body_offset();
+    let mut hidden = Vec::new();
     doc.with_ast(|root| {
         for node in root.descendants() {
             let data = node.data();
@@ -399,21 +587,23 @@ fn inline(line: &str) -> (Items, Spans) {
                 .take_while(|&b| b == first)
                 .count()
                 .min(max);
-            let marks = lead.min(trail);
-            if marks == 0 || text.len() < 2 * marks {
+            let n = lead.min(trail);
+            if n == 0 || text.len() < 2 * n {
                 continue;
             }
             spans.push((range.clone(), bits));
-            spans.push((range.start..range.start + marks, flag::MARKER));
-            spans.push((range.end - marks..range.end, flag::MARKER));
+            hidden.push(mark(bits, range, n, n));
         }
     });
-    (items, spans)
+    marks.extend(hidden);
+    (items, spans, marks, links)
 }
 
 pub(crate) struct Doc {
     pub src: String,
     pub paras: Vec<Para>,
+    /// Every line shown as raw Markdown.
+    pub source: bool,
 }
 
 /// What a replacement did to the paragraph list, in new paragraph numbers:
@@ -428,21 +618,53 @@ pub(crate) struct Splice {
 }
 
 impl Doc {
-    pub fn new(src: &str) -> Doc {
+    pub fn new(src: &str, source: bool) -> Doc {
         let mut doc = Doc {
-            src: String::new(),
+            src: src.to_string(),
             paras: Vec::new(),
+            source,
         };
-        doc.src = src.to_string();
+        doc.reparse();
+        doc
+    }
+
+    pub fn set_source(&mut self, source: bool) {
+        if source != self.source {
+            self.source = source;
+            self.reparse();
+        }
+    }
+
+    fn reparse(&mut self) {
+        self.paras.clear();
         let mut start = 0;
         let mut fence = Fence::None;
-        for (index, line) in src.split('\n').enumerate() {
-            let para = Para::parse(line, start, index, fence);
+        for (index, line) in self.src.split('\n').enumerate() {
+            let para = Para::parse(line, start, index, fence, self.source);
             fence = para.fence_out;
             start += line.len() + 1;
-            doc.paras.push(para);
+            self.paras.push(para);
         }
-        doc
+    }
+
+    /// The paragraphs from the one holding `range.start` to the one holding
+    /// `range.end`.
+    pub fn paras_in(&self, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
+        self.para_of(range.start)..=self.para_of(range.end)
+    }
+
+    /// Whether source byte `b` is hidden syntax.
+    pub fn hides(&self, b: usize) -> bool {
+        let p = &self.paras[self.para_of(b)];
+        b < p.end() && p.hides(b - p.start)
+    }
+
+    /// The marks of paragraphs `paras`, in source offsets.
+    pub fn marks(&self, paras: std::ops::RangeInclusive<usize>) -> Vec<Mark> {
+        self.paras[paras]
+            .iter()
+            .flat_map(|p| p.marks.iter().map(|m| m.shift(p.start)))
+            .collect()
     }
 
     /// The paragraph that holds source offset `off`.
@@ -469,7 +691,7 @@ impl Doc {
         let mut fresh = Vec::new();
         let mut start = first_start;
         for (k, line) in self.src[first_start..new_end].split('\n').enumerate() {
-            let para = Para::parse(line, start, a + k, fence);
+            let para = Para::parse(line, start, a + k, fence, self.source);
             fence = para.fence_out;
             start += line.len() + 1;
             fresh.push(para);
@@ -486,7 +708,7 @@ impl Doc {
         while i < self.paras.len() && self.paras[i].fence_in != fence {
             let p = &self.paras[i];
             let line = &self.src[p.start..p.end()];
-            let para = Para::parse(line, p.start, i, fence);
+            let para = Para::parse(line, p.start, i, fence, self.source);
             fence = para.fence_out;
             self.paras[i] = para;
             i += 1;
@@ -505,7 +727,7 @@ mod tests {
     use super::*;
 
     fn para(line: &str) -> Para {
-        Para::parse(line, 0, 1, Fence::None)
+        Para::parse(line, 0, 1, Fence::None, false)
     }
 
     fn flagged(p: &Para, bits: u8) -> String {
@@ -551,19 +773,54 @@ mod tests {
     }
 
     #[test]
-    fn inline_markers_stay_visible_and_dimmed() {
-        let p = para("a **bold** and *it* and `code` ~~gone~~");
-        assert_eq!(p.disp, "a **bold** and *it* and `code` ~~gone~~");
-        assert_eq!(flagged(&p, flag::STRONG), "**bold**");
-        assert_eq!(flagged(&p, flag::EMPHASIS), "*it*");
-        assert_eq!(flagged(&p, flag::CODE), "`code`");
-        assert_eq!(flagged(&p, flag::STRIKE), "~~gone~~");
-        assert_eq!(flagged(&p, flag::MARKER), "******``~~~~");
+    fn inline_syntax_is_hidden() {
+        let p =
+            para("a **bold** and _it_ and `code` ~~gone~~ ==hi== [site](https://x.org)<!-- n -->");
+        assert_eq!(p.disp, "a bold and it and code gone hi site");
+        assert_eq!(flagged(&p, flag::STRONG), "bold");
+        assert_eq!(flagged(&p, flag::EMPHASIS), "it");
+        assert_eq!(flagged(&p, flag::CODE), "code");
+        assert_eq!(flagged(&p, flag::STRIKE), "gone");
+        assert_eq!(flagged(&p, flag::HIGHLIGHT), "hi");
+        assert_eq!(flagged(&p, flag::LINK), "site");
+        let at = |s: &str| p.disp.find(s).map(|d| p.to_src(d, false));
+        assert_eq!(p.link_at(at("ite").unwrap()), Some("https://x.org"));
+        assert_eq!(p.link_at(at("hi").unwrap()), None);
+    }
+
+    #[test]
+    fn source_mode_shows_the_line_as_written() {
+        let line = "## A **b** [[c]]";
+        let p = Para::parse(line, 0, 1, Fence::None, true);
+        assert_eq!(p.disp, line);
+        assert_eq!(p.flags, vec![0; line.len()]);
+        assert_eq!(p.block, Block::Heading(2));
+        let mut doc = Doc::new(line, false);
+        assert_eq!(doc.paras[0].disp, "A b ");
+        doc.set_source(true);
+        assert_eq!(doc.paras[0].disp, line);
+    }
+
+    #[test]
+    fn hidden_runs_have_one_caret_stop() {
+        // "x **b** y": the end of the bold keeps the caret inside it, its
+        // start keeps it before the marker.
+        let p = para("x **b** y");
+        assert_eq!([2, 3, 4].map(|o| p.snap(o, true)), [2, 2, 2]);
+        assert_eq!([5, 6, 7].map(|o| p.snap(o, true)), [5, 5, 5]);
+        // At the start of a line the caret is inside the style.
+        let p = para("- **b** y");
+        assert_eq!(p.snap(2, true), 4);
+        assert_eq!(para("## **b**").first_stop(), 5);
+        // Links never grow: the caret is outside at both edges.
+        let p = para("a [l](u) b");
+        assert_eq!(p.snap(2, true), 2);
+        assert_eq!(p.snap(4, true), 8);
     }
 
     #[test]
     fn fences_restyle_the_lines_after_them() {
-        let mut doc = Doc::new("a\n```\ncode\n```\nb");
+        let mut doc = Doc::new("a\n```\ncode\n```\nb", false);
         let blocks = |d: &Doc| d.paras.iter().map(|p| p.block).collect::<Vec<_>>();
         assert_eq!(
             blocks(&doc),
@@ -600,7 +857,7 @@ mod tests {
 
     #[test]
     fn replace_splits_and_joins_paragraphs() {
-        let mut doc = Doc::new("one\ntwo");
+        let mut doc = Doc::new("one\ntwo", false);
         let splice = doc.replace(1..1, "\n");
         assert_eq!(doc.src, "o\nne\ntwo");
         assert_eq!(

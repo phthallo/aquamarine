@@ -2,7 +2,8 @@
 // the Markdown out with parley and fills this editor's row of
 // `KitEditor.views` with positioned runs, selection, caret and inline items;
 // this file only draws them. A hidden TextInput on the caret takes typing,
-// input method composition and the clipboard.
+// input method composition and the clipboard. It holds the text a screen
+// reader reads, with the editor's selection, so the surface reports both.
 
 import { Theme, Region, ColorPalette } from "../theme.slint";
 import { Icon, IconName } from "base.slint";
@@ -21,9 +22,34 @@ export component NoteEditor {
     property <bool> staged;
     // The editor is usually added after this component is created.
     property <bool> added: KitEditor.views.length > root.editor;
+    // Where the hidden input's selection started when it was last set, so
+    // `edited` can tell which bytes were typed.
+    property <int> input-start;
+
+    // Shows the Markdown as written, markers and all.
+    out property <bool> source-mode: root.view.source-mode;
 
     public function focus-editor() {
         ime.focus();
+    }
+
+    public function set-source-mode(on: bool) {
+        KitEditor.set-source-mode(root.editor, on);
+    }
+
+    function mirror() {
+        if root.staged || ime.preedit-text != "" {
+            return;
+        }
+        if ime.text != root.view.text {
+            ime.text = root.view.text;
+        }
+        ime.set-selection-offsets(root.view.anchor, root.view.focus);
+        root.input-start = min(root.view.anchor, root.view.focus);
+    }
+
+    changed view => {
+        root.mirror();
     }
 
     function tone(t: int) -> color {
@@ -42,13 +68,13 @@ export component NoteEditor {
     function unstage() {
         if root.staged {
             root.staged = false;
-            ime.text = "";
-            ime.set-selection-offsets(0, 0);
+            root.mirror();
         }
     }
 
     init => {
         KitEditor.resized(root.editor, root.width, root.height);
+        root.mirror();
     }
     changed added => {
         KitEditor.resized(root.editor, root.width, root.height);
@@ -63,17 +89,22 @@ export component NoteEditor {
     forward-focus: ime;
 
     surface := FocusScope {
-        // The surface is the text field. Caret and selection are not exposed
-        // to screen readers yet.
+        // The surface is the text field; Slint reports the text, caret and
+        // selection of the hidden input inside it.
         accessible-role: text-input;
         accessible-value: root.view.text;
         accessible-label: root.label;
+        accessible-action-set-selection-offsets(anchor, focus) => {
+            KitEditor.select(root.editor, anchor, focus);
+        }
         focus-on-click: false;
 
         capture-key-pressed(e) => {
             root.unstage();
             if ime.preedit-text != "" {
-                return reject;
+                // The input method takes these keys. The hidden input holds
+                // the note's text, so it must not edit it either.
+                return accept;
             }
             let outcome = KitEditor.key(root.editor, {
                 text: e.text,
@@ -106,14 +137,21 @@ export component NoteEditor {
             selection-background-color: transparent;
             selection-foreground-color: transparent;
             text-cursor-width: 0px;
+            // The input method window opens at this input's cursor, which
+            // sits a line lower for each line break before it; a tiny font
+            // keeps it near the caret.
+            font-size: 1px;
             single-line: false;
             accessible-role: none;
             edited => {
-                let text = self.text;
-                root.staged = false;
-                self.text = "";
-                self.set-selection-offsets(0, 0);
-                KitEditor.typed(root.editor, text);
+                if root.staged {
+                    // A cut: the staged selection is gone.
+                    root.staged = false;
+                    KitEditor.typed(root.editor, "", 0, 0);
+                } else {
+                    KitEditor.typed(root.editor, self.text, root.input-start, self.cursor-position-byte-offset);
+                }
+                root.mirror();
             }
             changed preedit-text => {
                 KitEditor.preedit(root.editor, self.preedit-text);
@@ -130,14 +168,14 @@ export component NoteEditor {
                 if e.kind == PointerEventKind.down {
                     root.unstage();
                     ime.focus();
-                    KitEditor.pointer(root.editor, 0, self.mouse-x, self.mouse-y, e.modifiers.shift, animation-tick());
+                    KitEditor.pointer(root.editor, 0, self.mouse-x, self.mouse-y, e.modifiers.shift, e.modifiers.control, e.modifiers.meta, animation-tick());
                 } else if e.kind == PointerEventKind.up {
-                    KitEditor.pointer(root.editor, 2, self.mouse-x, self.mouse-y, false, animation-tick());
+                    KitEditor.pointer(root.editor, 2, self.mouse-x, self.mouse-y, false, false, false, animation-tick());
                 }
             }
             moved => {
                 if self.pressed {
-                    KitEditor.pointer(root.editor, 1, self.mouse-x, self.mouse-y, false, animation-tick());
+                    KitEditor.pointer(root.editor, 1, self.mouse-x, self.mouse-y, false, false, false, animation-tick());
                 }
             }
             scroll-event(e) => {
@@ -239,7 +277,7 @@ export component NoteEditor {
             interval: 40ms;
             running: area.pressed && (area.mouse-y < 0 || area.mouse-y > root.height);
             triggered => {
-                KitEditor.pointer(root.editor, 1, area.mouse-x, area.mouse-y, false, animation-tick());
+                KitEditor.pointer(root.editor, 1, area.mouse-x, area.mouse-y, false, false, false, animation-tick());
             }
         }
     }

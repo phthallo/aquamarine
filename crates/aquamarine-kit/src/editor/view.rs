@@ -70,16 +70,39 @@ impl EditorHost {
                 .unwrap_or_default()
         });
         let h = host.clone();
-        global.on_typed(move |id, text| {
-            h.update(id, |e| e.insert(&text));
+        global.on_typed(move |id, text, from, to| {
+            let typed = usize::try_from(from)
+                .ok()
+                .zip(usize::try_from(to).ok())
+                .and_then(|(from, to)| text.get(from..to))
+                .unwrap_or_default();
+            h.update(id, |e| e.insert(typed));
         });
         let h = host.clone();
         global.on_preedit(move |id, text| {
             h.update(id, |e| e.set_preedit(&text));
         });
         let h = host.clone();
-        global.on_pointer(move |id, kind, x, y, shift, time| {
-            h.pointer(id, kind, x, y, shift, u64::try_from(time).unwrap_or(0))
+        global.on_select(move |id, anchor, focus| {
+            let (Ok(anchor), Ok(focus)) = (usize::try_from(anchor), usize::try_from(focus)) else {
+                return;
+            };
+            h.update(id, |e| e.select_accessible(anchor, focus));
+        });
+        let h = host.clone();
+        global.on_set_source_mode(move |id, on| {
+            h.update(id, |e| e.set_source_mode(on));
+        });
+        let h = host.clone();
+        global.on_pointer(move |id, kind, x, y, shift, control, meta, time| {
+            let time = u64::try_from(time).unwrap_or(0);
+            // Control-click, or Command-click on macOS, opens a link.
+            let mac = h.host.borrow().os == crate::shortcuts::Os::Mac;
+            let primary = if mac { meta } else { control };
+            if kind == 0 && primary && h.with(id, |s| s.editor.open_link_at(x, y)) == Some(true) {
+                return;
+            }
+            h.pointer(id, kind, x, y, shift, time)
         });
         let h = host.clone();
         global.on_toggle(move |id, at| {
@@ -362,6 +385,7 @@ impl EditorHost {
         if slot.items.iter().ne(items.iter().cloned()) {
             slot.items.set_vec(items);
         }
+        let (text, anchor, focus) = ed.accessible_text();
         let view = EditorView {
             paras: ModelRc::from(slot.paras.clone()),
             marks: ModelRc::from(slot.marks.clone()),
@@ -369,7 +393,10 @@ impl EditorHost {
             caret: mark(ed.caret(), 0),
             scroll: ed.scroll(),
             content_height: ed.content_height(),
-            text: ed.source().into(),
+            text: text.into(),
+            anchor: anchor as i32,
+            focus: focus as i32,
+            source_mode: ed.source_mode(),
         };
         drop(host);
         views.set_row_data(i, view);

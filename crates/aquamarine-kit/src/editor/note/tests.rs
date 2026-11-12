@@ -414,13 +414,218 @@ fn formatting_actions_wrap_and_unwrap() {
     e.set_selection(5, 9);
     assert!(e.run_action("editor.bold"));
     assert_eq!(e.source(), "make **bold**");
-    assert_eq!(e.selected_text(), "bold");
+    assert_eq!(e.selected_text(), "**bold**", "a copy keeps the style");
     e.run_action("editor.bold");
     assert_eq!(e.source(), "make bold");
     e.run_action("editor.heading-2");
     assert_eq!(e.source(), "## make bold");
     e.run_action("editor.paragraph");
     assert_eq!(e.source(), "make bold");
+}
+
+fn typed(source: &str, caret: usize, text: &str) -> String {
+    let mut e = editor(source);
+    at(&mut e, caret);
+    e.insert(text);
+    e.source().to_string()
+}
+
+#[test]
+fn arrows_never_stop_inside_hidden_syntax() {
+    let mut e = editor("x **b** y");
+    let mut stops = Vec::new();
+    for _ in 0..5 {
+        e.move_caret(Motion::Right, false);
+        stops.push(e.focus());
+    }
+    assert_eq!(stops, [1, 2, 5, 8, 9]);
+    stops.clear();
+    for _ in 0..5 {
+        e.move_caret(Motion::Left, false);
+        stops.push(e.focus());
+    }
+    assert_eq!(stops, [8, 5, 2, 1, 0]);
+}
+
+#[test]
+fn typing_at_a_style_edge_takes_the_style_before_the_caret() {
+    // After the end of bold: still bold.
+    assert_eq!(typed("x **b** y", 5, "c"), "x **bc** y");
+    // Before its start, mid-line: not bold.
+    assert_eq!(typed("x **b** y", 2, "a"), "x a**b** y");
+    // At the start of a line: the style after the caret.
+    assert_eq!(typed("**b** y", 2, "a"), "**ab** y");
+    assert_eq!(typed("- *b*", 3, "a"), "- *ab*");
+    // Links never grow.
+    assert_eq!(typed("[l](u)", 6, "z"), "[l](u)z");
+    assert_eq!(typed("[l](u)", 0, "z"), "z[l](u)");
+    // Text elsewhere leaves a span's bytes alone.
+    assert_eq!(typed("__b__ x", 7, "y"), "__b__ xy");
+
+    // A space at the end of bold, then more text, stays inside it.
+    let mut e = editor("**b**");
+    at(&mut e, 3);
+    e.insert(" ");
+    assert_eq!(e.source(), "**b** ");
+    e.insert("c");
+    assert_eq!(e.source(), "**b c**");
+    // Typing the closing marker leaves the caret after it.
+    let mut e = editor("");
+    for c in ["*", "*", "b", "*", "*", "c"] {
+        e.insert(c);
+    }
+    assert_eq!(e.source(), "**b**c");
+}
+
+#[test]
+fn backspace_and_delete_skip_hidden_markers() {
+    let mut e = editor("x **b** y");
+    at(&mut e, 2);
+    e.backspace();
+    assert_eq!(e.source(), "x**b** y", "deletes the space, not a marker");
+    let mut e = editor("x **b** y");
+    at(&mut e, 8);
+    e.backspace();
+    assert_eq!(e.source(), "x **b**y");
+    let mut e = editor("x **bc** y");
+    at(&mut e, 2);
+    e.delete();
+    assert_eq!(e.source(), "x **c** y");
+    // Backspace that would leave a space at the end of bold moves it out,
+    // and text typed next goes back in.
+    let mut e = editor("**a b**");
+    at(&mut e, 5);
+    e.backspace();
+    assert_eq!(e.source(), "**a** ");
+    e.insert("c");
+    assert_eq!(e.source(), "**a c**");
+}
+
+#[test]
+fn deleting_all_of_a_span_removes_its_markers() {
+    let mut e = editor("x **b** y");
+    at(&mut e, 5);
+    e.backspace();
+    assert_eq!(e.source(), "x  y");
+    let mut e = editor("a **bold** [l](u) c");
+    e.set_selection(2, 8);
+    e.backspace();
+    assert_eq!(e.source(), "a  [l](u) c");
+    let link = e.source().find('l').unwrap();
+    e.set_selection(link - 1, link + 1);
+    e.delete();
+    assert_eq!(e.source(), "a   c", "the URL goes with the link text");
+    // Typing over all of a span's text keeps the style.
+    let mut e = editor("a **bold** c");
+    e.set_selection(2, 8);
+    e.insert("x");
+    assert_eq!(e.source(), "a **x** c");
+}
+
+#[test]
+fn line_breaks_close_and_reopen_spans() {
+    let mut e = editor("**b**");
+    at(&mut e, 3);
+    e.enter();
+    assert_eq!(e.source(), "**b**\n");
+    let mut e = editor("**ab**");
+    at(&mut e, 3);
+    e.enter();
+    assert_eq!(e.source(), "**a**\n**b**");
+    assert_eq!(e.focus(), 8);
+}
+
+#[test]
+fn formatting_without_a_selection_styles_the_next_text() {
+    let mut e = editor("x ");
+    at(&mut e, 2);
+    e.run_action("editor.bold");
+    e.insert(" ");
+    e.insert("b");
+    e.insert("c");
+    assert_eq!(e.source(), "x  **bc**");
+    e.run_action("editor.bold");
+    e.insert(" d");
+    assert_eq!(e.source(), "x  **bc** d");
+    // Turning it off in the middle splits the span.
+    let mut e = editor("**ab**");
+    at(&mut e, 3);
+    e.run_action("editor.bold");
+    e.insert("x");
+    assert_eq!(e.source(), "**a**x**b**");
+    // A selection inside a span takes the style off that part only.
+    let mut e = editor("**a b c**");
+    e.set_selection(4, 5);
+    e.run_action("editor.bold");
+    assert_eq!(e.source(), "**a** b **c**");
+    // Bold over part of a bold span joins them.
+    let mut e = editor("**a** b");
+    e.set_selection(2, 7);
+    e.run_action("editor.bold");
+    assert_eq!(e.source(), "**a b**");
+    // Across paragraphs each line gets its own span, in one undo step.
+    let src = "# one\n**two**\n- three";
+    let mut e = editor(src);
+    e.set_selection(2, src.len());
+    e.run_action("editor.bold");
+    assert_eq!(e.source(), "# **one**\n**two**\n- **three**");
+    assert_eq!(e.selected_text(), "**one**\n**two**\n- **three**");
+    e.run_action("editor.bold");
+    assert_eq!(e.source(), "# one\ntwo\n- three");
+    e.undo();
+    e.undo();
+    assert_eq!(e.source(), src);
+}
+
+#[test]
+fn source_mode_shows_markers_and_keeps_the_selection() {
+    let mut e = editor("x **b** y");
+    e.set_selection(2, 5);
+    assert!(e.run_action("editor.toggle-source"));
+    assert!(e.source_mode());
+    assert_eq!(e.selection(), 2..5);
+    at(&mut e, 3);
+    e.move_caret(Motion::Right, false);
+    assert_eq!(e.focus(), 4, "every byte is a stop");
+    e.insert("*");
+    assert_eq!(e.source(), "x ***b** y");
+    e.backspace();
+    at(&mut e, 6);
+    e.set_source_mode(false);
+    assert_eq!(e.focus(), 5, "a caret inside a marker moves to its stop");
+    assert_eq!(e.source(), "x **b** y");
+}
+
+#[test]
+fn screen_readers_get_the_shown_text_and_selection() {
+    let src = "# Hi\n- [ ] **b** [[Anna|A]] [l](u)";
+    let mut e = editor(src);
+    let b = src.find('b').unwrap();
+    e.set_selection(b, b + 1);
+    let (text, anchor, focus) = e.accessible_text();
+    assert_eq!(text, "Hi\n\u{2610} b A l");
+    assert_eq!(&text[anchor..focus], "b");
+    let l = text.rfind('l').unwrap();
+    e.select_accessible(l, l + 1);
+    let (text, anchor, focus) = e.accessible_text();
+    assert_eq!(&text[anchor..focus], "l");
+    assert_eq!(e.selected_text(), "[l](u)");
+    e.set_source_mode(true);
+    assert_eq!(e.accessible_text().0, src);
+}
+
+#[test]
+fn links_open_through_the_listener() {
+    let src = "see [the site](https://example.com) now";
+    let mut e = editor(src);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let sink = opened.clone();
+    e.on_open_link(move |url| sink.borrow_mut().push(url.to_string()));
+    at(&mut e, src.find("site").unwrap());
+    assert!(e.run_action("editor.open-link"));
+    at(&mut e, 1);
+    assert!(!e.run_action("editor.open-link"));
+    assert_eq!(*opened.borrow(), ["https://example.com"]);
 }
 
 #[test]

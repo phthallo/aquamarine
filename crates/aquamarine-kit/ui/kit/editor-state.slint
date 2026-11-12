@@ -55,8 +55,12 @@ export struct EditorView {
     caret: EditorMark,
     scroll: length,
     content-height: length,
-    // The Markdown source, for screen readers.
+    // What a screen reader reads: the shown text in normal mode, the
+    // Markdown in source mode. The selection is in byte offsets into it.
     text: string,
+    anchor: int,
+    focus: int,
+    source-mode: bool,
 }
 
 export struct EditorKey {
@@ -74,11 +78,16 @@ export global KitEditor {
     // 3: copy and 4: cut the selection through the hidden input.
     callback key(editor: int, key: EditorKey) -> int;
     pure callback selected-text(editor: int) -> string;
-    callback typed(editor: int, text: string);
+    // The hidden input's text after an edit; the typed text is the bytes
+    // from `from` to `to`.
+    callback typed(editor: int, text: string, from: int, to: int);
     callback preedit(editor: int, text: string);
+    // A screen reader set the selection, in byte offsets into `text`.
+    callback select(editor: int, anchor: int, focus: int);
+    callback set-source-mode(editor: int, on: bool);
     // kind 0 press, 1 move with the button held, 2 release. Coordinates are
     // relative to the editor's top left.
-    callback pointer(editor: int, kind: int, x: length, y: length, shift: bool, time: duration);
+    callback pointer(editor: int, kind: int, x: length, y: length, shift: bool, control: bool, meta: bool, time: duration);
     callback toggle(editor: int, at: int);
     callback resized(editor: int, width: length, height: length);
     callback scrolled(editor: int, delta: length);

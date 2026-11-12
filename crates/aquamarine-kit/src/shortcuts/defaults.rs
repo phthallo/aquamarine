@@ -607,6 +607,15 @@ pub const DEFAULTS: &[DefaultBinding] = &[
         "Add link",
         &[all("Primary+K")],
     )),
+    // Primary+E is taken by Pages and Focus, and Ctrl+Shift+E is the IBus
+    // emoji picker on Linux.
+    bind(
+        TextInput,
+        "editor",
+        "editor.toggle-source",
+        "Source mode",
+        &[all("Primary+Shift+M")],
+    ),
 ];
 
 pub fn find(action: &str) -> Option<&'static DefaultBinding> {

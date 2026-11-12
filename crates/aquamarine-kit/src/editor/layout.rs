@@ -112,7 +112,7 @@ impl Shaper {
 
         let mut boxes = Vec::new();
         let mut labels = Vec::new();
-        let base = fonts.resolve(brush(para.block, 0));
+        let base = fonts.resolve(brush(para.look(), 0));
         for (i, seg) in para.segs.iter().enumerate() {
             let Seg::Item {
                 disp, kind, label, ..
@@ -151,13 +151,13 @@ impl Shaper {
             });
         }
 
-        let ratio = fonts.line_height(para.block) / base.size;
+        let ratio = fonts.line_height(para.look()) / base.size;
         let mut b = self.lcx.ranged_builder(&mut self.fcx, &text, 1.0, false);
         for p in style::properties(&base) {
             b.push_default(p);
         }
         b.push_default(style::line_height(ratio));
-        b.push_default(StyleProperty::Brush(brush(para.block, 0)));
+        b.push_default(StyleProperty::Brush(brush(para.look(), 0)));
         let mut at = 0;
         while at < flags.len() {
             let f = flags[at];
@@ -166,11 +166,11 @@ impl Shaper {
                 .position(|&g| g != f)
                 .map_or(flags.len(), |n| at + n);
             if f != 0 {
-                let s = fonts.resolve(brush(para.block, f));
+                let s = fonts.resolve(brush(para.look(), f));
                 for p in style::properties(&s) {
                     b.push(p, at..end);
                 }
-                b.push(StyleProperty::Brush(brush(para.block, f)), at..end);
+                b.push(StyleProperty::Brush(brush(para.look(), f)), at..end);
             }
             at = end;
         }
@@ -210,7 +210,7 @@ impl Shaper {
                 }
             }
         }
-        let line_height = fonts.line_height(para.block);
+        let line_height = fonts.line_height(para.look());
         if lines.is_empty() {
             let ascent = base.size * 0.8;
             lines.push(LineBox {
@@ -221,7 +221,7 @@ impl Shaper {
                 descent: base.size * 0.2,
             });
         }
-        let top = match para.block {
+        let top = match para.look() {
             Block::Heading(_) if !first => base.size * 0.6,
             _ => 0.0,
         };

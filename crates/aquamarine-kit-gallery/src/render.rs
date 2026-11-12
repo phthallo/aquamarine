@@ -303,11 +303,17 @@ catalog! {
     "spinner" => SpinnerStage, 88.0;
     "notice" => NoticeStage, 120.0;
     "note-editor" => NoteEditorStage with fill_editors, 0.0;
+    "note-editor-source" => NoteEditorStage with fill_source_editors, 0.0;
 }
 
 fn fill_editors(stage: &crate::NoteEditorStage) {
     // The host lives on in the KitEditor callbacks.
     crate::editor_stage::fill(stage);
+}
+
+fn fill_source_editors(stage: &crate::NoteEditorStage) {
+    let host = crate::editor_stage::fill(stage);
+    host.update(0, |e| e.set_source_mode(true));
 }
 
 pub fn entry(name: &str) -> Option<&'static Entry> {

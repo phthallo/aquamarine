@@ -406,7 +406,7 @@ wasm now and for iOS once a Mac is available.
       renderer used for headless renders draws gradients with square
       corners (the macOS primary button); this is accepted in renders, and
       the client's GPU renderer must keep the corners.
-- [ ] Editable styled text, built in `aquamarine-kit` on stock Slint (owner
+- [x] Editable styled text, built in `aquamarine-kit` on stock Slint (owner
       decision 2026-11-12: no upstream contribution and no Slint fork). One
       text surface with a caret, selection across paragraphs, IME, undo and
       inline items (reference pills, task checkboxes), editing the Markdown
@@ -418,10 +418,25 @@ wasm now and for iOS once a Mac is available.
       waits for this.
       Result: spike in `docs/rewrite/spikes/editor-surface.md` recommends parley layout per paragraph drawn as Slint `Text` runs; typing a 2,016-word note costs 0.5 to 1.8 ms p95 in-process, 23 MB peak RSS, IME preedit and commit work through a hidden `TextInput`, and screen readers get no caret or selection yet.
       Part 1 of 2 (model, surface, IME, inline items): done. `aquamarine_kit::editor` and `ui/kit/editor.slint`, with model tests in `crates/aquamarine-kit/src/editor/note/tests.rs` and the gallery stage, behaviour tests and reference in `crates/aquamarine-kit-gallery/tests/editor.rs`.
-      TODO part 2: expose the caret and selection to screen readers, and
-      add source mode. Owner decision 2026-11-12: the normal mode hides all
-      Markdown syntax (`**`, `` ` ``, `==`, `#`), including in the paragraph
-      being edited; source mode shows the raw Markdown.
+      Part 2 of 2 (hidden syntax, source mode, screen readers): done.
+      Result: normal mode hides all Markdown syntax, including in the
+      paragraph being edited, and source mode (`editor.toggle-source`,
+      Ctrl+Shift+M / ⇧⌘M) shows it in a monospace font on the same bytes;
+      the hidden `TextInput` holds the shown text and selection, so Slint
+      reports both to screen readers. Model tests in
+      `crates/aquamarine-kit/src/editor/note/tests.rs`, gallery tests and
+      both references in `crates/aquamarine-kit-gallery/tests/editor.rs`.
+      - Typing at a style edge: new text takes the style of the character
+        before the caret, so typing right after bold continues the bold.
+        At the start of a line, where nothing comes before, it takes the
+        style after the caret. Links never grow: text typed at either end
+        of a link stays outside it.
+      - A link shows its text only. Ctrl-click (⌘-click on macOS) or
+        `editor.open-link` opens it; the URL is edited in source mode.
+      - Owner checks: Orca reads the text, caret and selection in a
+        windowed session; the input method's candidate window opens at the
+        caret; typing latency on a long note with the full text mirrored
+        into the hidden input.
 - [x] Keyboard shortcut registry, with conflict detection.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [x] Components from the kit spec, wrapping std-widgets where possible.

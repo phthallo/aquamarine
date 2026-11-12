@@ -10,12 +10,15 @@ use parley::{Affinity, Cursor, FontContext, LayoutContext, Selection};
 use unicode_bidi::Direction;
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::doc::{Doc, ItemKind, Seg, Splice};
+use super::doc::{Doc, ItemKind, Seg, Splice, list_prefix};
 use super::history::{Edit, EditKind, History};
 use super::layout::{self, ParaLayout, Run, Shaper};
-use super::style::{Block, EditorFonts, TextStyle, brush};
+use super::style::{Block, EditorFonts, TextStyle, brush, flag};
+
+mod hidden;
 
 type EditListener = Box<dyn FnMut(&Edit)>;
+type LinkListener = Box<dyn FnMut(&str)>;
 use crate::shortcuts::{Key, KeyEvent, Os};
 use crate::text;
 
@@ -110,6 +113,8 @@ pub struct NoteEditor {
     os: Os,
     right_to_left: bool,
     drag: Option<Drag>,
+    pending: Option<hidden::Pending>,
+    link_listener: Option<LinkListener>,
 }
 
 impl NoteEditor {
@@ -133,7 +138,7 @@ impl NoteEditor {
         fcx: FontContext,
     ) -> NoteEditor {
         let mut editor = NoteEditor {
-            doc: Doc::new(source),
+            doc: Doc::new(source, false),
             fonts,
             shaper: Shaper {
                 fcx,
@@ -154,6 +159,8 @@ impl NoteEditor {
             os: Os::current(),
             right_to_left: false,
             drag: None,
+            pending: None,
+            link_listener: None,
         };
         let first = editor.doc.paras[0].first_stop();
         editor.anchor = first;
@@ -181,8 +188,75 @@ impl NoteEditor {
         self.focus
     }
 
-    pub fn selected_text(&self) -> &str {
-        &self.doc.src[self.selection()]
+    /// The selection as Markdown, for the clipboard. In normal mode it
+    /// carries the markers of the spans it shows text from.
+    pub fn selected_text(&self) -> String {
+        if self.doc.source {
+            self.doc.src[self.selection()].to_string()
+        } else {
+            self.copy_text()
+        }
+    }
+
+    /// Whether the note shows its Markdown as written, markers and all.
+    pub fn source_mode(&self) -> bool {
+        self.doc.source
+    }
+
+    /// Shows the Markdown as written, or hides its syntax again. The caret
+    /// and selection stay on the same source bytes.
+    pub fn set_source_mode(&mut self, on: bool) {
+        if on == self.doc.source {
+            return;
+        }
+        self.clear_preedit();
+        self.pending = None;
+        self.doc.set_source(on);
+        self.relayout_all();
+        self.anchor = self.snap(self.anchor, false);
+        self.focus = self.snap(self.focus, true);
+        self.goal_x = None;
+        self.reveal_caret();
+    }
+
+    /// Called with a link's URL when it is opened: Ctrl-clicked, or
+    /// Cmd-clicked on macOS, or by `editor.open-link`. Like `on_edit`, it
+    /// must not call back into the editor.
+    pub fn on_open_link(&mut self, listener: impl FnMut(&str) + 'static) {
+        self.link_listener = Some(Box::new(listener));
+    }
+
+    /// The URL of the link whose text holds source offset `off`, in normal
+    /// mode.
+    pub fn link_at(&self, off: usize) -> Option<String> {
+        if self.doc.source {
+            return None;
+        }
+        let p = &self.doc.paras[self.doc.para_of(off)];
+        let mut rel = off - p.start;
+        if let Some(url) = p.link_at(rel) {
+            return Some(url.to_string());
+        }
+        while let Some(run) = p.hidden_at(rel).filter(|h| h.start == rel && h.end > rel) {
+            rel = run.end;
+        }
+        p.link_at(rel).map(str::to_string)
+    }
+
+    fn open_link(&mut self, off: usize) -> bool {
+        let Some(url) = self.link_at(off) else {
+            return false;
+        };
+        if let Some(listener) = &mut self.link_listener {
+            listener(&url);
+        }
+        true
+    }
+
+    /// Opens the link at viewport point (x, y), if there is one.
+    pub fn open_link_at(&mut self, x: f32, y: f32) -> bool {
+        let (off, _) = self.hit(x, y + self.scroll);
+        self.open_link(off)
     }
 
     pub fn preedit(&self) -> &str {
@@ -242,6 +316,7 @@ impl NoteEditor {
     }
 
     pub fn set_selection(&mut self, anchor: usize, focus: usize) {
+        self.pending = None;
         self.anchor = self.snap(anchor, false);
         self.focus = self.snap(focus, true);
         self.upstream = false;
@@ -252,6 +327,8 @@ impl NoteEditor {
     pub fn select_all(&mut self) {
         let end = self.doc.src.len();
         self.set_selection(0, end);
+        // All of it, hidden syntax at either end included.
+        (self.anchor, self.focus) = (0, end);
     }
 
     // ---- layout ----
@@ -335,6 +412,7 @@ impl NoteEditor {
         kind: Option<EditKind>,
         after: (usize, usize),
     ) {
+        self.pending = None;
         let before = (self.anchor, self.focus);
         let removed = self.doc.src[range.clone()].to_string();
         let s = self.doc.replace(range.clone(), text);
@@ -397,8 +475,32 @@ impl NoteEditor {
         } else {
             EditKind::Typing
         };
-        self.replace_selection(text, kind);
+        self.put(text, kind);
         self.reveal_caret();
+    }
+
+    /// Puts `text` over the selection; in normal mode, with the rules in
+    /// `hidden` for markers.
+    fn put(&mut self, text: &str, kind: EditKind) {
+        if self.doc.source {
+            self.replace_selection(text, kind);
+        } else if self.selection().is_empty() {
+            self.insert_shown(text, kind);
+        } else {
+            let r = self.selection();
+            self.replace_shown(r, text, kind);
+        }
+    }
+
+    /// Deletes `r`; in normal mode a span loses its markers only when all
+    /// of its text goes.
+    fn remove(&mut self, r: Range<usize>) {
+        if self.doc.source {
+            self.splice(r.clone(), "", Some(EditKind::Other), (r.start, r.start));
+        } else {
+            (self.anchor, self.focus) = (r.start, r.start);
+            self.replace_shown(r, "", EditKind::Other);
+        }
     }
 
     /// Splits the paragraph at the caret. In a list, the new line starts
@@ -419,12 +521,12 @@ impl NoteEditor {
                 return;
             }
             if rel >= len {
-                self.replace_selection(&format!("\n{next}"), EditKind::Other);
+                self.put(&format!("\n{next}"), EditKind::Other);
                 self.reveal_caret();
                 return;
             }
         }
-        self.replace_selection("\n", EditKind::Other);
+        self.put("\n", EditKind::Other);
         self.reveal_caret();
     }
 
@@ -432,7 +534,12 @@ impl NoteEditor {
         self.clear_preedit();
         let r = self.selection();
         if !r.is_empty() {
-            self.splice(r.clone(), "", Some(EditKind::Other), (r.start, r.start));
+            self.remove(r);
+            self.reveal_caret();
+            return;
+        }
+        if !self.doc.source {
+            self.backspace_shown();
             self.reveal_caret();
             return;
         }
@@ -467,7 +574,12 @@ impl NoteEditor {
         self.clear_preedit();
         let r = self.selection();
         if !r.is_empty() {
-            self.splice(r.clone(), "", Some(EditKind::Other), (r.start, r.start));
+            self.remove(r);
+            self.reveal_caret();
+            return;
+        }
+        if !self.doc.source {
+            self.delete_shown();
             self.reveal_caret();
             return;
         }
@@ -498,7 +610,7 @@ impl NoteEditor {
         }
         let r = self.selection();
         self.clear_preedit();
-        self.splice(r.clone(), "", Some(EditKind::Other), (r.start, r.start));
+        self.remove(r);
         self.reveal_caret();
     }
 
@@ -576,11 +688,28 @@ impl NoteEditor {
 
     /// Runs one of the default `editor.*` shortcut actions.
     pub fn run_action(&mut self, action: &str) -> bool {
+        let style = match action {
+            "editor.bold" => Some(flag::STRONG),
+            "editor.italic" => Some(flag::EMPHASIS),
+            "editor.strike" => Some(flag::STRIKE),
+            "editor.code" => Some(flag::CODE),
+            _ => None,
+        };
+        if let Some(kind) = style {
+            self.clear_preedit();
+            if self.doc.source {
+                self.toggle_wrap(hidden::marker(kind));
+            } else {
+                self.format(kind);
+                self.reveal_caret();
+            }
+            return true;
+        }
         match action {
-            "editor.bold" => self.toggle_wrap("**"),
-            "editor.italic" => self.toggle_wrap("*"),
-            "editor.strike" => self.toggle_wrap("~~"),
-            "editor.code" => self.toggle_wrap("`"),
+            "editor.toggle-source" => self.set_source_mode(!self.doc.source),
+            "editor.open-link" => {
+                return self.open_link(self.focus);
+            }
             "editor.paragraph" => self.set_heading(0),
             "editor.heading-1" => self.set_heading(1),
             "editor.heading-2" => self.set_heading(2),
@@ -739,7 +868,7 @@ impl NoteEditor {
                         self.focus = end;
                     }
                     let r = self.selection();
-                    self.splice(r.clone(), "", Some(EditKind::Other), (r.start, r.start));
+                    self.remove(r);
                     return KeyOutcome::Handled;
                 }
                 _ => None,
@@ -866,6 +995,8 @@ impl NoteEditor {
                 off
             }
         };
+        self.pending = None;
+        let target = self.snap(target, true);
         self.focus = target;
         if !extend {
             self.anchor = target;
@@ -878,12 +1009,16 @@ impl NoteEditor {
     }
 
     /// One caret stop forward or back in logical order: a grapheme, a whole
-    /// inline item, or the break between paragraphs.
+    /// inline item, or the break between paragraphs. Hidden syntax takes
+    /// no stop of its own.
     fn step(&self, off: usize, forward: bool) -> usize {
         let i = self.doc.para_of(off);
         let p = &self.doc.paras[i];
-        let rel = off - p.start;
+        let mut rel = off - p.start;
         if forward {
+            while let Some(run) = p.hidden_at(rel).filter(|h| h.start == rel && h.end > rel) {
+                rel = run.end;
+            }
             if rel >= p.len {
                 return match self.doc.paras.get(i + 1) {
                     Some(next) => next.start + next.first_stop(),
@@ -891,21 +1026,25 @@ impl NoteEditor {
                 };
             }
             if let Some(item) = p.item_starting_at(rel) {
-                return p.start + item.end;
+                return p.start + p.snap(item.end, true);
             }
-            p.start + text::step(self.doc.line(i), rel, true)
+            p.start + p.snap(text::step(self.doc.line(i), rel, true), true)
         } else {
-            if rel <= p.first_stop() {
+            while let Some(run) = p.hidden_at(rel).filter(|h| h.end == rel && h.start < rel) {
+                rel = run.start;
+            }
+            if rel == 0 || off - p.start <= p.first_stop() {
                 return if i == 0 {
                     off
                 } else {
-                    self.doc.paras[i - 1].end()
+                    let q = &self.doc.paras[i - 1];
+                    q.start + q.snap(q.len, false)
                 };
             }
             if let Some(item) = p.item_ending_at(rel) {
-                return p.start + item.start;
+                return p.start + p.snap(item.start, false);
             }
-            p.start + text::step(self.doc.line(i), rel, false)
+            p.start + p.snap(text::step(self.doc.line(i), rel, false), false)
         }
     }
 
@@ -1101,6 +1240,7 @@ impl NoteEditor {
         self.history.borrow_mut().seal();
         self.clear_preedit();
         self.goal_x = None;
+        self.pending = None;
         let (off, up) = self.hit(x, y + self.scroll);
         match clicks {
             0 | 1 => {
@@ -1415,38 +1555,6 @@ impl NoteEditor {
         }
         out
     }
-}
-
-/// The length of a list line's marker and the marker the next line starts
-/// with: `- `, `- [ ] `, or the next number.
-fn list_prefix(line: &str) -> Option<(usize, String)> {
-    let indent = line.len() - line.trim_start_matches(' ').len();
-    let rest = &line[indent..];
-    let pad = &line[..indent];
-    let b = rest.as_bytes();
-    if b.len() >= 2 && matches!(b[0], b'-' | b'*' | b'+') && b[1] == b' ' {
-        let bullet = b[0] as char;
-        let task = b.len() >= 6
-            && b[2] == b'['
-            && matches!(b[3], b' ' | b'x' | b'X')
-            && b[4] == b']'
-            && b[5] == b' ';
-        return Some(if task {
-            (indent + 6, format!("{pad}{bullet} [ ] "))
-        } else {
-            (indent + 2, format!("{pad}{bullet} "))
-        });
-    }
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if (1..10).contains(&digits)
-        && matches!(b.get(digits), Some(b'.' | b')'))
-        && b.get(digits + 1) == Some(&b' ')
-    {
-        let n: u64 = rest[..digits].parse().ok()?;
-        let delim = b[digits] as char;
-        return Some((indent + digits + 2, format!("{pad}{}{delim} ", n + 1)));
-    }
-    None
 }
 
 #[cfg(test)]
