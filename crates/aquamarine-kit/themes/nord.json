@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "nord",
+  "name": "Nord",
+  "family": "Nord",
+  "variant": "Dark",
+  "scheme": "dark",
+  "colors": {
+    "dark": {
+      "bg": "#2e3440",
+      "surface": "#3b4252",
+      "surface-2": "#434c5e",
+      "line": "#4c566a",
+      "ink": "#eceff4",
+      "ink-2": "#d8dee9",
+      "accent": "#88c0d0",
+      "accent-ink": "#2e3440"
+    }
+  }
+}

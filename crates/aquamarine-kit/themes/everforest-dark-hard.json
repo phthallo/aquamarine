@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "everforest-dark-hard",
+  "name": "Everforest Dark Hard",
+  "family": "Everforest",
+  "variant": "Dark Hard",
+  "scheme": "dark",
+  "colors": {
+    "dark": {
+      "bg": "#272e33",
+      "surface": "#2e383c",
+      "surface-2": "#374145",
+      "line": "#414b50",
+      "ink": "#d3c6aa",
+      "ink-2": "#9da9a0",
+      "accent": "#a7c080",
+      "accent-ink": "#272e33"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "everforest-light-soft",
+  "name": "Everforest Light Soft",
+  "family": "Everforest",
+  "variant": "Light Soft",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#f3ead3",
+      "surface": "#eae4ca",
+      "surface-2": "#e5dfc5",
+      "line": "#b9c0ab",
+      "ink": "#5c6a72",
+      "ink-2": "#4f5c50",
+      "accent": "#556200",
+      "accent-ink": "#f3ead3"
+    }
+  }
+}

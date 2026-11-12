@@ -1,0 +1,20 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "paper",
+  "name": "Paper",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#f7f1e5",
+      "surface": "#efe6d4",
+      "surface-2": "#e6dbc5",
+      "line": "#d8cbb0",
+      "ink": "#2b2418",
+      "ink-2": "#6b5f4a",
+      "accent": "#9a4f1f",
+      "accent-ink": "#f7f1e5"
+    }
+  },
+  "global": { "radius": 8 }
+}

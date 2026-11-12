@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "dracula",
+  "name": "Dracula",
+  "family": "Dracula",
+  "variant": "Dracula",
+  "scheme": "dark",
+  "colors": {
+    "dark": {
+      "bg": "#282a36",
+      "surface": "#343746",
+      "surface-2": "#424450",
+      "line": "#44475a",
+      "ink": "#f8f8f2",
+      "ink-2": "#c4c9d7",
+      "accent": "#bd93f9",
+      "accent-ink": "#282a36"
+    }
+  }
+}

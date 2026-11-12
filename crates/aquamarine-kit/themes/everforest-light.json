@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "everforest-light",
+  "name": "Everforest Light",
+  "family": "Everforest",
+  "variant": "Light",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#fdf6e3",
+      "surface": "#f4f0d9",
+      "surface-2": "#efebd4",
+      "line": "#bdc3af",
+      "ink": "#5c6a72",
+      "ink-2": "#4f5c50",
+      "accent": "#556200",
+      "accent-ink": "#fdf6e3"
+    }
+  }
+}

@@ -1,15 +1,18 @@
 //! Command line for the kit's headless render harness.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use aquamarine_kit::compare::{self, Tolerance};
 use aquamarine_kit::render::{self, State, Viewport};
+use aquamarine_kit::theme::{self, Preferences, SchemePreference};
 
 const USAGE: &str = "\
 usage:
   kit-render list
   kit-render render <name> --out <file.png> [--state <state>] [--size <size>] [--scale <factor>]
+                    [--theme <stock theme id or file.json>] [--scheme light|dark]
+  kit-render themes
   kit-render gallery <out-dir> [--scale <factor>]
   kit-render compare <actual.png> <reference.png> [--diff <file.png>] [--channel <0-255>] [--pixels <count>]
 
@@ -63,10 +66,30 @@ fn parsed<T: std::str::FromStr>(
     })
 }
 
+/// The theme `--theme` names, in the scheme `--scheme` asks for or else the
+/// theme's own scheme (light for `system`), with default preferences.
+fn look(theme: Option<&str>, scheme: Option<&str>) -> Result<theme::ResolvedTheme, String> {
+    let file = match theme {
+        None => theme::default_theme(),
+        Some(t) if t.ends_with(".json") => theme::load(Path::new(t)).map_err(|e| e.to_string())?,
+        Some(t) => theme::preset(t)
+            .ok_or(format!("no stock theme {t:?}; see `kit-render themes`"))?
+            .map_err(|e| e.to_string())?,
+    };
+    let mut prefs = Preferences::default().with_theme(&file);
+    match scheme {
+        None => {}
+        Some("light") => prefs.scheme = SchemePreference::Light,
+        Some("dark") => prefs.scheme = SchemePreference::Dark,
+        Some(s) => return Err(format!("bad --scheme {s:?}")),
+    }
+    Ok(theme::resolve(&file, &prefs, false))
+}
+
 fn run(args: &[String]) -> Result<ExitCode, String> {
     let (positional, flags) = split(args)?;
     let known: &[&str] = match positional.first() {
-        Some(&"render") => &["out", "state", "size", "scale"],
+        Some(&"render") => &["out", "state", "size", "scale", "theme", "scheme"],
         Some(&"gallery") => &["scale"],
         Some(&"compare") => &["diff", "channel", "pixels"],
         _ => &[],
@@ -85,13 +108,20 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 println!("{}", entry.name);
             }
         }
+        ["themes"] => {
+            for id in theme::preset_ids() {
+                println!("{id}");
+            }
+        }
         ["render", name] => {
             let out = flag(&flags, "out").ok_or("render needs --out")?;
             let state = flag(&flags, "state").map_or(Some(State::Default), State::from_name);
             let state = state.ok_or("unknown --state")?;
             let viewport = flag(&flags, "size").map_or(Some(render::DESKTOP), Viewport::from_name);
             let viewport = viewport.ok_or("unknown --size")?;
-            let image = render::render(name, state, viewport, scale).map_err(|e| e.to_string())?;
+            let look = look(flag(&flags, "theme"), flag(&flags, "scheme"))?;
+            let image = render::render_with(name, state, viewport, scale, &look)
+                .map_err(|e| e.to_string())?;
             compare::save_png(&image, &PathBuf::from(out)).map_err(|e| e.to_string())?;
             println!("{out}");
         }

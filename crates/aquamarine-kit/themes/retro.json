@@ -1,0 +1,77 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "retro",
+  "name": "Retro",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#ffffff",
+      "surface": "#d4d0c8",
+      "surface-2": "#c0c0c0",
+      "line": "#808080",
+      "ink": "#000000",
+      "ink-2": "#404040",
+      "accent": "#000080",
+      "accent-ink": "#ffffff"
+    }
+  },
+  "global": {
+    "radius": 0,
+    "corners": "square",
+    "font-sans": ["MS Sans Serif", "Microsoft Sans Serif", "Tahoma", "Geneva", "Pixelated MS Sans Serif", "sans-serif"],
+    "overlay-shadow": { "style": "none" },
+    "overlay-edge": "raised"
+  },
+  "regions": {
+    "sidebar": { "separator": "none", "edge": "raised" },
+    "status-bar": { "separator": "none", "edge": "sunken" },
+    "tab-strip": {
+      "palette": { "bg": "#000080", "ink": "#ffffff", "ink-2": "#dfdfdf" },
+      "background": { "style": "horizontal-gradient", "from": "#000080", "to": "#1084d0" },
+      "separator": "none"
+    }
+  },
+  "components": {
+    "button": {
+      "all": {
+        "background": { "style": "solid", "color": "#c0c0c0" },
+        "ink": "#000000",
+        "border-width": 0,
+        "edge": "raised",
+        "pressed": "sunken"
+      },
+      "primary": {
+        "outline-color": "#000000",
+        "weight": 700,
+        "hover": { "effect": "none" }
+      },
+      "default": { "hover": { "effect": "none" } },
+      "quiet": { "hover": { "effect": "none" } }
+    },
+    "icon-button": { "bg": "#c0c0c0", "ink": "#000000", "edge": "raised", "pressed": "sunken" },
+    "text-input": { "bg": "#ffffff", "ink": "#000000", "border-width": 0, "edge": "sunken" },
+    "card": { "bg": "#c0c0c0", "border-width": 0, "edge": "raised" },
+    "check-button": { "border-width": 0, "bg": "#ffffff", "edge": "sunken", "on-bg": "#ffffff", "on-ink": "#000000" },
+    "chip": { "bg": "#ffffff", "ink": "#000000", "edge": "sunken" },
+    "task-row": {
+      "divider": "dotted",
+      "divider-color": "#808080",
+      "hover-bg": "#000080",
+      "hover-ink": "#ffffff"
+    },
+    "nav-item": {
+      "hover-bg": "#000080",
+      "hover-ink": "#ffffff",
+      "current-bg": "#000080",
+      "current-ink": "#ffffff",
+      "current-glyph": "#ffffff"
+    },
+    "tab": {
+      "ink": "#ffffff",
+      "selected-bg": "#c0c0c0",
+      "selected-ink": "#000000",
+      "selected-edge": "raised"
+    }
+  }
+}

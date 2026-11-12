@@ -1,0 +1,49 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "claude-dark",
+  "name": "Claude Dark",
+  "family": "Claude",
+  "variant": "Dark",
+  "scheme": "dark",
+  "colors": {
+    "dark": {
+      "bg": "#262624",
+      "surface": "#30302e",
+      "surface-2": "#1f1e1d",
+      "line": "#3e3e38",
+      "ink": "#faf9f5",
+      "ink-2": "#c2c0b6",
+      "accent": "#d97757",
+      "accent-ink": "#1f1e1d"
+    }
+  },
+  "global": {
+    "radius": 8,
+    "font-serif": ["Tiempos Text", "Copernicus", "ui-serif", "Georgia", "Iowan Old Style", "serif"],
+    "heading-font": "serif",
+    "heading-weight": 400,
+    "heading-letter-spacing": -0.01
+  },
+  "regions": {
+    "sidebar": { "separator": "none" }
+  },
+  "components": {
+    "button": {
+      "all": { "radius": 8 },
+      "primary": { "hover": { "effect": "brightness", "factor": 0.95 } }
+    },
+    "card": {
+      "border-width": 0.5,
+      "radius": 16,
+      "shadow": { "style": "drop", "x": 0, "y": 4, "blur": 20, "color": "rgba(0, 0, 0, 0.035)" }
+    },
+    "text-input": { "radius": 12 },
+    "search-box": { "radius": 12 },
+    "chip": { "radius": 6 },
+    "task-row": { "divider": "none", "radius": 8 },
+    "nav-item": { "radius": 8, "current-bg": "mix(ink, transparent, 6%)" },
+    "page-heading": { "size": 30 },
+    "prose": { "font": "serif", "size": 16.5, "line-height": 1.7 }
+  }
+}

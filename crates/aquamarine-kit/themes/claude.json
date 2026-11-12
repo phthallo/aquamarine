@@ -1,0 +1,49 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "claude",
+  "name": "Claude",
+  "family": "Claude",
+  "variant": "Light",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#faf9f5",
+      "surface": "#f5f4ed",
+      "surface-2": "#f0eee6",
+      "line": "#e8e6dc",
+      "ink": "#141413",
+      "ink-2": "#5e5d59",
+      "accent": "#c96442",
+      "accent-ink": "#ffffff"
+    }
+  },
+  "global": {
+    "radius": 8,
+    "font-serif": ["Tiempos Text", "Copernicus", "ui-serif", "Georgia", "Iowan Old Style", "serif"],
+    "heading-font": "serif",
+    "heading-weight": 400,
+    "heading-letter-spacing": -0.01
+  },
+  "regions": {
+    "sidebar": { "separator": "none" }
+  },
+  "components": {
+    "button": {
+      "all": { "radius": 8 },
+      "primary": { "hover": { "effect": "brightness", "factor": 0.95 } }
+    },
+    "card": {
+      "border-width": 0.5,
+      "radius": 16,
+      "shadow": { "style": "drop", "x": 0, "y": 4, "blur": 20, "color": "rgba(0, 0, 0, 0.035)" }
+    },
+    "text-input": { "radius": 12 },
+    "search-box": { "radius": 12 },
+    "chip": { "radius": 6 },
+    "task-row": { "divider": "none", "radius": 8 },
+    "nav-item": { "radius": 8, "current-bg": "mix(ink, transparent, 6%)" },
+    "page-heading": { "size": 30 },
+    "prose": { "font": "serif", "size": 16.5, "line-height": 1.7 }
+  }
+}

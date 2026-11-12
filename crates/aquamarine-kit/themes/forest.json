@@ -1,0 +1,20 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "forest",
+  "name": "Forest",
+  "scheme": "dark",
+  "colors": {
+    "dark": {
+      "bg": "#111a15",
+      "surface": "#18241d",
+      "surface-2": "#1f2f26",
+      "line": "#2b3f33",
+      "ink": "#e4ece6",
+      "ink-2": "#9fb3a6",
+      "accent": "#7cc68a",
+      "accent-ink": "#111a15"
+    }
+  },
+  "global": { "radius": 4 }
+}

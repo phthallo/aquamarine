@@ -1,5 +1,91 @@
-// Placeholder until the component set and the theme schema exist: the colours
-// below move into theme tokens then.
+// Placeholder components until the kit spec's set is built. KitButton is the
+// placeholder button; KitRegion, KitHeading and KitCard are stand-ins that
+// show region and component tokens in renders.
+
+import { Theme, Region, Edge, Separator, Fill, ButtonLook, ButtonSet, CardLook, HeadingLook, RegionLook } from "theme.slint";
+
+export { Theme, Region, Edge }
+
+export enum ButtonVariant { primary, default, danger, quiet }
+
+// A Windows 95 style bevel: two one-pixel lines on each side, light on the
+// top and left and dark on the bottom and right when raised, the other way
+// round when sunken.
+component Bevel {
+    in property <Edge> edge;
+
+    property <bool> raised: root.edge == Edge.raised;
+    property <color> outer-top-left: root.raised ? #ffffff : #808080;
+    property <color> inner-top-left: root.raised ? #dfdfdf : #0a0a0a;
+    property <color> outer-bottom-right: root.raised ? #0a0a0a : #ffffff;
+    property <color> inner-bottom-right: root.raised ? #808080 : #dfdfdf;
+
+    if root.edge != Edge.flat: Rectangle {
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: root.width - 2px;
+            height: 1px;
+            background: root.inner-top-left;
+        }
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: 1px;
+            height: root.height - 2px;
+            background: root.inner-top-left;
+        }
+
+        Rectangle {
+            x: 1px;
+            y: root.height - 2px;
+            width: root.width - 2px;
+            height: 1px;
+            background: root.inner-bottom-right;
+        }
+
+        Rectangle {
+            x: root.width - 2px;
+            y: 1px;
+            width: 1px;
+            height: root.height - 2px;
+            background: root.inner-bottom-right;
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: 1px;
+            background: root.outer-top-left;
+        }
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 1px;
+            height: root.height;
+            background: root.outer-top-left;
+        }
+
+        Rectangle {
+            x: 0;
+            y: root.height - 1px;
+            width: root.width;
+            height: 1px;
+            background: root.outer-bottom-right;
+        }
+
+        Rectangle {
+            x: root.width - 1px;
+            y: 0;
+            width: 1px;
+            height: root.height;
+            background: root.outer-bottom-right;
+        }
+    }
+}
 
 export component KitButton {
     in property <string> label;
@@ -7,10 +93,15 @@ export component KitButton {
     in property <bool> enabled: true;
     in property <bool> loading;
     in property <bool> error;
+    in property <ButtonVariant> variant: ButtonVariant.primary;
+    in property <Region> region: Region.main;
     callback clicked();
 
-    property <color> base: root.error ? #b91c1c : #2563eb;
-    property <color> ink: root.enabled ? #ffffff : #71717a;
+    property <ButtonSet> set: Theme.at(root.region).button;
+    property <ButtonLook> look: root.error ? root.set.danger : root.variant == ButtonVariant.default ? root.set.default : root.variant == ButtonVariant.danger ? root.set.danger : root.variant == ButtonVariant.quiet ? root.set.quiet : root.set.primary;
+    property <bool> hot: touch.has-hover || touch.pressed;
+    property <Fill> fill: root.hot ? root.look.hover-fill : root.look.fill;
+    property <color> ink: root.hot ? root.look.hover-ink : root.look.ink;
 
     min-width: max(44px, label-text.preferred-width + 32px);
     min-height: 44px;
@@ -42,18 +133,45 @@ export component KitButton {
             reject
         }
 
-        Rectangle {
-            border-radius: 8px;
-            background: !root.enabled ? #e4e4e7 : touch.pressed ? root.base.darker(0.4) : touch.has-hover ? root.base.darker(0.2) : root.base;
-            animate background {
-                duration: 120ms;
+        body := Rectangle {
+            opacity: root.enabled ? 1 : 0.5;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale: touch.pressed ? root.look.pressed-scale : touch.has-hover ? root.look.hover-scale : 1;
+            animate transform-scale {
+                duration: Theme.motion.short;
                 easing: ease-out;
+            }
+            border-radius: root.look.radius;
+            // Browsers draw a border thinner than one device pixel one pixel wide.
+            border-width: root.look.border-width > 0 ? max(root.look.border-width, 1phx) : 0;
+            border-color: root.look.border-color;
+            // The software renderer draws gradients without rounded corners.
+            background: root.fill.from == root.fill.to ? root.fill.from : @linear-gradient(root.fill.angle, root.fill.from 0%, root.fill.to 100%);
+            drop-shadow-offset-x: root.look.shadow.x;
+            drop-shadow-offset-y: root.look.shadow.y;
+            drop-shadow-blur: root.look.shadow.blur;
+            drop-shadow-color: root.look.shadow.color;
+
+            Bevel {
+                width: 100%;
+                height: 100%;
+                edge: touch.pressed ? root.look.pressed-edge : root.look.edge;
+            }
+
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-width: 1px;
+                border-color: root.look.outline-color;
             }
 
             label-text := Text {
-                text: root.label;
-                font-size: 15px;
-                font-weight: 600;
+                text: root.set.brackets ? "[ " + root.label + " ]" : root.label;
+                font-family: Theme.font-family;
+                font-size: Theme.font-size;
+                font-weight: root.look.weight;
                 color: root.ink;
                 opacity: root.loading ? 0 : 1;
                 horizontal-alignment: center;
@@ -91,9 +209,145 @@ export component KitButton {
             y: -3px;
             width: parent.width + 6px;
             height: parent.height + 6px;
-            border-radius: 11px;
+            border-radius: root.look.radius + 3px;
             border-width: 2px;
-            border-color: #2563eb;
+            border-color: Theme.at(root.region).palette.focus;
         }
+    }
+}
+
+// A region of the window (sidebar, status bar, tab strip or main area) with
+// its background, separator and edge. Components inside it are given the
+// same `region`.
+export component KitRegion {
+    in property <Region> region;
+
+    property <RegionLook> look: Theme.at(root.region);
+    property <length> separator-width: root.look.separator == Separator.none ? 0 : 1px;
+
+    Rectangle {
+        background: root.look.fill.from == root.look.fill.to ? root.look.fill.from : @linear-gradient(root.look.fill.angle, root.look.fill.from 0%, root.look.fill.to 100%);
+    }
+
+    if root.look.band-length > 0: Rectangle {
+        y: 0;
+        height: min(root.look.band-length, root.height);
+        background: @linear-gradient(180deg, root.look.band-from 0%, root.look.band-to 100%);
+    }
+
+    @children
+
+    if root.region == Region.sidebar: Rectangle {
+        x: root.width - root.separator-width;
+        width: root.separator-width;
+        background: root.look.separator-color;
+    }
+
+    if root.region == Region.status-bar: Rectangle {
+        y: 0;
+        height: root.separator-width;
+        background: root.look.separator-color;
+    }
+
+    if root.region == Region.tab-strip: Rectangle {
+        y: root.height - root.separator-width;
+        height: root.separator-width;
+        background: root.look.separator-color;
+    }
+
+    if root.region == Region.tab-strip && root.look.separator == Separator.line-and-shadow: Rectangle {
+        y: root.height;
+        height: 1px;
+        background: #00000033;
+    }
+
+    Bevel {
+        width: 100%;
+        height: 100%;
+        edge: root.look.edge;
+    }
+}
+
+// Stand-in for the page heading: the heading tokens and the page header
+// divider.
+export component KitHeading {
+    in property <string> text;
+    in property <Region> region: Region.main;
+
+    property <HeadingLook> look: Theme.at(root.region).heading;
+
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: start;
+            if root.look.prefix != "": Text {
+                text: root.look.prefix;
+                font-family: Theme.heading-font-family;
+                font-size: root.look.size;
+                font-weight: root.look.weight;
+                color: root.look.prefix-color;
+                accessible-role: none;
+            }
+            Text {
+                text: root.text;
+                font-family: Theme.heading-font-family;
+                font-size: root.look.size;
+                font-weight: root.look.weight;
+                letter-spacing: root.look.letter-spacing;
+                color: root.look.ink;
+                accessible-role: none;
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: root.look.divider;
+        }
+    }
+}
+
+// Stand-in for the card: fill, border, radius, shadow and edge, with a title
+// in the heading font.
+export component KitCard {
+    in property <string> title;
+    in property <Region> region: Region.main;
+
+    property <CardLook> look: Theme.at(root.region).card;
+
+    Rectangle {
+        background: touch.has-hover ? root.look.hover-fill : root.look.fill;
+        border-radius: root.look.radius;
+        border-width: root.look.border-width > 0 ? max(root.look.border-width, 1phx) : 0;
+        border-color: root.look.border-color;
+        drop-shadow-offset-x: root.look.shadow.x;
+        drop-shadow-offset-y: root.look.shadow.y;
+        drop-shadow-blur: root.look.shadow.blur;
+        drop-shadow-color: root.look.shadow.color;
+
+        Bevel {
+            width: 100%;
+            height: 100%;
+            edge: root.look.edge;
+        }
+
+        touch := TouchArea { }
+    }
+
+    VerticalLayout {
+        padding: root.look.padding;
+        spacing: 8px;
+        Text {
+            text: root.title;
+            font-family: Theme.heading-font-family;
+            font-size: 13px;
+            font-weight: root.look.title-weight;
+            letter-spacing: root.look.title-letter-spacing;
+            color: Theme.at(root.region).palette.ink-2;
+        }
+
+        @children
     }
 }

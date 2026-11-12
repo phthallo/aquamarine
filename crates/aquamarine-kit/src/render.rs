@@ -26,7 +26,8 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
 
-use crate::KitButtonStage;
+use crate::theme::{self, Preferences, ResolvedTheme};
+use crate::{KitButtonStage, ThemePreviewStage};
 
 const INTER: &[u8] = include_bytes!("../fonts/Inter-VariableFont.ttf");
 
@@ -128,25 +129,47 @@ impl Viewport {
 /// synthetic window events at the centre of the window.
 pub struct Entry {
     pub name: &'static str,
-    build: fn(State) -> Result<Box<dyn Any>, PlatformError>,
+    build: Build,
 }
 
-pub const CATALOG: &[Entry] = &[Entry {
-    name: "kit-button",
-    build: build_kit_button,
-}];
+type Build = fn(State, &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError>;
+
+pub const CATALOG: &[Entry] = &[
+    Entry {
+        name: "kit-button",
+        build: build_kit_button,
+    },
+    Entry {
+        name: "theme-preview",
+        build: build_theme_preview,
+    },
+];
 
 pub fn entry(name: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.name == name)
 }
 
-fn build_kit_button(state: State) -> Result<Box<dyn Any>, PlatformError> {
+fn build_kit_button(state: State, theme: &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError> {
     let stage = KitButtonStage::new()?;
+    theme::apply(&stage, theme);
     stage.set_enabled(state != State::Disabled);
     stage.set_loading(state == State::Loading);
     stage.set_error(state == State::Error);
     stage.show()?;
     Ok(Box::new(stage))
+}
+
+fn build_theme_preview(_: State, theme: &ResolvedTheme) -> Result<Box<dyn Any>, PlatformError> {
+    let stage = ThemePreviewStage::new()?;
+    theme::apply(&stage, theme);
+    stage.show()?;
+    Ok(Box::new(stage))
+}
+
+/// The stock default theme with default preferences in the light scheme,
+/// which catalog renders use unless given a theme.
+pub fn default_look() -> ResolvedTheme {
+    theme::resolve(&theme::default_theme(), &Preferences::default(), false)
 }
 
 #[derive(Debug)]
@@ -243,6 +266,7 @@ impl Harness {
         for generic in [
             fontique::GenericFamily::SansSerif,
             fontique::GenericFamily::SystemUi,
+            fontique::GenericFamily::UiSansSerif,
         ] {
             collection.set_generic_families(generic, families.iter().copied());
         }
@@ -257,22 +281,26 @@ impl Harness {
         slint::platform::update_timers_and_animations();
     }
 
-    fn render(
+    /// Runs `build` and returns the window it shows.
+    fn open<T>(
         &self,
-        entry: &Entry,
+        build: impl FnOnce() -> Result<T, PlatformError>,
+    ) -> Result<(T, Rc<MinimalSoftwareWindow>), Error> {
+        self.window.borrow_mut().take();
+        let component = build()?;
+        let window = self.window.borrow_mut().take().ok_or_else(|| {
+            Error::Platform(PlatformError::Other("nothing was shown".to_string()))
+        })?;
+        Ok((component, window))
+    }
+
+    fn capture(
+        &self,
+        window: &MinimalSoftwareWindow,
         state: State,
         viewport: Viewport,
         scale: f32,
-    ) -> Result<RgbImage, Error> {
-        self.window.borrow_mut().take();
-        let component = (entry.build)(state)?;
-        let window = self.window.borrow().clone().ok_or_else(|| {
-            Error::Platform(PlatformError::Other(format!(
-                "{} created no window",
-                entry.name
-            )))
-        })?;
-
+    ) -> RgbImage {
         let width = (viewport.width as f32 * scale).round() as u32;
         let height = (viewport.height as f32 * scale).round() as u32;
         window.dispatch_event(WindowEvent::ScaleFactorChanged {
@@ -317,25 +345,58 @@ impl Harness {
         draw(&mut buffer);
         self.settle();
         draw(&mut buffer);
-        drop(component);
 
         let bytes = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        Ok(RgbImage::from_raw(width, height, bytes).expect("buffer matches its size"))
+        RgbImage::from_raw(width, height, bytes).expect("buffer matches its size")
     }
 }
 
-/// Renders the catalog entry `name` in `state` at `viewport`, scaled by
-/// `scale` physical pixels per logical pixel.
-pub fn render(name: &str, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
-    let entry = entry(name).ok_or_else(|| Error::UnknownComponent(name.to_string()))?;
+fn with_harness<T>(f: impl FnOnce(&Harness) -> Result<T, Error>) -> Result<T, Error> {
     HARNESS.with(|cell| {
         if cell.get().is_none() {
             let _ = cell.set(Harness::new()?);
         }
-        cell.get()
-            .expect("harness initialised")
-            .render(entry, state, viewport, scale)
+        f(cell.get().expect("harness initialised"))
     })
+}
+
+/// A component the caller keeps, rendered on demand. Changes made to it
+/// between renders, such as applying another theme, show in the next one.
+pub struct Live<C> {
+    pub component: C,
+    window: Rc<MinimalSoftwareWindow>,
+}
+
+/// Creates a component with `build`, which must show it.
+pub fn live<C>(build: impl FnOnce() -> Result<C, PlatformError>) -> Result<Live<C>, Error> {
+    with_harness(|h| {
+        let (component, window) = h.open(build)?;
+        Ok(Live { component, window })
+    })
+}
+
+impl<C> Live<C> {
+    pub fn render(&self, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
+        with_harness(|h| Ok(h.capture(&self.window, state, viewport, scale)))
+    }
+}
+
+/// Renders the catalog entry `name` in `state` at `viewport`, scaled by
+/// `scale` physical pixels per logical pixel, with the default theme.
+pub fn render(name: &str, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
+    render_with(name, state, viewport, scale, &default_look())
+}
+
+/// `render` with the theme `look`.
+pub fn render_with(
+    name: &str,
+    state: State,
+    viewport: Viewport,
+    scale: f32,
+    look: &ResolvedTheme,
+) -> Result<RgbImage, Error> {
+    let entry = entry(name).ok_or_else(|| Error::UnknownComponent(name.to_string()))?;
+    live(|| (entry.build)(state, look))?.render(state, viewport, scale)
 }
 
 /// The gallery path of one render, relative to the output directory.

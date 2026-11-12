@@ -1,0 +1,21 @@
+{
+  "format": "aquamarine-theme",
+  "version": 2,
+  "id": "nord-light",
+  "name": "Nord Light",
+  "family": "Nord",
+  "variant": "Light",
+  "scheme": "light",
+  "colors": {
+    "light": {
+      "bg": "#eceff4",
+      "surface": "#e5e9f0",
+      "surface-2": "#d8dee9",
+      "line": "#d8dee9",
+      "ink": "#2e3440",
+      "ink-2": "#4c566a",
+      "accent": "#44628a",
+      "accent-ink": "#eceff4"
+    }
+  }
+}

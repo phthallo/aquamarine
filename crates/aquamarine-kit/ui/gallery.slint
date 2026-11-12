@@ -1,14 +1,16 @@
 // Gallery stages. Each puts one kit component at the centre of the window,
 // which is where the render harness points for the hover and pressed states.
 
-import { KitButton } from "kit.slint";
+import { KitButton, KitRegion, KitHeading, KitCard, ButtonVariant, Theme, Region } from "kit.slint";
+
+export { Theme }
 
 export component KitButtonStage inherits Window {
     in property <bool> enabled: true;
     in property <bool> loading;
     in property <bool> error;
 
-    background: #fafafa;
+    background: Theme.main.palette.bg;
 
     VerticalLayout {
         alignment: center;
@@ -20,6 +22,155 @@ export component KitButtonStage inherits Window {
                 loading: root.loading;
                 error: root.error;
             }
+        }
+    }
+}
+
+// The four regions of the app window with the placeholder and stand-in
+// components in them, for comparing a theme with the web client's preset.
+export component ThemePreviewStage inherits Window {
+    property <length> side-width: 220px;
+    property <length> status-height: 24px;
+    property <length> tabs-height: 36px;
+
+    background: Theme.main.palette.bg;
+
+    KitRegion {
+        region: Region.sidebar;
+        x: 0;
+        y: 0;
+        width: root.side-width;
+        height: root.height - root.status-height;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Aquamarine";
+                font-family: Theme.font-family;
+                font-size: Theme.font-size;
+                font-weight: 600;
+                color: Theme.sidebar.palette.ink;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                KitButton {
+                    label: "New page";
+                    region: Region.sidebar;
+                }
+            }
+
+            Text {
+                text: "Pages";
+                font-family: Theme.font-family;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.sidebar.palette.ink-3;
+            }
+
+            Text {
+                text: "Today";
+                font-family: Theme.font-family;
+                font-size: 14px;
+                color: Theme.sidebar.palette.ink;
+            }
+
+            Text {
+                text: "Inbox";
+                font-family: Theme.font-family;
+                font-size: 14px;
+                color: Theme.sidebar.palette.ink-2;
+            }
+        }
+    }
+
+    KitRegion {
+        region: Region.tab-strip;
+        x: root.side-width;
+        y: 0;
+        width: root.width - root.side-width;
+        height: root.tabs-height;
+
+        Text {
+            x: 20px;
+            text: "Today";
+            font-family: Theme.font-family;
+            font-size: 13px;
+            vertical-alignment: center;
+            color: Theme.tab-strip.palette.ink;
+        }
+    }
+
+    KitRegion {
+        region: Region.main;
+        x: root.side-width;
+        y: root.tabs-height;
+        width: root.width - root.side-width;
+        height: root.height - root.tabs-height - root.status-height;
+
+        VerticalLayout {
+            padding: 32px;
+            spacing: 20px;
+            alignment: start;
+            KitHeading {
+                text: "Today";
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                KitButton {
+                    label: "Add task";
+                }
+
+                KitButton {
+                    label: "Filter";
+                    variant: ButtonVariant.default;
+                }
+
+                KitButton {
+                    label: "Archive";
+                    variant: ButtonVariant.quiet;
+                }
+
+                KitButton {
+                    label: "Delete";
+                    variant: ButtonVariant.danger;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                KitCard {
+                    title: "This week";
+                    width: 360px;
+                    Text {
+                        text: "3 tasks due";
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size;
+                        color: Theme.main.palette.ink-2;
+                    }
+                }
+            }
+        }
+    }
+
+    KitRegion {
+        region: Region.status-bar;
+        x: 0;
+        y: root.height - root.status-height;
+        width: root.width;
+        height: root.status-height;
+
+        Text {
+            x: 12px;
+            text: "Synced";
+            font-family: Theme.font-family;
+            font-size: 12px;
+            vertical-alignment: center;
+            color: Theme.status-bar.palette.ink-3;
         }
     }
 }

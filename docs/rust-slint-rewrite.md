@@ -388,9 +388,16 @@ wasm now and for iOS once a Mac is available.
       placeholder `KitButton` in all seven states at the five sizes, with
       Inter from `crates/aquamarine-kit/fonts` and a pinned animation clock;
       `compare` checks a render against a reference PNG and writes a diff.
-- [ ] Theme schema and runtime switching: implement the global, region and
+- [x] Theme schema and runtime switching: implement the global, region and
       component tokens (see Themes), port every existing preset as a theme
       file, and make runtime switching work.
+      Result: `aquamarine_kit::theme` parses JSON theme files (version 2),
+      resolves them with the look preferences and `theme::apply` sets the
+      `Theme` global of a running component; the 34 web presets are in
+      `crates/aquamarine-kit/themes` (`tests/theme.rs`). The software
+      renderer used for headless renders draws gradients with square
+      corners (the macOS primary button); this is accepted in renders, and
+      the client's GPU renderer must keep the corners.
 - [ ] Editable styled text, contributed to Slint upstream: one text element
       with a caret, selection across paragraphs, IME, undo hooks and inline
       items (reference pills, task checkboxes), editing the Markdown source

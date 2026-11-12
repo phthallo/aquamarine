@@ -1,0 +1,147 @@
+// The resolved theme every kit component reads. Rust fills it from a theme
+// file and the look preferences (`aquamarine_kit::theme::apply`); nothing in
+// the .slint sources sets these values.
+//
+// Each region carries its own palette and component looks, so a component
+// reads `Theme.at(region)` and gets the colours that region overrides.
+
+export enum Region { main, sidebar, status-bar, tab-strip }
+
+export enum Edge { flat, raised, sunken }
+
+export enum Separator { line, none, line-and-shadow }
+
+export struct Palette {
+    bg: color,
+    surface: color,
+    surface-2: color,
+    line: color,
+    line-strong: color,
+    ink: color,
+    ink-2: color,
+    ink-3: color,
+    accent: color,
+    accent-ink: color,
+    accent-soft: color,
+    focus: color,
+    link: color,
+    danger: color,
+    danger-ink: color,
+    danger-bg: color,
+    ok: color,
+    ok-bg: color,
+    warn: color,
+    warn-bg: color,
+    selection-bg: color,
+    selection-ink: color,
+}
+
+// A two-stop linear gradient; `from` equal to `to` is a solid fill.
+export struct Fill {
+    from: color,
+    to: color,
+    angle: angle,
+}
+
+export struct ShadowLook {
+    x: length,
+    y: length,
+    blur: length,
+    color: color,
+}
+
+export struct ButtonLook {
+    fill: Fill,
+    ink: color,
+    border-width: length,
+    border-color: color,
+    outline-color: color,
+    radius: length,
+    weight: int,
+    shadow: ShadowLook,
+    edge: Edge,
+    hover-fill: Fill,
+    hover-ink: color,
+    hover-scale: float,
+    pressed-scale: float,
+    pressed-edge: Edge,
+}
+
+export struct ButtonSet {
+    primary: ButtonLook,
+    default: ButtonLook,
+    danger: ButtonLook,
+    quiet: ButtonLook,
+    brackets: bool,
+}
+
+export struct CardLook {
+    fill: color,
+    hover-fill: color,
+    border-width: length,
+    border-color: color,
+    radius: length,
+    shadow: ShadowLook,
+    edge: Edge,
+    padding: length,
+    title-weight: int,
+    title-letter-spacing: length,
+}
+
+export struct HeadingLook {
+    size: length,
+    weight: int,
+    letter-spacing: length,
+    ink: color,
+    prefix: string,
+    prefix-color: color,
+    divider: color,
+}
+
+export struct RegionLook {
+    palette: Palette,
+    fill: Fill,
+    // A gradient drawn over `fill` from the top edge down to `band-length`.
+    band-from: color,
+    band-to: color,
+    band-length: length,
+    separator: Separator,
+    separator-color: color,
+    edge: Edge,
+    button: ButtonSet,
+    card: CardLook,
+    heading: HeadingLook,
+}
+
+export struct Motion {
+    short: duration,
+    medium: duration,
+    long: duration,
+}
+
+export global Theme {
+    in property <RegionLook> main;
+    in property <RegionLook> sidebar;
+    in property <RegionLook> status-bar;
+    in property <RegionLook> tab-strip;
+    in property <string> font-family;
+    // Page, prose and card headings.
+    in property <string> heading-font-family;
+    in property <length> font-size;
+    in property <length> space;
+    in property <length> row;
+    in property <Motion> motion;
+
+    public pure function at(region: Region) -> RegionLook {
+        if region == Region.sidebar {
+            return root.sidebar;
+        }
+        if region == Region.status-bar {
+            return root.status-bar;
+        }
+        if region == Region.tab-strip {
+            return root.tab-strip;
+        }
+        return root.main;
+    }
+}
