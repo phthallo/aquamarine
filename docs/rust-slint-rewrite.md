@@ -284,7 +284,7 @@ is written.
       projects (today in `dnd.ts` and `task_drop.ts`).
 - [ ] Text: right-to-left text, mixed scripts and emoji render and edit
       correctly.
-- [ ] Rich text display: Slint's `StyledText` element. It renders a
+- [x] Rich text display: Slint's `StyledText` element. It renders a
       CommonMark subset plus `<u>` and `<font color>` tags, with links via a
       `link-clicked` callback, italics, strikethrough, inline code and
       lists. It is display only, with no editing, cursor or selection (the
@@ -295,6 +295,8 @@ is written.
       confirms which release ships it and whether bold is supported. Plan:
       the note read view lays out blocks (headings, images, tables, quotes,
       code) with kit components and uses `StyledText` only for inline spans.
+      Result: passes with limits on Slint 1.18.1, which ships `StyledText`
+      with bold. See `docs/rewrite/spikes/rich-text.md`.
 - [ ] Note editor, the highest-risk piece. Because `StyledText` cannot be
       edited, the spike tries a block editor first, where each block is a
       plain text input showing its Markdown while focused and the rendered

@@ -1,0 +1,152 @@
+export enum BlockKind { paragraph, heading, list, code, image, table, rule, fallback }
+
+export struct TableRow {
+    cells: [styled-text],
+}
+
+// One flattened Markdown block. Slint components cannot recurse, so nested
+// block quotes are expressed as a depth instead of a tree.
+export struct Block {
+    kind: BlockKind,
+    level: int,
+    quote-depth: int,
+    rtl: bool,
+    text: styled-text,
+    code: string,
+    image: image,
+    rows: [TableRow],
+}
+
+component QuoteBars inherits HorizontalLayout {
+    in property <int> depth;
+    spacing: 10px;
+    for i in depth: Rectangle {
+        width: 3px;
+        background: #b8b2a7;
+    }
+}
+
+export component NoteView inherits Window {
+    in property <[Block]> blocks;
+    out property <length> preferred-content-height: column.preferred-height;
+    // Bottom of the laid-out content, measured from a marker after the last block.
+    out property <length> content-height: end-marker.y - column.spacing + column.padding-bottom;
+    in-out property <string> last-link;
+    in-out property <int> link-clicks;
+
+    background: #fbfaf7;
+    default-font-size: 15px;
+
+    column := VerticalLayout {
+        alignment: start;
+        padding: 20px;
+        spacing: 12px;
+
+        for b in blocks: HorizontalLayout {
+            spacing: b.quote-depth > 0 ? 12px : 0px;
+
+            QuoteBars {
+                depth: b.quote-depth;
+            }
+
+            VerticalLayout {
+                // `start` resolves to left even for right-to-left paragraphs in
+                // 1.18.1, so direction is detected in Rust.
+                if b.kind == BlockKind.paragraph || b.kind == BlockKind.list: StyledText {
+                    text: b.text;
+                    default-color: b.quote-depth > 0 ? #5d5850 : #22201c;
+                    link-color: #1d5fbf;
+                    horizontal-alignment: b.rtl ? right : left;
+                    link-clicked(url) => {
+                        root.last-link = url;
+                        root.link-clicks += 1;
+                    }
+                }
+
+                if b.kind == BlockKind.heading: StyledText {
+                    text: b.text;
+                    default-color: #22201c;
+                    default-font-size: b.level == 1 ? 28px : b.level == 2 ? 22px : 18px;
+                    horizontal-alignment: b.rtl ? right : left;
+                    link-color: #1d5fbf;
+                    link-clicked(url) => {
+                        root.last-link = url;
+                        root.link-clicks += 1;
+                    }
+                }
+
+                // Without min-width the unwrapped line widens the whole page.
+                if b.kind == BlockKind.code: Rectangle {
+                    min-width: 0px;
+                    background: #efebe4;
+                    border-radius: 6px;
+                    clip: true;
+                    VerticalLayout {
+                        padding: 10px;
+                        Text {
+                            text: b.code;
+                            font-family: "Noto Sans Mono";
+                            font-size: 13px;
+                            color: #22201c;
+                            wrap: no-wrap;
+                        }
+                    }
+                }
+
+                if b.kind == BlockKind.image: HorizontalLayout {
+                    alignment: start;
+                    Image {
+                        source: b.image;
+                        height: 160px;
+                        image-fit: contain;
+                        horizontal-alignment: left;
+                    }
+                }
+
+                if b.kind == BlockKind.table: Rectangle {
+                    border-width: 1px;
+                    border-color: #d7d1c6;
+                    border-radius: 4px;
+                    VerticalLayout {
+                        for row[ri] in b.rows: Rectangle {
+                            background: ri == 0 ? #efebe4 : transparent;
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 12px;
+                                // Equal columns: every cell starts from zero width and stretches.
+                                for cell in row.cells: StyledText {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    horizontal-alignment: left;
+                                    text: cell;
+                                    default-color: #22201c;
+                                    link-color: #1d5fbf;
+                                    link-clicked(url) => {
+                                        root.last-link = url;
+                                        root.link-clicks += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if b.kind == BlockKind.rule: Rectangle {
+                    height: 1px;
+                    background: #d7d1c6;
+                }
+
+                if b.kind == BlockKind.fallback: Text {
+                    text: b.code;
+                    color: #a3361f;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        end-marker := Rectangle {
+            height: 0px;
+        }
+    }
+}
