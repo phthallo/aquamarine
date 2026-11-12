@@ -299,12 +299,17 @@ is written.
       Result: passes with limits; 1.0 MiB brotli, first frame 131 ms after
       download, 30 of 31 interaction checks. The phone keyboard still needs
       a real device. See `docs/rewrite/spikes/web.md`.
-- [ ] IME: CJK input through the Wayland input method into a Slint text
+- [x] IME: CJK input through the Wayland input method into a Slint text
       field.
-- [ ] Drag and drop: reordering tasks and dropping tasks onto days and
+      Result: passes with limits; the candidate window is misplaced on the
+      first composition. See `docs/rewrite/spikes/input.md`.
+- [x] Drag and drop: reordering tasks and dropping tasks onto days and
       projects (today in `dnd.ts` and `task_drop.ts`).
-- [ ] Text: right-to-left text, mixed scripts and emoji render and edit
+      Result: passes, 31 of 31, with drag built in the kit.
+- [x] Text: right-to-left text, mixed scripts and emoji render and edit
       correctly.
+      Result: passes with limits; the kit fixes emoji Backspace, RTL
+      alignment and RTL arrow keys.
 - [x] Rich text display: Slint's `StyledText` element. It renders a
       CommonMark subset plus `<u>` and `<font color>` tags, with links via a
       `link-clicked` callback, italics, strikethrough, inline code and
