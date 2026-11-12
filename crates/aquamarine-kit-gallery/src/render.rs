@@ -183,7 +183,9 @@ struct Built {
 
 type Build = fn(&Setup) -> Result<Built, PlatformError>;
 
-fn stage<C>(component: C, setup: &Setup) -> Result<Built, PlatformError>
+/// Shows `component` with the setup applied. `fill` runs last, before the
+/// window shows, for stages whose content comes from Rust.
+fn stage<C>(component: C, setup: &Setup, fill: impl FnOnce(&C)) -> Result<Built, PlatformError>
 where
     C: ComponentHandle + 'static,
     for<'a> crate::Theme<'a>: slint::Global<'a, C>,
@@ -196,6 +198,7 @@ where
     let device = component.global::<crate::Device>();
     device.set_touch(setup.touch);
     device.set_right_to_left(setup.right_to_left);
+    fill(&component);
     let gallery = component.global::<crate::Gallery>();
     gallery.set_cell_width(setup.cell_width);
     gallery.set_cell_height(setup.cell_height);
@@ -217,12 +220,12 @@ where
 }
 
 macro_rules! catalog {
-    ($($name:literal => $stage:ident, $cell_height:literal;)*) => {
+    ($($name:literal => $stage:ident $(with $fill:path)?, $cell_height:literal;)*) => {
         pub const CATALOG: &[Entry] = &[
             $(Entry {
                 name: $name,
                 cell_height: $cell_height,
-                build: |setup| stage(crate::$stage::new()?, setup),
+                build: |setup| stage(crate::$stage::new()?, setup, |_c| { $( $fill(_c); )? }),
             },)*
         ];
     };
@@ -299,6 +302,12 @@ catalog! {
     "empty-state" => EmptyStateStage, 160.0;
     "spinner" => SpinnerStage, 88.0;
     "notice" => NoticeStage, 120.0;
+    "note-editor" => NoteEditorStage with fill_editors, 0.0;
+}
+
+fn fill_editors(stage: &crate::NoteEditorStage) {
+    // The host lives on in the KitEditor callbacks.
+    crate::editor_stage::fill(stage);
 }
 
 pub fn entry(name: &str) -> Option<&'static Entry> {

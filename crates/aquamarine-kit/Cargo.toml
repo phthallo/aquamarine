@@ -24,6 +24,13 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 # slint's `unstable-fontique-011` also needs `shared-parley`, which only a
 # renderer turns on otherwise, and the kit has none.
 i-slint-core = { version = "=1.18.1", default-features = false, features = ["image-decoders", "svg", "shared-parley"] }
+# The note editor lays paragraphs out with the parley version Slint uses, so
+# it shares Slint's font collection.
+parley = "=0.11.1"
+# The note editor finds references and inline styles with the app's own
+# Markdown parser, and reads its syntax tree.
+aquamarine-core = { path = "../aquamarine-core" }
+comrak = { version = "=0.59.0", default-features = false }
 
 [build-dependencies]
 slint-build = { version = "=1.18.1", features = ["experimental-module-builds"] }

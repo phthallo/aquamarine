@@ -1,0 +1,407 @@
+//! Connects `NoteEditor`s to the `KitEditor` global of one window.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use super::doc::ItemKind;
+use super::note::{KeyOutcome, NoteEditor, Rect};
+use super::style::{EditorFonts, TextStyle};
+use crate::shortcuts::{KeyEvent, Registry, ScopeId, SlintModifiers};
+use crate::{
+    Device, EditorItem, EditorKey, EditorMark, EditorPara, EditorRun, EditorView, KitEditor, Theme,
+    Typeface,
+};
+
+/// Presses closer than this in time and distance count as one multi-click.
+const CLICK_TIME_MS: u64 = 400;
+const CLICK_DISTANCE: f32 = 4.0;
+
+struct Slot {
+    editor: NoteEditor,
+    paras: Rc<VecModel<EditorPara>>,
+    /// The runs model of each row of `paras`.
+    runs: Vec<Rc<VecModel<EditorRun>>>,
+    /// Per paragraph: layout stamp, top, and whether runs were sent.
+    sent: Vec<(u64, f32, bool)>,
+    marks: Rc<VecModel<EditorMark>>,
+    items: Rc<VecModel<EditorItem>>,
+    shortcuts: Option<(Registry, ScopeId)>,
+    last_click: Option<(u64, f32, f32, u32)>,
+}
+
+struct Host {
+    slots: Vec<Option<Slot>>,
+    views: Rc<VecModel<EditorView>>,
+    os: crate::shortcuts::Os,
+}
+
+/// The note editors of one window. Clones share the same editors.
+#[derive(Clone)]
+pub struct EditorHost {
+    host: Rc<RefCell<Host>>,
+}
+
+impl EditorHost {
+    /// Sets the `KitEditor` callbacks on `component`. Every window that
+    /// shows a `NoteEditor` needs one host.
+    pub fn install<C>(component: &C) -> EditorHost
+    where
+        C: ComponentHandle,
+        for<'a> KitEditor<'a>: slint::Global<'a, C>,
+    {
+        let views = Rc::new(VecModel::default());
+        let host = EditorHost {
+            host: Rc::new(RefCell::new(Host {
+                slots: Vec::new(),
+                views: views.clone(),
+                os: crate::shortcuts::Os::current(),
+            })),
+        };
+        let global = component.global::<KitEditor>();
+        global.set_views(ModelRc::from(views));
+
+        let h = host.clone();
+        global.on_key(move |id, key| h.key(id, &key));
+        let h = host.clone();
+        global.on_selected_text(move |id| {
+            h.with(id, |slot| SharedString::from(slot.editor.selected_text()))
+                .unwrap_or_default()
+        });
+        let h = host.clone();
+        global.on_typed(move |id, text| {
+            h.update(id, |e| e.insert(&text));
+        });
+        let h = host.clone();
+        global.on_preedit(move |id, text| {
+            h.update(id, |e| e.set_preedit(&text));
+        });
+        let h = host.clone();
+        global.on_pointer(move |id, kind, x, y, shift, time| {
+            h.pointer(id, kind, x, y, shift, u64::try_from(time).unwrap_or(0))
+        });
+        let h = host.clone();
+        global.on_toggle(move |id, at| {
+            h.update(id, |e| e.toggle_task(usize::try_from(at).unwrap_or(0)));
+        });
+        let h = host.clone();
+        global.on_resized(move |id, w, height| {
+            h.update(id, |e| e.resize(w, height));
+        });
+        let h = host.clone();
+        global.on_scrolled(move |id, delta| {
+            h.update(id, |e| e.scroll_by(delta));
+        });
+        host
+    }
+
+    /// Adds `editor`; the returned number goes in the Slint `NoteEditor`'s
+    /// `editor` property.
+    pub fn add(&self, mut editor: NoteEditor) -> i32 {
+        let mut host = self.host.borrow_mut();
+        editor.set_os(host.os);
+        let slot = Slot {
+            editor,
+            paras: Rc::new(VecModel::default()),
+            runs: Vec::new(),
+            sent: Vec::new(),
+            marks: Rc::new(VecModel::default()),
+            items: Rc::new(VecModel::default()),
+            shortcuts: None,
+            last_click: None,
+        };
+        let id = match host.slots.iter().position(Option::is_none) {
+            Some(free) => free,
+            None => {
+                host.slots.push(None);
+                host.views.push(EditorView::default());
+                host.slots.len() - 1
+            }
+        };
+        host.slots[id] = Some(slot);
+        drop(host);
+        self.sync(id as i32);
+        id as i32
+    }
+
+    /// Removes an editor and returns it, with its source and history.
+    pub fn remove(&self, id: i32) -> Option<NoteEditor> {
+        let mut host = self.host.borrow_mut();
+        let i = usize::try_from(id).ok()?;
+        let slot = host.slots.get_mut(i)?.take()?;
+        host.views.set_row_data(i, EditorView::default());
+        Some(slot.editor)
+    }
+
+    /// Sets which keys and clipboard chords editors follow; the current
+    /// platform's by default.
+    pub fn set_os(&self, os: crate::shortcuts::Os) {
+        let mut host = self.host.borrow_mut();
+        host.os = os;
+        for slot in host.slots.iter_mut().flatten() {
+            slot.editor.set_os(os);
+        }
+    }
+
+    /// Key presses the editor does not act on go to `registry` in `scope`,
+    /// which should be a text input scope named `editor` so the default
+    /// `editor.*` bindings apply.
+    pub fn set_shortcuts(&self, id: i32, registry: Registry, scope: ScopeId) {
+        self.with(id, |slot| slot.shortcuts = Some((registry, scope)));
+    }
+
+    /// Runs `f` on editor `id` and redraws it.
+    pub fn update<R>(&self, id: i32, f: impl FnOnce(&mut NoteEditor) -> R) -> Option<R> {
+        let r = self.with(id, |slot| f(&mut slot.editor))?;
+        self.sync(id);
+        Some(r)
+    }
+
+    /// Takes the fonts, sizes and direction of the window's theme for every
+    /// editor. Call it after `theme::apply`.
+    pub fn apply_theme<C>(&self, component: &C)
+    where
+        C: ComponentHandle,
+        for<'a> Theme<'a>: slint::Global<'a, C>,
+        for<'a> Device<'a>: slint::Global<'a, C>,
+    {
+        let theme = component.global::<Theme>();
+        let prose = theme.get_main().prose;
+        let body = match prose.face {
+            Typeface::Sans => theme.get_sans_font_family(),
+            Typeface::Serif => theme.get_serif_font_family(),
+            Typeface::Mono => theme.get_mono_font_family(),
+        };
+        let fonts = EditorFonts {
+            body: body.to_string(),
+            heading: theme.get_heading_font_family().to_string(),
+            mono: theme.get_mono_font_family().to_string(),
+            size: prose.size,
+            line_height: prose.line_height,
+        };
+        let rtl = component.global::<Device>().get_right_to_left();
+        let ids: Vec<i32> = (0..self.host.borrow().slots.len() as i32).collect();
+        for id in ids {
+            self.update(id, |e| {
+                e.set_right_to_left(rtl);
+                e.set_fonts(fonts.clone());
+            });
+        }
+    }
+
+    fn with<R>(&self, id: i32, f: impl FnOnce(&mut Slot) -> R) -> Option<R> {
+        let mut host = self.host.borrow_mut();
+        let slot = host.slots.get_mut(usize::try_from(id).ok()?)?.as_mut()?;
+        Some(f(slot))
+    }
+
+    fn key(&self, id: i32, key: &EditorKey) -> i32 {
+        let mods = SlintModifiers {
+            control: key.control,
+            alt: key.alt,
+            shift: key.shift,
+            meta: key.meta,
+        };
+        let os = self.host.borrow().os;
+        let Some(event) = KeyEvent::from_slint(&key.text, mods, false, os) else {
+            return 0;
+        };
+        let Some((outcome, shortcuts)) =
+            self.with(id, |slot| (slot.editor.key(&event), slot.shortcuts.clone()))
+        else {
+            return 0;
+        };
+        match outcome {
+            KeyOutcome::Handled => {
+                self.sync(id);
+                1
+            }
+            KeyOutcome::Input => 2,
+            KeyOutcome::Copy => 3,
+            KeyOutcome::Cut => 4,
+            KeyOutcome::Unhandled => {
+                // The registry runs bindings that may update this editor, so
+                // no editor is borrowed here.
+                let handled =
+                    shortcuts.is_some_and(|(registry, scope)| registry.key_pressed(&event, scope));
+                i32::from(handled)
+            }
+        }
+    }
+
+    fn pointer(&self, id: i32, kind: i32, x: f32, y: f32, shift: bool, time: u64) {
+        self.with(id, |slot| match kind {
+            0 => {
+                let clicks = match slot.last_click {
+                    Some((t, lx, ly, n))
+                        if time.saturating_sub(t) <= CLICK_TIME_MS
+                            && (x - lx).abs() <= CLICK_DISTANCE
+                            && (y - ly).abs() <= CLICK_DISTANCE =>
+                    {
+                        n % 3 + 1
+                    }
+                    _ => 1,
+                };
+                slot.last_click = Some((time, x, y, clicks));
+                slot.editor
+                    .pointer_down(x, y, if shift { 1 } else { clicks }, shift);
+            }
+            1 => slot.editor.pointer_drag(x, y),
+            _ => slot.editor.pointer_up(),
+        });
+        self.sync(id);
+    }
+
+    /// Sends editor `id`'s current state to its row of `KitEditor.views`.
+    fn sync(&self, id: i32) {
+        let mut host = self.host.borrow_mut();
+        let Ok(i) = usize::try_from(id) else { return };
+        let views = host.views.clone();
+        let Some(Some(slot)) = host.slots.get_mut(i) else {
+            return;
+        };
+        let ed = &slot.editor;
+
+        let n = ed.paragraph_count();
+        let want: Vec<(u64, f32, bool)> = (0..n)
+            .map(|p| {
+                let (y, _, stamp) = ed.paragraph_box(p);
+                (stamp, y, ed.near_viewport(p))
+            })
+            .collect();
+        // A Slint `for` keeps its elements when a row is replaced by one
+        // holding a different model of the same length, and they keep
+        // showing the old data. So each row keeps one runs model, refilled
+        // in place.
+        let fill = |p: usize, runs: &VecModel<EditorRun>| {
+            let list: Vec<EditorRun> = if ed.near_viewport(p) {
+                ed.runs(p).iter().map(run).collect()
+            } else {
+                Vec::new()
+            };
+            runs.set_vec(list);
+        };
+        let row = |p: usize, runs: &Rc<VecModel<EditorRun>>| {
+            let (y, h, _) = ed.paragraph_box(p);
+            EditorPara {
+                y,
+                h,
+                runs: ModelRc::from(runs.clone()),
+            }
+        };
+        // Paragraphs keep their stamp until laid out again, so the rows an
+        // edit left alone are found from both ends.
+        let old = &slot.sent;
+        let prefix = old
+            .iter()
+            .zip(&want)
+            .take_while(|(a, b)| a.0 == b.0)
+            .count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(want[prefix..].iter().rev())
+            .take_while(|(a, b)| a.0 == b.0)
+            .count();
+        let (old_mid, new_mid) = (old.len() - prefix - suffix, n - prefix - suffix);
+        for k in (new_mid..old_mid).rev() {
+            slot.paras.remove(prefix + k);
+            slot.runs.remove(prefix + k);
+        }
+        for k in 0..new_mid {
+            let p = prefix + k;
+            if k < old_mid {
+                fill(p, &slot.runs[p]);
+                slot.paras.set_row_data(p, row(p, &slot.runs[p]));
+            } else {
+                let runs = Rc::new(VecModel::default());
+                fill(p, &runs);
+                slot.paras.insert(p, row(p, &runs));
+                slot.runs.insert(p, runs);
+            }
+        }
+        for p in (0..prefix).chain(n - suffix..n) {
+            let o = slot.sent[if p < prefix { p } else { p + old_mid - new_mid }];
+            if o.2 != want[p].2 {
+                fill(p, &slot.runs[p]);
+            }
+            if o.1 != want[p].1 {
+                slot.paras.set_row_data(p, row(p, &slot.runs[p]));
+            }
+        }
+        slot.sent = want;
+
+        let marks: Vec<EditorMark> = ed
+            .selection_rects()
+            .into_iter()
+            .map(|r| mark(r, 0))
+            .chain(ed.preedit_rects().into_iter().map(|r| mark(r, 1)))
+            .collect();
+        slot.marks.set_vec(marks);
+        let items: Vec<EditorItem> = ed
+            .items()
+            .into_iter()
+            .map(|it| EditorItem {
+                x: it.rect.x,
+                y: it.rect.y,
+                w: it.rect.w,
+                h: it.rect.h,
+                kind: match it.kind {
+                    ItemKind::Reference => 0,
+                    ItemKind::Task { .. } => 1,
+                },
+                label: it.label.into(),
+                checked: matches!(it.kind, ItemKind::Task { checked: true }),
+                at: it.at as i32,
+                text_y: it.text_y,
+                text_size: it.text_style.size,
+                family: it.text_style.family.into(),
+            })
+            .collect();
+        if slot.items.iter().ne(items.iter().cloned()) {
+            slot.items.set_vec(items);
+        }
+        let view = EditorView {
+            paras: ModelRc::from(slot.paras.clone()),
+            marks: ModelRc::from(slot.marks.clone()),
+            items: ModelRc::from(slot.items.clone()),
+            caret: mark(ed.caret(), 0),
+            scroll: ed.scroll(),
+            content_height: ed.content_height(),
+            text: ed.source().into(),
+        };
+        drop(host);
+        views.set_row_data(i, view);
+    }
+}
+
+fn run(r: &super::layout::Run) -> EditorRun {
+    let TextStyle {
+        family,
+        size,
+        weight,
+        italic,
+        tone,
+    } = &r.style;
+    EditorRun {
+        x: r.x,
+        y: r.y,
+        text: r.text.as_str().into(),
+        family: family.as_str().into(),
+        size: *size,
+        weight: i32::from(*weight),
+        italic: *italic,
+        tone: *tone as i32,
+    }
+}
+
+fn mark(r: Rect, kind: i32) -> EditorMark {
+    EditorMark {
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+        kind,
+    }
+}

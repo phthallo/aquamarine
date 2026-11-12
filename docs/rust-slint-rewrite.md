@@ -417,6 +417,11 @@ wasm now and for iOS once a Mac is available.
       `docs/rewrite/performance-baseline.md`. The note editor in Phase 4
       waits for this.
       Result: spike in `docs/rewrite/spikes/editor-surface.md` recommends parley layout per paragraph drawn as Slint `Text` runs; typing a 2,016-word note costs 0.5 to 1.8 ms p95 in-process, 23 MB peak RSS, IME preedit and commit work through a hidden `TextInput`, and screen readers get no caret or selection yet.
+      Part 1 of 2 (model, surface, IME, inline items): done. `aquamarine_kit::editor` and `ui/kit/editor.slint`, with model tests in `crates/aquamarine-kit/src/editor/note/tests.rs` and the gallery stage, behaviour tests and reference in `crates/aquamarine-kit-gallery/tests/editor.rs`.
+      TODO part 2: expose the caret and selection to screen readers, and
+      add source mode. Owner decision 2026-11-12: the normal mode hides all
+      Markdown syntax (`**`, `` ` ``, `==`, `#`), including in the paragraph
+      being edited; source mode shows the raw Markdown.
 - [x] Keyboard shortcut registry, with conflict detection.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [x] Components from the kit spec, wrapping std-widgets where possible.

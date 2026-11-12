@@ -132,8 +132,11 @@ dependencies = [
 name = "aquamarine-kit"
 version = "0.1.0"
 dependencies = [
+ "aquamarine-core",
+ "comrak",
  "i-slint-compiler",
  "i-slint-core",
+ "parley",
  "serde",
  "serde_json",
  "slint",

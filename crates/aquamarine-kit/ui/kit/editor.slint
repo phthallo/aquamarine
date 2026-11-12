@@ -1,0 +1,246 @@
+// The note editor surface. Rust (aquamarine_kit::editor::EditorHost) lays
+// the Markdown out with parley and fills this editor's row of
+// `KitEditor.views` with positioned runs, selection, caret and inline items;
+// this file only draws them. A hidden TextInput on the caret takes typing,
+// input method composition and the clipboard.
+
+import { Theme, Region, ColorPalette } from "../theme.slint";
+import { Icon, IconName } from "base.slint";
+import { EditorView, EditorKey, KitEditor } from "editor-state.slint";
+
+export component NoteEditor {
+    // The number EditorHost::add returned for this editor.
+    in property <int> editor;
+    // What the note is, such as its title, for screen readers.
+    in property <string> label;
+    in property <Region> region: Region.main;
+
+    property <EditorView> view: KitEditor.views[root.editor];
+    property <ColorPalette> palette: Theme.at(root.region).palette;
+    // The hidden input holds the selected text for a copy or cut.
+    property <bool> staged;
+    // The editor is usually added after this component is created.
+    property <bool> added: KitEditor.views.length > root.editor;
+
+    public function focus-editor() {
+        ime.focus();
+    }
+
+    function tone(t: int) -> color {
+        if t == 1 {
+            return root.palette.ink-3;
+        }
+        if t == 2 {
+            return root.palette.link;
+        }
+        if t == 3 {
+            return root.palette.accent;
+        }
+        return root.palette.ink;
+    }
+
+    function unstage() {
+        if root.staged {
+            root.staged = false;
+            ime.text = "";
+            ime.set-selection-offsets(0, 0);
+        }
+    }
+
+    init => {
+        KitEditor.resized(root.editor, root.width, root.height);
+    }
+    changed added => {
+        KitEditor.resized(root.editor, root.width, root.height);
+    }
+    changed width => {
+        KitEditor.resized(root.editor, root.width, root.height);
+    }
+    changed height => {
+        KitEditor.resized(root.editor, root.width, root.height);
+    }
+
+    forward-focus: ime;
+
+    surface := FocusScope {
+        // The surface is the text field. Caret and selection are not exposed
+        // to screen readers yet.
+        accessible-role: text-input;
+        accessible-value: root.view.text;
+        accessible-label: root.label;
+        focus-on-click: false;
+
+        capture-key-pressed(e) => {
+            root.unstage();
+            if ime.preedit-text != "" {
+                return reject;
+            }
+            let outcome = KitEditor.key(root.editor, {
+                text: e.text,
+                alt: e.modifiers.alt,
+                control: e.modifiers.control,
+                shift: e.modifiers.shift,
+                meta: e.modifiers.meta,
+            });
+            if outcome == 1 {
+                return accept;
+            }
+            if outcome == 3 || outcome == 4 {
+                // The input copies or cuts its staged text when the key
+                // reaches it; a cut then reports an empty edit.
+                root.staged = true;
+                ime.text = KitEditor.selected-text(root.editor);
+                ime.select-all();
+            }
+            return reject;
+        }
+
+        // On the caret so the input method's candidate window opens there,
+        // and below the touch area so clicks on the caret reach the editor.
+        ime := TextInput {
+            x: root.view.caret.x;
+            y: root.view.caret.y - root.view.scroll;
+            width: 2px;
+            height: root.view.caret.h;
+            color: transparent;
+            selection-background-color: transparent;
+            selection-foreground-color: transparent;
+            text-cursor-width: 0px;
+            single-line: false;
+            accessible-role: none;
+            edited => {
+                let text = self.text;
+                root.staged = false;
+                self.text = "";
+                self.set-selection-offsets(0, 0);
+                KitEditor.typed(root.editor, text);
+            }
+            changed preedit-text => {
+                KitEditor.preedit(root.editor, self.preedit-text);
+            }
+        }
+
+        // Below the content, so the checkboxes in it take their own clicks.
+        area := TouchArea {
+            mouse-cursor: text;
+            pointer-event(e) => {
+                if e.button != PointerEventButton.left {
+                    return;
+                }
+                if e.kind == PointerEventKind.down {
+                    root.unstage();
+                    ime.focus();
+                    KitEditor.pointer(root.editor, 0, self.mouse-x, self.mouse-y, e.modifiers.shift, animation-tick());
+                } else if e.kind == PointerEventKind.up {
+                    KitEditor.pointer(root.editor, 2, self.mouse-x, self.mouse-y, false, animation-tick());
+                }
+            }
+            moved => {
+                if self.pressed {
+                    KitEditor.pointer(root.editor, 1, self.mouse-x, self.mouse-y, false, animation-tick());
+                }
+            }
+            scroll-event(e) => {
+                KitEditor.scrolled(root.editor, -e.delta-y);
+                accept
+            }
+        }
+
+        Rectangle {
+            clip: true;
+
+            content := Rectangle {
+                y: -root.view.scroll;
+                width: parent.width;
+                height: max(root.view.content-height, parent.height);
+
+                for m in root.view.marks: Rectangle {
+                    x: m.x;
+                    y: m.y;
+                    width: m.w;
+                    height: m.h;
+                    background: m.kind == 0 ? root.palette.selection-bg : root.palette.ink;
+                }
+
+                for p in root.view.paras: Rectangle {
+                    y: p.y;
+                    height: p.h;
+                    for r in p.runs: Text {
+                        x: r.x;
+                        y: r.y;
+                        text: r.text;
+                        font-family: r.family;
+                        font-size: r.size;
+                        font-weight: r.weight;
+                        font-italic: r.italic;
+                        color: root.tone(r.tone);
+                        wrap: no-wrap;
+                        accessible-role: none;
+                    }
+                }
+
+                for it in root.view.items: Rectangle {
+                    x: it.x;
+                    y: it.y;
+                    width: it.w;
+                    height: it.h;
+                    accessible-role: none;
+
+                    if it.kind == 0: Rectangle {
+                        border-radius: self.height / 2;
+                        background: root.palette.accent-soft;
+                        Text {
+                            x: (parent.width - self.width) / 2;
+                            y: it.text-y;
+                            text: it.label;
+                            font-family: it.family;
+                            font-size: it.text-size;
+                            color: root.palette.link;
+                            wrap: no-wrap;
+                            accessible-role: none;
+                        }
+                    }
+
+                    if it.kind == 1: Rectangle {
+                        border-radius: 3px;
+                        border-width: it.checked ? 0 : 1.5px;
+                        border-color: root.palette.ink-3;
+                        background: it.checked ? root.palette.accent : transparent;
+                        if it.checked: Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            name: IconName.check;
+                            color: root.palette.accent-ink;
+                            size: parent.width - 2px;
+                            weight: 3;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                ime.focus();
+                                KitEditor.toggle(root.editor, it.at);
+                            }
+                        }
+                    }
+                }
+
+                if ime.has-focus: Rectangle {
+                    x: root.view.caret.x;
+                    y: root.view.caret.y;
+                    width: root.view.caret.w;
+                    height: root.view.caret.h;
+                    background: root.palette.ink;
+                }
+            }
+        }
+
+        // Keeps scrolling while a drag holds the pointer above or below.
+        Timer {
+            interval: 40ms;
+            running: area.pressed && (area.mouse-y < 0 || area.mouse-y > root.height);
+            triggered => {
+                KitEditor.pointer(root.editor, 1, area.mouse-x, area.mouse-y, false, animation-tick());
+            }
+        }
+    }
+}

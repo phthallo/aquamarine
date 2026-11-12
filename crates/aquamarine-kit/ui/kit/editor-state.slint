@@ -1,0 +1,85 @@
+// What the note editor's Rust side (aquamarine_kit::editor) shows and the
+// events it takes. Every NoteEditor in a window reads its row of
+// `KitEditor.views`, picked by its `editor` number.
+
+// A run of text in one style. `y` is the top of the Text, relative to the
+// paragraph, so its baseline lands on the line's baseline.
+export struct EditorRun {
+    x: length,
+    y: length,
+    text: string,
+    family: string,
+    size: length,
+    weight: int,
+    italic: bool,
+    // 0 ink, 1 muted, 2 link, 3 accent
+    tone: int,
+}
+
+// One paragraph. Paragraphs far from the viewport have no runs.
+export struct EditorPara {
+    y: length,
+    h: length,
+    runs: [EditorRun],
+}
+
+export struct EditorMark {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // 0 selection, 1 input method composition underline
+    kind: int,
+}
+
+export struct EditorItem {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // 0 reference pill, 1 task checkbox
+    kind: int,
+    label: string,
+    checked: bool,
+    // Source offset of the item's Markdown, passed back by `toggle`.
+    at: int,
+    text-y: length,
+    text-size: length,
+    family: string,
+}
+
+export struct EditorView {
+    paras: [EditorPara],
+    marks: [EditorMark],
+    items: [EditorItem],
+    caret: EditorMark,
+    scroll: length,
+    content-height: length,
+    // The Markdown source, for screen readers.
+    text: string,
+}
+
+export struct EditorKey {
+    text: string,
+    alt: bool,
+    control: bool,
+    shift: bool,
+    meta: bool,
+}
+
+export global KitEditor {
+    in property <[EditorView]> views;
+
+    // 0: not an editor key, 1: handled, 2: let the hidden input take it,
+    // 3: copy and 4: cut the selection through the hidden input.
+    callback key(editor: int, key: EditorKey) -> int;
+    pure callback selected-text(editor: int) -> string;
+    callback typed(editor: int, text: string);
+    callback preedit(editor: int, text: string);
+    // kind 0 press, 1 move with the button held, 2 release. Coordinates are
+    // relative to the editor's top left.
+    callback pointer(editor: int, kind: int, x: length, y: length, shift: bool, time: duration);
+    callback toggle(editor: int, at: int);
+    callback resized(editor: int, width: length, height: length);
+    callback scrolled(editor: int, delta: length);
+}
