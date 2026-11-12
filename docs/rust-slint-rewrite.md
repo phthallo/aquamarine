@@ -416,6 +416,7 @@ wasm now and for iOS once a Mac is available.
       readers. A spike first measures typing latency against the targets in
       `docs/rewrite/performance-baseline.md`. The note editor in Phase 4
       waits for this.
+      Result: spike in `docs/rewrite/spikes/editor-surface.md` recommends parley layout per paragraph drawn as Slint `Text` runs; typing a 2,016-word note costs 0.5 to 1.8 ms p95 in-process, 23 MB peak RSS, IME preedit and commit work through a hidden `TextInput`, and screen readers get no caret or selection yet.
 - [x] Keyboard shortcut registry, with conflict detection.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [x] Components from the kit spec, wrapping std-widgets where possible.
