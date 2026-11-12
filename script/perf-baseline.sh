@@ -54,10 +54,14 @@ build_probe() {
   mkdir -p "$PROBE_DIR"
   if [ ! -x "$PROBE_DIR/perf-probe" ] || [ "$PROBE_SRC/perf-probe.c" -nt "$PROBE_DIR/perf-probe" ]; then
     need cc; need wayland-scanner
+    local vkbd="$PROBE_SRC/virtual-keyboard-unstable-v1.xml"
     wayland-scanner client-header "$PROTOCOL" "$PROBE_DIR/hyprland-toplevel-export-v1-client-protocol.h"
     wayland-scanner private-code "$PROTOCOL" "$PROBE_DIR/hyprland-toplevel-export-v1-protocol.c"
+    wayland-scanner client-header "$vkbd" "$PROBE_DIR/virtual-keyboard-unstable-v1-client-protocol.h"
+    wayland-scanner private-code "$vkbd" "$PROBE_DIR/virtual-keyboard-unstable-v1-protocol.c"
     cc -O2 -Wall -Wextra -I"$PROBE_DIR" -o "$PROBE_DIR/perf-probe" "$PROBE_SRC/perf-probe.c" \
-      "$PROBE_DIR/hyprland-toplevel-export-v1-protocol.c" -lwayland-client
+      "$PROBE_DIR/hyprland-toplevel-export-v1-protocol.c" "$PROBE_DIR/virtual-keyboard-unstable-v1-protocol.c" \
+      -lwayland-client -lxkbcommon
   fi
   if [ ! -f "$PROBE_DIR/keep-dumpable.so" ] || [ "$PROBE_SRC/keep-dumpable.c" -nt "$PROBE_DIR/keep-dumpable.so" ]; then
     need cc

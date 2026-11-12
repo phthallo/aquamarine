@@ -14,6 +14,14 @@
 //   perf-probe shot <address> <dir>       writes <dir>/frame-0000.ppm
 //
 // <address> is the window's hex address from `hyprctl -j clients`.
+//
+// With PERF_PROBE_KEYS=virtual, keys go through a zwp_virtual_keyboard_v1 on
+// the compositor the probe connects to instead, and reach whichever window
+// has keyboard focus there. Use it only against a nested Hyprland (see
+// docs/rewrite/performance-baseline.md), never the session someone is using.
+// sendshortcut moves keyboard focus to the window and back for every key,
+// which drops focus from a list row between presses, so keyboard
+// scrolling needs the virtual keyboard.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <poll.h>
@@ -28,8 +36,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "hyprland-toplevel-export-v1-client-protocol.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 
 // The export protocol's version 2 request names this interface; the probe
 // never uses it, so an empty definition satisfies the linker.
@@ -39,6 +49,10 @@ static struct wl_display *display;
 static struct wl_shm *shm;
 static struct hyprland_toplevel_export_manager_v1 *exporter;
 static uint32_t handle;
+static struct wl_seat *seat;
+static struct zwp_virtual_keyboard_manager_v1 *vkbd_manager;
+static struct zwp_virtual_keyboard_v1 *vkbd;
+static struct xkb_keymap *keymap;
 
 static double now_ms(void) {
   struct timespec t;
@@ -56,6 +70,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t name, cons
   if (!strcmp(interface, wl_shm_interface.name)) shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
   else if (!strcmp(interface, hyprland_toplevel_export_manager_v1_interface.name))
     exporter = wl_registry_bind(registry, name, &hyprland_toplevel_export_manager_v1_interface, version < 2 ? version : 2);
+  else if (!strcmp(interface, wl_seat_interface.name) && !seat) seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
+  else if (!strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name))
+    vkbd_manager = wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
 }
 static void global_remove(void *data, struct wl_registry *registry, uint32_t name) { (void)data; (void)registry; (void)name; }
 static const struct wl_registry_listener registry_listener = { global, global_remove };
@@ -208,13 +225,53 @@ static int hypr_send(const char *command) {
   if (write(fd, command, strlen(command)) < 0) die("cannot write to the Hyprland socket");
   return fd;
 }
+// Returned by send_key for a virtual key, which has no reply to read.
+#define VIRTUAL_KEY_SENT (1 << 30)
+
 static void hypr_reply(int fd) {
+  if (fd == VIRTUAL_KEY_SENT) return;
   char reply[256] = { 0 };
   ssize_t n = read(fd, reply, sizeof reply - 1);
   close(fd);
   if (n <= 0 || strncmp(reply, "ok", 2)) fprintf(stderr, "perf-probe: Hyprland answered \"%s\"\n", reply);
 }
+static void setup_virtual_keyboard(void) {
+  if (!seat || !vkbd_manager) die("the compositor offers no zwp_virtual_keyboard_manager_v1");
+  struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+  struct xkb_rule_names names = { .layout = "us" };
+  keymap = context ? xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+  if (!keymap) die("cannot build a keymap");
+  char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+  size_t size = strlen(text) + 1;
+  int fd = memfd_create("perf-probe-keymap", MFD_CLOEXEC);
+  if (fd < 0 || write(fd, text, size) != (ssize_t)size) die("cannot write the keymap");
+  free(text);
+  vkbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vkbd_manager, seat);
+  zwp_virtual_keyboard_v1_keymap(vkbd, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+  close(fd);
+  wl_display_roundtrip(display);
+}
+
+// Evdev code (xkb keycode - 8) of the unshifted key that produces `name`.
+static uint32_t evdev_code(const char *name) {
+  xkb_keysym_t sym = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
+  if (sym == XKB_KEY_NoSymbol) die("unknown key name");
+  for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap); code <= xkb_keymap_max_keycode(keymap); code++) {
+    const xkb_keysym_t *syms;
+    if (xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, &syms) > 0 && syms[0] == sym) return code - 8;
+  }
+  die("no key on the keymap produces that key name");
+  return 0;
+}
+
 static int send_key(const char *address, const char *key) {
+  if (vkbd) {
+    uint32_t code = evdev_code(key), time = (uint32_t)now_ms();
+    zwp_virtual_keyboard_v1_key(vkbd, time, code, WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_key(vkbd, time, code, WL_KEYBOARD_KEY_STATE_RELEASED);
+    wl_display_flush(display);
+    return VIRTUAL_KEY_SENT;
+  }
   char command[256];
   snprintf(command, sizeof command, "dispatch sendshortcut , %s, address:%s", key, address);
   return hypr_send(command);
@@ -413,6 +470,8 @@ int main(int argc, char **argv) {
   wl_registry_add_listener(registry, &registry_listener, NULL);
   wl_display_roundtrip(display);
   if (!shm || !exporter) die("the compositor offers no hyprland_toplevel_export_manager_v1");
+  const char *keys_mode = getenv("PERF_PROBE_KEYS");
+  if (keys_mode && !strcmp(keys_mode, "virtual")) setup_virtual_keyboard();
 
   if (!strcmp(argv[1], "type") && argc >= 4) {
     struct area area = { 0, 0, UINT32_MAX / 2, UINT32_MAX / 2 };

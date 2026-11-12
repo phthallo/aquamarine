@@ -212,7 +212,7 @@ Points where it stops and waits for the owner:
 No app code changes.
 
 - [x] Add a LICENSE file: GPL-3.0-or-later for the whole repo.
-- [ ] Performance baseline: build a release Tauri client and measure idle
+- [x] Performance baseline: build a release Tauri client and measure idle
       RSS (including the WebKit processes), cold start time, typing latency
       in a long note, and scrolling a long task list, plus the Rails
       server's RSS with its job worker. The earlier figure of
@@ -220,9 +220,9 @@ No app code changes.
       baseline. Set a target for each measure from the baseline. The targets
       are checked at the end of every later phase, and the rewrite is not
       finished until they are met.
-      Partial result: `docs/rewrite/performance-baseline.md`. Server, start
-      time, one idle memory run and end-of-note typing are in; scrolling and
-      the other typing cases are still to measure.
+      Result: `docs/rewrite/performance-baseline.md`: 348 MB idle PSS,
+      294 ms to window mapped, typing 11 to 19 ms over the native floor,
+      Rails 362 MB idle; targets set for each, plus the web download.
 - [x] Theme audit: list what the preset CSS in `theme_styles.ts` does beyond
       colour tokens, for every preset, to define the theme schema. The list
       under Themes was taken from the Spotify and Discord presets only.

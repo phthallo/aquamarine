@@ -76,6 +76,27 @@ creates a 60 Hz output with no screen at the laptop's resolution and scale,
 so with `WORKSPACE` set the measured window renders normally without
 covering the owner's screen.
 
+**Nested compositor.** The client results from 2026-11-12 were taken in a
+second Hyprland running as a window inside the owner's session, so no key
+or frame of the measurement touched the owner's own seat. The nested
+instance was started from the owner's Hyprland onto a headless output, with
+its own private bus, and every script command was run with that instance's
+`HYPRLAND_INSTANCE_SIGNATURE` and `WAYLAND_DISPLAY`:
+
+```
+hyprctl output create headless PERFNEST   # 2560x1600@60, workspace 6
+hyprctl dispatch exec '[workspace 6 silent; float; size 2256 1504; move 0 0] \
+  env -u HYPRLAND_INSTANCE_SIGNATURE HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_SD_NOTIFY=1 \
+  dbus-run-session --config-file=script/perf-probe/private-bus.conf -- Hyprland -c nested.conf'
+```
+
+`nested.conf` sets `monitor = , 2256x1504@60, 0x0, 1.33` (the laptop's
+resolution and scale), turns off Xwayland, animations, the logo and the
+splash, and nothing else. The app's window was 1100x740 (1463x984 buffer
+pixels), as before. Afterwards:
+`hyprctl -i <nested signature> dispatch exit` and
+`hyprctl output remove PERFNEST`.
+
 **Cold start.** The script starts the app through `hyprctl dispatch exec`,
 so window rules place it, and polls `hyprctl -j clients` every 10 ms until a
 mapped window with the app's pid appears. The figure is the time from the
@@ -88,8 +109,11 @@ and then reads memory, with the app signed in and showing Today.
 
 **Typing latency.** `script/perf-baseline.sh type` runs
 `script/perf-probe/perf-probe.c`. It sends keys with Hyprland's
-`sendshortcut` dispatcher, which delivers the key to the window without
-taking keyboard focus from whatever the owner is using. Frames come from
+`sendshortcut` dispatcher, which delivers the key to one window by address.
+It moves keyboard focus to that window for the key and back, which a text
+editor's caret survives (see Scrolling for where it does not). Since
+2026-11-12 it runs against the nested compositor above, never the owner's
+session. Frames come from
 `hyprland-toplevel-export-v1`, captured back to back, so the compositor draws
 at 60 Hz. Each press is sent at a random time in the refresh cycle, 300 to
 600 ms after the previous change. The probe waits for the first frame whose
@@ -108,10 +132,20 @@ own latency, which a native app pays too. GNOME Text Editor, a native GTK 4
 app, measured the same way, is the floor for this machine.
 
 **Scrolling.** `script/perf-baseline.sh scroll` holds a key down in effect
-(Down or Page_Down at a steady rate through `sendshortcut`), captures every
-frame, and reports how many frames changed against what a 60 Hz display
-could show, the longest gap between changed frames, and the time from each
-press to the next changed frame. Touchpad scrolling could not be automated:
+(Down or Page_Down at a steady rate), captures every frame, and reports how
+many frames changed against what a 60 Hz display could show, the longest gap
+between changed frames, and the time from each press to the next changed
+frame. With a frames directory it also saves every changed frame, which
+were checked for blank rows by looking for a uniform 160x160 px block in the
+list area. Keys go through `sendshortcut` by default, but `sendshortcut`
+moves keyboard focus to the window and back for each key, and the client
+then loses focus on the task row after every press, so the list never moves
+past the first row. With `PERF_PROBE_KEYS=virtual` the probe sends keys
+through a `zwp_virtual_keyboard_v1` on the compositor it connects to
+instead. That keyboard types into whichever window has focus, so it is only
+for the nested compositor above. The 2026-11-12 scroll runs used it, with
+Down at 30 presses a second for 5 s, after Down had focused the first row.
+Touchpad scrolling could not be automated:
 on Hyprland 0.55.2, axis events from a `zwlr_virtual_pointer_v1` scrolled
 neither the client nor GNOME Text Editor, and the virtual pointer moves the
 owner's own cursor, so the owner's touchpad and clicks reached the measured
@@ -167,84 +201,109 @@ Per process, idle after the load:
 
 Postgres is not included in these figures.
 
-### Client (measured 2026-11-11, incomplete)
+### Client (measured 2026-11-12)
 
-The release build from the Build section ran against the server above (port
-3999, the perf databases), signed in to a throwaway profile, with its window
-at 1100x740 on a headless 60 Hz output at scale 1.33. The machine was in use
-at the same time (browsers, an editor, other agents), with swap full for most
-of the session. Measuring stopped early because the machine ran short of
-memory, so some measures have one run or none.
+The release build from the Build section ran in the nested compositor (see
+Method) against the server above (port 3999, the perf databases), signed in
+to a throwaway profile that opens on Today. Every measured step ran under
+the heavy-job lock with at least 6 GB of memory available.
 
-Start and idle memory. Runs A1 to A3 ran under heavy memory pressure (the
-kernel's "full" pressure averaged about 39% over 60 s, swap full); B1 ran
-with pressure near 0 and no swap in use. A3 lost pages to reclaim and does
-not count.
+**Start and idle memory**, five runs in a row with the machine otherwise
+quiet (load average about 1). No run had app memory in swap, and the
+kernel's "full" memory pressure was 0.00% in every run, so all five count.
+Every start was warm (binary and profile in the page cache).
 
-| Run | Start to window mapped | Idle RSS total | Idle PSS total | Counts |
-|---|---|---|---|---|
-| A1 | 382 ms | 595.0 MB | 400.7 MB | start only |
-| A2 | 483 ms | 566.8 MB | 355.6 MB | start only |
-| A3 | 468 ms | 261.1 MB | 224.0 MB | no |
-| B1 | 409 ms | 658.4 MB | 468.0 MB | yes |
-| B2 | 304 ms | stopped | stopped | start only |
+| Run | Start to window mapped | Idle RSS total | Idle PSS total |
+|---|---|---|---|
+| 1 | 312 ms | 560.4 MB | 348.0 MB |
+| 2 | 305 ms | 569.7 MB | 354.3 MB |
+| 3 | 294 ms | 560.8 MB | 344.2 MB |
+| 4 | 289 ms | 563.6 MB | 351.0 MB |
+| 5 | 290 ms | 563.1 MB | 346.2 MB |
+| **Median** | **294 ms** | **563.1 MB** | **348.0 MB** |
 
-- Start to window mapped: median 409 ms over the five runs (304 to 483 ms).
-  Every run was warm (binary and profile in the page cache).
-- Idle memory, B1, per process:
+Per process, median of the five runs:
 
-  | Process | RSS | PSS |
-  |---|---|---|
-  | aquamarine (Rust and GTK) | 188.3 MB | 110.8 MB |
-  | WebKitWebProcess | 392.6 MB | 315.4 MB |
-  | WebKitNetworkProcess | 77.4 MB | 41.9 MB |
-  | Total | 658.4 MB | 468.0 MB |
+| Process | RSS | PSS |
+|---|---|---|
+| aquamarine (Rust and GTK) | 180.0 MB | 91.8 MB |
+| WebKitWebProcess | 319.9 MB | 229.8 MB |
+| WebKitNetworkProcess | 63.0 MB | 26.4 MB |
 
-  One clean run is not a median. Retake the three runs on a quiet machine
-  before Phase 1 compares against this.
+Five earlier runs the same day, with other agents' browsers and Ruby
+processes keeping the load average at 8 to 11 and memory pressure above
+zero, gave a median of 386 ms to window mapped and 283.3 MB PSS. They do not
+count. The single clean run from 2026-11-11 (468 MB PSS, on the owner's
+session with swap full earlier) is also superseded.
 
-Typing, end of the long note (cursor at the end of the last paragraph above
-the footer), 12 presses, after an exploratory warm-up. This run was not
-taken under the heavy-job lock.
+**Typing**, 40 presses per case, `m` and BackSpace in turn, in the client's
+rich editor in edit mode. "Start" is the first heading of the long note,
+"end" is the last quote of section 150 (Ctrl+End puts the caret behind the
+footer), "short" is the end of the short note. The floor is GNOME Text
+Editor with the same files. Load average is for the run.
 
-| Editor | n | Min | Median | p90 | Max |
-|---|---|---|---|---|---|
-| Client, key to frame received | 12 | 31.9 ms | 39.7 ms | 54.0 ms | 55.2 ms |
-| Client, key to compositor stamp | 12 | 28.7 ms | 36.5 ms | 50.7 ms | 52.2 ms |
-| GNOME Text Editor (floor), key to frame received | 12 | 10.1 ms | 26.5 ms | 65.1 ms | 69.3 ms |
-| GNOME Text Editor (floor), key to compositor stamp | 12 | 4.1 ms | 20.7 ms | 54.2 ms | 60.2 ms |
+| Case | Editor | Load | Min | Median | p90 | Max | Median, compositor stamp |
+|---|---|---|---|---|---|---|---|
+| Long note, start | Client | 0.9 | 31.1 ms | 44.9 ms | 50.5 ms | 56.3 ms | 41.5 ms |
+| Long note, start | Floor | 1.0 | 13.2 ms | 25.9 ms | 35.7 ms | 37.7 ms | 21.0 ms |
+| Long note, end | Client | 1.5 | 22.2 ms | 40.9 ms | 55.1 ms | 61.8 ms | 36.3 ms |
+| Long note, end | Floor | 9 to 11 | 16.4 ms | 29.6 ms | 36.8 ms | 43.0 ms | 23.9 ms |
+| Short note | Client | 10 | 16.2 ms | 38.9 ms | 52.9 ms | 59.8 ms | 34.9 ms |
+| Short note | Floor | 9 to 11 | 16.3 ms | 27.2 ms | 34.3 ms | 55.9 ms | 21.6 ms |
 
-The client is about 13 to 16 ms slower than the native floor at the median,
-about one frame. With 12 presses the medians are good to about ±8 ms, so
-take this as a first reading, not the baseline. The first keystroke after
-opening the long note took 888 ms in an earlier exploratory run, while the
-web process was still laying out the note.
+Min, median, p90 and max are key to frame received. The client is 19 ms
+(start), 11 ms (end) and 12 ms (short) slower than the floor at the median,
+about one frame. The start of the long note is the slowest case. Taken
+earlier under load 2.6, it gave a median of 47.1 ms, so load moves these
+figures by a few milliseconds at most.
 
-Not measured:
+**Scrolling the 500-task list by keyboard**, three runs of Down held at 30
+presses a second for 5 s (150 presses), with the virtual keyboard.
 
-- Typing at the start of the long note, and in the short note.
-- Typing with 30 or more presses per case, which the baseline needs.
-- Scrolling the 500-task list: repeated frames, longest gap, blank rows.
-  `script/perf-baseline.sh scroll` is written but has not been run.
+| Run | Changed frames | Gaps over 25 ms | Longest gap | Press to next changed frame: median | p90 | max |
+|---|---|---|---|---|---|---|
+| 1 | 128 in 5583 ms | 96 | 666.6 ms | 21.0 ms | 68.6 ms | 196.3 ms |
+| 2 | 143 in 5650 ms | 121 | 666.6 ms | 7.7 ms | 40.1 ms | 125.4 ms |
+| 3 | 146 in 5284 ms | 117 | 166.5 ms | 32.2 ms | 49.8 ms | 166.3 ms |
+
+- At 30 presses a second a moving focus ring can change at most every
+  other 60 Hz frame, so most gaps of 33 ms are the key rate, not the app.
+  The figures that matter are the longest gap and the press-to-frame p90.
+- Blank rows: run 1 saved its 129 changed frames, and none had a uniform
+  160x160 px block in the list area. A synthetic all-white frame confirmed
+  the check finds one.
+- The run did not reach the end of the list. In saved frames the focus ring
+  went down 10 to 20 rows, then the list jumped back to the top with the
+  first row focused, several times per run. The client has no handler that
+  moves focus there, and pausing the perf server did not stop it. It may be
+  an effect of the nested window never having focus in the owner's session,
+  or a real client bug; it has not been checked on a normal desktop. The
+  longest gaps may come from these jumps.
+- PageDown does nothing in the task list: `listKey` in `src/keys.ts` handles
+  only arrows, `j`/`k`, Home and End, and the scroll container does not take
+  focus, so there is no PageDown baseline.
+
+**Not measured:**
+
+- Scrolling the whole 500-task list in one run, because of the focus jumps
+  above.
 - Touchpad (finger) scrolling, which cannot be automated here (see Method).
+- Cold start from an empty page cache. Dropping caches needs root and
+  affects the whole machine.
+- The server was not measured again; the 2026-11-11 table above stands.
 
-## Proposed targets
+## Targets
 
-These are proposals. The client numbers above support the memory, start
-and typing targets (468 MB PSS idle, 409 ms to window mapped, about 13 ms
-over the native floor at the median). They become final once the missing
-client measures are taken.
+The targets are checked at the end of every later phase, against the
+baselines in this table.
 
-| Measure | Proposed target |
-|---|---|
-| Client idle PSS | At most a third of the Tauri baseline, and under 150 MB |
-| Client start to window mapped | No slower than the Tauri baseline, and under 300 ms on a warm start |
-| Client start to first painted screen | Under 500 ms on a warm start (Slint draws the first frame itself, so this can be measured from the app in Phase 1) |
-| Typing latency | Median within 8 ms (half a frame at 60 Hz) of the native editor floor, at any position in the long note |
-| Scrolling 500 tasks | Under 1% repeated frames, no gap over 50 ms, no blank rows |
-| Server idle PSS, with the job runner | Under 60 MB for the axum process including its job runner, against 362 MB idle for Rails and Solid Queue |
-| Server PSS after the request load above | Under 100 MB, against 547 MB for Rails |
-
-The Slint web app's wasm download size gets its own target in Phase 1, once
-the first wasm spike shows what Slint, the kit and `aquamarine-core` cost. For
-reference, the current frontend's JavaScript and CSS are 604 KiB gzipped.
+| Measure | Baseline | Target |
+|---|---|---|
+| Client idle PSS | 348 MB | Under 115 MB, a third of the baseline |
+| Client start to window mapped, warm | 294 ms | Under 250 ms |
+| Client start to first painted screen, warm | not measured (the web view paints after the window maps) | Under 500 ms; Slint draws the first frame itself, so the app can report this from Phase 1 |
+| Typing latency, median | 11 to 19 ms over the floor | Within 8 ms (half a frame at 60 Hz) of GNOME Text Editor, in all three cases above |
+| Scrolling 500 tasks, Down held at 30 per second | p90 40 to 69 ms press to frame, longest gap 166 to 667 ms, no blank rows seen | Focus reaches row 500; press to next changed frame p90 under 33 ms; no gap between changed frames over 50 ms; no blank rows |
+| Server idle PSS, with the job runner | 362 MB | Under 60 MB for the axum process including its job runner |
+| Server PSS after the request load above | 547 MB | Under 100 MB |
+| Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 1.5 MiB brotli and at most 2 MiB gzip: wasm, JS glue and any font the first screen needs (from `docs/rewrite/spikes/web.md`). The CI build reports the brotli size and fails over the target. |
