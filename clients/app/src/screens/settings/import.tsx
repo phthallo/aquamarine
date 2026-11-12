@@ -22,9 +22,7 @@ export function Import(props: { store: Store }) {
     if (!files.length) return;
     setBusy(true);
     await attempt(async () => {
-      const result = await props.store.api.importNotes(files);
-      note(summary(result));
-      if (result.created || result.updated) await props.store.refresh();
+      note(summary(await props.store.importNotes(files)));
     });
     setBusy(false);
   }

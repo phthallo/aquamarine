@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { createHash } from "node:crypto";
+import { File as NodeFile } from "node:buffer";
+import { zipSync } from "fflate";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
@@ -742,6 +744,28 @@ describe("end-to-end encrypted note bodies", () => {
     expect(store.linkTarget("JOURNAL")?.id).toBe(id);
     expect(store.backlinksOf(store.pages.get(id)!).map((p) => p.id)).toEqual(["bob"]);
     expect(store.backlinksOf(store.pages.get("bob")!).map((p) => p.id)).toEqual([id]);
+  });
+
+  it("imports a vault on this device and sends its notes only as ciphertext", async () => {
+    const { server, store, id } = await encryptedPage("old text");
+    // Copied into this realm's Uint8Array, which fflate checks for; the
+    // encoders here answer another realm's.
+    const u8 = (s: string) => new Uint8Array(Buffer.from(s));
+    const zip = zipSync({
+      "Trips/Oslo.md": u8("Fjords with [[Diary]]"),
+      "Diary.md": u8("new text"),
+      ".obsidian/workspace.md": u8("hidden"),
+      "Trips/photo.png": u8("png")
+    });
+    const from = server.state.requests.length;
+    // Node's File: jsdom's has no arrayBuffer().
+    expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 1, skipped: 0 });
+    const oslo = store.pageByTitle("Oslo")!;
+    expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
+    expect(store.pages.get(id)!.body).toBe("new text");
+    const sent = server.state.requests.slice(from);
+    expect(sent.map((r) => r.path)).not.toContain("/settings/import");
+    expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
   });
 
   it("makes the daily note on this device, since the server cannot find it by its encrypted title", async () => {

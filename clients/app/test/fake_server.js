@@ -253,7 +253,9 @@ export function fakeServer(options = {}) {
       return json(pages.map(({ body: _b, ...p }) => p));
     }
     if (path === "/pages" && method === "POST") {
-      const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z" };
+      // A sealed page keeps the id its ciphertext was bound to, and answers its text null.
+      const sealed = body.ciphertext ? { id: body.id, ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
+      const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
       state.pages.push(page);
       return json(page, 201);
     }

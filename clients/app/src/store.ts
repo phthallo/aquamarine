@@ -1,12 +1,13 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
+import type { ImportResult, OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
+import { readVault } from "./vault_import";
 import type { PublishedText } from "./api";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
@@ -156,6 +157,9 @@ export class Store extends EventTarget {
   private _resealed = new WeakSet<Entry>();
   // The last load of encrypted pages, which gives this device their titles.
   private _encryptedLoad: Promise<void> | null = null;
+  // While true, queued writes are stored and sent once at the end, so an
+  // import of thousands of notes does not write the snapshot for each one.
+  private _batching = false;
   // The snapshot as last written to storage.
   private _snapshot: string | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
@@ -678,6 +682,7 @@ export class Store extends EventTarget {
   // Queues an entry and starts a flush. The local change is already made.
   private enqueue(entry: Entry) {
     this.outbox.push(entry);
+    if (this._batching) return;
     this.snapshot();
     this.changed();
     this.flush();
@@ -1276,6 +1281,59 @@ export class Store extends EventTarget {
     const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
     const body = template?.body ? renderTemplate(template.body, date, date) : "";
     return this.createPage(date, body, folder.id);
+  }
+
+  // An Obsidian vault: a zip or .md files. Folders become folders, and a note
+  // whose title is already in the same folder is updated. Encrypted notes
+  // are imported here, as the server cannot write pages it cannot read.
+  async importNotes(files: File[]): Promise<ImportResult> {
+    if (!(await this.encryptsPages())) {
+      const result = await this.api.importNotes(files);
+      if (result.created || result.updated) await this.refresh();
+      return result;
+    }
+    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+    const { notes, skipped } = await readVault(files);
+    // Titles and bodies are only known once the encrypted pages are open here.
+    await this._encryptedLoad;
+    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
+    const folders = new Map<string, Page>();
+    const existing = new Map<string, Page>();
+    for (const p of this.pages.values()) {
+      if (p.archived_at) continue;
+      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
+      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
+    }
+    const result: ImportResult = { created: 0, updated: 0, skipped };
+    this._batching = true;
+    try {
+      for (const note of notes) {
+        let parent: string | null = null;
+        for (const name of note.folders) {
+          const k = key(parent, name);
+          let folder = folders.get(k);
+          if (!folder) folders.set(k, (folder = this.createPage(name, "", parent, "folder")));
+          parent = folder.id;
+        }
+        const k = key(parent, note.title);
+        const page = existing.get(k);
+        if (page) {
+          if (page.body !== note.body) await this.updatePage(page.id, { body: note.body });
+          result.updated++;
+        } else {
+          const created = this.createPage(note.title, note.body, parent);
+          existing.set(k, created);
+          if (!folders.has(k)) folders.set(k, created);
+          result.created++;
+        }
+      }
+    } finally {
+      this._batching = false;
+      this.snapshot();
+      this.changed();
+    }
+    await this.flush();
+    return result;
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
