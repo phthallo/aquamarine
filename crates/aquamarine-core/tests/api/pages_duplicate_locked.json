@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/duplicate",
+  "status": 403,
+  "request": {},
+  "response": {
+    "error": "this page is end-to-end encrypted; copy it on a device that holds the key",
+    "locked": true
+  }
+}

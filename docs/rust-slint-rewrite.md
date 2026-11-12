@@ -366,8 +366,11 @@ wasm now and for iOS once a Mac is available.
       corpus in `tests/markdown/`, and the differences from the client are
       listed in `tests/markdown.rs`. Publishing keeps only fences after a
       blank line as typed, as `publication.rb` does.
-- [ ] API types as serde structs, replacing the hand-kept `types.ts` and
+- [x] API types as serde structs, replacing the hand-kept `types.ts` and
       `serializer.rb` pairing. Round-trip real responses from the Rails API.
+      Result: `aquamarine_core::api` round-trips 163 fixtures captured from
+      the Rails API (`tests/api/`), and `tests/api.rs` gives every `/api/v1`
+      route a fixture or a reason it has none.
 - [ ] Store, sync, workspace folder and link index, ported from `store.ts`,
       `vault.ts` and `link_index.ts`.
 
@@ -481,6 +484,9 @@ and the Rails tests. There is no client CI. Add Rust jobs:
 - `cargo audit`.
 - `cargo mutants` on changed code.
 - The kit gallery's visual regression.
+- While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
+  against a throwaway database and fail if any fixture changes, so the API
+  types cannot drift from the server.
 
 ## Checks on every change
 

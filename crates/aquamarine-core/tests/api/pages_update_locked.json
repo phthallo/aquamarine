@@ -1,0 +1,12 @@
+{
+  "method": "PATCH",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe",
+  "status": 403,
+  "request": {
+    "title": "Plain title"
+  },
+  "response": {
+    "error": "pages are end-to-end encrypted, and this request does not carry their key",
+    "locked": true
+  }
+}

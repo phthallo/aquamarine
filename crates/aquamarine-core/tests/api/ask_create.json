@@ -1,0 +1,43 @@
+{
+  "method": "POST",
+  "path": "/ask",
+  "status": 422,
+  "request": {
+    "question": "What did I plant?"
+  },
+  "response": {
+    "error": "The model key was rejected. Check it in Settings > Ask.",
+    "sources": [
+      {
+        "id": "661f6e13-5e56-4c5a-9c32-a28a85477afd",
+        "title": "Imported",
+        "icon": null
+      },
+      {
+        "id": "b11fdf0f-f6cd-4e60-9fde-2c08e79675c0",
+        "title": "2026-11-12",
+        "icon": null
+      },
+      {
+        "id": "f0a53b4a-2106-4561-8b74-f9717eb1cbc2",
+        "title": "Ideas",
+        "icon": "🌱"
+      },
+      {
+        "id": "ff4967bf-a92f-4f63-9c01-516f32e7edbe",
+        "title": "Ideas",
+        "icon": "🌱"
+      },
+      {
+        "id": "1861be7a-7103-4f85-af8c-7a44544e4dc6",
+        "title": "Old title",
+        "icon": null
+      },
+      {
+        "id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+        "title": "Diary",
+        "icon": null
+      }
+    ]
+  }
+}

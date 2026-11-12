@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 // As GET /identity_key sends it. Untrusted until its signatures are checked.
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct IdentityKey {
     pub id: String,
     pub identity_id: String,

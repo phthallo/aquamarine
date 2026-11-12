@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "path": "/extensions/recipes/records/recipes",
+  "status": 201,
+  "request": {
+    "id": "a7f7c4b8-f7cf-4949-9048-dff01fd197a1",
+    "ciphertext": "v1.SOITLhfq15S69vOU.IZgSNCEZWhB0ImkUP2QFFHtkJWn-GqpR9QRh5jXRKw",
+    "key_version": 1
+  },
+  "response": {
+    "id": "a7f7c4b8-f7cf-4949-9048-dff01fd197a1",
+    "extension_id": "recipes",
+    "collection": "recipes",
+    "created_at": "2026-11-12T09:12:01.935Z",
+    "updated_at": "2026-11-12T09:12:01.935Z",
+    "ciphertext": "v1.SOITLhfq15S69vOU.IZgSNCEZWhB0ImkUP2QFFHtkJWn-GqpR9QRh5jXRKw",
+    "key_version": 1
+  }
+}

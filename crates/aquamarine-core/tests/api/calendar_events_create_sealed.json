@@ -1,0 +1,31 @@
+{
+  "method": "POST",
+  "path": "/calendar_events",
+  "status": 201,
+  "request": {
+    "id": "3afd6e35-1245-41f3-8c4f-1b411dc787a7",
+    "starts_at": "2026-11-12T18:00:00Z",
+    "ends_at": "2026-11-12T19:00:00Z",
+    "ciphertext": "v1.7DQygArq0A9zEsBs.qs_fzV5aq-b812WzMSb_xcJ0HwsQx0pQR6ENIyC655xtlu0WKidnTLgPo7zFZtnzhc_1iJzlC7r_l-z231WdynBu94lfBtQ0dhgVN7fFCARM_Hs",
+    "key_version": 1
+  },
+  "response": {
+    "id": "3afd6e35-1245-41f3-8c4f-1b411dc787a7",
+    "title": null,
+    "starts_at": "2026-11-12T18:00:00.000Z",
+    "ends_at": "2026-11-12T19:00:00.000Z",
+    "all_day": false,
+    "location": null,
+    "meeting_url": null,
+    "source": "aquamarine",
+    "task_id": null,
+    "extension_id": null,
+    "record_id": null,
+    "recurrence": null,
+    "updated_at": "2026-11-12T09:12:01.544Z",
+    "tags": [],
+    "record_refs": null,
+    "ciphertext": "v1.7DQygArq0A9zEsBs.qs_fzV5aq-b812WzMSb_xcJ0HwsQx0pQR6ENIyC655xtlu0WKidnTLgPo7zFZtnzhc_1iJzlC7r_l-z231WdynBu94lfBtQ0dhgVN7fFCARM_Hs",
+    "key_version": 1
+  }
+}

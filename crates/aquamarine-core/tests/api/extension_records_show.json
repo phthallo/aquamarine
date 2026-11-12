@@ -1,0 +1,18 @@
+{
+  "method": "GET",
+  "path": "/extensions/people/records/people/7f73f511-80dc-46ee-b740-81f42efa8db7",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "7f73f511-80dc-46ee-b740-81f42efa8db7",
+    "extension_id": "people",
+    "collection": "people",
+    "created_at": "2026-11-12T09:11:54.500Z",
+    "updated_at": "2026-11-12T09:11:54.595Z",
+    "data": {
+      "name": "Lee",
+      "birthday": "--04-12",
+      "nickname": "L"
+    }
+  }
+}

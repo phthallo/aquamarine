@@ -1,0 +1,26 @@
+{
+  "method": "GET",
+  "path": "/extensions/recipes/records/recipes",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "a7f7c4b8-f7cf-4949-9048-dff01fd197a1",
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "created_at": "2026-11-12T09:12:01.935Z",
+      "updated_at": "2026-11-12T09:12:01.935Z",
+      "ciphertext": "v1.SOITLhfq15S69vOU.IZgSNCEZWhB0ImkUP2QFFHtkJWn-GqpR9QRh5jXRKw",
+      "key_version": 1
+    },
+    {
+      "id": "84f20230-5900-449b-a81d-ba67f82b26ad",
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "created_at": "2026-11-12T09:11:54.707Z",
+      "updated_at": "2026-11-12T09:12:01.888Z",
+      "ciphertext": "v1.3mB5-kh_0fEjNRNR.Mg_-dNWvZfP1p9-UrA6bWbMSf1MSxsp0UkakMpTa0FRjxDkJVr5GRXsCBRef4-lNa1_Fj9N4uw_IsDnf6dgq4qn-kNgKSDSXue6o21JZj3ewIEf_",
+      "key_version": 1
+    }
+  ]
+}

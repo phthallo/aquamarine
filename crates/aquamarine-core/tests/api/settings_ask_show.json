@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/settings/ask",
+  "status": 200,
+  "request": null,
+  "response": {
+    "ai_enabled": true,
+    "ai_model": "claude-sonnet-4-5",
+    "key_set": true,
+    "key_hint": "fake-key-hint"
+  }
+}

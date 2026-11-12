@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/publication/check",
+  "status": 200,
+  "request": null,
+  "response": {
+    "items": []
+  }
+}

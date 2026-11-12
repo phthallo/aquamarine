@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/pages",
+  "status": 201,
+  "request": {
+    "title": "Diary",
+    "body": "---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[[people/7f73f511-80dc-46ee-b740-81f42efa8db7]]",
+    "kind": "page",
+    "parent_id": "3b0962f0-e846-4e24-9521-d550cf8c632d"
+  },
+  "response": {
+    "id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+    "kind": "page",
+    "title": "Diary",
+    "icon": null,
+    "body": "---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[[people/7f73f511-80dc-46ee-b740-81f42efa8db7]]",
+    "parent_id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:11:56.185Z",
+    "tags": [
+      "friends"
+    ],
+    "links": [
+      "Ideas",
+      "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+    ],
+    "aliases": [
+      "Log"
+    ],
+    "category": null,
+    "date": null,
+    "publication": null
+  }
+}

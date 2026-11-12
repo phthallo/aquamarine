@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/tasks/autoplan",
+  "status": 200,
+  "request": {
+    "from": "2026-11-12",
+    "to": "2026-11-13"
+  },
+  "response": {
+    "date": "2026-11-12",
+    "from": "2026-11-12",
+    "to": "2026-11-13",
+    "planned": 3
+  }
+}

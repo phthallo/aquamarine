@@ -1,0 +1,22 @@
+{
+  "method": "POST",
+  "path": "/session",
+  "status": 201,
+  "request": {
+    "code": "fake-code",
+    "device_name": "Phone"
+  },
+  "response": {
+    "token": "fake-token",
+    "user": {
+      "id": "7641189e-35b7-463d-b80e-f31a08154b33",
+      "name": "Kim"
+    },
+    "accounts": [
+      {
+        "id": "ade724a4-4b12-4f9e-84fe-51f130e55528",
+        "name": "Kim's workspace"
+      }
+    ]
+  }
+}

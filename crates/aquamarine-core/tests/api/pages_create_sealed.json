@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/pages",
+  "status": 201,
+  "request": {
+    "id": "a3c4dde8-d279-4c0b-ab22-c77d95a4929b",
+    "kind": "page",
+    "ciphertext": "v1.TmE29Jm19KVHj7wc.QAsv8CFkVEs7Ib8xATMEQECZxtHu-UE7x2yQ2Z2u4qpYYyA2cF-dExGmHk6Tmz1m7bXTk9v5_A1-Pnk",
+    "key_version": 1,
+    "tag_names": "private",
+    "category": "",
+    "date": null
+  },
+  "response": {
+    "id": "a3c4dde8-d279-4c0b-ab22-c77d95a4929b",
+    "kind": "page",
+    "title": null,
+    "icon": null,
+    "body": null,
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:12:00.917Z",
+    "tags": [
+      "private"
+    ],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null,
+    "ciphertext": "v1.TmE29Jm19KVHj7wc.QAsv8CFkVEs7Ib8xATMEQECZxtHu-UE7x2yQ2Z2u4qpYYyA2cF-dExGmHk6Tmz1m7bXTk9v5_A1-Pnk",
+    "key_version": 1
+  }
+}

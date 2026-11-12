@@ -1,0 +1,22 @@
+{
+  "method": "POST",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/publication/check",
+  "status": 200,
+  "request": {
+    "title": "Ideas",
+    "body": "Grow beans, see [[Diary]]",
+    "link_targets": {
+      "diary": "f4962dc3-5b98-4a38-9308-68784cd8493e"
+    }
+  },
+  "response": {
+    "items": [
+      {
+        "kind": "link",
+        "title": "Diary",
+        "reason": "private",
+        "blocking": true
+      }
+    ]
+  }
+}

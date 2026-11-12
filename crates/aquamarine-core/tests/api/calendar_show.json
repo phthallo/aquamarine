@@ -1,0 +1,237 @@
+{
+  "method": "GET",
+  "path": "/calendar",
+  "status": 200,
+  "request": null,
+  "response": {
+    "from": "2026-11-12",
+    "to": "2026-11-13",
+    "today": "2026-11-12",
+    "hours": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+    ],
+    "days": [
+      {
+        "date": "2026-11-12",
+        "events": [
+          {
+            "id": "da716cd0-33de-43ce-a248-4d889e98f27c",
+            "title": null,
+            "starts_at": "2026-11-12T12:00:00.000Z",
+            "ends_at": "2026-11-12T13:00:00.000Z",
+            "all_day": false,
+            "location": null,
+            "meeting_url": null,
+            "source": "aquamarine",
+            "task_id": null,
+            "extension_id": null,
+            "record_id": null,
+            "recurrence": null,
+            "updated_at": "2026-11-12T09:12:01.593Z",
+            "tags": [
+              "friends"
+            ],
+            "record_refs": null,
+            "ciphertext": "v1.5fOV8a1nht6KIzSo.hsVYgncqc-T--O85_z0tLr3jty6HN4_Hr7c9bslanT7V5ZgVKJHkp0xeJoSQBXmY6CUHhjF3nhEnBr0i-zCQ0N28wgjQ7b385f_OGajEBMiS56GFX0ZVxzaff-uOWOkoYqF5oeqEghoOr-MowuTmJH4q-t-_Zws9UByx3NlBmQQ",
+            "key_version": 1
+          },
+          {
+            "id": "3afd6e35-1245-41f3-8c4f-1b411dc787a7",
+            "title": null,
+            "starts_at": "2026-11-12T18:00:00.000Z",
+            "ends_at": "2026-11-12T19:00:00.000Z",
+            "all_day": false,
+            "location": null,
+            "meeting_url": null,
+            "source": "aquamarine",
+            "task_id": null,
+            "extension_id": null,
+            "record_id": null,
+            "recurrence": null,
+            "updated_at": "2026-11-12T09:12:01.544Z",
+            "tags": [],
+            "record_refs": null,
+            "ciphertext": "v1.7DQygArq0A9zEsBs.qs_fzV5aq-b812WzMSb_xcJ0HwsQx0pQR6ENIyC655xtlu0WKidnTLgPo7zFZtnzhc_1iJzlC7r_l-z231WdynBu94lfBtQ0dhgVN7fFCARM_Hs",
+            "key_version": 1
+          }
+        ],
+        "scheduled": [
+          {
+            "id": "0544e2d8-8106-4d79-b2b2-9f117cf3e8ed",
+            "title": "Plant tomatoes",
+            "notes": "",
+            "status": "planned",
+            "priority": 2,
+            "duration_minutes": 50,
+            "due_on": null,
+            "scheduled_at": "2026-11-12T09:00:00.000Z",
+            "recurrence": null,
+            "board_column": 0,
+            "location": "Allotment",
+            "category": null,
+            "record_refs": [
+              "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+            ],
+            "project_id": "898f5837-6be2-43f2-a751-8b1634cebca8",
+            "parent_id": null,
+            "page_id": null,
+            "completed_at": null,
+            "paused_at": "2026-11-12T09:11:58.257Z",
+            "position": 0,
+            "created_at": "2026-11-12T09:11:55.163Z",
+            "updated_at": "2026-11-12T09:11:58.260Z",
+            "tags": [
+              "garden"
+            ],
+            "scheduled_end": "2026-11-12T09:50:00.000Z"
+          },
+          {
+            "id": "e4726f0a-6532-44ba-b91b-a4d0b9625692",
+            "title": "Call the bank today",
+            "notes": "About the card",
+            "status": "planned",
+            "priority": 1,
+            "duration_minutes": 30,
+            "due_on": null,
+            "scheduled_at": "2026-11-12T09:50:00.000Z",
+            "recurrence": null,
+            "board_column": 1,
+            "location": null,
+            "category": "errand",
+            "record_refs": [],
+            "project_id": null,
+            "parent_id": null,
+            "page_id": null,
+            "completed_at": null,
+            "paused_at": null,
+            "position": 0,
+            "created_at": "2026-11-12T09:11:55.347Z",
+            "updated_at": "2026-11-12T09:11:55.771Z",
+            "tags": [],
+            "scheduled_end": "2026-11-12T10:20:00.000Z"
+          },
+          {
+            "id": "0135fbea-e678-44bd-8319-c9cd87b8fafe",
+            "title": "Mow the lawn",
+            "notes": "",
+            "status": "planned",
+            "priority": 0,
+            "duration_minutes": 30,
+            "due_on": "2026-11-11",
+            "scheduled_at": "2026-11-12T10:25:00.000Z",
+            "recurrence": "weekly",
+            "board_column": 1,
+            "location": null,
+            "category": null,
+            "record_refs": [],
+            "project_id": null,
+            "parent_id": null,
+            "page_id": null,
+            "completed_at": null,
+            "paused_at": null,
+            "position": 1,
+            "created_at": "2026-11-12T09:11:55.306Z",
+            "updated_at": "2026-11-12T09:11:55.788Z",
+            "tags": [
+              "garden"
+            ],
+            "scheduled_end": "2026-11-12T10:55:00.000Z"
+          },
+          {
+            "id": "17ef7bd0-a3ba-43cb-8126-15dc8b382f7c",
+            "title": "Mow the lawn",
+            "notes": "",
+            "status": "planned",
+            "priority": 0,
+            "duration_minutes": 30,
+            "due_on": "2026-11-18",
+            "scheduled_at": "2026-11-12T11:00:00.000Z",
+            "recurrence": "weekly",
+            "board_column": 0,
+            "location": null,
+            "category": null,
+            "record_refs": [],
+            "project_id": null,
+            "parent_id": null,
+            "page_id": null,
+            "completed_at": null,
+            "paused_at": null,
+            "position": 0,
+            "created_at": "2026-11-12T09:11:55.568Z",
+            "updated_at": "2026-11-12T09:11:55.802Z",
+            "tags": [
+              "garden"
+            ],
+            "scheduled_end": "2026-11-12T11:30:00.000Z"
+          }
+        ],
+        "due": []
+      },
+      {
+        "date": "2026-11-13",
+        "events": [
+          {
+            "id": "c4a24a74-6513-4867-a870-c1ce32262def",
+            "title": null,
+            "starts_at": "2026-11-13T08:00:00.000Z",
+            "ends_at": "2026-11-13T09:00:00.000Z",
+            "all_day": false,
+            "location": null,
+            "meeting_url": null,
+            "source": "aquamarine",
+            "task_id": null,
+            "extension_id": null,
+            "record_id": null,
+            "recurrence": null,
+            "updated_at": "2026-11-12T09:12:00.792Z",
+            "tags": [],
+            "record_refs": "people/7f73f511-80dc-46ee-b740-81f42efa8db7",
+            "ciphertext": "v1.thfgJtAv40xFVqEl.LwyOweMcSPnJ5HGAE3kz-dIp50tcKSUtHLl6BB3C5BIlxDjFOogucIRiB3qYMa-6gryCLiPoOI8A3dbHVCnRqlRa",
+            "key_version": 1
+          }
+        ],
+        "scheduled": [
+          {
+            "id": "891b6275-e37d-42b0-81f5-b715a6671f87",
+            "title": "Email Sam",
+            "notes": "",
+            "status": "planned",
+            "priority": 0,
+            "duration_minutes": null,
+            "due_on": "2026-11-13",
+            "scheduled_at": "2026-11-13T15:00:00.000Z",
+            "recurrence": null,
+            "board_column": 0,
+            "location": null,
+            "category": null,
+            "record_refs": [],
+            "project_id": null,
+            "parent_id": null,
+            "page_id": null,
+            "completed_at": null,
+            "paused_at": null,
+            "position": 0,
+            "created_at": "2026-11-12T09:11:55.985Z",
+            "updated_at": "2026-11-12T09:11:55.985Z",
+            "tags": [
+              "work"
+            ],
+            "scheduled_end": "2026-11-13T15:30:00.000Z"
+          }
+        ],
+        "due": []
+      }
+    ]
+  }
+}

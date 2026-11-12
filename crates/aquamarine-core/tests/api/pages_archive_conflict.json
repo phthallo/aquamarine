@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/archive",
+  "status": 409,
+  "request": {},
+  "response": {
+    "error": "This takes a published page offline.",
+    "publications": [
+      {
+        "title": "Ideas",
+        "path": "/p/ideas-haflew",
+        "url": "http://localhost:3000/p/ideas-haflew"
+      }
+    ],
+    "linked_from": []
+  }
+}

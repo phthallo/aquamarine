@@ -1,0 +1,32 @@
+{
+  "method": "PATCH",
+  "path": "/settings/connections/todoist",
+  "status": 200,
+  "request": {
+    "settings": {}
+  },
+  "response": {
+    "provider": "todoist",
+    "name": "Todoist",
+    "summary": "Tasks and projects sync both ways.",
+    "configured": false,
+    "settings": [
+      {
+        "key": "push_tasks",
+        "label": "Send new Aquamarine tasks to Todoist",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "connection": {
+      "status": "connected",
+      "connected": true,
+      "team_name": null,
+      "last_synced_at": null,
+      "last_error": null,
+      "settings": {
+        "push_tasks": true
+      }
+    }
+  }
+}

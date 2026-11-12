@@ -1,0 +1,115 @@
+{
+  "method": "GET",
+  "path": "/settings/devices",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "d4828f5f-d746-4223-becd-9a5a0be1791e",
+      "kind": "device",
+      "name": "Claude",
+      "user_agent": "curl/8.15.0",
+      "ip_address": "127.0.0.1",
+      "last_used_at": null,
+      "last_used_ip": null,
+      "created_at": "2026-11-12T09:12:02.477Z",
+      "expires_at": "2026-12-12T09:12:02.000Z",
+      "scopes": [
+        "read:extensions",
+        "write:extensions"
+      ],
+      "extension_id": null,
+      "public_key": "fake-public-key",
+      "token_certificate": "fake-token-certificate",
+      "token_signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "current": false,
+      "carries_keys": true,
+      "collection_keys": [
+        {
+          "extension_id": "recipes",
+          "collection": "recipes",
+          "key_version": 1
+        }
+      ]
+    },
+    {
+      "id": "cf41585e-11e9-4b20-a56a-8af54d533834",
+      "kind": "device",
+      "name": "Raycast",
+      "user_agent": "curl/8.15.0",
+      "ip_address": "127.0.0.1",
+      "last_used_at": null,
+      "last_used_ip": null,
+      "created_at": "2026-11-12T09:11:58.503Z",
+      "expires_at": null,
+      "scopes": [
+        "read:tasks",
+        "write:tasks"
+      ],
+      "extension_id": null,
+      "public_key": null,
+      "token_certificate": null,
+      "token_signer_id": null,
+      "current": false,
+      "carries_keys": false,
+      "collection_keys": []
+    },
+    {
+      "id": "da7ff585-b3e6-4c12-828d-d5ddf5dd3f02",
+      "kind": "device",
+      "name": "Phone",
+      "user_agent": "curl/8.15.0",
+      "ip_address": "127.0.0.1",
+      "last_used_at": null,
+      "last_used_ip": null,
+      "created_at": "2026-11-12T09:11:53.834Z",
+      "expires_at": null,
+      "scopes": null,
+      "extension_id": null,
+      "public_key": null,
+      "token_certificate": null,
+      "token_signer_id": null,
+      "current": false,
+      "carries_keys": false,
+      "collection_keys": []
+    },
+    {
+      "id": "64525edf-3826-4996-a905-b952de1d3b62",
+      "kind": "device",
+      "name": "Laptop",
+      "user_agent": null,
+      "ip_address": null,
+      "last_used_at": "2026-11-12T09:11:53.669Z",
+      "last_used_ip": "127.0.0.1",
+      "created_at": "2026-11-12T09:11:53.652Z",
+      "expires_at": null,
+      "scopes": null,
+      "extension_id": null,
+      "public_key": "fake-public-key",
+      "token_certificate": null,
+      "token_signer_id": null,
+      "current": false,
+      "carries_keys": false,
+      "collection_keys": []
+    },
+    {
+      "id": "7dfadf17-285d-4ffc-b69d-45c01e717c4c",
+      "kind": "device",
+      "name": "Desktop",
+      "user_agent": null,
+      "ip_address": null,
+      "last_used_at": "2026-11-12T09:11:53.392Z",
+      "last_used_ip": "127.0.0.1",
+      "created_at": "2026-11-12T09:11:53.354Z",
+      "expires_at": null,
+      "scopes": null,
+      "extension_id": null,
+      "public_key": "fake-public-key",
+      "token_certificate": null,
+      "token_signer_id": null,
+      "current": true,
+      "carries_keys": false,
+      "collection_keys": []
+    }
+  ]
+}

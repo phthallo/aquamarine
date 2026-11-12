@@ -1,0 +1,57 @@
+{
+  "method": "POST",
+  "path": "/settings/devices",
+  "status": 201,
+  "request": {
+    "name": "Claude",
+    "scopes": [
+      "read:extensions",
+      "write:extensions"
+    ],
+    "key_token": {
+      "secret_digest": "fake-secret-digest",
+      "public_key": "fake-public-key",
+      "encrypted_private_key": "fake-encrypted-private-key",
+      "expires_at": "2026-12-12T09:12:02Z",
+      "certificate": "fake-certificate",
+      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "grants": [
+        {
+          "extension_id": "recipes",
+          "collection": "recipes",
+          "key_version": 1,
+          "ephemeral_public_key": "fake-ephemeral-public-key",
+          "wrapped_key": "fake-wrapped-key"
+        }
+      ]
+    }
+  },
+  "response": {
+    "id": "d4828f5f-d746-4223-becd-9a5a0be1791e",
+    "kind": "device",
+    "name": "Claude",
+    "user_agent": "curl/8.15.0",
+    "ip_address": "127.0.0.1",
+    "last_used_at": null,
+    "last_used_ip": null,
+    "created_at": "2026-11-12T09:12:02.477Z",
+    "expires_at": "2026-12-12T09:12:02.000Z",
+    "scopes": [
+      "read:extensions",
+      "write:extensions"
+    ],
+    "extension_id": null,
+    "public_key": "fake-public-key",
+    "token_certificate": "fake-token-certificate",
+    "token_signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+    "current": false,
+    "carries_keys": true,
+    "collection_keys": [
+      {
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1
+      }
+    ]
+  }
+}

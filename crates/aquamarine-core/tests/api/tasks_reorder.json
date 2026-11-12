@@ -1,0 +1,13 @@
+{
+  "method": "POST",
+  "path": "/tasks/reorder",
+  "status": 204,
+  "request": {
+    "ids": [
+      "e4726f0a-6532-44ba-b91b-a4d0b9625692",
+      "0135fbea-e678-44bd-8319-c9cd87b8fafe"
+    ],
+    "board_column": 1
+  },
+  "response": null
+}

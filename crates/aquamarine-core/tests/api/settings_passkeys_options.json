@@ -1,0 +1,40 @@
+{
+  "method": "POST",
+  "path": "/settings/passkeys/options",
+  "status": 200,
+  "request": {},
+  "response": {
+    "challenge": "fake-challenge",
+    "timeout": 300000,
+    "extensions": {},
+    "rp": {
+      "name": "Aquamarine",
+      "id": "localhost"
+    },
+    "user": {
+      "name": "kim@example.com",
+      "id": "66166919c36b44bd93dfb0964d5ad63b783a6b4df2fd6f03d4e2f679ae200359",
+      "displayName": "Kim"
+    },
+    "pubKeyCredParams": [
+      {
+        "type": "public-key",
+        "alg": -7
+      },
+      {
+        "type": "public-key",
+        "alg": -37
+      },
+      {
+        "type": "public-key",
+        "alg": -257
+      }
+    ],
+    "authenticatorSelection": {
+      "residentKey": "preferred",
+      "userVerification": "preferred"
+    },
+    "excludeCredentials": [],
+    "challenge_token": "fake-challenge-token"
+  }
+}

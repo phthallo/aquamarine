@@ -1,0 +1,37 @@
+{
+  "method": "POST",
+  "path": "/identity_key",
+  "status": 201,
+  "request": {
+    "key": {
+      "encryption_public_key": "fake-encryption-public-key",
+      "signing_public_key": "fake-signing-public-key",
+      "recovery_public_key": "fake-recovery-public-key",
+      "self_signature": "fake-self-signature",
+      "recovery_check": "fake-recovery-check"
+    },
+    "grant": {
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key",
+      "certificate": "fake-certificate"
+    },
+    "recovery_grant": {
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": "fake-wrapped-signing-key"
+    }
+  },
+  "response": {
+    "id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+    "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+    "version": 1,
+    "encryption_public_key": "fake-encryption-public-key",
+    "signing_public_key": "fake-signing-public-key",
+    "recovery_public_key": "fake-recovery-public-key",
+    "self_signature": "fake-self-signature",
+    "rotation_signature": null,
+    "recovery_check": "fake-recovery-check",
+    "retired_at": null
+  }
+}

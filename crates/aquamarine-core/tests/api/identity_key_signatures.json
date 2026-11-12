@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/identity_key/signatures",
+  "status": 201,
+  "request": {
+    "signatures": [
+      {
+        "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+        "signature": "fake-signature"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "441af0cb-84b4-450f-bc2b-727c6c9db028",
+      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+      "signature": "fake-signature"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "method": "PUT",
+  "path": "/pages/f4962dc3-5b98-4a38-9308-68784cd8493e/publication",
+  "status": 409,
+  "request": {
+    "confirm": false
+  },
+  "response": {
+    "error": "Some links will not work for visitors.",
+    "items": [
+      {
+        "kind": "link",
+        "title": "Ideas",
+        "reason": "expires_first",
+        "blocking": true
+      },
+      {
+        "kind": "link",
+        "title": "people/7f73f511-80dc-46ee-b740-81f42efa8db7",
+        "reason": "missing",
+        "blocking": true
+      }
+    ]
+  }
+}

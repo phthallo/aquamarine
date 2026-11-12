@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/parse",
+  "status": 200,
+  "request": {
+    "text": "Run 5k every monday 7am 30m !2 #health"
+  },
+  "response": {
+    "due_on": "2026-11-16",
+    "scheduled_at": "2026-11-16T07:00:00.000Z",
+    "duration_minutes": 30,
+    "priority": 0,
+    "tags": [
+      "health"
+    ],
+    "recurrence": "weekly",
+    "location": null,
+    "title": "Run 5k !2",
+    "project_id": null
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "method": "PATCH",
+  "path": "/ai/settings",
+  "status": 200,
+  "request": {
+    "ai_enabled": true
+  },
+  "response": {
+    "ai_enabled": true,
+    "ready": false,
+    "providers": [],
+    "servers": [],
+    "web_search": null
+  }
+}

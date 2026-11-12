@@ -1,0 +1,169 @@
+//! /routines and /routines/:id/runs.
+use serde::{Deserialize, Serialize};
+
+use super::nullable;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub color: String,
+    /// Weekday names in full, such as "monday".
+    pub days: Vec<String>,
+    pub halfway_cue: bool,
+    pub sound: bool,
+    pub position: i64,
+    pub archived_at: Option<String>,
+    pub updated_at: String,
+    /// "HH:MM".
+    pub finish_by: Option<String>,
+    /// From the runs so far, or the steps' estimates.
+    pub predicted_seconds: i64,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Step {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub estimated_seconds: i64,
+    pub optional: bool,
+    pub position: i64,
+    pub page_id: Option<String>,
+    pub predicted_seconds: i64,
+}
+
+/// `GET /routines/:id`: the routine and its running run, if any.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RoutineDetail {
+    #[serde(flatten)]
+    pub routine: Routine,
+    pub running_run_id: Option<String>,
+}
+
+/// A step as the change feed sends it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RoutineStep {
+    pub id: String,
+    pub routine_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub estimated_seconds: i64,
+    pub optional: bool,
+    pub position: i64,
+    pub page_id: Option<String>,
+}
+
+/// `POST /routines` and `PATCH /routines/:id`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct RoutineInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// "HH:MM"; null or "" clears it.
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub finish_by: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halfway_cue: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps_attributes: Option<Vec<StepInput>>,
+}
+
+/// A step change: with `id` it updates that step (or removes it with
+/// `_destroy`), without one it adds a step.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct StepInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_seconds: Option<i64>,
+    /// Used only when `estimated_seconds` is not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_minutes: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub page_id: Option<Option<String>>,
+    #[serde(rename = "_destroy", default, skip_serializing_if = "Option::is_none")]
+    pub destroy: Option<bool>,
+}
+
+/// A run of a routine.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RoutineRun {
+    pub id: String,
+    pub routine_id: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub target_finish_at: Option<String>,
+    /// "running", "finished" or "abandoned".
+    pub status: String,
+    /// Null unless running.
+    pub predicted_finish_at: Option<String>,
+    /// Null unless running; negative when ahead.
+    pub behind_seconds: Option<i64>,
+    pub current_step_run_id: Option<String>,
+    pub steps: Vec<StepRun>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StepRun {
+    pub id: String,
+    pub step_id: Option<String>,
+    pub name: String,
+    pub icon: Option<String>,
+    pub optional: bool,
+    pub position: i64,
+    pub predicted_seconds: i64,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    /// "done" or "skipped".
+    pub outcome: Option<String>,
+    pub elapsed_seconds: i64,
+}
+
+/// `POST /routines/:id/runs`: an optional finish time for this run.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct StartRun {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_by: Option<String>,
+}
+
+/// `POST /routines/:id/runs/:run_id/advance`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Advance {
+    /// "done" (the default) or "skipped".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+}

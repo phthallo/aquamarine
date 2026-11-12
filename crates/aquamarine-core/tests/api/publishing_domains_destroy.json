@@ -1,0 +1,11 @@
+{
+  "method": "DELETE",
+  "path": "/publishing_domains/771788e5-3fa5-4285-8a38-05ce4d2d79f5",
+  "status": 200,
+  "request": {
+    "confirm": true
+  },
+  "response": {
+    "moved": []
+  }
+}

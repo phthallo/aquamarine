@@ -1,0 +1,40 @@
+{
+  "method": "POST",
+  "path": "/captures",
+  "status": 201,
+  "request": {
+    "text": "Email Sam tomorrow 3pm #work",
+    "source": "api"
+  },
+  "response": {
+    "tasks": [
+      {
+        "id": "891b6275-e37d-42b0-81f5-b715a6671f87",
+        "title": "Email Sam",
+        "notes": "",
+        "status": "planned",
+        "priority": 0,
+        "duration_minutes": null,
+        "due_on": "2026-11-13",
+        "scheduled_at": "2026-11-13T15:00:00.000Z",
+        "recurrence": null,
+        "board_column": 0,
+        "location": null,
+        "category": null,
+        "record_refs": [],
+        "project_id": null,
+        "parent_id": null,
+        "page_id": null,
+        "completed_at": null,
+        "paused_at": null,
+        "position": 0,
+        "created_at": "2026-11-12T09:11:55.985Z",
+        "updated_at": "2026-11-12T09:11:55.985Z",
+        "tags": [
+          "work"
+        ],
+        "scheduled_end": "2026-11-13T15:30:00.000Z"
+      }
+    ]
+  }
+}

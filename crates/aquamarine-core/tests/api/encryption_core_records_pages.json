@@ -1,0 +1,72 @@
+{
+  "method": "GET",
+  "path": "/extensions/aquamarine/encryption/pages/records",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "035bb1d3-c2b7-487b-99fb-5c0945e8a19f",
+      "updated_at": "2026-11-12T09:11:56.463Z",
+      "data": {
+        "title": "Daily notes",
+        "body": ""
+      }
+    },
+    {
+      "id": "1861be7a-7103-4f85-af8c-7a44544e4dc6",
+      "updated_at": "2026-11-12T09:11:56.306Z",
+      "data": {
+        "title": "Old title",
+        "body": "Sealed before titles were"
+      }
+    },
+    {
+      "id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+      "updated_at": "2026-11-12T09:11:56.069Z",
+      "data": {
+        "title": "Journal",
+        "body": ""
+      }
+    },
+    {
+      "id": "661f6e13-5e56-4c5a-9c32-a28a85477afd",
+      "updated_at": "2026-11-12T09:11:59.032Z",
+      "data": {
+        "title": "Imported",
+        "body": "# Aquamarine\n\nA hosted workspace for tasks, pages, calendar and routines. A Rails JSON API\nserves a SolidJS client, built once for the web app and the Tauri desktop app,\nplus a browser extension. Each workspace is a tenant, and a person can belong\nto several.\n\n![Today](docs/images/today.png)\n\n| Tasks | Calendar | Pages |\n|---|---|---|\n| ![Tasks](docs/images/tasks.png) | ![Calendar](docs/images/calendar.png) | ![A page](docs/images/page.png) |\n\nIntegrations: Slack, Google Calendar and Todoist. Pages import from and export\nto Obsidian vaults. Ask, an optional AI page, is off by default (`docs/no-ai.md`).\n\n## Run it locally\n\nNeeds Ruby 3.4, Postgres 16 or 17, Node 22 and pnpm.\n\n```\ncp .env.example .env\nbin/setup --skip-server\nbin/dev\n```\n\n`bin/setup` creates the database and, in development, seeds a demo workspace\nfor `sam@aquamarine.test`. `bin/dev` runs Rails and a Vite watcher that\nrebuilds `clients/app/dist`. Reload the browser after a rebuild. The web app\nat `/:account/app` returns 503 until the first build finishes.\n\nSign-in uses GitHub when `AQUAMARINE_GITHUB_CLIENT_ID` and\n`AQUAMARINE_GITHUB_CLIENT_SECRET` are set, and emailed codes otherwise. In\ndevelopment the code is printed in the server log. `.env.example` lists the\nGitHub OAuth app settings.\n\n## Configuration\n\nDeploy-time settings are environment variables, listed in `.env.example`.\nSlack, Google Calendar and Todoist credentials are read only from the\nenvironment. Everything else a person chooses is per workspace, in Settings.\n\n## Tests\n\n```\nbin/rails test\nbin/rubocop\nbin/brakeman\n(cd clients/app && pnpm test && pnpm check)\n```\n\n## Clients\n\n- App (`clients/app`, SolidJS on Vite): `pnpm install`, then `pnpm build` for\n  the web app, or `pnpm tauri dev` / `pnpm tauri build` for the Tauri 2\n  desktop app (deb, rpm and AppImage on Linux). Desktop builds need Rust and\n  the [Tauri 2 system dependencies](https://v2.tauri.app/start/prerequisites/).\n- Extension (`clients/extension`): load the directory unpacked from\n  `about:debugging` in Firefox or `chrome://extensions` in Chrome.\n\n## Deploying\n\nBuild the `Dockerfile` and set the variables from `.env.example` plus\n`RAILS_MASTER_KEY`. Set `SOLID_QUEUE_IN_PUMA=1` to run background jobs inside\nthe web process, or run `bin/jobs` separately.\n"
+      }
+    },
+    {
+      "id": "b11fdf0f-f6cd-4e60-9fde-2c08e79675c0",
+      "updated_at": "2026-11-12T09:11:56.480Z",
+      "data": {
+        "title": "2026-11-12",
+        "body": ""
+      }
+    },
+    {
+      "id": "f0a53b4a-2106-4561-8b74-f9717eb1cbc2",
+      "updated_at": "2026-11-12T09:11:56.408Z",
+      "data": {
+        "title": "Ideas",
+        "body": "Grow beans and peas"
+      }
+    },
+    {
+      "id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+      "updated_at": "2026-11-12T09:11:56.185Z",
+      "data": {
+        "title": "Diary",
+        "body": "---\naliases: [Log]\n---\nMet [[Ideas]] #friends\n\n[[people/7f73f511-80dc-46ee-b740-81f42efa8db7]]"
+      }
+    },
+    {
+      "id": "ff4967bf-a92f-4f63-9c01-516f32e7edbe",
+      "updated_at": "2026-11-12T09:11:56.356Z",
+      "data": {
+        "title": "Ideas",
+        "body": "Grow beans and peas"
+      }
+    }
+  ]
+}

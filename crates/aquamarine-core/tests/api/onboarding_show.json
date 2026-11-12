@@ -1,0 +1,31 @@
+{
+  "method": "GET",
+  "path": "/onboarding",
+  "status": 200,
+  "request": null,
+  "response": {
+    "done": true,
+    "step": "workday",
+    "preferences": {
+      "timezone": "UTC",
+      "work_start": "09:00",
+      "work_end": "17:00",
+      "time_format": "24h",
+      "week_start": "monday",
+      "work_days": [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday"
+      ],
+      "theme": "dark",
+      "font": "sans",
+      "theme_tokens": {},
+      "theme_style": ""
+    },
+    "projects": [
+      "Taxes 2026",
+      "Garden"
+    ]
+  }
+}

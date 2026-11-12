@@ -1,0 +1,11 @@
+{
+  "method": "POST",
+  "path": "/session/github/web/token",
+  "status": 401,
+  "request": {
+    "code": "NOPE"
+  },
+  "response": {
+    "error": "That sign-in has expired. Try again."
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/server",
+  "status": 200,
+  "request": null,
+  "response": {
+    "name": "Aquamarine",
+    "origin": "http://localhost:3000",
+    "sign_in": {
+      "github": false,
+      "email": true
+    }
+  }
+}

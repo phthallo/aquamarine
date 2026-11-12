@@ -1,0 +1,143 @@
+{
+  "method": "GET",
+  "path": "/collection_keys",
+  "status": 200,
+  "request": null,
+  "response": {
+    "public_key": "fake-public-key",
+    "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+    "keys": [
+      {
+        "id": "8135581d-db5d-4103-9cf9-6431d8169259",
+        "session_id": null,
+        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signature": "fake-signature"
+      },
+      {
+        "id": "78913aed-dcc4-4076-ab45-c880c11e4401",
+        "session_id": null,
+        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "extension_id": "aquamarine",
+        "collection": "pages",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signature": "fake-signature"
+      },
+      {
+        "id": "bd2eb0f6-07cc-4bf5-8879-3200a1b69236",
+        "session_id": null,
+        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "extension_id": "recipes",
+        "collection": "recipes",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signature": "fake-signature"
+      }
+    ],
+    "holders": [
+      {
+        "id": "d4828f5f-d746-4223-becd-9a5a0be1791e",
+        "kind": "device",
+        "name": "Claude",
+        "user_agent": "curl/8.15.0",
+        "ip_address": "127.0.0.1",
+        "last_used_at": null,
+        "last_used_ip": null,
+        "created_at": "2026-11-12T09:12:02.477Z",
+        "expires_at": "2026-12-12T09:12:02.000Z",
+        "scopes": [
+          "read:extensions",
+          "write:extensions"
+        ],
+        "extension_id": null,
+        "public_key": "fake-public-key",
+        "token_certificate": "fake-token-certificate",
+        "token_signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "current": false,
+        "carries_keys": true,
+        "collection_keys": [
+          {
+            "extension_id": "recipes",
+            "collection": "recipes",
+            "key_version": 1
+          }
+        ]
+      }
+    ],
+    "people": [
+      {
+        "id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+        "identity_id": "50e37f8d-ecd8-4c62-aa4d-5a4dbef9f9c8",
+        "encryption_public_key": "fake-encryption-public-key",
+        "collection_keys": [
+          {
+            "extension_id": "aquamarine",
+            "collection": "pages",
+            "key_version": 1
+          },
+          {
+            "extension_id": "aquamarine",
+            "collection": "calendar_events",
+            "key_version": 1
+          },
+          {
+            "extension_id": "recipes",
+            "collection": "recipes",
+            "key_version": 1
+          }
+        ]
+      },
+      {
+        "id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+        "encryption_public_key": "fake-encryption-public-key",
+        "collection_keys": [
+          {
+            "extension_id": "aquamarine",
+            "collection": "pages",
+            "key_version": 1
+          },
+          {
+            "extension_id": "aquamarine",
+            "collection": "calendar_events",
+            "key_version": 1
+          },
+          {
+            "extension_id": "recipes",
+            "collection": "recipes",
+            "key_version": 1
+          }
+        ]
+      },
+      {
+        "id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b",
+        "identity_id": "e64cd282-65c8-4c51-bc97-24c16b3b5e51",
+        "encryption_public_key": "fake-encryption-public-key",
+        "collection_keys": [
+          {
+            "extension_id": "aquamarine",
+            "collection": "pages",
+            "key_version": 1
+          },
+          {
+            "extension_id": "aquamarine",
+            "collection": "calendar_events",
+            "key_version": 1
+          }
+        ]
+      }
+    ],
+    "member_tokens": [],
+    "collections_to_rekey": []
+  }
+}

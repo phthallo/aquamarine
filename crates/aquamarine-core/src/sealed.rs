@@ -195,6 +195,22 @@ impl<T> TryFrom<Wire> for Sealed<T> {
     }
 }
 
+impl<T> Sealed<T> {
+    // For API rows that carry `ciphertext` and `key_version` next to fields
+    // that decide whether the row is sealed at all.
+    pub(crate) fn from_wire(ciphertext: String, key_version: u32) -> Result<Self> {
+        Wire {
+            ciphertext,
+            key_version,
+        }
+        .try_into()
+    }
+
+    pub(crate) fn ciphertext(&self) -> &str {
+        &self.ciphertext
+    }
+}
+
 pub type SealedPage = Sealed<PageText>;
 pub type SealedEvent = Sealed<EventText>;
 

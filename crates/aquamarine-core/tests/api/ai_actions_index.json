@@ -1,0 +1,25 @@
+{
+  "method": "GET",
+  "path": "/ai/actions",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "a7190857-a974-4f3e-b4d6-64fd0d48ad65",
+      "tool": "notes_update",
+      "summary": "Update note",
+      "arguments": {
+        "id": "ff4967bf-a92f-4f63-9c01-516f32e7edbe"
+      },
+      "status": "applied",
+      "error": null,
+      "result": null,
+      "remote": false,
+      "server": null,
+      "undoable": true,
+      "applied_at": "2026-11-12T09:12:00.089Z",
+      "client": "Claude Desktop",
+      "created_at": "2026-11-12T09:12:00.090Z"
+    }
+  ]
+}

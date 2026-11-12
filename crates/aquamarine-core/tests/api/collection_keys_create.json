@@ -1,0 +1,53 @@
+{
+  "method": "POST",
+  "path": "/collection_keys",
+  "status": 201,
+  "request": {
+    "grants": [
+      {
+        "extension_id": "aquamarine",
+        "collection": "pages",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b"
+      },
+      {
+        "extension_id": "aquamarine",
+        "collection": "calendar_events",
+        "key_version": 1,
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "signature": "fake-signature",
+        "identity_key_id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "39f49ed9-b649-4593-9b7b-1c54d6d81223",
+      "session_id": null,
+      "identity_key_id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b",
+      "extension_id": "aquamarine",
+      "collection": "pages",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "signature": "fake-signature"
+    },
+    {
+      "id": "1552fed2-f34a-4734-8100-553e3a881a05",
+      "session_id": null,
+      "identity_key_id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b",
+      "extension_id": "aquamarine",
+      "collection": "calendar_events",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "signature": "fake-signature"
+    }
+  ]
+}

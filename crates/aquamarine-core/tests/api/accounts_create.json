@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/accounts",
+  "status": 201,
+  "request": {
+    "name": "Side project"
+  },
+  "response": {
+    "id": "658c124d-1b85-47e7-8aac-ca84377faa8c",
+    "name": "Side project"
+  }
+}

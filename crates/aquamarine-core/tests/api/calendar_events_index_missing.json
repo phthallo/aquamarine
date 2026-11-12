@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/calendar_events",
+  "status": 400,
+  "request": null,
+  "response": {
+    "error": "tag or extension_id is required"
+  }
+}

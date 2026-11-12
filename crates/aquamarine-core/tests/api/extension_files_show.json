@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/extensions/recipes/files/a46ba509-3fd8-42a7-abee-7b7241a3c5a5",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "a46ba509-3fd8-42a7-abee-7b7241a3c5a5",
+    "byte_size": 56,
+    "created_at": "2026-11-12T09:12:02.135Z",
+    "ciphertext": "v1.tXK0dng1OmC94o0M.k6_yCn-EcXEyGFmA16h22a674TVO1mcc_mfc"
+  }
+}

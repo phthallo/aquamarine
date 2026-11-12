@@ -1,0 +1,32 @@
+{
+  "method": "GET",
+  "path": "/settings/tags",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "0e1de0b6-66b9-4a36-b998-81c74b8f81de",
+      "name": "friends",
+      "color": "gray",
+      "uses": 2
+    },
+    {
+      "id": "7fe0f739-e85c-49c7-b4a2-2ae91e0c9464",
+      "name": "garden",
+      "color": "green",
+      "uses": 3
+    },
+    {
+      "id": "26d74586-2ceb-406c-87a7-e33e88ae44d5",
+      "name": "private",
+      "color": "gray",
+      "uses": 1
+    },
+    {
+      "id": "2088f6bc-b5f5-4d0e-836f-e1b6a62feb2d",
+      "name": "work",
+      "color": "gray",
+      "uses": 1
+    }
+  ]
+}

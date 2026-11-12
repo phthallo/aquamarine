@@ -1,0 +1,26 @@
+{
+  "method": "GET",
+  "path": "/pages/daily",
+  "status": 201,
+  "request": null,
+  "response": {
+    "id": "b11fdf0f-f6cd-4e60-9fde-2c08e79675c0",
+    "kind": "page",
+    "title": "2026-11-12",
+    "icon": null,
+    "body": "",
+    "parent_id": "035bb1d3-c2b7-487b-99fb-5c0945e8a19f",
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:11:56.480Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null,
+    "created": true
+  }
+}

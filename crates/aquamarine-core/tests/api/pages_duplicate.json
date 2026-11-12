@@ -1,0 +1,25 @@
+{
+  "method": "POST",
+  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/duplicate",
+  "status": 201,
+  "request": {},
+  "response": {
+    "id": "f0a53b4a-2106-4561-8b74-f9717eb1cbc2",
+    "kind": "page",
+    "title": "Ideas",
+    "icon": "🌱",
+    "body": "Grow beans and peas",
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:11:56.408Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null
+  }
+}

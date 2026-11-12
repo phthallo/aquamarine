@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/profile",
+  "status": 201,
+  "request": {
+    "name": "Noor",
+    "timezone": "Europe/London"
+  },
+  "response": {
+    "user": {
+      "id": "325d0773-74e9-498f-b450-8b91bb0231a3",
+      "name": "Noor"
+    },
+    "accounts": [
+      {
+        "id": "3a7a7176-ccfc-4a54-b531-5fb2a3fe5a7c",
+        "name": "Noor's workspace"
+      }
+    ]
+  }
+}

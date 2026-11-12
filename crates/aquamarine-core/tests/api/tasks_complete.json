@@ -1,0 +1,33 @@
+{
+  "method": "POST",
+  "path": "/tasks/0135fbea-e678-44bd-8319-c9cd87b8fafe/complete",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "0135fbea-e678-44bd-8319-c9cd87b8fafe",
+    "title": "Mow the lawn",
+    "notes": "",
+    "status": "done",
+    "priority": 0,
+    "duration_minutes": null,
+    "due_on": "2026-11-11",
+    "scheduled_at": null,
+    "recurrence": "weekly",
+    "board_column": 3,
+    "location": null,
+    "category": null,
+    "record_refs": [],
+    "project_id": null,
+    "parent_id": null,
+    "page_id": null,
+    "completed_at": "2026-11-12T09:11:55.556Z",
+    "paused_at": null,
+    "position": 0,
+    "created_at": "2026-11-12T09:11:55.306Z",
+    "updated_at": "2026-11-12T09:11:55.556Z",
+    "tags": [
+      "garden"
+    ],
+    "scheduled_end": null
+  }
+}

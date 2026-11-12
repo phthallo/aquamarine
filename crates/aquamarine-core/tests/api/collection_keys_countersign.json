@@ -1,0 +1,27 @@
+{
+  "method": "POST",
+  "path": "/collection_keys/countersign",
+  "status": 200,
+  "request": {
+    "signatures": [
+      {
+        "id": "bd2eb0f6-07cc-4bf5-8879-3200a1b69236",
+        "signature": "fake-signature"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "bd2eb0f6-07cc-4bf5-8879-3200a1b69236",
+      "session_id": null,
+      "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "extension_id": "recipes",
+      "collection": "recipes",
+      "key_version": 1,
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "signature": "fake-signature"
+    }
+  ]
+}

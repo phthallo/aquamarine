@@ -1,0 +1,22 @@
+{
+  "method": "POST",
+  "path": "/extensions/people/records/people",
+  "status": 201,
+  "request": {
+    "data": {
+      "name": "Lee",
+      "birthday": "--04-12"
+    }
+  },
+  "response": {
+    "id": "7f73f511-80dc-46ee-b740-81f42efa8db7",
+    "extension_id": "people",
+    "collection": "people",
+    "created_at": "2026-11-12T09:11:54.500Z",
+    "updated_at": "2026-11-12T09:11:54.500Z",
+    "data": {
+      "name": "Lee",
+      "birthday": "--04-12"
+    }
+  }
+}

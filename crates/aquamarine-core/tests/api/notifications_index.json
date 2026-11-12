@@ -1,0 +1,26 @@
+{
+  "method": "GET",
+  "path": "/notifications",
+  "status": 200,
+  "request": null,
+  "response": [
+    {
+      "id": "fa37372d-0650-452c-be9e-29cb2bf51f59",
+      "kind": "daily_report",
+      "title": "Your day",
+      "body": "3 tasks done",
+      "path": null,
+      "read_at": "2026-11-12T09:11:58.418Z",
+      "created_at": "2026-11-12T09:11:58.374Z"
+    },
+    {
+      "id": "37b1df55-07df-40e9-866e-f9c92ad26a8b",
+      "kind": "task_due",
+      "title": "Plant tomatoes is due",
+      "body": null,
+      "path": "/tasks",
+      "read_at": "2026-11-12T09:11:58.460Z",
+      "created_at": "2026-11-12T09:11:58.340Z"
+    }
+  ]
+}

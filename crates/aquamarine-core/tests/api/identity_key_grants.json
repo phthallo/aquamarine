@@ -1,0 +1,26 @@
+{
+  "method": "POST",
+  "path": "/identity_key/grants",
+  "status": 201,
+  "request": {
+    "grants": [
+      {
+        "ephemeral_public_key": "fake-ephemeral-public-key",
+        "wrapped_key": "fake-wrapped-key",
+        "session_id": "64525edf-3826-4996-a905-b952de1d3b62",
+        "certificate": "fake-certificate"
+      }
+    ]
+  },
+  "response": [
+    {
+      "id": "d1b6921c-57b8-46d4-97df-232f9c5276b3",
+      "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "session_id": "64525edf-3826-4996-a905-b952de1d3b62",
+      "ephemeral_public_key": "fake-ephemeral-public-key",
+      "wrapped_key": "fake-wrapped-key",
+      "wrapped_signing_key": null,
+      "certificate": "fake-certificate"
+    }
+  ]
+}

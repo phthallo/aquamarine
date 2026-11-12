@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "path": "/session/code",
+  "status": 202,
+  "request": {
+    "email_address": "kim@example.com"
+  },
+  "response": null
+}

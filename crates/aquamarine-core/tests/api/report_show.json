@@ -1,0 +1,67 @@
+{
+  "method": "GET",
+  "path": "/report",
+  "status": 200,
+  "request": null,
+  "response": {
+    "week": {
+      "start": "2026-11-09",
+      "end": "2026-11-15",
+      "previous": "2026-11-02",
+      "next": "2026-11-16"
+    },
+    "empty": false,
+    "focus_minutes": 0,
+    "flow_sessions": 0,
+    "tasks_done": 0,
+    "flow_efficiency": 0,
+    "routines_finished": 0,
+    "peak_day": null,
+    "by_day": [
+      {
+        "date": "2026-11-09",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-10",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-11",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-12",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-13",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-14",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      },
+      {
+        "date": "2026-11-15",
+        "focus_minutes": 0,
+        "flow_sessions": 0,
+        "tasks_done": 0
+      }
+    ],
+    "by_project": [],
+    "routine_runs": []
+  }
+}

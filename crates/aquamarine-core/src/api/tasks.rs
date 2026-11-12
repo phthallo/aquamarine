@@ -1,0 +1,170 @@
+//! /tasks, /parse and /captures.
+use serde::{Deserialize, Serialize};
+
+use super::nullable;
+
+/// A task as the server sends it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    /// "inbox", "planned" or "done".
+    pub status: String,
+    pub priority: i64,
+    pub duration_minutes: Option<i64>,
+    pub due_on: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub recurrence: Option<String>,
+    pub board_column: i64,
+    pub location: Option<String>,
+    pub category: Option<String>,
+    pub record_refs: Vec<String>,
+    pub project_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub page_id: Option<String>,
+    pub completed_at: Option<String>,
+    pub paused_at: Option<String>,
+    pub position: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    /// Tag names.
+    pub tags: Vec<String>,
+    /// `scheduled_at` plus the task's duration, or the default duration.
+    pub scheduled_end: Option<String>,
+}
+
+/// `GET /tasks/:id`: the task and its subtasks.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TaskDetail {
+    #[serde(flatten)]
+    pub task: Task,
+    pub subtasks: Vec<Task>,
+}
+
+/// `POST /tasks` and `PATCH /tasks/:id`. A field left `None` is not sent and
+/// keeps its value.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct TaskInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub project_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub page_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duration_minutes: Option<Option<i64>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub due_on: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scheduled_at: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub recurrence: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_column: Option<i64>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub location: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub category: Option<Option<String>>,
+    /// Replaces the task's tags; the server prefers it to `tag_names`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    /// Comma-separated tag names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_names: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_refs: Option<Vec<String>>,
+}
+
+/// `POST /tasks/autoplan`. Without `from` the server plans today; `date`
+/// is the older name of `from`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct AutoplanRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// `POST /tasks/autoplan`: how many tasks were given a time.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Autoplan {
+    /// The same as `from`.
+    pub date: String,
+    pub from: String,
+    pub to: String,
+    pub planned: i64,
+}
+
+/// `POST /parse` and `POST /captures`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CaptureText {
+    pub text: String,
+    /// Captures only: where the text came from, such as "api" or "email".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// `POST /parse`: what quick capture reads from one line, without saving.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Parsed {
+    pub title: String,
+    pub due_on: Option<String>,
+    pub scheduled_at: Option<String>,
+    pub duration_minutes: Option<i64>,
+    pub priority: i64,
+    pub tags: Vec<String>,
+    pub recurrence: Option<String>,
+    pub location: Option<String>,
+    pub project_id: Option<String>,
+}
+
+/// `POST /captures` (201): the tasks made, one per line.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Captured {
+    pub tasks: Vec<Task>,
+}

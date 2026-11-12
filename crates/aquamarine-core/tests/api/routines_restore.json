@@ -1,0 +1,21 @@
+{
+  "method": "POST",
+  "path": "/routines/1df56c9d-a64e-478b-a30c-e8f47989a678/restore",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "1df56c9d-a64e-478b-a30c-e8f47989a678",
+    "name": "Evening",
+    "icon": null,
+    "color": "violet",
+    "days": [],
+    "halfway_cue": true,
+    "sound": true,
+    "position": 1,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:11:57.732Z",
+    "finish_by": null,
+    "predicted_seconds": 0,
+    "steps": []
+  }
+}

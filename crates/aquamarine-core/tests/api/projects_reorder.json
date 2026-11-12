@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/projects/reorder",
+  "status": 204,
+  "request": {
+    "ids": [
+      "7f8b446d-2de5-4878-b16d-d5a4e1ee5a6b",
+      "898f5837-6be2-43f2-a751-8b1634cebca8"
+    ]
+  },
+  "response": null
+}

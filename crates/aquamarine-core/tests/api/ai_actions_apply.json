@@ -1,0 +1,47 @@
+{
+  "method": "POST",
+  "path": "/ai/actions/039640e7-c523-402b-b400-0f45fa4601fe/apply",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "039640e7-c523-402b-b400-0f45fa4601fe",
+    "tool": "tasks_create",
+    "summary": "Create task Water beds",
+    "arguments": {
+      "title": "Water beds"
+    },
+    "status": "applied",
+    "error": null,
+    "result": {
+      "id": "900c5a0f-c467-4fc2-87a1-9799e66b2d1b",
+      "title": "Water beds",
+      "notes": "",
+      "status": "inbox",
+      "priority": 0,
+      "duration_minutes": null,
+      "due_on": null,
+      "scheduled_at": null,
+      "recurrence": null,
+      "board_column": 0,
+      "location": null,
+      "category": null,
+      "record_refs": [],
+      "project_id": null,
+      "parent_id": null,
+      "page_id": null,
+      "completed_at": null,
+      "paused_at": null,
+      "position": 0,
+      "created_at": "2026-11-12T09:11:59.954Z",
+      "updated_at": "2026-11-12T09:11:59.954Z",
+      "tags": [],
+      "scheduled_end": null
+    },
+    "remote": false,
+    "server": null,
+    "undoable": true,
+    "applied_at": "2026-11-12T09:11:59.965Z",
+    "client": null,
+    "created_at": "2026-11-12T09:11:59.898Z"
+  }
+}

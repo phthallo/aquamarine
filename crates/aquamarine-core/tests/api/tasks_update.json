@@ -1,0 +1,35 @@
+{
+  "method": "PATCH",
+  "path": "/tasks/e4726f0a-6532-44ba-b91b-a4d0b9625692",
+  "status": 200,
+  "request": {
+    "title": "Call the bank today",
+    "priority": 1,
+    "category": "errand"
+  },
+  "response": {
+    "id": "e4726f0a-6532-44ba-b91b-a4d0b9625692",
+    "title": "Call the bank today",
+    "notes": "About the card",
+    "status": "inbox",
+    "priority": 1,
+    "duration_minutes": null,
+    "due_on": null,
+    "scheduled_at": null,
+    "recurrence": null,
+    "board_column": 0,
+    "location": null,
+    "category": "errand",
+    "record_refs": [],
+    "project_id": null,
+    "parent_id": null,
+    "page_id": null,
+    "completed_at": null,
+    "paused_at": null,
+    "position": 0,
+    "created_at": "2026-11-12T09:11:55.347Z",
+    "updated_at": "2026-11-12T09:11:55.392Z",
+    "tags": [],
+    "scheduled_end": null
+  }
+}

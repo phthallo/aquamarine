@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/ai/actions/3a13a58a-9528-477a-8daa-d3aeefebcd5d/reject",
+  "status": 200,
+  "request": {},
+  "response": {
+    "id": "3a13a58a-9528-477a-8daa-d3aeefebcd5d",
+    "tool": "tasks_create",
+    "summary": "Create task Weed",
+    "arguments": {
+      "title": "Weed"
+    },
+    "status": "rejected",
+    "error": null,
+    "result": null,
+    "remote": false,
+    "server": null,
+    "undoable": false,
+    "applied_at": null,
+    "client": null,
+    "created_at": "2026-11-12T09:11:59.905Z"
+  }
+}

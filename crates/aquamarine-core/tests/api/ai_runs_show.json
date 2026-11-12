@@ -1,0 +1,82 @@
+{
+  "method": "GET",
+  "path": "/ai/runs/13f84a6a-3a97-449d-923d-dbd1bd06d780",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "13f84a6a-3a97-449d-923d-dbd1bd06d780",
+    "conversation_id": "5aab2e3f-1407-4a20-8056-94e7f5d21b5b",
+    "prompt": "Add watering",
+    "reply": "Which days?",
+    "status": "done",
+    "error": null,
+    "question": {
+      "text": "Which days?",
+      "options": [
+        "Mon",
+        "Thu"
+      ]
+    },
+    "actions": [
+      {
+        "id": "039640e7-c523-402b-b400-0f45fa4601fe",
+        "tool": "tasks_create",
+        "summary": "Create task Water beds",
+        "arguments": {
+          "title": "Water beds"
+        },
+        "status": "undone",
+        "error": null,
+        "result": {
+          "id": "900c5a0f-c467-4fc2-87a1-9799e66b2d1b",
+          "tags": [],
+          "notes": "",
+          "title": "Water beds",
+          "due_on": null,
+          "status": "inbox",
+          "page_id": null,
+          "category": null,
+          "location": null,
+          "position": 0,
+          "priority": 0,
+          "parent_id": null,
+          "paused_at": null,
+          "created_at": "2026-11-12T09:11:59.954Z",
+          "project_id": null,
+          "recurrence": null,
+          "updated_at": "2026-11-12T09:11:59.954Z",
+          "record_refs": [],
+          "board_column": 0,
+          "completed_at": null,
+          "scheduled_at": null,
+          "scheduled_end": null,
+          "duration_minutes": null
+        },
+        "remote": false,
+        "server": null,
+        "undoable": false,
+        "applied_at": "2026-11-12T09:11:59.965Z",
+        "client": null,
+        "created_at": "2026-11-12T09:11:59.898Z"
+      },
+      {
+        "id": "3a13a58a-9528-477a-8daa-d3aeefebcd5d",
+        "tool": "tasks_create",
+        "summary": "Create task Weed",
+        "arguments": {
+          "title": "Weed"
+        },
+        "status": "rejected",
+        "error": null,
+        "result": null,
+        "remote": false,
+        "server": null,
+        "undoable": false,
+        "applied_at": null,
+        "client": null,
+        "created_at": "2026-11-12T09:11:59.905Z"
+      }
+    ],
+    "created_at": "2026-11-12T09:11:59.882Z"
+  }
+}

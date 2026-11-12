@@ -1,0 +1,27 @@
+{
+  "method": "GET",
+  "path": "/pages/1861be7a-7103-4f85-af8c-7a44544e4dc6",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "1861be7a-7103-4f85-af8c-7a44544e4dc6",
+    "kind": "page",
+    "title": "Old title",
+    "icon": null,
+    "body": null,
+    "parent_id": null,
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:12:00.559Z",
+    "tags": [],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null,
+    "ciphertext": "v1.X81By5x0qA1mx9u4.s9RDc7bmE38_BFWtz8x463PPbayMSKhq6K5sZpfkrYYqprGNPAFXjakHrmsY80waWkar1w",
+    "key_version": 1
+  }
+}

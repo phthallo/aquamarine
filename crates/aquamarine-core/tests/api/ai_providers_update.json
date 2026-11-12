@@ -1,0 +1,21 @@
+{
+  "method": "PATCH",
+  "path": "/ai/providers/9cab6c06-8ffc-4209-8707-e30032135fde",
+  "status": 200,
+  "request": {
+    "model": "claude-opus-4-1",
+    "api_key": ""
+  },
+  "response": {
+    "id": "9cab6c06-8ffc-4209-8707-e30032135fde",
+    "name": "Claude",
+    "kind": "anthropic",
+    "base_url": null,
+    "endpoint": "https://api.anthropic.com",
+    "model": "claude-opus-4-1",
+    "selected": true,
+    "key_set": true,
+    "key_hint": "fake-key-hint",
+    "created_at": "2026-11-12T09:11:59.496Z"
+  }
+}

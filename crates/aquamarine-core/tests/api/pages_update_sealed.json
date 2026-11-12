@@ -1,0 +1,33 @@
+{
+  "method": "PATCH",
+  "path": "/pages/f4962dc3-5b98-4a38-9308-68784cd8493e",
+  "status": 200,
+  "request": {
+    "ciphertext": "v1._ddr_hZ6EFL3fBGc.HjjOhW6G6yg8avV4tWULlQKfvLGpULlrHkLEM290WFwPIT68GDo-b8yo7ypEnhjlrFs",
+    "key_version": 1,
+    "tag_names": "friends"
+  },
+  "response": {
+    "id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+    "kind": "page",
+    "title": null,
+    "icon": null,
+    "body": null,
+    "parent_id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+    "position": 0,
+    "template": false,
+    "favorite": false,
+    "archived_at": null,
+    "updated_at": "2026-11-12T09:12:00.969Z",
+    "tags": [
+      "friends"
+    ],
+    "links": [],
+    "aliases": [],
+    "category": null,
+    "date": null,
+    "publication": null,
+    "ciphertext": "v1._ddr_hZ6EFL3fBGc.HjjOhW6G6yg8avV4tWULlQKfvLGpULlrHkLEM290WFwPIT68GDo-b8yo7ypEnhjlrFs",
+    "key_version": 1
+  }
+}

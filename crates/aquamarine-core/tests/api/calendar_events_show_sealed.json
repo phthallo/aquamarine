@@ -1,0 +1,27 @@
+{
+  "method": "GET",
+  "path": "/calendar_events/da716cd0-33de-43ce-a248-4d889e98f27c",
+  "status": 200,
+  "request": null,
+  "response": {
+    "id": "da716cd0-33de-43ce-a248-4d889e98f27c",
+    "title": null,
+    "starts_at": "2026-11-12T12:00:00.000Z",
+    "ends_at": "2026-11-12T13:00:00.000Z",
+    "all_day": false,
+    "location": null,
+    "meeting_url": null,
+    "source": "aquamarine",
+    "task_id": null,
+    "extension_id": null,
+    "record_id": null,
+    "recurrence": null,
+    "updated_at": "2026-11-12T09:12:01.593Z",
+    "tags": [
+      "friends"
+    ],
+    "record_refs": null,
+    "ciphertext": "v1.5fOV8a1nht6KIzSo.hsVYgncqc-T--O85_z0tLr3jty6HN4_Hr7c9bslanT7V5ZgVKJHkp0xeJoSQBXmY6CUHhjF3nhEnBr0i-zCQ0N28wgjQ7b385f_OGajEBMiS56GFX0ZVxzaff-uOWOkoYqF5oeqEghoOr-MowuTmJH4q-t-_Zws9UByx3NlBmQQ",
+    "key_version": 1
+  }
+}

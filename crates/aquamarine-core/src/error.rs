@@ -11,6 +11,7 @@ pub enum Error {
     NotPublicKey,
     NotPrivateKey,
     RecoveryCodeLength,
+    Untrusted,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -27,6 +28,7 @@ impl fmt::Display for Error {
             Error::NotPublicKey => "not a P-256 public key",
             Error::NotPrivateKey => "not a P-256 private key",
             Error::RecoveryCodeLength => "a recovery code has 32 letters and digits",
+            Error::Untrusted => "a key the server sent does not match its public key",
         })
     }
 }
