@@ -213,6 +213,9 @@ No app code changes.
       baseline. Set a target for each measure from the baseline. The targets
       are checked at the end of every later phase, and the rewrite is not
       finished until they are met.
+      Partial result: `docs/rewrite/performance-baseline.md`. Server, start
+      time, one idle memory run and end-of-note typing are in; scrolling and
+      the other typing cases are still to measure.
 - [x] Theme audit: list what the preset CSS in `theme_styles.ts` does beyond
       colour tokens, for every preset, to define the theme schema. The list
       under Themes was taken from the Spotify and Discord presets only.

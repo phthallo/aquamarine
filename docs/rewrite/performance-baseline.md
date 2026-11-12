@@ -54,31 +54,73 @@ totals:
   to the machine. **Targets use PSS**, and RSS is recorded for comparison
   with the earlier figure.
 
-**Cold start.** The script starts the binary and polls `hyprctl -j clients`
-every 10 ms until a mapped window with the app's pid appears. The figure is
-the time from launching the process to that window being mapped. It does not
-include the web view loading and painting the UI, so a blank window counts
-as started. The script runs three times; the first run is the closest to a
-cold start, and later runs find the binary in the page cache.
+The release client turns off `PR_SET_DUMPABLE` (`src-tauri/src/memory.rs`),
+which makes the kernel refuse its `smaps_rollup` to the same user, so its PSS
+cannot be read. The script starts the app with `LD_PRELOAD` set to
+`script/perf-probe/keep-dumpable.c`, which ignores that one `prctl` call and
+changes nothing else. A process whose PSS still cannot be read shows `n/a`,
+not 0. The table also shows swapped-out memory and the kernel's memory
+pressure (`/proc/pressure/memory`). Neither RSS nor PSS counts swapped or
+reclaimed pages, so a run taken under memory pressure reads low and does not
+count.
+
+**Isolation.** The measured app never touches the owner's profile or
+keyring. The script sets `HOME` and `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CACHE_HOME` to a separate profile directory (`PROFILE`, by default a
+new empty one per run) and runs the app under `dbus-run-session` with
+`script/perf-probe/private-bus.conf`. That bus has no service directories,
+so no secret service can start on it, and the client keeps its device key
+in a file inside the profile. `script/perf-baseline.sh profile` writes
+a signed-in profile for a test server. `script/perf-baseline.sh headless`
+creates a 60 Hz output with no screen at the laptop's resolution and scale,
+so with `WORKSPACE` set the measured window renders normally without
+covering the owner's screen.
+
+**Cold start.** The script starts the app through `hyprctl dispatch exec`,
+so window rules place it, and polls `hyprctl -j clients` every 10 ms until a
+mapped window with the app's pid appears. The figure is the time from the
+exec request to that window being mapped. That includes starting
+`dbus-run-session`, about 10 ms. It does not include the web view loading
+and painting the UI, so a blank window counts as started.
 
 **Idle memory.** After the window maps, the script waits 30 s without input
-and then reads memory.
+and then reads memory, with the app signed in and showing Today.
 
-**Typing latency.** Measured by hand with a slow-motion phone video (240 fps)
-of the keyboard and screen: frames from the key bottoming out to the letter
-appearing, at the end of a 3000-line note. The video includes keyboard scan
-and display latency, which no app can remove, so the same measurement is
-taken in GNOME Text Editor (a native GTK app) as the floor for this machine.
+**Typing latency.** `script/perf-baseline.sh type` runs
+`script/perf-probe/perf-probe.c`. It sends keys with Hyprland's
+`sendshortcut` dispatcher, which delivers the key to the window without
+taking keyboard focus from whatever the owner is using. Frames come from
+`hyprland-toplevel-export-v1`, captured back to back, so the compositor draws
+at 60 Hz. Each press is sent at a random time in the refresh cycle, 300 to
+600 ms after the previous change. The probe waits for the first frame whose
+change in the editor area is at least 6 px wide, which a typed or deleted
+glyph is and a blinking caret is not. It types `m` and BackSpace in turn, so
+the note ends as it started. Two figures come out:
 
-**Scrolling.** Measured by hand: `script/perf-baseline.sh record <file.mp4>`
-records the app window with `wf-recorder` at 60 fps while the owner scrolls a
-500-task project with the touchpad, then
-`script/perf-baseline.sh frames <video>` counts frames that did not change
-while the list was moving, and the longest gap between changed frames.
+- key to frame received: the time until the probe has the changed frame.
+- key to compositor stamp: the same, to the frame's own timestamp. This is
+  3 to 7 ms less, the cost of copying the frame to the probe.
+
+Error bar: frames arrive every 16.7 ms, so a single press can read up to one
+frame later than the app finished; medians over many presses average this
+out to about ±8 ms. The figure leaves out the keyboard scan and the display's
+own latency, which a native app pays too. GNOME Text Editor, a native GTK 4
+app, measured the same way, is the floor for this machine.
+
+**Scrolling.** `script/perf-baseline.sh scroll` holds a key down in effect
+(Down or Page_Down at a steady rate through `sendshortcut`), captures every
+frame, and reports how many frames changed against what a 60 Hz display
+could show, the longest gap between changed frames, and the time from each
+press to the next changed frame. Touchpad scrolling could not be automated:
+on Hyprland 0.55.2, axis events from a `zwlr_virtual_pointer_v1` scrolled
+neither the client nor GNOME Text Editor, and the virtual pointer moves the
+owner's own cursor, so the owner's touchpad and clicks reached the measured
+window during the tries.
 
 **Fixtures.** `script/perf-baseline.sh fixtures <server url> <token>` creates
 a note "Perf long note" (3000 lines, about 18 000 words of headings, lists,
-quotes and code blocks) and a project "Perf fixtures" with 500 tasks. If the
+quotes and code blocks), a five-line note "Perf short note" and a project
+"Perf fixtures" with 500 tasks. If the
 API refuses the note, for example in a workspace whose notes are end-to-end
 encrypted, the script leaves the Markdown in a temporary file to paste by
 hand.
@@ -125,34 +167,73 @@ Per process, idle after the load:
 
 Postgres is not included in these figures.
 
-### Client (to be measured by the owner)
+### Client (measured 2026-11-11, incomplete)
 
-Run `script/perf-baseline.sh` from the repo root in the Hyprland session,
-signed in to a workspace that has the fixtures, with the app on its default
-view.
+The release build from the Build section ran against the server above (port
+3999, the perf databases), signed in to a throwaway profile, with its window
+at 1100x740 on a headless 60 Hz output at scale 1.33. The machine was in use
+at the same time (browsers, an editor, other agents), with swap full for most
+of the session. Measuring stopped early because the machine ran short of
+memory, so some measures have one run or none.
 
-| Measure | Run 1 | Run 2 | Run 3 | Median |
+Start and idle memory. Runs A1 to A3 ran under heavy memory pressure (the
+kernel's "full" pressure averaged about 39% over 60 s, swap full); B1 ran
+with pressure near 0 and no swap in use. A3 lost pages to reclaim and does
+not count.
+
+| Run | Start to window mapped | Idle RSS total | Idle PSS total | Counts |
 |---|---|---|---|---|
-| Start to window mapped (ms) | | | | |
-| Idle RSS total, 30 s (MB) | | | | |
-| Idle PSS total, 30 s (MB) | | | | |
+| A1 | 382 ms | 595.0 MB | 400.7 MB | start only |
+| A2 | 483 ms | 566.8 MB | 355.6 MB | start only |
+| A3 | 468 ms | 261.1 MB | 224.0 MB | no |
+| B1 | 409 ms | 658.4 MB | 468.0 MB | yes |
+| B2 | 304 ms | stopped | stopped | start only |
 
-| Measure | Median | Worst |
-|---|---|---|
-| Typing latency, end of long note (ms) | | |
-| Typing latency, start of long note (ms) | | |
-| Typing latency, short note (ms) | | |
-| Typing latency, native GTK editor floor (ms) | | |
+- Start to window mapped: median 409 ms over the five runs (304 to 483 ms).
+  Every run was warm (binary and profile in the page cache).
+- Idle memory, B1, per process:
 
-| Measure | Value |
-|---|---|
-| Scrolling 500 tasks: repeated frames (median of 3) | |
-| Scrolling 500 tasks: longest gap between changed frames | |
-| Blank rows or late content while scrolling (yes/no) | |
+  | Process | RSS | PSS |
+  |---|---|---|
+  | aquamarine (Rust and GTK) | 188.3 MB | 110.8 MB |
+  | WebKitWebProcess | 392.6 MB | 315.4 MB |
+  | WebKitNetworkProcess | 77.4 MB | 41.9 MB |
+  | Total | 658.4 MB | 468.0 MB |
+
+  One clean run is not a median. Retake the three runs on a quiet machine
+  before Phase 1 compares against this.
+
+Typing, end of the long note (cursor at the end of the last paragraph above
+the footer), 12 presses, after an exploratory warm-up. This run was not
+taken under the heavy-job lock.
+
+| Editor | n | Min | Median | p90 | Max |
+|---|---|---|---|---|---|
+| Client, key to frame received | 12 | 31.9 ms | 39.7 ms | 54.0 ms | 55.2 ms |
+| Client, key to compositor stamp | 12 | 28.7 ms | 36.5 ms | 50.7 ms | 52.2 ms |
+| GNOME Text Editor (floor), key to frame received | 12 | 10.1 ms | 26.5 ms | 65.1 ms | 69.3 ms |
+| GNOME Text Editor (floor), key to compositor stamp | 12 | 4.1 ms | 20.7 ms | 54.2 ms | 60.2 ms |
+
+The client is about 13 to 16 ms slower than the native floor at the median,
+about one frame. With 12 presses the medians are good to about ±8 ms, so
+take this as a first reading, not the baseline. The first keystroke after
+opening the long note took 888 ms in an earlier exploratory run, while the
+web process was still laying out the note.
+
+Not measured:
+
+- Typing at the start of the long note, and in the short note.
+- Typing with 30 or more presses per case, which the baseline needs.
+- Scrolling the 500-task list: repeated frames, longest gap, blank rows.
+  `script/perf-baseline.sh scroll` is written but has not been run.
+- Touchpad (finger) scrolling, which cannot be automated here (see Method).
 
 ## Proposed targets
 
-These are proposals. They are finalised once the client numbers are in.
+These are proposals. The client numbers above support the memory, start
+and typing targets (468 MB PSS idle, 409 ms to window mapped, about 13 ms
+over the native floor at the median). They become final once the missing
+client measures are taken.
 
 | Measure | Proposed target |
 |---|---|
