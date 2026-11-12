@@ -297,13 +297,16 @@ is written.
       code) with kit components and uses `StyledText` only for inline spans.
       Result: passes with limits on Slint 1.18.1, which ships `StyledText`
       with bold. See `docs/rewrite/spikes/rich-text.md`.
-- [ ] Note editor, the highest-risk piece. Because `StyledText` cannot be
+- [x] Note editor, the highest-risk piece. Because `StyledText` cannot be
       edited, the spike tries a block editor first, where each block is a
       plain text input showing its Markdown while focused and the rendered
       block otherwise. If that is not good enough, the fallback is
       contributing editable styled text to Slint upstream, which is a large
       piece of work. Requirements: mentions, references and lossless
       Markdown round trips.
+      Result: the block editor passes everything except mouse selection
+      across blocks. The owner did not accept that, so the fallback applies
+      (Phase 3, editable styled text). See `docs/rewrite/spikes/note-editor.md`.
 - [ ] iOS is deferred: there is no Mac yet, so desktop and Android go first.
       Before the extension sandbox ships on iOS, check Apple's App Review
       guideline 2.5.2 on running downloaded code.
@@ -338,6 +341,13 @@ wasm now and for iOS once a Mac is available.
 - [ ] Theme schema and runtime switching: implement the global, region and
       component tokens (see Themes), port every existing preset as a theme
       file, and make runtime switching work.
+- [ ] Editable styled text, contributed to Slint upstream: one text element
+      with a caret, selection across paragraphs, IME, undo hooks and inline
+      items (reference pills, task checkboxes), editing the Markdown source
+      through `aquamarine-core`. First agree the design with the Slint
+      maintainers on slint-ui/slint#9560, which excludes end-user editing
+      today. Until it is merged, the client builds against a fork pinned to
+      a commit. The note editor in Phase 4 waits for this.
 - [ ] Keyboard shortcut registry, with conflict detection.
 - [ ] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
