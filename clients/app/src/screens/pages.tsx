@@ -10,12 +10,25 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, linkTargets, wordCount } from "../markdown";
+import { render, properties, setProperties, outline, wordCount } from "../markdown";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
 import { PublishButton, confirmUnpublish, copyPublicLink } from "./publish";
 import type { Command } from "./palette";
+import { hostFor } from "../extensions/host";
+import { parseReference } from "../references";
+import { openRecord } from "./open_reference";
+import type { ReferenceSource } from "./reference_picker";
+import { CORE, CORE_CLAIMS, coreMatches, coreRef, referencePill, savedName, savedPill, type CoreKind } from "../links";
+import { LinkedFrom, refParts } from "./record_links_field";
+import { fillPill } from "../extensions/icons";
+
+// Opens the record a reference link names in its extension's tab.
+function openReference(store: Store, nav: Pick<Nav, "go">, href: string, label: string) {
+  const ref = parseReference(href);
+  if (ref) openRecord(store, nav, ref.extensionId, ref.recordId, label);
+}
 
 // The editors carry CodeMirror and ProseMirror, which most screens never use.
 const RichEditor = lazy(() => import("./page_editors").then((m) => ({ default: m.RichEditor })));
@@ -148,7 +161,8 @@ function PageEditor(props: PageViewProps) {
     saving = attempt(async () => {
       const id = serverId();
       if (id) {
-        await props.store.updatePage(id, attrs);
+        // A note this device cannot decrypt can still be renamed.
+        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs);
       } else {
         const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
         created = true;
@@ -187,6 +201,7 @@ function PageEditor(props: PageViewProps) {
     focusEditor();
   }
   function switchTo(next: Mode) {
+    if (next !== "read" && page()?.locked) return;
     setMode(next);
     focusPending = next !== "read";
     queueMicrotask(focusWhenReady);
@@ -194,9 +209,15 @@ function PageEditor(props: PageViewProps) {
   const edit = () => switchTo("edit");
 
   function openWiki(name: string) {
-    const target = props.store.pageByTitle(name);
+    const target = props.store.linkTarget(name);
     if (target) props.nav.page(target.id);
     else props.nav.newPage(name);
+  }
+
+  function openLink(link: { wiki?: string; href?: string; text?: string }) {
+    if (link.wiki != null) openWiki(link.wiki);
+    else if (link.href && parseReference(link.href)) openReference(props.store, props.nav, link.href, link.text || "");
+    else if (link.href) openExternal(link.href);
   }
 
   // The copy opens for editing, as on the web.
@@ -217,15 +238,10 @@ function PageEditor(props: PageViewProps) {
     if (await attempt(() => props.store.archivePage(id, options))) props.nav.go("pages");
   }
 
-  // Pages that link to this one by title. The server lists each page's
-  // link targets so bodies need not be loaded; a loaded body wins.
+  // Pages with a link to this one, by its title or an alias.
   const backlinks = createMemo(() => {
-    const wanted = title().trim().toLowerCase();
-    if (!wanted) return [] as Page[];
-    const targets = (p: Page) => (p.body != null ? linkTargets(p.body) : new Set((p.links || []).map((t) => t.toLowerCase())));
-    return ([...store().pages.values()] as Page[])
-      .filter((p) => p.id !== serverId() && targets(p).has(wanted))
-      .sort((a, b) => a.title.localeCompare(b.title));
+    const p = store().pages.get(serverId()!) as Page | undefined;
+    return p ? (store().backlinksOf(p) as Page[]) : [];
   });
 
   let openPublish: (() => void) | undefined;
@@ -321,18 +337,22 @@ function PageEditor(props: PageViewProps) {
           <button aria-pressed={mode() === "source"} aria-label="Source" title="Markdown source" onClick={() => switchTo("source")}><FileCode size={14} /></button>
         </span>
       </div>
+      <Show when={page()?.locked}>
+        <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
+      </Show>
       <Show
-        when={mode() !== "read"}
+        when={mode() !== "read" && !page()?.locked}
         fallback={
-          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openWiki={openWiki} />
+          <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
         }
       >
         <Editor
           store={props.store}
+          pageId={serverId()}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
-          onOpen={(link) => (link.wiki != null ? openWiki(link.wiki) : link.href && openExternal(link.href))}
+          onOpen={openLink}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
         />
       </Show>
@@ -349,8 +369,22 @@ function PageEditor(props: PageViewProps) {
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string }) => void; ref: (focus: () => void) => void }) {
+function Editor(props: { store: Store; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
   const store = useStore(props.store);
+  const linkTarget = createMemo(() => store().linkResolver());
+  const host = hostFor(props.store);
+  const references: ReferenceSource = {
+    claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
+    find: async (claim, query) => {
+      const [found, saved] = await Promise.all([
+        claim.extensionId === CORE ? coreMatches(props.store, claim.keyword as CoreKind, query, props.pageId) : host ? host.findReferences(claim, query) : [],
+        savedName(props.store, claim)
+      ]);
+      return saved ? found.map((m) => ({ ...m, saved })) : found;
+    },
+    label: (extensionId, recordId, saved) => referencePill(props.store, extensionId, recordId, saved),
+    saved: (extensionId, recordId, saved) => savedPill(props.store, extensionId, recordId, saved)
+  };
   const initial = properties(props.body);
   const [tags, setTags] = createSignal(splitTags(initial.tags || "").join(", "));
   const [category, setCategory] = createSignal(initial.category || "");
@@ -376,19 +410,19 @@ function Editor(props: { store: Store; source: boolean; body: string; onBody: (b
       <Suspense>
         <Show
           when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => store().pageByTitle(t) != null} onOpen={props.onOpen} ref={props.ref} />}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} ref={props.ref} />}
         >
-          <SourceEditor body={props.body} onBody={typed} ref={props.ref} />
+          <SourceEditor body={props.body} onBody={typed} references={references} ref={props.ref} />
         </Show>
       </Suspense>
     </>
   );
 }
 
-function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openWiki: (title: string) => void }) {
+function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
   const props_ = () => Object.entries(properties(props.body));
-  const html = () => render(props.body, { exists: (t: string) => store().pageByTitle(t) != null });
+  const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
 
@@ -396,9 +430,24 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
     const link = (e.target as HTMLElement).closest("a");
     if (!link) return;
     e.preventDefault();
-    if (link.dataset.wiki != null) props.openWiki(link.dataset.wiki);
+    if (link.dataset.wiki != null) props.openLink({ wiki: link.dataset.wiki });
+    else if (link.dataset.ref != null) props.openLink({ href: `aquamarine:${link.dataset.ref}`, text: link.dataset.label ?? link.textContent ?? "" });
     else if (/^(https?|mailto):/.test(link.getAttribute("href") || "")) openExternal(link.href);
   }
+  // The label saved in the note is what other apps show; here a reference
+  // shows its record's current name, or that the record cannot be read.
+  createEffect(on(html, () => {
+    for (const link of prose?.querySelectorAll<HTMLAnchorElement>("a.ref") || []) {
+      const ref = parseReference(`aquamarine:${link.dataset.ref}`);
+      const saved = link.textContent || "";
+      link.dataset.label = saved;
+      if (ref) fillPill(link, savedPill(props.store, ref.extensionId, ref.recordId, saved), saved);
+      const shown = ref ? referencePill(props.store, ref.extensionId, ref.recordId, saved) : Promise.resolve(null);
+      shown.then((pill) => {
+        if (link.isConnected) fillPill(link, pill, saved);
+      });
+    }
+  }));
   function jump(index: number) {
     prose?.querySelectorAll("h1,h2,h3")[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
   }
@@ -454,6 +503,10 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
           )}</For>
         </div>
       </Show>
+      <LinkedFrom store={props.store} self={coreRef("note", props.pageId)} onOpen={(ref) => {
+        const parts = refParts(ref);
+        if (parts) openRecord(props.store, props.nav, parts[0], parts[1]);
+      }} />
     </section>
   );
 }

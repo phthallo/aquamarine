@@ -1,20 +1,39 @@
 // People: a tab for the people you know, the dates to remember about them,
-// and when you last talked. Paths: "" (list), "<id>", "<id>/edit",
-// "<id>/delete", "new".
+// and when you last talked. Paths: "" (list), "<id>" and its tabs
+// "<id>/timeline", "<id>/gifts", "<id>/money", "<id>/notes", then
+// "<id>/edit", "<id>/delete" and "new".
 const PEOPLE = "people";
 const INTERACTIONS = "interactions";
 const GIFTS = "gifts";
 const DEBTS = "debts";
 const KINDS = { talked: "Talked", call: "Call", message: "Message", met: "Met up", meal: "Meal", trip: "Trip", email: "Email", gift: "Gift" };
 const GIFT_STATUS = { idea: "Idea", given: "Given", received: "Received" };
+const CONTACT_TYPES = { email: "Email", phone: "Phone", address: "Address" };
+const NETWORKS = {
+  instagram: "Instagram", x: "X", bluesky: "Bluesky", mastodon: "Mastodon", threads: "Threads", facebook: "Facebook",
+  linkedin: "LinkedIn", tiktok: "TikTok", github: "GitHub", whatsapp: "WhatsApp", signal: "Signal", telegram: "Telegram",
+  discord: "Discord", website: "Website", other: "Other"
+};
+// What the other person is to this one. A relationship saved on one person
+// shows on the other's page as its inverse.
+const RELATIONS = ["partner", "spouse", "parent", "child", "sibling", "friend", "coworker", "roommate", "neighbor", "ex"];
+const INVERSE = {
+  partner: "partner", spouse: "spouse", parent: "child", child: "parent", sibling: "sibling", friend: "friend",
+  coworker: "coworker", roommate: "roommate", neighbor: "neighbor", ex: "ex",
+  mother: "child", father: "child", son: "parent", daughter: "parent", sister: "sibling", brother: "sibling",
+  husband: "spouse", wife: "spouse", boyfriend: "partner", girlfriend: "partner"
+};
+const TABS = [["", "Overview"], ["timeline", "Timeline"], ["gifts", "Gifts"], ["money", "Money"], ["notes", "Notes"]];
 const UPCOMING_DAYS = 30;
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 // "1990-04-12", or "--04-12" when the year is unknown.
 const DATE = /^(?:(\d{4})-|--)(\d{2})-(\d{2})$/;
 const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i, 1).toLocaleDateString(undefined, { month: "long" }));
+const TIME = /^\d{2}:\d{2}$/;
 
-// Shown once, on the next render after "Remind me" or a failed save.
+// Shown once, on the next render after "Remind me" or a save with a
+// calendar problem.
 let notice = "";
 let problem = "";
 // The edit form while rows are added or removed, by path. Dropped when the
@@ -67,7 +86,8 @@ function whenText(days) {
 
 function ago(isoDate) {
   const days = Math.round((today() - new Date(`${isoDate}T00:00:00`)) / DAY);
-  if (days <= 0) return "today";
+  if (days < 0) return days === -1 ? "tomorrow" : `in ${-days} days`;
+  if (days === 0) return "today";
   if (days === 1) return "yesterday";
   if (days < 60) return `${days} days ago`;
   if (days < 730) return `${Math.round(days / 30)} months ago`;
@@ -88,16 +108,67 @@ function initials(name) {
   return letters.map((w) => [...w][0] || "").join("").toUpperCase();
 }
 
+// The initials stay underneath, for when the photo cannot be opened.
+const AVATAR_PX = { "": 32, small: 26, large: 56 };
+
 function avatar(p, size = "") {
-  return `<span class="ext-avatar${size ? ` ${size}` : ""}" aria-hidden="true">${escape(initials(p.name))}</span>`;
+  const photo = p.photo ? aquamarine.ui.image(p.photo, { round: true, size: AVATAR_PX[size] }) : "";
+  return `<span class="ext-avatar${size ? ` ${size}` : ""}" aria-hidden="true">${escape(initials(p.name))}${photo}</span>`;
 }
 
 function datesOf(p) {
   return [...(p.birthday ? [{ label: "Birthday", date: p.birthday }] : []), ...(p.dates || [])];
 }
 
-// Birthdays and other dates coming up for everyone, soonest first.
-function upcoming(people) {
+// Contacts and socials, with the fields they replaced read as entries.
+function contactsOf(p) {
+  return [
+    ...(p.contacts || []),
+    ...["email", "phone", "address"].filter((type) => p[type]).map((type) => ({ type, value: p[type] }))
+  ];
+}
+
+function socialsOf(p) {
+  return [
+    ...(p.socials || []),
+    ...(p.links || []).map((l) => ({ network: /^https?:\/\//i.test(l.value) ? "website" : "other", handle: l.value, label: l.label }))
+  ];
+}
+
+function contactUrl(c) {
+  if (c.type === "email") return `mailto:${c.value.trim()}`;
+  if (c.type === "phone") return c.value.replace(/[^\d+]/g, "") ? `tel:${c.value.replace(/[^\d+]/g, "")}` : null;
+  return `https://www.openstreetmap.org/search?query=${encodeURIComponent(c.value)}`;
+}
+
+function socialUrl(network, handle) {
+  const h = String(handle || "").trim();
+  if (/^https?:\/\//i.test(h)) return h;
+  const user = encodeURIComponent(h.replace(/^@/, ""));
+  switch (network) {
+    case "instagram": return `https://www.instagram.com/${user}`;
+    case "x": return `https://x.com/${user}`;
+    case "bluesky": return `https://bsky.app/profile/${user}`;
+    case "threads": return `https://www.threads.net/@${user}`;
+    case "facebook": return `https://www.facebook.com/${user}`;
+    case "linkedin": return `https://www.linkedin.com/in/${user}`;
+    case "tiktok": return `https://www.tiktok.com/@${user}`;
+    case "github": return `https://github.com/${user}`;
+    case "telegram": return `https://t.me/${user}`;
+    case "whatsapp": { const digits = h.replace(/\D/g, ""); return digits ? `https://wa.me/${digits}` : null; }
+    case "mastodon": { const m = /^@?([^@\s]+)@([\w.-]+)$/.exec(h); return m ? `https://${m[2]}/@${encodeURIComponent(m[1])}` : null; }
+    case "website": return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(h) ? `https://${h}` : null;
+    default: return null;
+  }
+}
+
+function linked(text, url) {
+  return url ? `<a data-url="${escape(url)}">${escape(text)}</a>` : escape(text);
+}
+
+// Birthdays and other dates coming up for everyone, and planned hangouts,
+// soonest first.
+function upcoming(people, interactions) {
   const out = [];
   for (const person of people) {
     for (const d of datesOf(person.data)) {
@@ -105,14 +176,26 @@ function upcoming(people) {
       if (next && next.days <= UPCOMING_DAYS) out.push({ person, label: d.label, ...next });
     }
   }
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const now = today();
+  for (const i of interactions) {
+    if (!(i.data.date > iso(now))) continue;
+    const days = Math.round((new Date(`${i.data.date}T00:00:00`) - now) / DAY);
+    const person = byId.get((i.data.person_ids || [])[0]);
+    if (person && days <= UPCOMING_DAYS) out.push({ person, label: `${KINDS[i.data.kind] || "Hangout"} planned`, days, years: null });
+  }
   return out.sort((a, b) => a.days - b.days);
 }
 
+// The latest past interaction with each person; planned ones do not count.
 function lastContact(interactions) {
+  const now = iso(today());
   const last = new Map();
   for (const i of interactions) {
+    const date = i.data.date;
+    if (!date || date > now) continue;
     for (const id of i.data.person_ids || []) {
-      if (i.data.date && (!last.has(id) || last.get(id) < i.data.date)) last.set(id, i.data.date);
+      if (!last.has(id) || last.get(id) < date) last.set(id, date);
     }
   }
   return last;
@@ -150,8 +233,8 @@ const list = aquamarine.ui.list({
   placeholder: "Search people",
   text: (p) => {
     const d = p.data;
-    return [d.name, d.nickname, d.company, d.job, d.email, d.phone, d.how_met, d.notes, d.food, ...(d.tags || []),
-      ...(d.pets || []).map((x) => x.name), ...(d.links || []).map((x) => x.value)];
+    return [d.name, d.nickname, d.company, d.job, d.how_met, d.notes, d.food, ...(d.tags || []),
+      ...(d.pets || []).map((x) => x.name), ...contactsOf(d).map((x) => x.value), ...socialsOf(d).map((x) => x.handle)];
   },
   sorts: [
     { id: "name", label: "Name", key: (p) => p.data.name },
@@ -181,8 +264,8 @@ function listPage(everyone, interactions, ideas) {
   const unarchived = everyone.filter((p) => !p.data.archived);
   const { items: shown, active: filtering, toolbar } = list.apply(list.filter("show") === "archived" ? everyone : unarchived);
   const ideaCount = new Map();
-  for (const g of ideas) ideaCount.set(g.data.person_id, (ideaCount.get(g.data.person_id) || 0) + 1);
-  const soon = filtering ? [] : upcoming(unarchived);
+  for (const g of ideas) for (const id of giftPeople(g)) ideaCount.set(id, (ideaCount.get(id) || 0) + 1);
+  const soon = filtering ? [] : upcoming(unarchived, interactions);
   const due = filtering ? [] : unarchived.filter(isDue);
   const favorites = filtering ? [] : unarchived.filter((p) => p.data.favorite);
   const soonHtml = soon.length
@@ -213,124 +296,60 @@ function deleteLink(action, id, what) {
   return `<button type="button" class="ext-link danger" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}">Delete</button>`;
 }
 
-function logSection(record, interactions, byId) {
-  const log = interactions
-    .slice().sort((a, b) => String(b.data.date || "").localeCompare(String(a.data.date || "")))
-    .map((i) => {
-      const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
-      return `<li><div class="ext-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong><span class="muted">${i.data.date ? `<time title="${escape(dateText(i.data.date))}">${escape(ago(i.data.date))}</time>` : "Undated"}</span>` +
-        `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
-        deleteLink("forget", i.id, "this log entry") + `</div>` +
-        `${i.data.summary ? `<p>${escape(i.data.summary)}</p>` : ""}</li>`;
-    }).join("");
-  const kindOptions = Object.entries(KINDS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
-  return `<section class="section"><h2>Log</h2>` +
-    `<form class="ext-log" data-action="log">` +
-      `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
-      `<input type="date" name="date" value="${iso(today())}" aria-label="When" required>` +
-      `<input type="text" name="summary" maxlength="5000" placeholder="What you talked about" aria-label="Summary">` +
-      `<button class="btn-primary">Log</button>` +
-    `</form>` +
-    (log ? `<ul class="ext-log-list">${log}</ul>` : "") +
-  `</section>`;
+function timeTag(date) {
+  return `<time title="${escape(dateText(date))}">${escape(ago(date))}</time>`;
 }
 
-function lifeEventsSection(p) {
-  const events = (p.life_events || []).map((e, i) => ({ ...e, i })).sort((a, b) => b.date.localeCompare(a.date));
-  return `<section class="section"><h2>Life events</h2>` +
-    `<form class="ext-log" data-action="event">` +
-      `<input type="date" name="event_date" value="${iso(today())}" aria-label="When" required>` +
-      `<input type="text" name="event_label" maxlength="200" placeholder="Started a new job, moved to Lisbon" aria-label="What happened" required>` +
-      `<button class="btn">Add</button>` +
-    `</form>` +
-    (events.length
-      ? `<ul class="ext-log-list">${events.map((e) =>
-        `<li><div class="ext-log-head"><strong>${escape(e.label)}</strong><span class="muted"><time title="${escape(ago(e.date))}">${dateText(e.date)}</time></span>` +
-        `<button type="button" class="ext-link danger" data-action="event_remove" data-value="${e.i}" aria-label="Delete this life event">Delete</button></div></li>`).join("")}</ul>`
-      : "") +
-  `</section>`;
+// The people a person knows: those listed on their record, and those who
+// list them, with the relationship turned round.
+function relationsOf(record, everyone) {
+  const byId = new Map(everyone.map((e) => [e.id, e]));
+  const out = new Map();
+  for (const r of record.data.relationships || []) {
+    const other = byId.get(r.person_id);
+    if (other) out.set(other.id, { person: other, kind: r.kind });
+  }
+  for (const other of everyone) {
+    if (other.id === record.id || out.has(other.id)) continue;
+    const r = (other.data.relationships || []).find((x) => x.person_id === record.id);
+    if (r) out.set(other.id, { person: other, kind: INVERSE[String(r.kind).toLowerCase()] || "knows them" });
+  }
+  return [...out.values()].sort((a, b) => byName(a.person, b.person));
 }
 
-function giftsSection(gifts) {
-  const ideas = gifts.filter((g) => g.data.status === "idea");
-  const past = gifts.filter((g) => g.data.status !== "idea")
-    .sort((a, b) => String(b.data.date || "").localeCompare(String(a.data.date || "")));
-  const title = (g) => g.data.url ? `<a data-url="${escape(g.data.url)}">${escape(g.data.title)}</a>` : escape(g.data.title);
-  const occasion = (g) => g.data.occasion ? `<span class="muted">${escape(g.data.occasion)}</span>` : "";
-  const ideaRows = ideas.map((g) =>
-    `<li><div class="ext-log-head"><strong>${title(g)}</strong>${occasion(g)}` +
-    `<button type="button" class="btn small" data-action="gift_given" data-value="${escape(g.id)}">Mark given</button>` +
-    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
-  const pastRows = past.map((g) =>
-    `<li><div class="ext-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
-    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
-  const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
-  return `<section class="section"><h2>Gifts</h2>` +
-    `<form class="ext-log" data-action="gift">` +
-      `<select name="gift_status" aria-label="Idea, given or received">${statusOptions}</select>` +
-      `<input type="text" name="gift_title" maxlength="200" placeholder="Climbing shoes" aria-label="Gift" required>` +
-      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Birthday" aria-label="Occasion (optional)">` +
-      `<button class="btn">Add</button>` +
-    `</form>` +
-    (ideaRows || pastRows ? `<ul class="ext-log-list">${ideaRows}${pastRows}</ul>` : "") +
-  `</section>`;
+function profileHeader(record, tab, counts) {
+  const p = record.data;
+  const subtitle = [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
+  const tabs = TABS.map(([path, label]) => ({ label, go: path ? `${record.id}/${path}` : record.id, count: counts[path] || 0 }));
+  return `<button type="button" class="ext-back" data-go="">People</button>` +
+    (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list, reminders and your calendar.</p>` : "") +
+    `<header class="ext-profile">${avatar(p, "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
+      `<div class="actions"><button type="button" class="btn small" data-action="favorite" aria-pressed="${p.favorite ? "true" : "false"}">${p.favorite ? "★ Favorite" : "☆ Favorite"}</button>` +
+      `<button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    aquamarine.ui.tabs(tabs, tab ? `${record.id}/${tab}` : record.id, { label: `About ${p.name}` });
 }
 
-function moneySection(debts) {
-  const open = debts.filter((d) => !d.data.settled);
-  const settled = debts.filter((d) => d.data.settled);
-  const net = open.reduce((sum, d) => sum + (d.data.direction === "they_owe" ? d.data.amount : -d.data.amount), 0);
-  const balance = Math.round(net * 100) / 100;
-  const summary = balance > 0 ? `They owe you ${money(balance)}` : balance < 0 ? `You owe them ${money(-balance)}` : open.length ? "You're even" : "";
-  const line = (d) => {
-    const who = d.data.direction === "they_owe" ? "They owe you" : "You owe them";
-    return `<li><div class="ext-log-head"><strong>${who} ${money(d.data.amount)}</strong>` +
-      `${d.data.reason ? `<span class="muted">${escape(d.data.reason)}</span>` : ""}` +
-      `${d.data.date ? `<span class="muted"><time title="${escape(dateText(d.data.date))}">${escape(ago(d.data.date))}</time></span>` : ""}` +
-      (d.data.settled ? `<span class="muted">Paid back</span>` : `<button type="button" class="btn small" data-action="settle" data-value="${escape(d.id)}">Paid back</button>`) +
-      deleteLink("debt_remove", d.id, "this debt") + `</div></li>`;
-  };
-  return `<section class="section"><h2>Money</h2>` +
-    (summary ? `<p><strong>${summary}</strong></p>` : "") +
-    `<form class="ext-log" data-action="debt">` +
-      `<select name="debt_direction" aria-label="Who owes whom"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>` +
-      `<input type="number" name="debt_amount" min="0.01" step="0.01" placeholder="Amount" aria-label="Amount" required>` +
-      `<input type="text" name="debt_reason" maxlength="200" placeholder="Concert tickets" aria-label="What for (optional)">` +
-      `<button class="btn">Add</button>` +
-    `</form>` +
-    (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : "") +
-  `</section>`;
-}
-
-function linkValue(value) {
-  return /^https?:\/\//i.test(value) ? `<a data-url="${escape(value)}">${escape(value)}</a>` : escape(value);
-}
-
-function personPage(record, everyone, interactions, gifts, debts) {
+function overviewTab(record, everyone, interactions) {
   const p = record.data;
   const byId = new Map(everyone.map((e) => [e.id, e]));
   const birthday = p.birthday && nextOccurrence(p.birthday);
   const introducer = p.introduced_by && byId.get(p.introduced_by);
+  const lastTalked = lastContact(interactions).get(record.id);
   const about = [
     ["Birthday", p.birthday ? `${dateText(p.birthday)}${birthday?.years ? ` <span class="muted">turns ${birthday.years} ${whenText(birthday.days).toLowerCase()}</span>` : ""}` : ""],
+    ["Last talked", lastTalked ? timeTag(lastTalked) : ""],
     ["How you met", p.how_met ? escape(p.how_met) : ""],
     ["Introduced by", introducer ? `<button type="button" class="ext-link" data-go="${escape(introducer.id)}">${escape(introducer.data.name)}</button>` : ""],
     ["Get in touch", p.stay_in_touch_days ? `Every ${p.stay_in_touch_days} days` : ""],
     ["Food", p.food ? escape(p.food) : ""],
     ["Pets", (p.pets || []).map((pet) => `${escape(pet.name)}${pet.kind ? ` <span class="muted">(${escape(pet.kind)})</span>` : ""}`).join(", ")]
   ].filter(([, v]) => v);
-  const contact = [
-    ["Email", p.email ? escape(p.email) : ""], ["Phone", p.phone ? escape(p.phone) : ""], ["Address", p.address ? escape(p.address) : ""],
-    ...(p.links || []).map((l) => [escape(l.label), linkValue(l.value)])
-  ].filter(([, v]) => v);
-  const facts = [...about, ...contact];
-  const factHtml = facts.length ? `<dl class="ext-facts-list">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
-  const rels = (p.relationships || []).map((r) => {
-    const other = byId.get(r.person_id);
-    return other
-      ? `<li><button type="button" class="ext-person" data-go="${escape(other.id)}">${avatar(other.data, "small")}<span class="ext-person-text"><strong>${escape(other.data.name)}</strong><span class="muted">${escape(r.kind)}</span></span></button></li>`
-      : "";
-  }).join("");
+  const facts = (rows) => rows.length ? `<dl class="ext-facts-list">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
+  const contacts = contactsOf(p).map((c) => [`${CONTACT_TYPES[c.type] || "Contact"}${c.label ? ` <span class="muted">${escape(c.label)}</span>` : ""}`, linked(c.value, contactUrl(c))]);
+  const socials = socialsOf(p).map((s) => [escape(s.label || NETWORKS[s.network] || "Other"), linked(s.handle, socialUrl(s.network, s.handle))]);
+  const reach = [...contacts, ...socials];
+  const rels = relationsOf(record, everyone).map(({ person, kind }) =>
+    `<li><button type="button" class="ext-person" data-go="${escape(person.id)}">${avatar(person.data, "small")}<span class="ext-person-text"><strong>${escape(person.data.name)}</strong><span class="muted">${escape(kind)}</span></span></button></li>`).join("");
   const dates = datesOf(p);
   const dateHtml = dates.length
     ? `<section class="section"><h2>Dates</h2><ul class="ext-rows static">${dates.map((d, i) => {
@@ -339,71 +358,229 @@ function personPage(record, everyone, interactions, gifts, debts) {
         (next ? `<button type="button" class="btn small" data-action="remind" data-value="${i}">Add a task</button>` : "") + `</li>`;
     }).join("")}</ul></section>`
     : "";
-  const subtitle = [p.nickname ? `Goes by ${escape(p.nickname)}` : "", escape(p.pronouns || ""), escape(work(p))].filter(Boolean);
-  return `<button type="button" class="ext-back" data-go="">People</button>` +
-    (p.archived ? `<p class="ext-notice" role="status">${escape(p.name)} is archived, so they're left out of the list and reminders.</p>` : "") +
-    `<header class="ext-profile">${avatar(p, "large")}<div><h1>${escape(p.name)}</h1>${subtitle.length ? `<p class="muted">${subtitle.join(", ")}</p>` : ""}</div>` +
-      `<div class="actions"><button type="button" class="btn small" data-action="favorite" aria-pressed="${p.favorite ? "true" : "false"}">${p.favorite ? "★ Favorite" : "☆ Favorite"}</button>` +
-      `<button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
-    ((p.tags || []).length ? `<ul class="ext-chips">${p.tags.map((t) => `<li>${escape(t)}</li>`).join("")}</ul>` : "") +
-    factHtml +
-    logSection(record, interactions, byId) +
-    lifeEventsSection(p) +
+  const empty = !about.length && !reach.length && !rels && !dates.length && !(p.tags || []).length;
+  return ((p.tags || []).length ? `<ul class="ext-chips">${p.tags.map((t) => `<li>${escape(t)}</li>`).join("")}</ul>` : "") +
+    facts(about) +
+    (reach.length ? `<section class="section"><h2>Reach them</h2>${facts(reach)}</section>` : "") +
     (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
     dateHtml +
-    giftsSection(gifts) +
-    moneySection(debts) +
-    (p.notes ? `<section class="section"><h2>Notes</h2><p class="ext-pre">${escape(p.notes)}</p></section>` : "") +
+    (empty ? `<div class="ext-empty"><p>Add how you met, their birthday and how to reach them.</p><button type="button" class="btn" data-go="${escape(record.id)}/edit">Edit ${escape(p.name)}</button></div>` : "") +
     `<p class="ext-foot"><button type="button" class="ext-link" data-action="archive">${p.archived ? "Unarchive" : "Archive"} ${escape(p.name)}</button>` +
       `<button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete ${escape(p.name)}</button></p>`;
 }
 
-// A date as month, day and an optional year, so "--MM-DD" never has to be typed.
-function dateInputs(prefix, value, labelled) {
+function logItem(record, i, byId) {
+  const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
+  return `<li><div class="ext-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
+    `<span class="muted">${i.data.date ? timeTag(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
+    `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
+    `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
+    deleteLink("forget", i.id, "this log entry") + `</div>` +
+    `${i.data.summary ? `<p>${escape(i.data.summary)}</p>` : ""}` +
+    `${(i.data.refs || []).length ? `<p class="muted">Linked: ${i.data.refs.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : ""}</li>`;
+}
+
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+const refsOf = (value) => [...new Set([value].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20);
+
+function simpleItem(title, date, detail, remove) {
+  return `<li><div class="ext-log-head"><strong>${title}</strong><span class="muted">${timeTag(date)}</span>${detail ? `<span class="muted">${detail}</span>` : ""}${remove}</div></li>`;
+}
+
+// Everything that happened with and to a person, newest first, under the
+// year it happened; planned hangouts first.
+function timelineTab(record, everyone, interactions, gifts, debts) {
+  const p = record.data;
+  const byId = new Map(everyone.map((e) => [e.id, e]));
+  const now = iso(today());
+  const planned = interactions.filter((i) => i.data.date > now).sort((a, b) => a.data.date.localeCompare(b.data.date));
+  const items = [
+    ...interactions.filter((i) => !(i.data.date > now)).map((i) => ({ date: i.data.date || "", html: logItem(record, i, byId) })),
+    ...(p.life_events || []).map((e, i) => ({
+      date: e.date,
+      html: simpleItem(escape(e.label), e.date, "Life event", `<button type="button" class="ext-link danger" data-action="event_remove" data-value="${i}" aria-label="Delete this life event">Delete</button>`)
+    })),
+    ...gifts.filter((g) => g.data.status !== "idea" && g.data.date).map((g) => {
+      const others = namesOf(giftPeople(g).filter((p) => p !== record.id), byId);
+      return { date: g.data.date, html: simpleItem(escape(g.data.title), g.data.date, `${g.data.status === "given" ? "Gift given" : "Gift received"}${others ? `, with ${others}` : ""}`, "") };
+    }),
+    ...debts.filter((d) => d.data.date).map((d) => {
+      const others = namesOf(d.data.with_ids, byId);
+      return {
+        date: d.data.date,
+        html: simpleItem(`${d.data.direction === "they_owe" ? "They borrowed" : "You borrowed"} ${money(d.data.amount)}`, d.data.date, [escape(d.data.reason || ""), others ? `split with ${others}` : ""].filter(Boolean).join(", "), "")
+      };
+    }),
+    ...(record.created_at ? [{ date: record.created_at.slice(0, 10), html: simpleItem("Added to People", record.created_at.slice(0, 10), "", "") }] : [])
+  ].sort((a, b) => b.date.localeCompare(a.date));
+  const years = new Map();
+  for (const item of items) {
+    const year = item.date.slice(0, 4) || "Undated";
+    if (!years.has(year)) years.set(year, []);
+    years.get(year).push(item.html);
+  }
+  const kindOptions = Object.entries(KINDS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
+  return `<section class="section"><h2>Log a catch-up</h2>` +
+      `<form class="ext-log" data-action="log">` +
+        `<select name="kind" aria-label="What happened">${kindOptions}</select>` +
+        `<input type="date" name="date" value="${now}" aria-label="When" required>` +
+        `<input type="time" name="time" aria-label="At (optional)">` +
+        `<input type="text" name="summary" maxlength="5000" placeholder="What you talked about or plan to do" aria-label="Summary">` +
+        aquamarine.ui.choicesPicker("with", choices(everyone, record.id), [], { label: "With anyone else?" }) +
+        aquamarine.ui.recordPicker("refs", [], { placeholder: "Link a recipe or other record" }) +
+        `<label class="ext-check"><input type="checkbox" name="calendar" value="1"> Add to calendar</label>` +
+        `<button class="btn-primary">Log</button>` +
+      `</form>` +
+      `<form class="ext-log" data-action="event">` +
+        `<input type="date" name="event_date" value="${now}" aria-label="When" required>` +
+        `<input type="text" name="event_label" maxlength="200" placeholder="Life event: started a new job, moved to Lisbon" aria-label="Life event" required>` +
+        `<button class="btn">Add life event</button>` +
+      `</form>` +
+    `</section>` +
+    (planned.length ? `<section class="section"><h2>Coming up</h2><ul class="ext-log-list">${planned.map((i) => logItem(record, i, byId)).join("")}</ul></section>` : "") +
+    [...years].map(([year, rows]) => `<section class="section"><h2>${escape(year)}</h2><ul class="ext-log-list">${rows.join("")}</ul></section>`).join("");
+}
+
+function giftsTab(record, everyone, gifts) {
+  const byId = new Map(everyone.map((e) => [e.id, e]));
+  const ideas = gifts.filter((g) => g.data.status === "idea");
+  const past = gifts.filter((g) => g.data.status !== "idea")
+    .sort((a, b) => String(b.data.date || "").localeCompare(String(a.data.date || "")));
+  const title = (g) => linked(g.data.title, /^https?:\/\//i.test(g.data.url || "") ? g.data.url : null);
+  const occasion = (g) => {
+    const others = namesOf(giftPeople(g).filter((p) => p !== record.id), byId);
+    return (g.data.occasion ? `<span class="muted">${escape(g.data.occasion)}</span>` : "") + (others ? `<span class="muted">with ${others}</span>` : "");
+  };
+  const ideaRows = ideas.map((g) =>
+    `<li><div class="ext-log-head"><strong>${title(g)}</strong>${occasion(g)}` +
+    `<button type="button" class="btn small" data-action="gift_given" data-value="${escape(g.id)}">Mark given</button>` +
+    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
+  const pastRows = past.map((g) =>
+    `<li><div class="ext-log-head"><strong>${title(g)}</strong><span class="muted">${g.data.status === "given" ? "Given" : "Received"}${g.data.date ? ` ${escape(ago(g.data.date))}` : ""}</span>${occasion(g)}` +
+    deleteLink("gift_remove", g.id, "this gift") + `</div></li>`).join("");
+  const statusOptions = Object.entries(GIFT_STATUS).map(([k, label]) => `<option value="${k}">${label}</option>`).join("");
+  return `<form class="ext-log" data-action="gift">` +
+      `<select name="gift_status" aria-label="Idea, given or received">${statusOptions}</select>` +
+      `<input type="text" name="gift_title" maxlength="200" placeholder="Climbing shoes" aria-label="Gift" required>` +
+      `<input type="text" name="gift_occasion" maxlength="60" placeholder="Birthday" aria-label="Occasion (optional)">` +
+      aquamarine.ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with anyone?" }) +
+      `<button class="btn">Add</button>` +
+    `</form>` +
+    (ideaRows ? `<section class="section"><h2>Ideas</h2><ul class="ext-log-list">${ideaRows}</ul></section>` : "") +
+    (pastRows ? `<section class="section"><h2>Given and received</h2><ul class="ext-log-list">${pastRows}</ul></section>` : "") +
+    (!ideaRows && !pastRows ? `<p class="muted">No gift ideas yet.</p>` : "");
+}
+
+function moneyTab(record, everyone, debts) {
+  const byId = new Map(everyone.map((e) => [e.id, e]));
+  const open = debts.filter((d) => !d.data.settled);
+  const settled = debts.filter((d) => d.data.settled);
+  const net = open.reduce((sum, d) => sum + (d.data.direction === "they_owe" ? d.data.amount : -d.data.amount), 0);
+  const balance = Math.round(net * 100) / 100;
+  const summary = balance > 0 ? `They owe you ${money(balance)}` : balance < 0 ? `You owe them ${money(-balance)}` : open.length ? "You're even" : "";
+  const others = (d) => namesOf(d.data.with_ids, byId);
+  const line = (d) => {
+    const who = d.data.direction === "they_owe" ? "They owe you" : "You owe them";
+    return `<li><div class="ext-log-head"><strong>${who} ${money(d.data.amount)}</strong>` +
+      `${d.data.reason ? `<span class="muted">${escape(d.data.reason)}</span>` : ""}` +
+      (others(d) ? `<span class="muted">split with ${others(d)}</span>` : "") +
+      (d.data.total && d.data.total !== d.data.amount ? `<span class="muted">${money(d.data.total)} in all</span>` : "") +
+      `${d.data.date ? `<span class="muted">${timeTag(d.data.date)}</span>` : ""}` +
+      (d.data.settled ? `<span class="muted">Paid back</span>` : `<button type="button" class="btn small" data-action="settle" data-value="${escape(d.id)}">Paid back</button>`) +
+      deleteLink("debt_remove", d.id, "this debt") + `</div></li>`;
+  };
+  return (summary ? `<p><strong>${summary}</strong></p>` : "") +
+    `<form class="ext-log" data-action="debt">` +
+      `<select name="debt_direction" aria-label="Who owes whom"><option value="they_owe">They owe you</option><option value="you_owe">You owe them</option></select>` +
+      `<input type="number" name="debt_amount" min="0.01" step="0.01" placeholder="Amount" aria-label="Amount" required>` +
+      `<input type="text" name="debt_reason" maxlength="200" placeholder="Concert tickets" aria-label="What for (optional)">` +
+      aquamarine.ui.choicesPicker("debt_with", choices(everyone, record.id), [], { label: "Split with anyone else?" }) +
+      `<select name="debt_split" aria-label="How to split it">` +
+        `<option value="equal">Split equally between them</option>` +
+        `<option value="with_me">Split equally, you included</option>` +
+        `<option value="each">Each owes the full amount</option>` +
+      `</select>` +
+      `<button class="btn">Add</button>` +
+    `</form>` +
+    (debts.length ? `<ul class="ext-log-list">${open.map(line).join("")}${settled.map(line).join("")}</ul>` : `<p class="muted">Nothing owed either way.</p>`);
+}
+
+function notesTab(record) {
+  const p = record.data;
+  return `<section class="section"><h2>Notes</h2>` +
+      `<textarea class="ext-notes" name="notes" data-action="notes" rows="10" maxlength="20000" aria-label="Notes" placeholder="Anything to remember about ${escape(p.name)}">${escape(p.notes || "")}</textarea>` +
+      `<p class="muted">Saves when you click away.</p>` +
+    `</section>` +
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${p.name} yet. Type @ in a note, or link them from a task, event or recipe.` })}</section>`;
+}
+
+// A date picker with a box for an unknown year, so "--MM-DD" never has to
+// be typed. Without a year the picker shows 2000, a leap year.
+function dateInput(name, value, label, noYearName, noYearValue = "1") {
   const m = DATE.exec(value || "");
-  const month = m ? Number(m[2]) : 0;
-  const options = `<option value="">Month</option>` + MONTHS.map((name, i) => `<option value="${i + 1}"${i + 1 === month ? " selected" : ""}>${escape(name)}</option>`).join("");
+  const shown = m ? `${m[1] || "2000"}-${m[2]}-${m[3]}` : "";
   return `<span class="ext-date-input">` +
-    `<select name="${prefix}_month[]" aria-label="${labelled} month">${options}</select>` +
-    `<input type="number" name="${prefix}_day[]" value="${m ? Number(m[3]) : ""}" min="1" max="31" placeholder="Day" aria-label="${labelled} day">` +
-    `<input type="number" name="${prefix}_year[]" value="${m && m[1] ? m[1] : ""}" min="1900" max="2100" placeholder="Year" aria-label="${labelled} year (optional)">` +
+    `<input type="date" name="${name}" value="${shown}" aria-label="${label}">` +
+    `<label class="ext-check"><input type="checkbox" name="${noYearName}" value="${noYearValue}"${m && !m[1] ? " checked" : ""}> Year unknown</label>` +
     `</span>`;
 }
 
-function dateFrom(month, day, year) {
-  const mm = parseInt(month, 10);
-  const dd = parseInt(day, 10);
-  if (!(mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31)) return "";
-  const yy = parseInt(year, 10);
-  const tail = `${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-  return yy >= 1000 && yy <= 9999 ? `${yy}-${tail}` : `--${tail}`;
+function dateFrom(value, noYear) {
+  const v = String(value || "");
+  if (!FULL_DATE.test(v)) return "";
+  return noYear ? `--${v.slice(5)}` : v;
 }
 
 function editPage(record, everyone, draft) {
-  const p = draft || (record ? record.data : {});
+  const p = draft || (record ? { ...record.data, contacts: contactsOf(record.data), socials: socialsOf(record.data) } : {});
+  const photo = record?.data.photo;
   const field = (name, label, value, type = "text", extra = "") =>
     `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
   const others = everyone.filter((e) => !record || e.id !== record.id).sort(byName);
   const personOptions = (selected, empty = "Choose someone") => `<option value="">${empty}</option>` + others.map((o) => `<option value="${escape(o.id)}"${o.id === selected ? " selected" : ""}>${escape(o.data.name)}</option>`).join("");
+  const options = (entries, selected) => entries.map(([value, label]) => `<option value="${escape(value)}"${value === selected ? " selected" : ""}>${escape(label)}</option>`).join("");
+  const relationOptions = (kind) => {
+    const known = RELATIONS.includes(kind) || !kind ? RELATIONS : [kind, ...RELATIONS];
+    return options(known.map((k) => [k, k[0].toUpperCase() + k.slice(1)]), kind || "friend");
+  };
+  const contacts = p.contacts || [];
+  const socials = p.socials || [];
   const rels = p.relationships || [];
   const dates = p.dates || [];
-  const links = p.links || [];
   const pets = p.pets || [];
   const remove = (op, i, what) => `<button class="ext-link danger" name="op" value="${op}:${i}" aria-label="Remove ${what}">Remove</button>`;
   const cancel = record ? escape(record.id) : "";
+  const preview = photo && !(draft && draft.remove_photo) ? avatar({ name: p.name, photo }, "large") : avatar({ name: p.name || "?" }, "large");
   return `<form class="ext-form" data-action="save" novalidate>` +
     // The first submit button is the one Enter presses, so Save comes first.
     `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "Add person"}</h1><div class="actions"><button type="button" class="btn small" data-go="${cancel}">Cancel</button><button class="btn-primary small" name="op" value="save">Save</button></div></header>` +
     (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
     `<section class="ext-form-section">` +
+      `<div class="ext-photo-field">${preview}` +
+        aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
+        (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
+        (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+      `</div>` +
       `<div class="ext-row">` +
         field("full_name", "Name", p.name, "text", " maxlength=\"120\" autocomplete=\"off\"") +
         field("nickname", "Nickname", p.nickname, "text", " maxlength=\"60\"") +
         field("pronouns", "Pronouns", p.pronouns, "text", " maxlength=\"40\" placeholder=\"she/her\"") +
       `</div>` +
+      `<div class="ext-field" role="group" aria-labelledby="birthday-label"><span id="birthday-label">Birthday</span>${dateInput("birthday", p.birthday, "Birthday", "birthday_no_year")}</div>` +
+    `</section>` +
+    `<section class="ext-form-section"><h2>Reach them</h2>` +
+      contacts.map((c, i) =>
+        `<div class="ext-repeat"><select name="contact_type[]" aria-label="Kind">${options(Object.entries(CONTACT_TYPES), c.type)}</select>` +
+        `<input type="text" name="contact_label[]" value="${escape(c.label || "")}" placeholder="Home, work" maxlength="40" aria-label="Label (optional)">` +
+        `<input type="text" name="contact_value[]" value="${escape(c.value)}" maxlength="500" aria-label="Email, number or address">${remove("contact_remove", i, "this contact")}</div>`).join("") +
+      `<div class="ext-row-actions"><button class="btn small" name="op" value="contact_add:email">Add email</button><button class="btn small" name="op" value="contact_add:phone">Add phone</button><button class="btn small" name="op" value="contact_add:address">Add address</button></div>` +
+      socials.map((s, i) =>
+        `<div class="ext-repeat"><select name="social_network[]" aria-label="Network">${options(Object.entries(NETWORKS), s.network)}</select>` +
+        `<input type="text" name="social_handle[]" value="${escape(s.handle)}" placeholder="@handle or link" maxlength="300" aria-label="Username or link">` +
+        `<input type="text" name="social_label[]" value="${escape(s.label || "")}" placeholder="Name (optional)" maxlength="40" aria-label="Name shown (optional)">${remove("social_remove", i, "this account")}</div>`).join("") +
+      `<div><button class="btn small" name="op" value="social_add">Add a social account</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>About</h2>` +
-      `<div class="ext-field" role="group" aria-labelledby="birthday-label"><span id="birthday-label">Birthday</span>${dateInputs("birthday", p.birthday, "Birthday")}</div>` +
       `<label class="ext-field"><span>How you met</span><textarea name="how_met" rows="2" maxlength="2000" placeholder="Climbing gym, spring 2021">${escape(p.how_met || "")}</textarea></label>` +
       (others.length ? `<label class="ext-field"><span>Introduced by</span><select name="introduced_by">${personOptions(p.introduced_by, "No one")}</select></label>` : "") +
       `<div class="ext-row">` +
@@ -414,22 +591,11 @@ function editPage(record, everyone, draft) {
       `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="Vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
       `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` +
     `</section>` +
-    `<section class="ext-form-section"><h2>Contact</h2>` +
-      `<div class="ext-row">` +
-        field("email", "Email", p.email, "email", " maxlength=\"200\"") +
-        field("phone", "Phone", p.phone, "tel", " maxlength=\"60\"") +
-      `</div>` +
-      `<label class="ext-field"><span>Address</span><textarea name="address" rows="2" maxlength="500">${escape(p.address || "")}</textarea></label>` +
-      links.map((l, i) =>
-        `<div class="ext-repeat"><input type="text" name="link_label[]" value="${escape(l.label)}" placeholder="Instagram" maxlength="40" aria-label="Where">` +
-        `<input type="text" name="link_value[]" value="${escape(l.value)}" placeholder="@handle or https://…" maxlength="300" aria-label="Handle or link">${remove("link_remove", i, "this contact")}</div>`).join("") +
-      `<div><button class="btn small" name="op" value="link_add">Add another way to reach them</button></div>` +
-    `</section>` +
     `<section class="ext-form-section"><h2>People they know</h2>` +
       (others.length
         ? rels.map((r, i) =>
           `<div class="ext-repeat"><select name="rel_person[]" aria-label="Person">${personOptions(r.person_id)}</select>` +
-          `<input type="text" name="rel_kind[]" value="${escape(r.kind)}" placeholder="sister" maxlength="40" aria-label="Who they are to ${escape(p.name || "this person")}">${remove("rel_remove", i, "this person")}</div>`).join("") +
+          `<select name="rel_kind[]" aria-label="Who they are to ${escape(p.name || "this person")}">${relationOptions(r.kind)}</select>${remove("rel_remove", i, "this person")}</div>`).join("") +
           `<div><button class="btn small" name="op" value="rel_add">Add someone they know</button></div>`
         : `<p class="muted">Add more people to link them here.</p>`) +
     `</section>` +
@@ -442,20 +608,27 @@ function editPage(record, everyone, draft) {
     `<section class="ext-form-section"><h2>Other dates</h2>` +
       dates.map((d, i) =>
         `<div class="ext-repeat"><input type="text" name="date_label[]" value="${escape(d.label)}" placeholder="Anniversary" maxlength="60" aria-label="What the date is">` +
-        `${dateInputs("date", d.date, escape(d.label || "Date"))}${remove("date_remove", i, "this date")}</div>`).join("") +
+        `${dateInput("date_value[]", d.date, escape(d.label || "Date"), "date_no_year[]", String(i))}${remove("date_remove", i, "this date")}</div>`).join("") +
       `<div><button class="btn small" name="op" value="date_add">Add a date</button></div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Notes</h2>` +
-      `<label class="ext-field"><span class="sr-only">Notes</span><textarea name="notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>` +
+      `<label class="ext-field"><textarea name="notes" aria-label="Notes" rows="6" maxlength="20000">${escape(p.notes || "")}</textarea></label>` +
     `</section>` +
     `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
   `</form>`;
 }
 
+// Where a note or calendar event still links to someone who was deleted.
+function deletedPage() {
+  return `<button type="button" class="ext-back" data-go="">People</button>` +
+    `<header><h1>This person was deleted</h1></header>` +
+    `<p class="muted">Notes and calendar events that linked to them still show their name.</p>`;
+}
+
 function deletePage(record) {
   return `<button type="button" class="ext-back" data-go="${escape(record.id)}">${escape(record.data.name)}</button>` +
     `<header><h1>Delete ${escape(record.data.name)}?</h1></header>` +
-    `<p>Their details, log, gifts and money owed are removed from every device. Log entries that mention other people stay with them. To hide them without losing anything, archive them instead.</p>` +
+    `<p>Their details, photo, log, gifts, money owed and their birthday and hangouts on your calendar are removed from every device. Log entries that mention other people stay with them. To hide them without losing anything, archive them instead.</p>` +
     `<div class="form-actions"><button class="btn-danger" data-action="delete">Delete ${escape(record.data.name)}</button><button class="btn" data-go="${escape(record.id)}">Keep them</button></div>`;
 }
 
@@ -463,36 +636,41 @@ function deletePage(record) {
 function formToDraft(f) {
   const text = (v) => String(v || "").trim() || null;
   const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
-  const relKinds = list(f.rel_kind);
-  const labels = list(f.date_label);
-  const months = list(f.date_month);
-  const days = list(f.date_day);
-  const years = list(f.date_year);
-  const linkValues = list(f.link_value);
-  const petKinds = list(f.pet_kind);
+  const at = (values, i) => String(list(values)[i] || "").trim();
+  const noYear = list(f.date_no_year).map(String);
   const every = parseInt(f.stay_in_touch_days, 10);
+  const photo = String(list(f.photo)[0] || list(f.photo_pending)[0] || "");
   return {
     // The app strips a field called "name", since it would shadow form.name.
     name: text(f.full_name) || "",
     nickname: text(f.nickname), pronouns: text(f.pronouns),
-    birthday: dateFrom(list(f.birthday_month)[0], list(f.birthday_day)[0], list(f.birthday_year)[0]) || null,
-    job: text(f.job), company: text(f.company), email: text(f.email), phone: text(f.phone), address: text(f.address),
+    birthday: dateFrom(list(f.birthday)[0], !!list(f.birthday_no_year).length) || null,
+    job: text(f.job), company: text(f.company),
     how_met: text(f.how_met), notes: text(f.notes), food: text(f.food), introduced_by: text(f.introduced_by),
     tags: String(f.tags || "").split(",").map((t) => t.trim()).filter(Boolean),
     stay_in_touch_days: every >= 1 ? Math.min(every, 365) : null,
-    relationships: list(f.rel_person).map((id, i) => ({ person_id: String(id || ""), kind: String(relKinds[i] || "").trim() })),
-    dates: labels.map((label, i) => ({ label: String(label || "").trim(), date: dateFrom(months[i], days[i], years[i]) })),
-    links: list(f.link_label).map((label, i) => ({ label: String(label || "").trim(), value: String(linkValues[i] || "").trim() })),
-    pets: list(f.pet_name).map((name, i) => ({ name: String(name || "").trim(), kind: String(petKinds[i] || "").trim() }))
+    contacts: list(f.contact_type).map((type, i) => ({ type: CONTACT_TYPES[type] ? type : "email", label: at(f.contact_label, i), value: at(f.contact_value, i) })),
+    socials: list(f.social_network).map((network, i) => ({ network: NETWORKS[network] ? network : "other", handle: at(f.social_handle, i), label: at(f.social_label, i) })),
+    relationships: list(f.rel_person).map((id, i) => ({ person_id: String(id || ""), kind: at(f.rel_kind, i) })),
+    dates: list(f.date_label).map((label, i) => ({ label: String(label || "").trim(), date: dateFrom(list(f.date_value)[i], noYear.includes(String(i))) })),
+    pets: list(f.pet_name).map((name, i) => ({ name: String(name || "").trim(), kind: at(f.pet_kind, i) })),
+    photo_pending: photo.startsWith("data:image/") ? photo : null,
+    remove_photo: !!list(f.remove_photo).length
   };
 }
 
+// The record to save. The fields contacts and socials replaced are cleared,
+// since the form showed them as contacts and socials.
 function draftToPerson(d) {
+  const { photo_pending, remove_photo, ...person } = d;
+  const label = (s) => (s ? { label: s } : {});
   return {
-    ...d,
-    relationships: d.relationships.filter((r) => r.person_id).map((r) => ({ person_id: r.person_id, kind: r.kind || "knows" })),
+    ...person,
+    email: null, phone: null, address: null, links: null,
+    contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
+    socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),
+    relationships: d.relationships.filter((r) => r.person_id).map((r) => ({ person_id: r.person_id, kind: r.kind || "friend" })),
     dates: d.dates.filter((x) => x.label && x.date),
-    links: d.links.filter((l) => l.value).map((l) => ({ label: l.label || "Other", value: l.value })),
     pets: d.pets.filter((p) => p.name).map((p) => (p.kind ? p : { name: p.name }))
   };
 }
@@ -501,12 +679,93 @@ const withoutNulls = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) 
 
 const forPerson = (collection, id) => aquamarine.records.list(collection, { filter: { person_id: id } });
 
+// A shared gift keeps everyone in person_ids and the first of them in
+// person_id, so gifts saved before sharing existed are still found.
+async function giftsFor(id) {
+  const [own, shared] = await Promise.all([forPerson(GIFTS, id), aquamarine.records.list(GIFTS, { filter: { person_ids: [id] } })]);
+  return [...new Map([...own, ...shared].map((g) => [g.id, g])).values()];
+}
+
+const giftPeople = (g) => g.data.person_ids?.length ? g.data.person_ids : [g.data.person_id];
+
+// Everyone else, for picking who else an entry is with.
+function choices(everyone, id) {
+  return everyone.filter((p) => p.id !== id && !p.data.archived).sort(byName).map((p) => ({ value: p.id, label: p.data.name }));
+}
+
+// The people a form picked, other than `id`, that still exist.
+async function picked(value, id) {
+  const wanted = (Array.isArray(value) ? value : []).map(String).filter((p) => p && p !== id);
+  if (!wanted.length) return [];
+  const known = new Set((await aquamarine.records.list(PEOPLE)).map((p) => p.id));
+  return [...new Set(wanted)].filter((p) => known.has(p)).slice(0, 19);
+}
+
+function namesOf(ids, byId) {
+  return (ids || []).map((id) => byId.get(id)).filter(Boolean).map((p) => escape(p.data.name)).join(", ");
+}
+
+// Splits `amount` between `parts` shares to the cent; the first people get
+// any leftover cents, and a share for you (the last part) never does.
+function shares(amount, people, parts) {
+  const cents = Math.round(amount * 100);
+  return people.map((_, i) => (Math.floor(cents / parts) + (i < cents % parts ? 1 : 0)) / 100);
+}
+
+// The birthday as an all-day event that repeats every year, from the year
+// of birth when it is known.
+function birthdayEvent(p) {
+  const m = DATE.exec(p.birthday || "");
+  if (!m || p.archived) return null;
+  const year = m[1] ? Number(m[1]) : 2000;
+  const start = new Date(year, Number(m[2]) - 1, Number(m[3]));
+  const end = new Date(year, Number(m[2]) - 1, Number(m[3]) + 1);
+  return { title: `${p.name}'s birthday`, starts_at: start.toISOString(), ends_at: end.toISOString(), all_day: true, recurrence: "yearly" };
+}
+
+// Puts the birthday on the calendar, moves it, or takes it off. The
+// person's only yearly event is their birthday.
+async function syncBirthday(id, person) {
+  try {
+    const wanted = birthdayEvent(person);
+    const current = (await aquamarine.calendar.list({ record_id: id })).find((e) => e.recurrence === "yearly");
+    if (wanted && current) {
+      const same = current.title === wanted.title && Date.parse(current.starts_at) === Date.parse(wanted.starts_at);
+      if (!same) await aquamarine.calendar.update(current.id, wanted);
+    } else if (wanted) {
+      await aquamarine.calendar.create({ ...wanted, record_id: id });
+    } else if (current) {
+      await aquamarine.calendar.delete(current.id);
+    }
+  } catch {
+    notice = "Saved, but your calendar could not be updated. Saving again tries once more.";
+  }
+}
+
+async function hangoutEvent(id, names, entry) {
+  const [y, mo, d] = entry.date.split("-").map(Number);
+  const timed = TIME.test(entry.time || "");
+  const start = timed ? new Date(y, mo - 1, d, ...entry.time.split(":").map(Number)) : new Date(y, mo - 1, d);
+  const end = timed ? new Date(start.getTime() + HOUR) : new Date(y, mo - 1, d + 1);
+  const event = await aquamarine.calendar.create({
+    title: `${KINDS[entry.kind] || "Hangout"} with ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}`, starts_at: start.toISOString(), ends_at: end.toISOString(), all_day: !timed, record_id: id
+  });
+  return event.id;
+}
+
+async function savePhoto(before, draft, person) {
+  if (draft.photo_pending) person.photo = await aquamarine.files.put(draft.photo_pending);
+  else if (draft.remove_photo && before?.photo) person.photo = null;
+}
+
+const TAB_PATHS = new Set(TABS.map(([path]) => path).filter(Boolean));
+
 aquamarine.views.register({
   id: "people",
   name: "People",
   icon: "users",
   async render({ path }) {
-    const [id, sub] = path.split("/");
+    const [id, sub = ""] = path.split("/");
     const editing = id === "new" || sub === "edit";
     if (!editing) drafts.clear();
     try {
@@ -518,15 +777,26 @@ aquamarine.views.register({
       }
       const everyone = await aquamarine.records.list(PEOPLE);
       if (id === "new") return editPage(null, everyone, drafts.get(path));
-      const record = await aquamarine.records.get(PEOPLE, id);
+      const record = await aquamarine.records.get(PEOPLE, id).catch((e) => {
+        if (e.message === "not found") return null;
+        throw e;
+      });
+      if (!record) return deletedPage();
       if (sub === "edit") return editPage(record, everyone, drafts.get(path));
       if (sub === "delete") return deletePage(record);
+      const tab = TAB_PATHS.has(sub) ? sub : "";
       const [interactions, gifts, debts] = await Promise.all([
-        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), forPerson(GIFTS, id), forPerson(DEBTS, id)
+        aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } }), giftsFor(id), forPerson(DEBTS, id)
       ]);
+      const counts = { gifts: gifts.filter((g) => g.data.status === "idea").length, money: debts.filter((d) => !d.data.settled).length };
       const shown = notice ? `<p class="ext-notice" role="status">${escape(notice)}</p>` : "";
       notice = "";
-      return shown + personPage(record, everyone, interactions, gifts, debts);
+      const body = tab === "timeline" ? timelineTab(record, everyone, interactions, gifts, debts)
+        : tab === "gifts" ? giftsTab(record, everyone, gifts)
+          : tab === "money" ? moneyTab(record, everyone, debts)
+            : tab === "notes" ? notesTab(record)
+              : overviewTab(record, everyone, interactions);
+      return shown + profileHeader(record, tab, counts) + body;
     } finally {
       problem = "";
     }
@@ -535,48 +805,89 @@ aquamarine.views.register({
     const [id] = path.split("/");
     if (name === "save") {
       const draft = formToDraft(data);
-      const [op, index] = String(data.op || "save").split(":");
-      const at = Number(index);
+      const [op, arg] = String(data.op || "save").split(":");
+      const at = Number(arg);
+      if (op === "contact_add") draft.contacts.push({ type: CONTACT_TYPES[arg] ? arg : "email", label: "", value: "" });
+      if (op === "contact_remove") draft.contacts.splice(at, 1);
+      if (op === "social_add") draft.socials.push({ network: "instagram", handle: "", label: "" });
+      if (op === "social_remove") draft.socials.splice(at, 1);
       if (op === "rel_add") draft.relationships.push({ person_id: "", kind: "" });
       if (op === "rel_remove") draft.relationships.splice(at, 1);
       if (op === "date_add") draft.dates.push({ label: "", date: "" });
       if (op === "date_remove") draft.dates.splice(at, 1);
-      if (op === "link_add") draft.links.push({ label: "", value: "" });
-      if (op === "link_remove") draft.links.splice(at, 1);
       if (op === "pet_add") draft.pets.push({ name: "", kind: "" });
       if (op === "pet_remove") draft.pets.splice(at, 1);
       if (op !== "save") { drafts.set(path, draft); return; }
       if (!draft.name) { drafts.set(path, draft); problem = "Give them a name."; return; }
-      drafts.delete(path);
+      const before = id === "new" ? null : (await aquamarine.records.get(PEOPLE, id)).data;
       const person = draftToPerson(draft);
-      if (id === "new") return { go: (await aquamarine.records.create(PEOPLE, withoutNulls(person))).id };
-      await aquamarine.records.update(PEOPLE, id, person);
-      return { go: id };
+      try {
+        await savePhoto(before, draft, person);
+      } catch {
+        drafts.set(path, { ...draft, photo_pending: null });
+        problem = "That photo could not be saved. Try a smaller one, or save without it.";
+        return;
+      }
+      drafts.delete(path);
+      const saved = id === "new" ? (await aquamarine.records.create(PEOPLE, withoutNulls(person))).id : id;
+      if (id !== "new") await aquamarine.records.update(PEOPLE, id, person);
+      // Only once the person no longer points at it.
+      if (before?.photo && person.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
+      await syncBirthday(saved, { ...before, ...person });
+      return { go: saved };
     }
     if (name === "delete") {
+      const person = (await aquamarine.records.get(PEOPLE, id)).data;
       for (const entry of await aquamarine.records.list(INTERACTIONS, { filter: { person_ids: [id] } })) {
         const rest = entry.data.person_ids.filter((p) => p !== id);
         await (rest.length ? aquamarine.records.update(INTERACTIONS, entry.id, { person_ids: rest }) : aquamarine.records.delete(INTERACTIONS, entry.id));
+        // A hangout others were at stays on the calendar, opening one of them.
+        if (rest.length && entry.data.event_id) await aquamarine.calendar.update(entry.data.event_id, { record_id: rest[0] }).catch(() => {});
       }
-      for (const collection of [GIFTS, DEBTS]) {
-        for (const entry of await forPerson(collection, id)) await aquamarine.records.delete(collection, entry.id);
+      // A shared gift stays with the others it was for.
+      for (const gift of await giftsFor(id)) {
+        const rest = giftPeople(gift).filter((p) => p !== id);
+        await (rest.length ? aquamarine.records.update(GIFTS, gift.id, { person_id: rest[0], person_ids: rest.length > 1 ? rest : null }) : aquamarine.records.delete(GIFTS, gift.id));
       }
+      for (const entry of await forPerson(DEBTS, id)) await aquamarine.records.delete(DEBTS, entry.id);
+      for (const event of await aquamarine.calendar.list({ record_id: id }).catch(() => [])) await aquamarine.calendar.delete(event.id).catch(() => {});
+      if (person.photo) await aquamarine.files.delete(person.photo).catch(() => {});
       await aquamarine.records.delete(PEOPLE, id);
       return { go: "" };
     }
     if (name === "favorite" || name === "archive") {
       const field = name === "favorite" ? "favorite" : "archived";
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
-      await aquamarine.records.update(PEOPLE, id, { [field]: person[field] ? null : true });
+      const value = person[field] ? null : true;
+      await aquamarine.records.update(PEOPLE, id, { [field]: value });
+      if (field === "archived") await syncBirthday(id, { ...person, archived: value });
       return;
     }
     if (name === "log") {
-      const entry = { person_ids: [id], kind: KINDS[data.kind] ? data.kind : "talked", date: dayOrToday(data.date) };
-      if (String(data.summary || "").trim()) entry.summary = String(data.summary).trim();
+      const person = (await aquamarine.records.get(PEOPLE, id)).data;
+      const others = await picked(data.with, id);
+      const entry = { person_ids: [id, ...others], kind: KINDS[data.kind] ? data.kind : "talked", date: dayOrToday(data.date) };
+      if (TIME.test(String(data.time || ""))) entry.time = String(data.time);
+      if (String(data.summary || "").trim()) entry.summary = String(data.summary).trim().slice(0, 5000);
+      const refs = refsOf(data.refs);
+      if (refs.length) entry.refs = refs;
+      if (data.calendar) {
+        try {
+          const names = [person.name, ...await Promise.all(others.map(async (p) => (await aquamarine.records.get(PEOPLE, p)).data.name))];
+          entry.event_id = await hangoutEvent(id, names, entry);
+        } catch {
+          notice = "Logged, but it could not be added to your calendar.";
+        }
+      }
       await aquamarine.records.create(INTERACTIONS, entry);
       return;
     }
-    if (name === "forget") { await aquamarine.records.delete(INTERACTIONS, String(data.value)); return; }
+    if (name === "forget") {
+      const entry = await aquamarine.records.get(INTERACTIONS, String(data.value));
+      if (entry.data.event_id) await aquamarine.calendar.delete(entry.data.event_id).catch(() => {});
+      await aquamarine.records.delete(INTERACTIONS, entry.id);
+      return;
+    }
     if (name === "event" || name === "event_remove") {
       const person = (await aquamarine.records.get(PEOPLE, id)).data;
       const events = (person.life_events || []).slice();
@@ -598,6 +909,8 @@ aquamarine.views.register({
       const occasion = String(data.gift_occasion || "").trim().slice(0, 60);
       if (occasion) gift.occasion = occasion;
       if (status !== "idea") gift.date = iso(today());
+      const others = await picked(data.gift_with, id);
+      if (others.length) gift.person_ids = [id, ...others];
       await aquamarine.records.create(GIFTS, gift);
       return;
     }
@@ -606,10 +919,28 @@ aquamarine.views.register({
     if (name === "debt") {
       const amount = Math.round(parseFloat(data.debt_amount) * 100) / 100;
       if (!(amount > 0)) return;
-      const debt = { person_id: id, direction: data.debt_direction === "you_owe" ? "you_owe" : "they_owe", amount, date: iso(today()) };
+      const people = [id, ...await picked(data.debt_with, id)];
+      const split = ["each", "with_me"].includes(data.debt_split) ? data.debt_split : "equal";
+      const parts = people.length + (split === "with_me" ? 1 : 0);
+      const amounts = split === "each" ? people.map(() => amount) : shares(amount, people, parts);
       const reason = String(data.debt_reason || "").trim().slice(0, 200);
-      if (reason) debt.reason = reason;
-      await aquamarine.records.create(DEBTS, debt);
+      const direction = data.debt_direction === "you_owe" ? "you_owe" : "they_owe";
+      for (const [i, person] of people.entries()) {
+        if (!(amounts[i] > 0)) continue;
+        const debt = { person_id: person, direction, amount: amounts[i], date: iso(today()) };
+        if (reason) debt.reason = reason;
+        if (parts > 1) {
+          const others = people.filter((p) => p !== person);
+          if (others.length) debt.with_ids = others;
+          debt.total = amount;
+        }
+        await aquamarine.records.create(DEBTS, debt);
+      }
+      return;
+    }
+    if (name === "notes") {
+      const text = String(data.value ?? "").slice(0, 20000);
+      await aquamarine.records.update(PEOPLE, id, { notes: text.trim() ? text : null });
       return;
     }
     if (name === "settle") { await aquamarine.records.update(DEBTS, String(data.value), { settled: true }); return; }

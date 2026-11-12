@@ -23,6 +23,7 @@ class PreferenceFieldsTest < ActiveSupport::TestCase
     assert_equal Account::Preferences::ACCENTS, source[/ACCENTS = \[(.*?)\];/m, 1].scan(/\["(\w+)"/).flatten
     assert_equal Account::Preferences::FONTS, options.call("font")
     assert_equal Account::Preferences::DENSITIES, options.call("density")
+    assert_equal Account::Preferences::PANELS, options.call("panels")
     assert_equal Account::Preferences::START_PAGES, options.call("start_page")
     assert_equal Account::Preferences::TASK_VIEWS, options.call("task_view")
     assert_equal Account::Preferences::WEEK_STARTS, options.call("week_start")

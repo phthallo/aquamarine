@@ -3,6 +3,7 @@ import type Token from "markdown-it/lib/token.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { Fragment, Schema, type Node, type NodeSpec } from "prosemirror-model";
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownParser, defaultMarkdownSerializer, schema as base } from "prosemirror-markdown";
+import { parseReference } from "../references";
 
 // Markdown to and from the rich editor's document. A page body is cut into
 // its top-level blocks and each block remembers the text it came from; a
@@ -23,6 +24,25 @@ const nodes = base.spec.nodes
     attrs: { raw: {} },
     toDOM: (node) => ["span", { class: "wikilink", "data-wiki": wikiTarget(node.attrs.raw) }, wikiLabel(node.attrs.raw)],
     parseDOM: [{ tag: "span[data-wiki]", getAttrs: (dom) => ({ raw: `[[${(dom as HTMLElement).dataset.wiki}]]` }) }]
+  })
+  // A reference to an extension's record, kept as the Markdown it came from;
+  // the editor shows the record's current name in its place.
+  .addToEnd("reference", {
+    inline: true, group: "inline", atom: true, selectable: true,
+    attrs: { raw: {}, href: {}, label: {} },
+    toDOM: (node) => ["a", { class: "ref", "data-ref": node.attrs.href.replace(/^aquamarine:/, ""), "data-label": node.attrs.label }, node.attrs.label],
+    parseDOM: [{
+      tag: "a[data-ref]",
+      getAttrs: (dom) => {
+        const el = dom as HTMLElement;
+        const href = `aquamarine:${el.dataset.ref}`;
+        // Pasted HTML can carry any data-ref; only a real address may be
+        // written back into the Markdown.
+        if (!parseReference(href)) return false;
+        const label = (el.dataset.label || el.textContent || "").replace(/[\n\r]+/g, " ");
+        return { raw: `[${label.replace(/[[\]\\]/g, "\\$&")}](${href})`, href, label };
+      }
+    }]
   })
   .addToEnd("raw", {
     group: "block", atom: true, selectable: true, defining: true,
@@ -59,6 +79,22 @@ function wikilinks(md: MarkdownIt) {
   });
 }
 
+const REFERENCE = /^\[((?:\\[[\]\\]|[^[\]\\\n])+)\]\((aquamarine:[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64})\)/;
+
+function references(md: MarkdownIt) {
+  md.inline.ruler.before("link", "reference", (state: StateInline, silent: boolean) => {
+    const m = state.src.slice(state.pos, state.posMax).match(REFERENCE);
+    if (!m) return false;
+    if (!silent) {
+      const tok = state.push("reference", "", 0);
+      tok.content = m[0];
+      tok.meta = { href: m[2], label: m[1].replace(/\\([[\]\\])/g, "$1") };
+    }
+    state.pos += m[0].length;
+    return true;
+  });
+}
+
 // Obsidian's `==highlight==`, with Markdown allowed inside.
 function highlights(md: MarkdownIt) {
   md.inline.ruler.before("emphasis", "highlight", (state: StateInline, silent: boolean) => {
@@ -78,14 +114,15 @@ function highlights(md: MarkdownIt) {
   });
 }
 
-const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(highlights);
+const tokenizer = MarkdownIt("commonmark", { html: false }).enable(["strikethrough", "table"]).use(wikilinks).use(references).use(highlights);
 
 const parser = new MarkdownParser(schema, tokenizer, {
   ...defaultMarkdownParser.tokens,
   bullet_list: { block: "bullet_list", getAttrs: (tok: Token, tokens: Token[], i: number) => ({ tight: tight(tokens, i), bullet: tok.markup || "-" }) },
   s: { mark: "strike" },
   mark: { mark: "highlight" },
-  wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) }
+  wikilink: { node: "wikilink", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content }) },
+  reference: { node: "reference", noCloseToken: true, getAttrs: (tok: Token) => ({ raw: tok.content, ...tok.meta }) }
 });
 // Line breaks inside a paragraph stay line breaks, so an edited paragraph
 // keeps its lines. The parser has no option for this; its default handler
@@ -110,6 +147,9 @@ const serializer = new MarkdownSerializer({
     state.text(escape(node.text!, (state as unknown as { atBlockStart: boolean }).atBlockStart), false);
   },
   wikilink(state, node) {
+    state.write(node.attrs.raw);
+  },
+  reference(state, node) {
     state.write(node.attrs.raw);
   },
   raw(state, node) {

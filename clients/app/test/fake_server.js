@@ -24,31 +24,36 @@ export function fakeServer(options = {}) {
     extensions: /** @type {Record<string, any>} */ ({}),
     records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, ciphertext?: string, key_version?: number }[]} */ (options.records || []),
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
+    files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
     grants: /** @type {any[]} */ ([]),
     devicePublicKey: /** @type {string | null} */ (null),
     collectionsToRekey: /** @type {{ extension_id: string, collection: string }[]} */ ([]),
     // GET /identity_key; null until a test plays a desktop that set one up.
     identity: /** @type {any} */ (null),
-    requests: /** @type {{ method: string, path: string, body: any, headers: any }[]} */ ([]),
+    requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
     onboardingStep: /** @type {string | null} */ (null)
   };
   const me = {
     user: { id: "u1", name: "Ada" },
-    account: { id: "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
+    account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     cursor: state.cursor
   };
 
   const json = (body, status = 200) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+  // A distinct updated_at per write, as the server's would be.
+  let clock = 0;
+  const stamp = () => new Date(Date.UTC(2026, 10, 1) + ++clock).toISOString();
+
   async function fetch(url, init = {}) {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
     const body = init.body ? JSON.parse(init.body) : {};
-    state.requests.push({ method, path, body, headers: init.headers });
+    state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
     if (state.refuse && method !== "GET") return json({ error: "Title is too long" }, 422);
@@ -140,8 +145,23 @@ export function fakeServer(options = {}) {
       }
       return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
+    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("extension_id")) {
+      const record = u.searchParams.get("record_id");
+      const only = u.searchParams.get("id");
+      return json(state.events.filter((e) => e.extension_id === u.searchParams.get("extension_id") && (!record || e.record_id === record) && (!only || e.id === only)));
+    }
+    if (path === "/calendar_events" && method === "GET" && u.searchParams.get("reference")) {
+      const ref = u.searchParams.get("reference");
+      return json(state.events.filter((e) => !e.ciphertext && (e.record_refs || []).includes(ref)));
+    }
+    if (path === "/extensions/aquamarine/encryption/calendar_events/records" && method === "GET") {
+      const sealed = state.events.filter((e) => e.ciphertext);
+      if (u.searchParams.get("stamps")) return json(sealed.map((e) => ({ id: e.id, updated_at: e.updated_at })));
+      const ids = (u.searchParams.get("ids") || "").split(",");
+      return json(sealed.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, updated_at: e.updated_at, ciphertext: e.ciphertext, key_version: e.key_version })));
+    }
     if (path === "/calendar_events" && method === "POST") {
-      const event = { ...body, id: `e${state.events.length + 1}`, source: "aquamarine" };
+      const event = { ...body, id: body.id || `e${state.events.length + 1}`, source: "aquamarine", updated_at: stamp() };
       state.events.push(event);
       return json(event, 201);
     }
@@ -153,10 +173,13 @@ export function fakeServer(options = {}) {
         state.events = state.events.filter((e) => e !== event);
         return json(null, 204);
       }
-      Object.assign(event, body);
+      Object.assign(event, body, { updated_at: stamp() });
       return json(event);
     }
-    if (path === "/tasks" && method === "GET") return json(state.tasks);
+    if (path === "/tasks" && method === "GET") {
+      const ref = u.searchParams.get("reference");
+      return json(ref ? state.tasks.filter((t) => (t.record_refs || []).includes(ref)) : state.tasks);
+    }
     if (path === "/projects" && method === "GET") return json(u.searchParams.get("archived") ? state.projects : state.projects.filter((p) => !p.archived_at));
     if (path === "/projects" && method === "POST") {
       const project = { id: `pr${state.projects.length + 1}`, color: "gray", keyword: null, archived_at: null, position: state.projects.length, ...body };
@@ -224,21 +247,29 @@ export function fakeServer(options = {}) {
       page.published_body = page.body;
       return json({ id: "pub1", ...page.publication });
     }
-    if (path === "/pages" && method === "GET") return json(state.pages.map(({ body: _b, ...p }) => p));
+    if (path === "/pages" && method === "GET") {
+      const ref = u.searchParams.get("reference");
+      const pages = ref ? state.pages.filter((p) => (p.body || "").includes(`](aquamarine:${ref})`)) : state.pages;
+      return json(pages.map(({ body: _b, ...p }) => p));
+    }
     if (path === "/pages" && method === "POST") {
-      const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z" };
+      // A sealed page keeps the id its ciphertext was bound to, and answers its text null.
+      const sealed = body.ciphertext ? { id: body.id, ciphertext: body.ciphertext, key_version: body.key_version, title: null, body: null } : {};
+      const page = { id: `p${state.pages.length + 1}`, kind: body.kind || "page", title: body.title, body: body.body || "", parent_id: body.parent_id || null, updated_at: "2026-11-03T10:00:00Z", ...sealed };
       state.pages.push(page);
       return json(page, 201);
     }
     const pageMatch = path.match(/^\/pages\/([^/]+)$/);
     if (pageMatch && method === "GET") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
-      return json({ ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
+      return json(page.ciphertext ? { ...page, body: null } : { ...page, body: page.body ?? "# Hello\n\nSee [[Other]]" });
     }
     if (pageMatch && method === "PATCH") {
       const page = state.pages.find((p) => p.id === pageMatch[1]);
+      // An encrypted body replaces the plain one, as Sealed does.
+      if (body.ciphertext) delete page.body;
       Object.assign(page, body);
-      return json(page);
+      return json(page.ciphertext ? { ...page, body: null } : page);
     }
     if (path === "/routines" && method === "GET") return json(state.routines);
     if (path === "/routines" && method === "POST") {
@@ -387,7 +418,8 @@ export function fakeServer(options = {}) {
     // End-to-end encrypted collections, played as the server does: it only
     // stores what devices send and hands out wrapped keys.
     if (path === "/extensions" && method === "GET") {
-      return json(Object.keys(state.extensions).map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
+      const ids = [...new Set([...Object.keys(state.extensions), ...Object.keys(state.encrypted)])];
+      return json(ids.map((id) => ({ extension_id: id, encrypted_collections: state.encrypted[id] || {} })));
     }
     if (path === "/collection_keys" && method === "GET") {
       return json({ public_key: state.devicePublicKey, keys: state.grants.filter((g) => g.session_id === "d1" || g.identity_key_id), holders: [{ ...state.devices[0], public_key: state.devicePublicKey }], people: [], collections_to_rekey: state.collectionsToRekey });
@@ -406,7 +438,7 @@ export function fakeServer(options = {}) {
       for (const sent of body.records) {
         const record = state.records.find((r) => r.id === sent.id);
         delete record.data;
-        Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version });
+        Object.assign(record, { ciphertext: sent.ciphertext, key_version: body.key_version, updated_at: stamp() });
       }
       state.encrypted[extensionId] = { ...state.encrypted[extensionId], [collection]: body.key_version };
       state.grants.push(...body.grants);
@@ -431,15 +463,22 @@ export function fakeServer(options = {}) {
         if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
         if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
         if (method === "POST") {
-          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version };
+          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() };
           state.records.push(record);
           return json(record, 201);
         }
         if (method === "PATCH") {
           const record = mine.find((r) => r.id === recordId);
-          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version });
+          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           return json(record);
         }
+      }
+      if (!recordId && method === "GET" && u.searchParams.get("stamps")) {
+        return json(mine.filter((r) => r.ciphertext).map((r) => ({ id: r.id, updated_at: r.updated_at || "" })));
+      }
+      if (!recordId && method === "GET" && u.searchParams.has("ids")) {
+        const ids = (u.searchParams.get("ids") || "").split(",");
+        return json(mine.filter((r) => ids.includes(r.id)));
       }
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");
@@ -465,6 +504,21 @@ export function fakeServer(options = {}) {
       }
       if (method === "DELETE") {
         state.records = state.records.filter((r) => r !== record);
+        return json(null, 204);
+      }
+    }
+    const files = path.match(/^\/extensions\/([^/]+)\/files(?:\/([^/]+))?$/);
+    if (files) {
+      const [, extensionId, fileId] = files;
+      if (!fileId && method === "POST") {
+        state.files.push({ id: body.id, extension_id: extensionId, ciphertext: body.ciphertext });
+        return json({ id: body.id }, 201);
+      }
+      const file = state.files.find((f) => f.id === fileId && f.extension_id === extensionId);
+      if (!file) return json({ error: "Not found" }, 404);
+      if (method === "GET") return json(file);
+      if (method === "DELETE") {
+        state.files = state.files.filter((f) => f !== file);
         return json(null, 204);
       }
     }

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_11_210000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -96,6 +96,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.string "source", default: "aquamarine", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.text "ciphertext"
+    t.integer "key_version"
+    t.string "extension_id"
+    t.string "record_id"
+    t.string "recurrence"
+    t.text "record_refs", default: "", null: false
+    t.index ["account_id", "extension_id", "record_id"], name: "idx_on_account_id_extension_id_record_id_0663e6a37b"
+    t.index ["account_id", "recurrence"], name: "index_calendar_events_on_account_id_and_recurrence", where: "(recurrence IS NOT NULL)"
     t.index ["account_id", "starts_at"], name: "index_calendar_events_on_account_id_and_starts_at"
     t.index ["task_id"], name: "index_calendar_events_on_task_id"
   end
@@ -156,6 +164,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.datetime "updated_at", null: false
     t.text "secondary_token"
     t.index ["account_id", "provider"], name: "index_connections_on_account_id_and_provider", unique: true
+  end
+
+  create_table "extension_files", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.string "extension_id", null: false
+    t.text "ciphertext", null: false
+    t.integer "byte_size", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "extension_id"], name: "index_extension_files_on_account_id_and_extension_id"
   end
 
   create_table "extension_installs", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -331,9 +349,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.string "link_titles", default: [], null: false, array: true
     t.string "category"
     t.string "note_date"
+    t.text "ciphertext"
+    t.integer "key_version"
+    t.string "record_refs", default: [], null: false, array: true
     t.index ["account_id", "parent_id", "position"], name: "index_pages_on_account_id_and_parent_id_and_position"
     t.index ["account_id", "updated_at"], name: "index_pages_on_account_id_and_updated_at"
     t.index ["parent_id"], name: "index_pages_on_parent_id"
+    t.index ["record_refs"], name: "index_pages_on_record_refs", using: :gin
   end
 
   create_table "passkeys", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -598,6 +620,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
     t.string "location"
     t.string "category"
     t.integer "duration_before_focus"
+    t.string "record_refs", default: [], null: false, array: true
     t.index ["account_id", "due_on"], name: "index_tasks_on_account_id_and_due_on"
     t.index ["account_id", "scheduled_at"], name: "index_tasks_on_account_id_and_scheduled_at"
     t.index ["account_id", "status", "position"], name: "index_tasks_on_account_id_and_status_and_position"
@@ -653,6 +676,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_11_150000) do
   add_foreign_key "collection_keys", "identity_keys", column: "signer_id", on_delete: :nullify
   add_foreign_key "collection_keys", "identity_keys", on_delete: :cascade
   add_foreign_key "collection_keys", "sessions", on_delete: :cascade
+  add_foreign_key "extension_files", "accounts"
   add_foreign_key "extension_installs", "accounts"
   add_foreign_key "extension_records", "accounts"
   add_foreign_key "identity_key_grants", "identity_keys", on_delete: :cascade

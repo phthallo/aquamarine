@@ -1,5 +1,9 @@
 class Api::V1::TasksController < Api::V1::BaseController
   def index
+    if params[:reference].present?
+      tasks = account.tasks.includes(:tags).where("? = ANY(record_refs)", params[:reference].to_s).order(updated_at: :desc).limit(200)
+      return render json: tasks.map { serialize(_1) }
+    end
     scope = account.tasks.roots.includes(:tags)
     scope = scope.where(status: params[:status]) if params[:status].present?
     scope = scope.scheduled_on(Date.parse(params[:date])) if params[:date].present?
@@ -96,8 +100,9 @@ class Api::V1::TasksController < Api::V1::BaseController
 
   def task_params
     permitted = params.permit(:title, :notes, :project_id, :parent_id, :page_id, :priority, :duration_minutes, :due_on, :scheduled_at,
-      :recurrence, :board_column, :location, :category, :tag_names, tags: [])
+      :recurrence, :board_column, :location, :category, :tag_names, tags: [], record_refs: [])
     permitted[:tag_names] = permitted.delete(:tags).join(",") if permitted[:tags]
+    permitted[:record_refs] = RecordRefs.from_param(permitted[:record_refs]) if permitted.key?(:record_refs)
     permitted[:recurrence] = nil if permitted.key?(:recurrence) && permitted[:recurrence].blank?
     permitted[:project_id] = account.projects.find(permitted[:project_id]).id if permitted[:project_id].present?
     permitted[:parent_id] = account.tasks.find(permitted[:parent_id]).id if permitted[:parent_id].present?

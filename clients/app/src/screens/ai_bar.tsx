@@ -142,14 +142,14 @@ export function AiBar(props: { store: Store; context: AiContext; onClose: () => 
     setRuns((all) => all.map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === action.id ? action : a)) })));
   }
   async function act(action: AiAction, verb: "apply" | "reject" | "undo") {
-    const call = verb === "apply" ? api().applyAiAction : verb === "reject" ? api().rejectAiAction : api().undoAiAction;
-    const ok = await attempt(async () => replace(await call.call(api(), action.id)));
+    const call = () => (verb === "apply" ? api().applyAiAction(action) : verb === "reject" ? api().rejectAiAction(action.id) : api().undoAiAction(action.id));
+    const ok = await attempt(async () => replace(await call()));
     if (ok && verb !== "reject" && !action.remote) props.store.refresh();
   }
   // Another service's actions cannot be undone, so each is accepted on its own.
   async function applyAll() {
     for (const action of bulk()) {
-      const ok = await attempt(async () => replace(await api().applyAiAction(action.id)));
+      const ok = await attempt(async () => replace(await api().applyAiAction(action)));
       if (!ok) break;
     }
     props.store.refresh();

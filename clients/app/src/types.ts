@@ -13,6 +13,8 @@ export interface Task {
   notes?: string | null;
   location?: string | null;
   category?: string | null;
+  // Extension records this links, each "<extension>/<record id>".
+  record_refs?: string[];
   priority?: number;
   board_column?: number;
   due_on?: string | null;
@@ -47,10 +49,18 @@ export interface CalendarEvent {
   all_day?: boolean;
   location?: string | null;
   meeting_url?: string | null;
+  record_refs?: string[];
   // "aquamarine" for events made here; anything else came from a connected calendar.
   source?: string;
+  // End-to-end encrypted, and this device has no key: the text fields are null.
+  locked?: boolean;
   task_id?: string | null;
   tags?: string[];
+  // An extension's event, linked to one of its records.
+  extension_id?: string | null;
+  record_id?: string | null;
+  // "yearly": the event shows on the same date every year, keeping its id.
+  recurrence?: "yearly" | null;
   updated_at?: string;
   [key: string]: unknown;
 }
@@ -168,6 +178,10 @@ export interface Page {
   updated_at?: string;
   tags: string[];
   links: string[];
+  // From the frontmatter; the server keeps none for an encrypted note.
+  aliases?: string[];
+  // End-to-end encrypted, and this device has no key: `body` is null.
+  locked?: boolean;
   [key: string]: unknown;
 }
 

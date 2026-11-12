@@ -5,9 +5,9 @@ class Ai::Executor
   class Refused < StandardError; end
 
   PAGE_ATTRS = %w[title body parent_id position].freeze
-  TASK_ATTRS = %w[title notes priority due_on scheduled_at duration_minutes project_id page_id parent_id status completed_at paused_at board_column].freeze
+  TASK_ATTRS = %w[title notes priority due_on scheduled_at duration_minutes project_id page_id parent_id status completed_at paused_at board_column record_refs].freeze
   LINK_ATTRS = %w[connection_id external_id external_version pushed_at pulled_at].freeze
-  EVENT_ATTRS = %w[title starts_at ends_at all_day location meeting_url source task_id].freeze
+  EVENT_ATTRS = %w[title starts_at ends_at all_day location meeting_url record_refs source task_id].freeze
 
   # The workspace tool's own answer after apply!; nil when it never ran.
   attr_reader :response
@@ -17,10 +17,13 @@ class Ai::Executor
     @account = action.account
   end
 
-  def apply!
+  # `sealed`: the event text of an events_create, encrypted by the app (see
+  # McpWorkspace#run). Without it, an event on an encrypted calendar is
+  # refused and stays proposed.
+  def apply!(sealed: nil)
     @action.with_lock do
       raise Refused, "This change was already #{@action.status}." unless @action.status == "proposed"
-      @action.remote? ? apply_remote : apply_workspace
+      @action.remote? ? apply_remote : apply_workspace(sealed)
     end
     @action
   end
@@ -45,10 +48,14 @@ class Ai::Executor
 
   private
 
-  def apply_workspace
+  def apply_workspace(sealed)
     name = @action.tool
     tool = Ai::Toolbox.new(@action.user, @account).workspace_tool(name) or raise Refused, "Unknown tool #{name}."
     args = tool.sent_args(@action.arguments).symbolize_keys
+    sealed = nil unless name == "events_create"
+    if name == "events_create" && sealed.nil? && sealed_calendar_without_key?
+      raise Refused, "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it."
+    end
     undo = nil
     Current.set(account: @account, user: @action.user) do
       # A savepoint, since with_lock already opened a transaction and a bare
@@ -56,7 +63,7 @@ class Ai::Executor
       ActiveRecord::Base.transaction(requires_new: true) do
         before = tool.extension ? extension_snapshot(tool, args) : snapshot(name, args)
         started = Time.current.floor(6)
-        @response = McpWorkspace.new(@account, Session.new).run(name, args)
+        @response = McpWorkspace.new(@account, Session.new).run(name, args, sealed: sealed)
         raise ActiveRecord::Rollback if @response.error?
         undo = before || created(tool.extension ? tool.extension_tool["action"] : name, @response.structured_content)
         undo = undo.merge("spawned" => spawned_ids(undo, started)) if name == "tasks_complete"
@@ -69,8 +76,14 @@ class Ai::Executor
     else
       @action.update!(status: "applied", applied_at: Time.current, result: @response.structured_content, undo: undo)
     end
+    @action.forget_sealed_text! if sealed
   rescue ActiveRecord::RecordNotFound
     @action.update!(status: "failed", error: "not found")
+  end
+
+  def sealed_calendar_without_key?
+    version = @account.core_install&.key_version("calendar_events") or return false
+    !Current.key_ring&.holds?(Sealed::CORE, "calendar_events", version)
   end
 
   def apply_remote

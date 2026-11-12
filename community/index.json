@@ -10,17 +10,17 @@
   {
     "id": "recipes",
     "name": "Recipes",
-    "description": "A Recipes tab with steps, ingredients grouped by kind, scaling by servings, a table view, and filters and sorting. MCP clients can import recipes from the web.",
+    "description": "A Recipes tab with photos, steps, ingredients grouped by kind, scaling by servings, a table view, filters and sorting, and the notes that mention each recipe. MCP clients can import recipes from the web.",
     "author": "Aquamarine",
-    "version": "1.2.0",
+    "version": "1.6.0",
     "url": "recipes/"
   },
   {
     "id": "people",
     "name": "People",
-    "description": "A People tab for birthdays, how you met, who knows whom, gift ideas, money owed and when you last talked.",
+    "description": "A People tab with photos, ways to reach them, birthdays on your calendar, hangouts, who knows whom, gift ideas, money owed and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "1.2.0",
+    "version": "2.2.0",
     "url": "people/"
   }
 ]

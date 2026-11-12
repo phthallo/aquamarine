@@ -37,7 +37,7 @@ class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
     end
     key = params.require(:key_token)
     grants = Array(key[:grants])
-    raise CollectionKeyGrants::Invalid, "a token that carries keys needs the read:extensions scope" unless scopes&.include?("read:extensions")
+    raise CollectionKeyGrants::Invalid, "a token that carries keys needs a read scope" unless scopes&.any? { _1.start_with?("read:") }
     raise CollectionKeyGrants::Invalid, "a token that carries keys needs at least one key" if grants.empty?
     raise CollectionKeyGrants::Invalid, "each grant must be an object" unless grants.all? { _1.respond_to?(:to_unsafe_h) }
     ActiveRecord::Base.transaction do

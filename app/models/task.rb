@@ -18,6 +18,7 @@ class Task < ApplicationRecord
   has_many :sync_links, as: :record
 
   validates :title, presence: true, length: { maximum: 300 }
+  validate -> { errors.add(:record_refs, "must be at most #{RecordRefs::LIMIT} \"<extension>/<record id>\" links") unless RecordRefs.valid?(record_refs) }
   validates :status, inclusion: { in: STATUSES }
   validates :priority, inclusion: { in: 0..3 }
   validates :duration_minutes, numericality: { in: 1..1440 }, allow_nil: true

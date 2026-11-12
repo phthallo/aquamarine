@@ -6,12 +6,14 @@ class Api::V1::PagesController < Api::V1::BaseController
   def index
     scope = params[:archived].present? ? account.pages : account.pages.active
     scope = scope.includes(:tags, :publication)
-    records = if params[:q].present?
+    records = if params[:reference].present?
+      scope.notes.referring_to(params[:reference].to_s).recent.limit(200)
+    elsif params[:q].present?
       scope.notes.search(params[:q]).recent.limit(200)
     else
       scope.where.not(kind: "page").to_a + scope.notes.recent.limit(200)
     end
-    render json: records.map { serialize(_1).except(:body) }
+    render json: records.map { serialize(_1).except(:body, :ciphertext) }
   end
 
   def show
@@ -27,12 +29,17 @@ class Api::V1::PagesController < Api::V1::BaseController
 
   # `kind` (page, folder or section) is fixed when the page is made.
   def create
-    page = account.pages.create!(page_params.merge(params.permit(:kind)))
+    page = account.pages.new(page_params.merge(params.permit(:kind)))
+    page.id = sealed_id if params[:ciphertext].present?
+    assign_sealed(page)
+    page.save!
     render json: serialize(page), status: :created
   end
 
   def update
-    @page.update!(page_params)
+    @page.assign_attributes(page_params)
+    assign_sealed(@page)
+    @page.save!
     render json: serialize(@page)
   end
 
@@ -51,8 +58,10 @@ class Api::V1::PagesController < Api::V1::BaseController
     render json: serialize(@page)
   end
 
-  # A copy of the page with its template placeholders filled in.
+  # A copy of the page with its template placeholders filled in. A sealed
+  # body the request cannot read is copied on the device instead.
   def duplicate
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted; copy it on a device that holds the key" unless @page.readable?
     copy = @page.duplicate_from_template
     copy.update!(body: @page.rendered_body)
     render json: serialize(copy), status: :created
@@ -62,6 +71,22 @@ class Api::V1::PagesController < Api::V1::BaseController
 
   def set_page
     @page = account.pages.find(params[:id])
+  end
+
+  # A title and body the device encrypted together, with what it parsed
+  # from the body: `category`, `date` and `tag_names`.
+  def assign_sealed(page)
+    return if params[:ciphertext].blank?
+    raise ActionController::BadRequest, "send the title and body or ciphertext, not both" if params.key?(:body) || params.key?(:title)
+    page.assign_sealed_body(params[:ciphertext], params.require(:key_version),
+      category: params[:category], date: params[:date], tag_names: params[:tag_names])
+  end
+
+  # The record id is bound into the ciphertext, so a device sealing a new
+  # page picks it.
+  def sealed_id
+    raise ActionController::BadRequest, "id must be a UUID" unless params[:id].to_s.match?(Api::V1::ExtensionRecordsController::UUID)
+    params[:id]
   end
 
   def page_params

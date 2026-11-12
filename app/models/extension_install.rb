@@ -71,7 +71,7 @@ class ExtensionInstall < ApplicationRecord
   # that called one of the collection's tools kept what they returned in its
   # transcript, and its reply may quote it.
   def redact_ai_history(collection)
-    names = tools.select { _1["collection"] == collection.to_s }.map { tool_name(_1) }
+    names = core? ? CORE_TOOLS.fetch(collection.to_s, []) : tools.select { _1["collection"] == collection.to_s }.map { tool_name(_1) }
     return if names.empty?
     AiAction.where(account_id: account_id, tool: names).find_each do |action|
       action.update_columns(arguments: action.arguments.slice("id"), result: nil, undo: nil,
@@ -85,10 +85,37 @@ class ExtensionInstall < ApplicationRecord
   end
 
   def records(collection)
+    return core_records(collection) if core?
     account.extension_records.where(extension_id: extension_id, collection: collection.to_s)
   end
 
+  # The built-in install that holds the encryption state of pages and
+  # calendar events (see Sealed). No extension may take its id.
+  def core?
+    extension_id == Sealed::CORE
+  end
+
+  CORE_COLLECTIONS = { "pages" => Page, "calendar_events" => CalendarEvent }.freeze
+  CORE_TOOLS = {
+    "pages" => %w[notes_get notes_create notes_update notes_list search],
+    "calendar_events" => %w[events_list events_create events_update events_delete]
+  }.freeze
+
+  def self.core_for(account)
+    account.extension_installs.find_or_create_by!(extension_id: Sealed::CORE) do |install|
+      install.name = "Aquamarine"
+      install.version = "1.0.0"
+      install.declaration = { "collections" => CORE_COLLECTIONS.keys.to_h { [ _1, { "schema" => { "type" => "object" } } ] }, "tools" => [] }
+    end
+  end
+
   private
+
+  def core_records(collection)
+    model = CORE_COLLECTIONS.fetch(collection.to_s)
+    scope = model.where(account_id: account_id)
+    model == CalendarEvent ? scope.where(source: "aquamarine") : scope
+  end
 
   def restore_encrypted_collections
     from_records = account.extension_records.where(extension_id: extension_id).where.not(ciphertext: nil).group(:collection).maximum(:key_version)

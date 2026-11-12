@@ -135,6 +135,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "the office", json["location"]
     assert_equal "errand", json["category"]
     assert_nil json["recurrence"]
+    assert_equal [], json["record_refs"]
+
+    patch api_v1_task_path(json["id"]), headers: @headers, params: { record_refs: [ "people/ada-1", "people/ada-1", "recipes/soup" ] }
+    assert_equal [ "people/ada-1", "recipes/soup" ], json["record_refs"]
+    task_id = json["id"]
+    get api_v1_tasks_path, headers: @headers, params: { reference: "recipes/soup" }
+    assert_equal [ task_id ], json.map { _1["id"] }
+    get api_v1_tasks_path, headers: @headers, params: { reference: "recipes/sou" }
+    assert_equal [], json
+    patch api_v1_task_path(task_id), headers: @headers, params: { record_refs: [ "../pages/x" ] }
+    assert_response :unprocessable_entity
+    patch api_v1_task_path(task_id), headers: @headers.merge("Content-Type" => "application/json"), params: { record_refs: [] }.to_json
+    assert_equal [], json["record_refs"]
   end
 
   test "pages list, show and update" do
@@ -151,6 +164,15 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "Planning", json.first["category"]
     get api_v1_pages_path, headers: @headers, params: { q: "nothing" }
     assert_empty json
+  end
+
+  test "pages list the notes that refer to an extension's record" do
+    as_account(@account) do
+      @account.pages.create!(title: "Lunch", body: "with [@Anna](aquamarine:people/r1)")
+      @account.pages.create!(title: "Other", body: "with [@Anna](aquamarine:crm/r1)")
+    end
+    get api_v1_pages_path, headers: @headers, params: { reference: "people/r1" }
+    assert_equal [ "Lunch" ], json.map { _1["title"] }
   end
 
   test "projects are created, edited, reordered, archived and deleted" do
@@ -354,6 +376,30 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "an extension's yearly event shows every year, and its token changes only its own events" do
+    session = @identity.sessions.create!(kind: "extension", name: "People", scopes: %w[read:calendar write:calendar], extension_id: "people", account: @account)
+    people = { "Authorization" => "Bearer #{session.token}", "Accept" => "application/json" }
+    post api_v1_calendar_events_path, headers: people, params: { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: "r1", extension_id: "crm" }
+    assert_response :created
+    birthday = json["id"]
+    assert_equal [ "people", "r1", "yearly" ], json.values_at("extension_id", "record_id", "recurrence")
+
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-03-14", to: "2026-03-14" }
+    event = json["days"].first["events"].sole
+    assert_equal [ birthday, "2026-03-14T00:00:00.000Z" ], event.values_at("id", "starts_at")
+    get api_v1_calendar_path, headers: @headers, params: { from: "2026-03-15", to: "2026-03-20" }
+    assert json["days"].all? { _1["events"].empty? }
+
+    get api_v1_calendar_events_path, headers: people, params: { record_id: "r1" }
+    assert_equal [ birthday ], json.map { _1["id"] }
+    post api_v1_calendar_events_path, headers: people, params: { title: "Lunch with Anna", starts_at: "2026-03-20T12:00:00Z", ends_at: "2026-03-20T13:00:00Z", record_id: "r1" }
+    get api_v1_calendar_events_path, headers: people, params: { id: birthday }
+    assert_equal [ birthday ], json.map { _1["id"] }
+    mine = as_account(@account) { @account.calendar_events.create!(title: "Dentist", starts_at: Time.current, ends_at: 1.hour.from_now, source: "aquamarine") }
+    patch api_v1_calendar_event_path(mine), headers: people, params: { title: "Moved" }
+    assert_response :not_found
+  end
+
   test "calendar events round trip" do
     post api_v1_calendar_events_path, headers: @headers, params: { title: "Dentist", starts_at: "2026-11-06T10:00:00Z", ends_at: "2026-11-06T10:30:00Z", location: "High St", meeting_url: "https://meet.example/abc" }
     assert_response :created
@@ -362,10 +408,19 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_equal "High St", json["location"]
     assert_equal "2026-11-06T10:30:00.000Z", json["ends_at"]
 
-    patch api_v1_calendar_event_path(id), headers: @headers, params: { title: "Dentist (moved)", starts_at: "2026-11-06T11:00:00Z", ends_at: "2026-11-06T11:30:00Z", all_day: true }
+    assert_equal [], json["record_refs"]
+
+    patch api_v1_calendar_event_path(id), headers: @headers, params: { title: "Dentist (moved)", starts_at: "2026-11-06T11:00:00Z", ends_at: "2026-11-06T11:30:00Z", all_day: true, record_refs: [ "people/ada-1" ] }
     assert_response :success
     assert_equal "Dentist (moved)", json["title"]
+    assert_equal [ "people/ada-1" ], json["record_refs"]
     assert_equal true, json["all_day"]
+    get api_v1_calendar_events_path, headers: @headers, params: { reference: "people/ada-1" }
+    assert_equal [ id ], json.map { _1["id"] }
+    get api_v1_calendar_events_path, headers: @headers, params: { reference: "people/ada" }
+    assert_equal [], json
+    get api_v1_calendar_event_path(id), headers: @headers
+    assert_equal "Dentist (moved)", json["title"]
 
     patch api_v1_calendar_event_path(id), headers: @headers, params: { tags: [ "Health", "errands" ] }
     assert_equal %w[errands health], json["tags"].sort

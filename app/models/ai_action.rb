@@ -25,6 +25,13 @@ class AiAction < ApplicationRecord
     status == "applied" && undo.present?
   end
 
+  # A decided events_create on an end-to-end encrypted calendar keeps no
+  # event text, like an MCP client's encrypted write.
+  def forget_sealed_text!
+    update!(arguments: arguments.except(*CalendarEvent.sealed_fields), result: result&.slice("id"),
+      summary: "Create event (end-to-end encrypted)")
+  end
+
   def as_json(*)
     { id: id, tool: tool, summary: summary, arguments: arguments, status: status, error: error, result: result,
       remote: remote?, server: remote_mcp_server&.name, undoable: undoable?, applied_at: applied_at, client: client, created_at: created_at }

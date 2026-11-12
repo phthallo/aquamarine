@@ -56,6 +56,18 @@ export function Extensions(props: { store: Store; focus?: string }) {
     const body = scopes.length ? `It asks to: ${scopes.map(scopeLabel).join(", ").toLowerCase()}. It gets a token with only these scopes.` : "It asks for no access to your data.";
     if (await confirm(`Enable ${state.manifest.name}?`, { body, action: "Enable" })) await attempt(() => host()!.enable(state.id));
   }
+  // An update that asks for more access stays stopped until it is allowed.
+  async function allowNewScopes(id: string, name: string) {
+    const added = host()!.missingScopes(id);
+    if (!added.length) return;
+    const body = `It now also asks to: ${added.map(scopeLabel).join(", ").toLowerCase()}. It stays off until you allow this.`;
+    if (await confirm(`Allow ${name} more access?`, { body, action: "Allow" })) await attempt(() => host()!.grantScopes(id));
+  }
+
+  async function update(entry: IndexEntry) {
+    if (await attempt(() => host()!.install(entry))) await allowNewScopes(entry.id, entry.name);
+  }
+
   async function uninstall(state: ExtensionState) {
     if (await confirm(`Uninstall ${state.manifest.name}?`, { body: "Its token is revoked and its settings on this device are removed.", action: "Uninstall", danger: true })) await attempt(() => host()!.uninstall(state.id));
   }
@@ -76,7 +88,8 @@ export function Extensions(props: { store: Store; focus?: string }) {
           hint={[state.manifest.description, state.manifest.scopes.length ? state.manifest.scopes.map(scopeLabel).join(", ") : "No data access", state.source === "folder" ? "From the extensions folder" : null, state.error].filter(Boolean).join(" · ")}
         >
           <div class="row">
-            <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => attempt(() => host()!.install(entry()))}>Update to {entry().version}</Button>}</Show>
+            <Show when={updateFor(state.id)}>{(entry) => <Button size="sm" onClick={() => update(entry())}>Update to {entry().version}</Button>}</Show>
+            <Show when={state.enabled && host()!.missingScopes(state.id).length}><Button size="sm" onClick={() => allowNewScopes(state.id, state.manifest.name)}>Allow access</Button></Show>
             <Show when={state.enabled} fallback={<Button size="sm" onClick={() => enable(state)}>Enable</Button>}>
               <Button size="sm" variant="outline" onClick={() => attempt(() => host()!.disable(state.id))}>Disable</Button>
             </Show>

@@ -28,6 +28,7 @@ class Account < ApplicationRecord
   has_many :publishing_domains, dependent: :destroy
   has_many :extension_installs, dependent: :destroy
   has_many :extension_records, dependent: :delete_all
+  has_many :extension_files, dependent: :delete_all
   has_many :ai_runs, dependent: :destroy
   has_many :ai_actions, dependent: :delete_all
 
@@ -58,6 +59,13 @@ class Account < ApplicationRecord
 
   def onboarded?
     onboarded_at.present?
+  end
+
+  # The built-in install whose `encrypted_collections` say whether pages and
+  # calendar events are end-to-end encrypted. Absent until a device turns
+  # encryption on.
+  def core_install
+    extension_installs.find_by(extension_id: Sealed::CORE)
   end
 
   def connection_for(provider)

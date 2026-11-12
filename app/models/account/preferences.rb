@@ -6,6 +6,7 @@ module Account::Preferences
   ACCENTS = %w[blue teal green amber rose violet gray].freeze
   FONTS = %w[sans serif mono].freeze
   DENSITIES = %w[comfortable compact].freeze
+  PANELS = %w[flush rounded].freeze
   START_PAGES = %w[today tasks calendar pages routines].freeze
   WEEK_STARTS = %w[monday sunday].freeze
   TIME_FORMATS = %w[24h 12h].freeze
@@ -17,6 +18,7 @@ module Account::Preferences
     "accent" => "blue",
     "font" => "sans",
     "density" => "comfortable",
+    "panels" => "flush",
     "start_page" => "today",
     "task_view" => "list",
     "timezone" => "UTC",
@@ -64,6 +66,7 @@ module Account::Preferences
     validates :accent, inclusion: { in: ACCENTS }
     validates :font, inclusion: { in: FONTS }
     validates :density, inclusion: { in: DENSITIES }
+    validates :panels, inclusion: { in: PANELS }
     validates :start_page, inclusion: { in: START_PAGES }
     validates :task_view, inclusion: { in: TASK_VIEWS }
     validates :week_start, inclusion: { in: WEEK_STARTS }

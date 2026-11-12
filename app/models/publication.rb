@@ -15,6 +15,8 @@ class Publication < ApplicationRecord
   RESERVED = %w[p docs api mcp session profile accounts integrations up client assets].freeze
 
   LINK = /(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/
+  # A note's reference to an extension's record; visitors see its label.
+  REFERENCE = /\[((?:[^\]\\\n]|\\.)+)\]\(aquamarine:[a-z0-9-]+\/[\w-]+\)/
   # Links and comments inside code are kept as typed, so anything matched as
   # code must also be code to the renderer, or private text is sent raw.
   # Only fences that open a block and close no later than CommonMark's are
@@ -107,7 +109,10 @@ class Publication < ApplicationRecord
 
   # publish! for the API and MCP: links the check finds unreachable need
   # `confirm`, or LinksNeedConfirming is raised with the list.
+  # A sealed page this request did not open publishes only with the body the
+  # caller decrypted, so its public copy never goes blank.
   def self.publish_checked!(page, by:, confirm:, display: nil, access: {})
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted" unless page.readable? || page.body_changed?
     items = check(page)
     raise LinksNeedConfirming, items if items.any? { _1[:blocking] } && !ActiveModel::Type::Boolean.new.cast(confirm)
     publish!(page, by: by, display: display, access: access)
@@ -150,8 +155,12 @@ class Publication < ApplicationRecord
     taken_down_at.nil? && (expires_at.nil? || expires_at.future?)
   end
 
+  # A sealed title and body the request cannot read are compared by when
+  # they changed.
   def stale?
-    page.present? && (page.display_title != title || Publication.strip_comments(page.body) != body)
+    return false if page.nil?
+    return page.updated_at > edited_at unless page.readable?
+    page.display_title != title || Publication.strip_comments(page.body) != body
   end
 
   # "" is the app's own host.
@@ -253,7 +262,7 @@ class Publication < ApplicationRecord
   def take_snapshot(page)
     self.title = page.display_title
     self.body = Publication.strip_comments(page.body)
-    self.link_targets = resolve_links(page.account)
+    self.link_targets = resolve_links(page)
     self.linked_page_ids = link_targets.values.compact.uniq
     self.look = theme_of(page.account)
     self.edited_at = page.updated_at
@@ -302,7 +311,7 @@ class Publication < ApplicationRecord
   # others are for information.
   def self.check(page)
     draft = new(account: page.account, display: page.publication&.display.presence || DISPLAY_DEFAULTS, body: strip_comments(page.body))
-    targets = draft.send(:resolve_links, page.account)
+    targets = draft.send(:resolve_links, page)
     pages = page.account.pages.where(id: targets.values.compact).index_by(&:id)
     publications = where(page_id: pages.keys).index_by(&:page_id)
     own_expiry = page.publication&.expires_at
@@ -331,12 +340,16 @@ class Publication < ApplicationRecord
 
   private
 
-  def resolve_links(account)
-    body.scan(LINK).each_with_object({}) do |(_embed, title, _label), targets|
-      key = title.strip.downcase
-      next if targets.key?(key)
-      targets[key] = account.pages.notes.by_title_or_alias(title.strip).order(Arel.sql("archived_at IS NOT NULL")).pick(:id)
+  # A sealed page's links come resolved from the device; only ids of the
+  # account's notes are kept.
+  def resolve_links(page)
+    account = page.account
+    keys = body.scan(LINK).map { |_embed, title, _label| title.strip.downcase }.uniq
+    if (sent = page.device_link_targets)
+      notes = account.pages.notes.where(id: sent.values_at(*keys).compact).pluck(:id).to_set
+      return keys.to_h { [ _1, notes.include?(sent[_1]) ? sent[_1] : nil ] }
     end
+    keys.to_h { [ _1, account.pages.notes.by_title_or_alias(_1).order(Arel.sql("archived_at IS NOT NULL")).pick(:id) ] }
   end
 
   def theme_of(account)
@@ -345,8 +358,11 @@ class Publication < ApplicationRecord
   end
 
   def view_body(source, hrefs)
-    source.gsub(Regexp.union(Publication.code(source), LINK)) do |match|
+    source.gsub(Regexp.union(Publication.code(source), REFERENCE, LINK)) do |match|
       next match if match.match?(/\A[`~]/)
+      if (reference = match.match(/\A#{REFERENCE}\z/))
+        next %(<span class="link-off">#{ERB::Util.html_escape(reference[1].gsub(/\\(.)/, '\1'))}</span>)
+      end
       embed, target, label = match.match(LINK).captures
       target = target.strip
       text = label.to_s.strip.presence || target

@@ -82,8 +82,11 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // change may swap it out from under the pointer.
   let resizing = false;
   // Before the first sync the layout is a placeholder and must not be saved
-  // over the real one.
-  let synced = store.me != null;
+  // over the real one. After a workspace switch `me` still describes the old
+  // workspace until the new one loads.
+  let account = store.accountId;
+  const loaded = () => store.me != null && store.me.account.id === store.accountId;
+  let synced = loaded();
   // Until the first route is reported with a saved layout in hand, the
   // saved active tab wins over the shell's default route.
   let restore = restoreTab;
@@ -114,7 +117,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       // The drag's release saves again.
-      if (!synced || resizing) return;
+      if (!synced || resizing || store.accountId !== account) return;
       const snapshot = JSON.parse(JSON.stringify(layout));
       dirty = false;
       attempt(() => store.updatePreferences({ layout: snapshot }));
@@ -664,8 +667,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     },
     closeActive: () => closeTab(layout.active),
     update() {
+      if (store.accountId !== account) {
+        // Another workspace: its saved layout and active tab open once it loads.
+        account = store.accountId;
+        synced = false;
+        dirty = false;
+        restore = true;
+        clearTimeout(saveTimer);
+      }
       const fromServer = normalizeLayout(store.preferences.layout);
-      if (!synced && store.me) {
+      if (!synced && loaded()) {
         // First sync: take the saved layout and put the open route in its active tab.
         synced = true;
         dirty = false;

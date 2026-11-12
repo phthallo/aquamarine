@@ -28,8 +28,11 @@ interface Person { id: string; identity_id: string; collection_keys: Held[] }
 interface MemberToken { public_key: string; certificate: string | null; signer_id: string | null; collection_keys: Held[] }
 interface KeyIndex {
   public_key: string | null; keys: SignedGrant[]; holders: Holder[]; people: Person[]; member_tokens?: MemberToken[];
-  collections_to_rekey?: { extension_id: string; collection: string }[];
+  collections_to_rekey?: ToRekey[];
 }
+// `reason` "sealed_fields": the collection seals more fields than its
+// records were sealed with. Without one, a member left.
+interface ToRekey { extension_id: string; collection: string; reason?: string }
 
 // The store: its API client, its storage and the open workspace.
 export interface KeyOwner { api: Api; accountId: string | null; read(key: string): string | null; write(key: string, value: unknown): void }
@@ -37,10 +40,12 @@ export interface KeyOwner { api: Api; accountId: string | null; read(key: string
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
 const PAGE = 500;
+// The app's own install: pages and calendar events encrypt under its keys.
+export const CORE = "aquamarine";
 
 export const LOST_DEVICE_KEY = "This session's key is not on this device. If you keep it in a password manager or keychain app, start or unlock it and reopen Aquamarine; otherwise sign in again to use encryption here.";
 
-interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: [string, string][] }
+interface Loaded { installs: Map<string, Install>; status: KeyStatus | null; identity: IdentityIndex | null; lostDeviceKey: boolean; toRekey: ToRekey[] }
 
 export class CollectionKeys {
   private owner: KeyOwner;
@@ -129,23 +134,26 @@ export class CollectionKeys {
     const status = await this.backend.load(account, identity, index);
     // Best effort: the next load tries again.
     if (status.countersign.length) await api.post("/collection_keys/countersign", { signatures: status.countersign }).catch(() => {});
-    const toRekey = (index.collections_to_rekey ?? []).map((c): [string, string] => [c.extension_id, c.collection]);
-    return { installs, status, identity, lostDeviceKey: false, toRekey };
+    return { installs, status, identity, lostDeviceKey: false, toRekey: index.collections_to_rekey ?? [] };
   }
 
-  // After a member leaves, the first desktop that holds the whole account
-  // key moves each collection they held to a new key. Best effort: another
-  // desktop may get there first, and a failure is retried on the next load.
-  private async rekeyAfterLeave(collections: [string, string][]) {
+  // After a member leaves, or once a collection seals more fields, the first
+  // desktop that holds the whole account key moves the collection to a new
+  // key. Best effort: another desktop may get there first, and a failure is
+  // retried on the next load.
+  private async rekeyAfterLeave(entries: ToRekey[]) {
     if (this.rekeying || !this.backend.desktop || !this.status?.full) return;
     this.rekeying = true;
     const moved: string[] = [];
+    const done = new Set<string>();
     try {
-      for (const [extensionId, collection] of collections) {
-        if (!this.holds(extensionId, collection)) continue;
+      for (const { extension_id: extensionId, collection } of entries) {
+        const id = `${extensionId}/${collection}`;
+        if (done.has(id) || !this.holds(extensionId, collection)) continue;
+        done.add(id);
         try {
           await this.moveToNewKey(extensionId, collection);
-          moved.push(collection);
+          if (entries.some((e) => e.extension_id === extensionId && e.collection === collection && !e.reason)) moved.push(collection);
         } catch { /* retried on the next load */ }
       }
     } finally {
@@ -245,8 +253,10 @@ export class CollectionKeys {
   // Every record of a collection as `api` sees it, newest first.
   async readAll(api: Api, extensionId: string, collection: string): Promise<StoredRecord[]> {
     const rows: StoredRecord[] = [];
+    const path = extensionId === CORE ? `/extensions/${CORE}/encryption/${collection}/records` : `/extensions/${extensionId}/records/${collection}`;
     for (let offset = 0; ; offset += PAGE) {
-      const page = await api.get<StoredRecord[]>(`/extensions/${extensionId}/records/${collection}`, { limit: String(PAGE), offset: String(offset) });
+      const page = (await api.get<StoredRecord[]>(path, { limit: String(PAGE), offset: String(offset) }))
+        .map((r) => ({ ...r, extension_id: extensionId, collection }));
       rows.push(...page);
       if (page.length < PAGE) return rows;
     }

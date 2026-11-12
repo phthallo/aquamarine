@@ -8,11 +8,13 @@ class McpWorkspace
   TEXT = { type: "string" }.freeze
   ID = { type: "string", description: "The record's id" }.freeze
   TAGS = { type: "array", items: { type: "string" }, description: "Tag names; replaces the record's tags" }.freeze
+  RECORD_REFS = { type: "array", maxItems: RecordRefs::LIMIT, items: { type: "string" },
+                  description: "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links" }.freeze
 
   TASK_FIELDS = {
     title: TEXT, notes: { type: "string", description: "Markdown" }, priority: { type: "integer", minimum: 0, maximum: 3 },
     due_on: { type: "string", description: "YYYY-MM-DD" }, scheduled_at: { type: "string", description: "ISO 8601 time" },
-    duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS
+    duration_minutes: { type: "integer" }, project_id: ID, page_id: ID, parent_id: ID, tags: TAGS, record_refs: RECORD_REFS
   }.freeze
 
   PAGE_FIELDS = { title: TEXT, body: { type: "string", description: "Markdown; Obsidian frontmatter is kept" }, parent_id: ID, tags: TAGS }.freeze
@@ -28,7 +30,7 @@ class McpWorkspace
 
   EVENT_FIELDS = {
     title: TEXT, starts_at: { type: "string", description: "ISO 8601 time" }, ends_at: { type: "string", description: "ISO 8601 time" },
-    all_day: { type: "boolean" }, location: TEXT, meeting_url: TEXT, tags: TAGS
+    all_day: { type: "boolean" }, location: TEXT, meeting_url: TEXT, tags: TAGS, record_refs: RECORD_REFS
   }.freeze
 
   TOOLS = {
@@ -161,7 +163,7 @@ class McpWorkspace
     user = @session.identity.user
     tool = Ai::Toolbox.new(user, @account).workspace_tool(name)
     return run(name, args) unless tool&.write
-    return call_encrypted(name, args, tool, user) if tool.extension&.encrypted?(tool.extension_tool["collection"])
+    return call_encrypted(name, args, tool, user) if tool.extension&.encrypted?(tool.extension_tool["collection"]) || sealed_tool?(name)
 
     args = tool.sent_args(args)
     action = AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
@@ -180,12 +182,21 @@ class McpWorkspace
       id = args[:id] || response.structured_content&.dig(:id) || response.structured_content&.dig("id")
       AiAction.create!(user: user, account: @account, session: @session, client: @session.name.presence || "MCP client",
         tool: name, arguments: { "id" => id }.compact, status: "applied", applied_at: Time.current,
-        summary: "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')} (end-to-end encrypted record)")
+        summary: tool.extension ? "#{tool.extension.name}: #{tool.extension_tool['name'].tr('_', ' ')} (end-to-end encrypted record)" : "#{name.tr('_', ' ')} (end-to-end encrypted)")
     end
     response
   end
 
-  def run(name, args)
+  # A note or event write while pages or calendar events are end-to-end
+  # encrypted, whose undo snapshot would hold their text in plain.
+  def sealed_tool?(name)
+    collection = name.start_with?("notes_") ? "pages" : name.start_with?("events_") ? "calendar_events" : nil
+    collection && @account.core_install&.encrypted?(collection)
+  end
+
+  # `sealed`: an event's id, ciphertext and key_version, encrypted by the app
+  # when the user accepted the AI's events_create on an encrypted calendar.
+  def run(name, args, sealed: nil)
     if (install, tool = extension_tools[name])
       return answer(run_extension(install, tool, args))
     end
@@ -193,8 +204,9 @@ class McpWorkspace
     result = case name
     when "notes_list"
       scope = @account.pages.active.includes(:tags)
-      scope = scope.search(args[:query]) if args[:query].present?
-      scope.recent.limit((args[:limit] || 50).to_i.clamp(1, 200)).map { serialize(_1).except(:body) }
+      limit = (args[:limit] || 50).to_i.clamp(1, 200)
+      pages = args[:query].present? ? Page.matching(scope, args[:query], limit) : scope.recent.limit(limit)
+      pages.map { serialize(_1).except(:body, :ciphertext) }
     when "notes_get" then serialize(@account.pages.find(args[:id]))
     when "notes_create" then serialize(@account.pages.create!(page_attrs(args)))
     when "notes_update"
@@ -216,13 +228,13 @@ class McpWorkspace
       attrs = { parent_id: parent_id }
       attrs[:position] = args[:position] if args[:position]
       page.update!(attrs)
-      serialize(page).except(:body)
-    when "notes_archive" then serialize(@account.pages.find(args[:id]).tap(&:archive!)).except(:body)
+      serialize(page).except(:body, :ciphertext)
+    when "notes_archive" then serialize(@account.pages.find(args[:id]).tap(&:archive!)).except(:body, :ciphertext)
     when "events_list"
       from = args[:from].present? ? Date.parse(args[:from]) : Time.zone.today
       to = args[:to].present? ? Date.parse(args[:to]) : from + 13
-      @account.calendar_events.includes(:tags).between(from.beginning_of_day, (to + 1).beginning_of_day).limit(500).map { serialize(_1) }
-    when "events_create" then serialize(@account.calendar_events.create!(event_attrs(args)))
+      @account.calendar_events.includes(:tags).occurring(from.beginning_of_day, (to + 1).beginning_of_day).first(500).map { serialize(_1) }
+    when "events_create" then serialize(sealed ? create_sealed_event(args, sealed) : @account.calendar_events.create!(event_attrs(args)))
     when "events_update"
       event = @account.calendar_events.find(args[:id])
       event.update!(event_attrs(args))
@@ -262,6 +274,8 @@ class McpWorkspace
     failure(e.message, **e.details)
   rescue ActiveRecord::RecordInvalid => e
     failure(e.record.errors.full_messages.to_sentence)
+  rescue ActiveRecord::RecordNotUnique
+    failure("a record with that id already exists")
   rescue ArgumentError, Date::Error, ExtensionRecord::Locked => e
     failure(e.message)
   end
@@ -330,7 +344,7 @@ class McpWorkspace
 
   def search(query)
     {
-      pages: allowed?("read:notes") ? @account.pages.active.includes(:tags).search(query).recent.limit(20).map { serialize(_1).except(:body) } : [],
+      pages: allowed?("read:notes") ? Page.matching(@account.pages.active.includes(:tags), query, 20).map { serialize(_1).except(:body, :ciphertext) } : [],
       tasks: allowed?("read:tasks") ? @account.tasks.includes(:tags).search(query).order(status: :asc, updated_at: :desc).limit(20).map { serialize(_1) } : [],
       projects: allowed?("read:projects") ? @account.projects.active.where("name ILIKE ?", "%#{Project.sanitize_sql_like(query)}%").map { serialize(_1) } : [],
       routines: allowed?("read:routines") ? @account.routines.active.where("name ILIKE ?", "%#{Routine.sanitize_sql_like(query)}%").map { serialize(_1) } : []
@@ -350,7 +364,15 @@ class McpWorkspace
     attrs[:page_id] = @account.pages.find(args[:page_id]).id if args[:page_id].present?
     attrs[:parent_id] = @account.tasks.find(args[:parent_id]).id if args[:parent_id].present?
     attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs[:record_refs] = RecordRefs.from_param(args[:record_refs]) if args.key?(:record_refs)
     attrs
+  end
+
+  def create_sealed_event(args, sealed)
+    event = @account.calendar_events.new(event_attrs(args.except(*CalendarEvent.sealed_fields.map(&:to_sym))).merge(id: sealed[:id]))
+    event.assign_ciphertext(sealed[:ciphertext], sealed[:key_version])
+    event.save!
+    event
   end
 
   def event_attrs(args)
@@ -360,6 +382,7 @@ class McpWorkspace
       attrs[key] = Time.zone.parse(args[key].to_s) or raise ArgumentError, "#{key} is not a time"
     end
     attrs[:tag_names] = Array(args[:tags]).join(",") if args.key?(:tags)
+    attrs[:record_refs] = RecordRefs.from_param(args[:record_refs]).join(",") if args.key?(:record_refs)
     attrs
   end
 

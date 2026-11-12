@@ -153,6 +153,26 @@ export function tagPicker(name, values, { placeholder = "Add a tag" } = {}) {
   return html`<input type="text" class="ext-picker" data-picker="tags" name="${name}" value="${list.join(", ")}" placeholder="${placeholder}">`;
 }
 
+export function choicesPicker(name, options, selected, { label = "Choose" } = {}) {
+  const chosen = new Set(Array.isArray(selected) ? selected.map(String) : []);
+  const items = (Array.isArray(options) ? options : []).map((o) =>
+    html`<option value="${o.value}"${raw(chosen.has(String(o.value)) ? " selected" : "")}>${o.label}</option>`);
+  return html`<select multiple class="ext-picker" data-picker="choices" name="${name}[]" aria-label="${label}">${items}</select>`;
+}
+
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
+
+// The app fills in the titles of the records these name; the extension
+// only ever holds "<extension>/<record id>".
+export function recordPicker(name, refs, { placeholder = "Link a person, recipe or other record" } = {}) {
+  const list = (Array.isArray(refs) ? refs : []).filter((r) => typeof r === "string" && RECORD_REF.test(r));
+  return html`<input type="text" class="ext-picker" data-picker="records" name="${name}" value="${list.join(",")}" placeholder="${placeholder}">`;
+}
+
+export function recordLink(ref) {
+  return typeof ref === "string" && RECORD_REF.test(ref) ? html`<button type="button" class="ext-ref" data-ref="${ref}"></button>` : html``;
+}
+
 function control(kind, name, prop, value, required) {
   const req = raw(attr("required", required));
   switch (kind) {
@@ -281,6 +301,29 @@ export function checklist(items, { action, label, checked, value }) {
 
 export function noteLink(id, title) {
   return html`<button type="button" class="ext-note" data-note="${id}">${title || "Untitled"}</button>`;
+}
+
+// The notes that refer to one of the extension's records. The app fills the
+// list in, so the extension needs no scope and never sees the notes.
+export function mentions(recordId, { empty = "No notes mention this yet." } = {}) {
+  return html`<div class="ext-mentions" data-mentions="${recordId}" data-empty="${empty}"></div>`;
+}
+
+export function image(handle, { alt = "", round = false, size = 0 } = {}) {
+  if (!handle) return html``;
+  const px = Math.round(Number(size));
+  return html`<span class="ext-image${round ? " round" : ""}" data-image="${handle}" data-alt="${alt}"${raw(attr("data-image-size", px > 0 ? px : null))}></span>`;
+}
+
+export function imageInput(name, { label = "Choose a photo" } = {}) {
+  return html`<label class="ext-image-input"><input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-image-input><input type="hidden" name="${name}"><span class="btn small">${label}</span></label>`;
+}
+
+// A row of tabs, each going to a path of the view; `current` is the path
+// of the tab shown.
+export function tabs(items, current, { label = "Sections" } = {}) {
+  if (!Array.isArray(items)) throw new Error("ui.tabs needs a list of { label, go }");
+  return html`<nav class="ext-tabs" aria-label="${label}">${items.map((t) => html`<button type="button" data-go="${t.go ?? ""}"${raw(attr("aria-current", (t.go ?? "") === (current ?? "") ? "page" : null))}>${t.label}${t.count ? html` <span class="count">${t.count}</span>` : ""}</button>`)}</nav>`;
 }
 
 export function confirmButton({ label, action, value, message, body, confirm, danger = false, small = false }) {
@@ -678,7 +721,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, sortable, chart, overflowMenu, adaptiveButton
+    note: noteLink, notePicker, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
   });
   return { api, act };
 }

@@ -2,7 +2,7 @@
 
 This guide builds a small extension, a reading list, one piece at a time:
 a widget, a command, a tab with a form, and records that MCP clients can
-add to. The full method and scope lists are in the
+add to. Steps 7 and 8 cover links between records, images and the calendar. The full method and scope lists are in the
 [API reference](api.md); the manifest rules and how to get into the
 community index are in [Sharing extensions](../../community/CONTRIBUTING.md).
 
@@ -179,8 +179,8 @@ How the HTML talks back to the extension:
 | `data-go="<path>"` | Opens that path in the view. `""` is the view's root. |
 | `<form data-action="x">` | On submit, `action("x", fields, { path })`. A field named `x[]` arrives as a list. |
 | `<button data-action="x" data-value="v">` | On click, `action("x", { value: "v" }, { path })`. |
-| `<input>`/`<select>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. A checkbox's `data-value` arrives as `item`. |
-| `data-url="https://..."` | Opens the address in the system browser. `href` is removed. |
+| `<input>`/`<select>`/`<textarea>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. A checkbox's `data-value` arrives as `item`. A textarea changes when it loses focus after an edit. |
+| `data-url="https://..."` | Opens the address in the system browser. Accepts `https:`, `http:`, `mailto:` and `tel:` links. `href` is removed. |
 | `data-command="<id>"` | Runs one of the extension's commands. |
 | `data-note="<page id>"` | Opens that page of the workspace. |
 | `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
@@ -212,7 +212,137 @@ The app's `ext-*` classes (`ext-form`, `ext-field`, `ext-rows`, `ext-chips`,
 buttons (`btn`, `btn-primary`, `btn-danger`, `small`) follow the person's
 theme. There is no way to add your own CSS.
 
-## 7. Let MCP clients use the records
+## 7. Link records
+
+A collection can be linked from notes, tasks and calendar events. Add
+`references` to the manifest:
+
+```json
+"references": [
+  { "prefix": "@", "icon": "user", "collection": "people", "title": "name", "subtitle": "nickname", "view": "people" }
+]
+```
+
+- `prefix` is one character from `@ % & ^ ~ $ !`.
+- `keyword` is a word that opens the same picker when typed with a colon,
+  such as `people:`. It is 2 to 20 lowercase letters and is optional: it
+  defaults to the collection name made singular, so `recipes` gives
+  `recipe:` and `people` stays `people:`. Typing it is not case sensitive.
+  Words that start links, such as `https`, are refused; a collection whose
+  name gives such a word gets no keyword unless you name another. The app keeps
+  `note:`, `task:` and `event:` for its own notes, tasks and events; an
+  extension that also uses one of them is offered alongside them.
+- `icon` is optional and names an icon the pill shows in place of the
+  prefix, such as `user`, `chef-hat` or `map-pin`. It takes the names in
+  [Icons](components.md#icons).
+- `collection` is one of the extension's collections.
+- `title` and `subtitle` name the record fields shown in the picker.
+  `subtitle` is optional.
+- `view` is the `id` of the view that opens a record.
+
+When the person types the prefix or keyword in a note, a picker lists the extension's
+records. Choosing one inserts a link such as
+`[@Anna](aquamarine:people/<record id>)`. The editor shows it as a pill
+with the record's current name, so a rename shows in every note. If
+several extensions claim the same prefix, the editor first asks which one
+to use. Each extension can claim a prefix once.
+
+Opening a reference opens the extension's view at the record id, so the
+view's `render({ path })` gets the id as its path. Your list rows should
+link to `<record id>` for the same reason.
+
+Every linkable thing has a ref, `<extension>/<record id>`. The app's own
+notes, tasks and calendar events are linkable too, as
+`aquamarine/note-<id>`, `aquamarine/task-<id>` and `aquamarine/event-<id>`.
+`ui.recordPicker` suggests notes, tasks and events after extension records.
+Tasks and calendar events have a "Linked" field that links any of these.
+
+To show records of your extension that hold refs on the linked record's
+page, add `links` to the manifest:
+
+```json
+"links": [
+  { "collection": "interactions", "fields": ["refs"], "title": "summary", "record": "person_ids" }
+]
+```
+
+- `collection` is one of the extension's collections.
+- `fields` names 1 to 10 fields that hold refs. A field can be a ref
+  string, a list of them, or objects containing them (up to 3 levels deep).
+- `title` is the field shown as the link's label.
+- `record` is optional. It names the field with the id to open instead of
+  the record's own id. A list uses its first id. Opening goes through the
+  extension's `references` view.
+- At most 10 entries. Only the newest 500 records of each collection are
+  checked.
+
+The Recipes extension uses
+`{ "collection": "recipes", "fields": ["credits"], "title": "name" }`.
+
+To show the other direction, list everything that links to a record:
+
+```js
+`<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${name} yet.` })}</section>`
+```
+
+`ui.mentions` lists notes, tasks, calendar events and records of
+extensions that declare `links`. It needs no scope, and the extension never
+sees the notes. Bump `version` and rescan after changing `references` or
+`links`. To split a record's page into sections, such as About, Gifts and
+Linked from, use [`ui.tabs`](components.md#uitabs).
+
+## 8. Images and the calendar
+
+**Images.** `aquamarine.files.put(dataUrl)` stores an image (PNG, JPEG,
+WebP or GIF, up to 1 MB) encrypted and returns a handle. Keep the handle
+in a record field. Show it with `ui.image(handle, { alt, round })`. Add a
+`ui.imageInput(name, { label })` to a form to let the person choose a
+photo; it submits a JPEG data URL.
+
+A file is not deleted with the record that holds its handle. Save in this
+order, so a failure never leaves a record pointing at a missing file:
+
+```js
+const photo = await aquamarine.files.put(data.photo);       // 1. store the new file
+await aquamarine.records.update("recipes", id, { photo });   // 2. point the record at it
+if (before.photo) await aquamarine.files.delete(before.photo).catch(() => {}); // 3. delete the old one
+```
+
+When you delete a record, delete its file first. None of these need a
+scope. See [ui.imageInput](components.md#uiimageinput) and the save action
+in the [recipes extension](../../community/recipes/main.js).
+
+**Calendar.** With `read:calendar` and `write:calendar` in `scopes`, the
+extension can put events on the calendar:
+
+```js
+await aquamarine.calendar.create({
+  title: "Anna's birthday",
+  starts_at: start.toISOString(),
+  ends_at: end.toISOString(),
+  all_day: true,
+  recurrence: "yearly",
+  record_id: id
+});
+const events = await aquamarine.calendar.list({ record_id: id });
+await aquamarine.calendar.update(events[0].id, { title: "Anna's 30th birthday" });
+await aquamarine.calendar.delete(events[0].id);
+```
+
+- `recurrence: "yearly"` shows the event on the same date every year.
+- `record_id` links the event to one of the extension's records.
+  Clicking the event opens the extension's view at that record.
+- `list` returns only the extension's own events, or only those with the
+  given `record_id`. `update` and `delete` also work only on the
+  extension's own events.
+- Delete a record's events when you delete the record.
+
+`birthdayEvent` and `syncBirthday` in the
+[people extension](../../community/people/main.js) keep one yearly event in
+step with a person's birthday: they create it, move it or delete it each
+time the person is saved.
+
+## 9. Let MCP clients use the records
 
 Each entry in the manifest's `tools` becomes an MCP tool named
 `<id>_<name>`, with dashes in the id turned into underscores:
@@ -229,7 +359,13 @@ them itself; no extension code runs there. The `description` is all the
 MCP client sees, so say what format each field should have. Bump `version`
 and rescan.
 
-## 8. Settings and events
+A tool works on one collection and one action, so a client can do only
+what `tools` lists. Leave out `delete` unless a client should be able to
+delete. The tools go away when the extension is uninstalled, and the
+records stay. The `scopes` array covers the extension's own code, not its
+tools.
+
+## 10. Settings and events
 
 `aquamarine.settings.get()` and `settings.set(values)` keep up to 64 KB of
 JSON for the extension on this device only. Use records for anything that

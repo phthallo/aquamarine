@@ -25,7 +25,7 @@ class Day
   end
 
   def events
-    account.calendar_events.between(range.begin, range.end).includes(:task, :tags)
+    account.calendar_events.includes(:task, :tags).occurring(range.begin, range.end)
   end
 
   def routines

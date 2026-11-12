@@ -2,12 +2,16 @@
 // icons and page titles drawn in before the HTML goes to the frame, and
 // the suggestions its pickers ask for. The frame never reads the store.
 import type { Store } from "../store";
-import { drawIcons } from "./icons";
+import { drawIcons, iconElement } from "./icons";
+import { hostFor } from "./host";
+import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
 
 export const PAGE_ID = /^[\w-]+$/;
+const RECORD_REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 const SUGGESTIONS = 8;
 
-export interface Suggestion { value: string; label: string }
+// `icon` names the record's icon; a frame gets it drawn, as `svg`.
+export interface Suggestion { value: string; label: string; icon?: string | null; svg?: string }
 
 function knownTags(store: Store) {
   const counts = new Map<string, number>();
@@ -16,8 +20,27 @@ function knownTags(store: Store) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
 }
 
-// What a ui.notePicker or ui.tagPicker box offers for the typed text.
-export function suggestions(store: Store, kind: string, text: string, exclude: string[]): Suggestion[] {
+// Records to link, as "<extension>/<id>" with the label a note's link would
+// show: those of every extension that lets notes refer to them, then notes,
+// tasks and events.
+export async function recordSuggestions(store: Store, text: string, exclude: string[]): Promise<Suggestion[]> {
+  const host = hostFor(store);
+  const found = await Promise.all((host?.references() ?? []).map(async (claim) => {
+    const rows = await host!.findReferences(claim, text).catch(() => []);
+    return rows.map((r) => ({ value: `${claim.extensionId}/${r.id}`, label: claim.icon ? r.title : `${claim.prefix}${r.title}`, icon: claim.icon }));
+  }));
+  return [...found.flat(), ...coreSuggestions(store, text, exclude)].filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
+}
+
+// A suggestion as a frame takes it: the frame cannot draw the app's icons.
+function forFrame(s: Suggestion): Suggestion {
+  const svg = iconElement(s.icon ?? null, 12)?.innerHTML;
+  return svg ? { value: s.value, label: s.label, svg } : { value: s.value, label: s.label };
+}
+
+// What a ui.notePicker, ui.tagPicker or ui.recordPicker box offers for the typed text.
+export function suggestions(store: Store, kind: string, text: string, exclude: string[]): Suggestion[] | Promise<Suggestion[]> {
+  if (kind === "record") return recordSuggestions(store, text, exclude).then((found) => found.map(forFrame));
   const needle = text.trim().replace(/^#/, "").toLowerCase();
   if (kind === "note") {
     return store.pageList
@@ -32,6 +55,64 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
       .map((t) => ({ value: t, label: t }));
   }
   return [];
+}
+
+const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const KIND_NAMES = { note: "Note", task: "Task", event: "Event" } as const;
+
+// A note opens through the frame's note links; anything else as a record.
+function backlinkItem(link: Backlink) {
+  const note = link.kind === "note" ? parseCoreRef(link.ref) : null;
+  const target = note ? `class="ext-note" data-note="${escapeText(note.id)}"` : `class="ext-ref" data-ref="${escapeText(link.ref)}"`;
+  const kind = link.kind === "record" ? "" : `<span class="ext-link-kind">${KIND_NAMES[link.kind]}</span>`;
+  return `<li><button type="button" ${target}>${escapeText(link.label)}</button>${kind}</li>`;
+}
+
+// Fills in what only the app can read for an extension's view: the notes
+// that mention a record. The extension never sees what goes in.
+export async function fillHostParts(html: string, store: Store | null, extensionId: string) {
+  const host = store && hostFor(store);
+  if (!host || !/data-mentions|data-image|data-ref|data-picker="records"/.test(html)) return html;
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  // Another extension's record is named here and in the picker's chips, never
+  // to the extension showing it, which keeps only "<extension>/<id>".
+  const pills = new Map<string, Promise<Pill | null>>();
+  const pillOf = (ref: string) => {
+    if (!pills.has(ref)) pills.set(ref, RECORD_REF.test(ref) ? linkPill(store!, ref).catch(() => null) : Promise.resolve(null));
+    return pills.get(ref)!;
+  };
+  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-ref]")].map(async (el) => {
+    const pill = await pillOf(el.dataset.ref || "");
+    const icon = pill && iconElement(pill.icon);
+    if (icon) el.replaceChildren(icon, pill!.text);
+    else el.textContent = pill?.text || "Unavailable";
+    el.classList.toggle("unavailable", !pill);
+  }));
+  await Promise.all([...root.querySelectorAll<HTMLInputElement>("input[data-picker=records]")].map(async (input) => {
+    const refs = input.value.split(",").map((r) => r.trim()).filter((r) => RECORD_REF.test(r));
+    const chosen = await Promise.all(refs.map(async (ref) => {
+      const pill = await pillOf(ref);
+      return forFrame({ value: ref, label: pill?.text || "Unavailable", icon: pill?.icon });
+    }));
+    input.value = refs.join(",");
+    input.dataset.chosen = JSON.stringify(chosen);
+  }));
+  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-image]")].map(async (el) => {
+    const size = Math.min(512, Number(el.dataset.imageSize) || 0);
+    const url = await host.image(extensionId, el.dataset.image || "", size > 0 ? size : undefined).catch(() => null);
+    if (url) el.innerHTML = `<img src="${escapeText(url)}" alt="${escapeText(el.dataset.alt || "")}">`;
+    else el.remove();
+  }));
+  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-mentions]")].map(async (el) => {
+    const recordId = el.dataset.mentions || "";
+    const links = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : [];
+    if (links == null) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;
+    else if (!links.length) el.innerHTML = `<p class="ext-empty">${escapeText(el.dataset.empty || "")}</p>`;
+    else el.innerHTML = `<ul class="ext-mention-list">${links.map(backlinkItem).join("")}</ul>`;
+  }));
+  return root.innerHTML;
 }
 
 // Cleaned HTML with the named icons drawn in and each note picker's

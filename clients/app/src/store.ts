@@ -1,11 +1,16 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
+import type { ImportResult, OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
-import { forgetKeys } from "./collection_keys";
+import { CORE, forgetKeys, keysFor } from "./collection_keys";
+import { forgetLinkIndex } from "./link_index";
+import { EVENT_FIELDS, Sealing } from "./sealing";
+import { derivedFields, linkTargets } from "./markdown";
+import { readVault } from "./vault_import";
+import type { PublishedText } from "./api";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.
@@ -70,12 +75,16 @@ type Entry =
   | { kind: "focus.finish"; id: string; outcome: "finished" | "stopped"; then?: FocusThen; ended_at: string }
   | { kind: "notification.read"; id: string; read: boolean }
   | { kind: "notification.read_all" }
-  | { kind: "event.create" | "event.update"; id: string; attrs: Partial<CalendarEvent> }
+  | { kind: "event.create"; id: string; attrs: Partial<CalendarEvent> }
+  // `external`: from a connected calendar, so its text is never encrypted.
+  | { kind: "event.update"; id: string; attrs: Partial<CalendarEvent>; external?: boolean }
   | { kind: "event.delete"; id: string }
   | { kind: "prefs"; prefs: Record<string, unknown> };
 
 export const isLocal = (id: unknown): id is string => typeof id === "string" && id.startsWith("local-");
 const localId = () => `local-${crypto.randomUUID()}`;
+// Page#rendered_body on the server.
+const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
 
 // One store for the whole app: connection, the signed-in user, the
 // workspace's records, and the change-feed sync that keeps them current.
@@ -144,6 +153,13 @@ export class Store extends EventTarget {
   private _timer: ReturnType<typeof setInterval> | null = null;
   private _flushing: Promise<void> | null = null;
   private _refreshAgain = false;
+  // Outbox writes already retried after a refusal for want of encryption.
+  private _resealed = new WeakSet<Entry>();
+  // The last load of encrypted pages, which gives this device their titles.
+  private _encryptedLoad: Promise<void> | null = null;
+  // While true, queued writes are stored and sent once at the end, so an
+  // import of thousands of notes does not write the snapshot for each one.
+  private _batching = false;
   // The snapshot as last written to storage.
   private _snapshot: string | null = null;
   // Bumped on workspace switch and sign-out so a fetch started before
@@ -199,6 +215,7 @@ export class Store extends EventTarget {
       server: this.server!, token: this.token, account: this.accountId, fetch: this.fetchFn,
       onUnauthenticated: (e) => this.fail(e)
     });
+    this._api.sealing ??= new Sealing(this);
     return this._api;
   }
 
@@ -336,7 +353,7 @@ export class Store extends EventTarget {
 
   // Forgets the token and the workspace data on this device.
   dropSession() {
-    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile"]) this.write(key, null);
+    for (const key of ["token", "account", "cursor", "refreshed_at", "needs_profile", "link_index"]) this.write(key, null);
     this._api = null;
     this._generation++;
     this.syncing = false;
@@ -344,6 +361,7 @@ export class Store extends EventTarget {
     this.accounts = [];
     this.clearRecords();
     forgetKeys(this)?.catch(() => {});
+    forgetLinkIndex(this);
   }
 
   switchWorkspace(id: string) {
@@ -404,8 +422,12 @@ export class Store extends EventTarget {
       this.today = today;
       this.replaceRecords(this.tasks, tasks);
       this.replaceRecords(this.projects, projects);
-      // Bodies come from the page endpoint; the list leaves them out.
-      this.replaceRecords(this.pages, pages.map((p) => ({ ...this.pages.get(p.id), ...p })));
+      // Bodies come from the page endpoint; the list leaves them out, and
+      // gives an encrypted title as null until loadEncryptedBodies opens it.
+      this.replaceRecords(this.pages, pages.map((p) => {
+        const known = this.pages.get(p.id);
+        return { ...known, ...p, ...(p.title == null ? { title: known?.title ?? "" } : {}) };
+      }));
       this.replaceRecords(this.routines, routines);
       this.replaceRecords(this.focusSessions, focusSessions);
       this.replaceRecords(this.notifications, notifications);
@@ -415,6 +437,8 @@ export class Store extends EventTarget {
       this.offline = false;
       this.syncedAt = new Date();
       this.snapshot();
+      // Best effort: pages open one at a time without it.
+      this._encryptedLoad = this.loadEncryptedBodies(generation).catch(() => {});
     } catch (e) {
       if (!this.stale(generation)) this.fail(e);
     } finally {
@@ -564,7 +588,13 @@ export class Store extends EventTarget {
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {
     const known = this.findEvent(id, []);
     if (known) this.placeOnToday(id, { ...known, ...attrs, id });
-    this.enqueue({ kind: "event.update", id, attrs });
+    // An encrypted event's text is sealed as a whole, so a change to one
+    // field sends them all.
+    if (known && EVENT_FIELDS.some((f) => f in attrs)) {
+      attrs = { ...Object.fromEntries(EVENT_FIELDS.map((f) => [f, known[f] ?? (f === "record_refs" ? [] : "")])), ...attrs };
+    }
+    const external = known != null && known.source != null && known.source !== "aquamarine";
+    this.enqueue({ kind: "event.update", id, attrs, ...(external ? { external } : {}) });
   }
 
   deleteEvent(id: string) {
@@ -577,6 +607,14 @@ export class Store extends EventTarget {
       return;
     }
     this.enqueue({ kind: "event.delete", id });
+  }
+
+  // Events of the days this device last fetched, each once.
+  cachedEvents(): CalendarEvent[] {
+    const all = [...[...this.calendars.values()].flatMap((c) => c.days), ...(this.today ? [{ events: this.today.events }] : [])];
+    const byId = new Map<string, CalendarEvent>();
+    for (const day of all) for (const e of day.events) if (!byId.has(e.id)) byId.set(e.id, e);
+    return [...byId.values()];
   }
 
   private findEvent(id: string, days: CalendarDay[]): CalendarEvent | undefined {
@@ -644,6 +682,7 @@ export class Store extends EventTarget {
   // Queues an entry and starts a flush. The local change is already made.
   private enqueue(entry: Entry) {
     this.outbox.push(entry);
+    if (this._batching) return;
     this.snapshot();
     this.changed();
     this.flush();
@@ -667,6 +706,13 @@ export class Store extends EventTarget {
       } catch (e) {
         if (this.stale(generation)) return;
         if (!(e instanceof ApiError)) throw e;
+        // Another device turned on end-to-end encryption since this one
+        // last looked: read the keys again and seal the write this time.
+        if (e.status === 403 && e.data?.locked && !this._resealed.has(entry)) {
+          this._resealed.add(entry);
+          await this.api.sealing?.reload().catch(() => {});
+          continue;
+        }
         // Published from another device after this one queued the trash.
         const refusal = e.status === 409 && entry.kind === "page.archive"
           ? new ApiError(409, "Not moved to trash: this page was published from another device.") : e;
@@ -808,7 +854,7 @@ export class Store extends EventTarget {
             this.pages.set(copy.id, copy);
           }
         }
-        const page = await api.updatePage(entry.id, entry.attrs);
+        const page = await api.updatePage(entry.id, entry.attrs, this.pages.get(entry.id)?.tags ?? []);
         this.rebase(page);
         this.accept(this.pages, page);
         break;
@@ -900,7 +946,7 @@ export class Store extends EventTarget {
         break;
       }
       case "event.update":
-        this.settleEvent([entry.id], await api.updateEvent(entry.id, entry.attrs));
+        this.settleEvent([entry.id], await api.updateEvent(entry.id, entry.attrs, entry.external));
         break;
       case "event.delete":
         await api.deleteEvent(entry.id);
@@ -1127,7 +1173,26 @@ export class Store extends EventTarget {
   async publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
     await this.flush();
     if (this.outbox.some((e) => e.kind.startsWith("page.") && "id" in e && e.id === pageId)) throw new ApiError(0, "Not published: this page has edits that haven't synced yet.");
-    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm));
+    return this.keepPublication(pageId, await this.api.publish(pageId, settings, confirm, await this.textToPublish(pageId)));
+  }
+
+  publicationCheck(pageId: string) {
+    return this.textToPublish(pageId).then((text) => this.api.publicationCheck(pageId, text));
+  }
+
+  // The server cannot read an encrypted page, so publishing one sends the
+  // title and body this device decrypted, and the note each [[link]] goes
+  // to, since the server cannot read the titles to resolve them.
+  private async textToPublish(pageId: string): Promise<PublishedText | undefined> {
+    if (!(await this.encryptsPages())) return undefined;
+    const page = await this.loadPage(pageId);
+    if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
+    const link_targets: Record<string, string> = {};
+    for (const title of derivedFields(page.body).links) {
+      const target = this.linkTarget(title);
+      if (target) link_targets[title.toLowerCase()] = target.id;
+    }
+    return { title: page.title, body: page.body, link_targets };
   }
 
   async updatePublication(pageId: string, settings: PublicationSettings) {
@@ -1160,8 +1225,20 @@ export class Store extends EventTarget {
     return page;
   }
 
-  // A copy made on the server, with template placeholders filled in.
+  // A copy made on the server, with template placeholders filled in. The
+  // server cannot read an encrypted page, so this device copies it.
   async duplicatePage(id: string) {
+    if (await this.encryptsPages()) {
+      const page = await this.loadPage(id);
+      if (page.locked || page.body == null) throw new ApiError(403, "This page is end-to-end encrypted and this device has no key for it.");
+      const title = page.title || "Untitled";
+      const created = await this.api.createPage(page.title, renderTemplate(page.body, title));
+      const copy = page.icon || page.tags.length ? await this.api.updatePage(created.id, { icon: page.icon ?? null, tag_names: page.tags.join(",") }, created.tags) : created;
+      this.pages.set(copy.id, copy);
+      this.snapshot();
+      this.changed();
+      return copy;
+    }
     const copy = await this.api.duplicatePage(id);
     this.pages.set(copy.id, copy);
     this.snapshot();
@@ -1169,12 +1246,20 @@ export class Store extends EventTarget {
     return copy;
   }
 
-  // Today's daily note: the one already on this device, else the server's,
-  // else one made here when the server cannot be reached, under the same
-  // folder and from the same template the server would use. A template
-  // whose body was never fetched to this device starts the note blank.
+  // Today's daily note: the one already on this device, else the server's.
+  // It is made here, under the same folder and from the same template the
+  // server would use, when the server cannot read titles (encrypted pages)
+  // or cannot be reached.
   async dailyPage() {
-    const known = this.today?.date ? this.pageByTitle(this.today.date) : null;
+    const date = this.today?.date;
+    if (date && (await this.encryptsPages())) {
+      if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+      // Titles are only known once the encrypted pages are open here.
+      await this._encryptedLoad;
+      const known = this.pageByTitle(date);
+      return known && !known.template ? known : this.makeDailyPage(date);
+    }
+    const known = date ? this.pageByTitle(date) : null;
     if (known && !known.template) return known;
     try {
       const page = await this.api.dailyPage();
@@ -1183,15 +1268,72 @@ export class Store extends EventTarget {
       this.changed();
       return page;
     } catch (e) {
-      if (!(e instanceof ApiError && e.unreachable && this.today?.date)) throw e;
+      if (!(e instanceof ApiError && e.unreachable && date)) throw e;
       this.fail(e);
-      const date = this.today.date;
-      const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
-        || this.createPage(DAILY_FOLDER, "", null, "folder");
-      const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
-      const body = template?.body ? template.body.replaceAll("{{date}}", date).replaceAll("{{title}}", date) : "";
-      return this.createPage(date, body, folder.id);
+      return this.makeDailyPage(date);
     }
+  }
+
+  // A template whose body was never fetched to this device starts the note blank.
+  private makeDailyPage(date: string) {
+    const folder = [...this.pages.values()].find((p) => !p.archived_at && !p.parent_id && !p.template && p.kind !== "section" && p.title === DAILY_FOLDER)
+      || this.createPage(DAILY_FOLDER, "", null, "folder");
+    const template = this.pageList.find((p) => p.template && p.title === DAILY_TEMPLATE);
+    const body = template?.body ? renderTemplate(template.body, date, date) : "";
+    return this.createPage(date, body, folder.id);
+  }
+
+  // An Obsidian vault: a zip or .md files. Folders become folders, and a note
+  // whose title is already in the same folder is updated. Encrypted notes
+  // are imported here, as the server cannot write pages it cannot read.
+  async importNotes(files: File[]): Promise<ImportResult> {
+    if (!(await this.encryptsPages())) {
+      const result = await this.api.importNotes(files);
+      if (result.created || result.updated) await this.refresh();
+      return result;
+    }
+    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+    const { notes, skipped } = await readVault(files);
+    // Titles and bodies are only known once the encrypted pages are open here.
+    await this._encryptedLoad;
+    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
+    const folders = new Map<string, Page>();
+    const existing = new Map<string, Page>();
+    for (const p of this.pages.values()) {
+      if (p.archived_at) continue;
+      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
+      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
+    }
+    const result: ImportResult = { created: 0, updated: 0, skipped };
+    this._batching = true;
+    try {
+      for (const note of notes) {
+        let parent: string | null = null;
+        for (const name of note.folders) {
+          const k = key(parent, name);
+          let folder = folders.get(k);
+          if (!folder) folders.set(k, (folder = this.createPage(name, "", parent, "folder")));
+          parent = folder.id;
+        }
+        const k = key(parent, note.title);
+        const page = existing.get(k);
+        if (page) {
+          if (page.body !== note.body) await this.updatePage(page.id, { body: note.body });
+          result.updated++;
+        } else {
+          const created = this.createPage(note.title, note.body, parent);
+          existing.set(k, created);
+          if (!folders.has(k)) folders.set(k, created);
+          result.created++;
+        }
+      }
+    } finally {
+      this._batching = false;
+      this.snapshot();
+      this.changed();
+    }
+    await this.flush();
+    return result;
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
@@ -1429,6 +1571,38 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "notification.read_all" });
   }
 
+  private async encryptsPages() {
+    return (await this.api.sealing?.encrypts("pages")) === true;
+  }
+
+  // The server's search, with the encrypted bodies it cannot read searched
+  // here. The server still matches their titles.
+  async search(query: string): Promise<SearchResults> {
+    const results = await this.api.search(query);
+    if (!(await this.encryptsPages())) return results;
+    const found = new Set(results.pages.map((p) => p.id));
+    return { ...results, pages: [...results.pages, ...this.localSearch(query).pages.filter((p) => !found.has(p.id))] };
+  }
+
+  // Every encrypted page body, decrypted onto this device so search and the
+  // workspace folder have them. The page list leaves bodies out.
+  private async loadEncryptedBodies(generation: number) {
+    const keys = keysFor(this);
+    if (!(await this.encryptsPages()) || !keys.holds(CORE, "pages")) return;
+    const rows = await keys.openAll(await keys.readAll(this.api, CORE, "pages"));
+    if (this.stale(generation)) return;
+    for (const row of rows) {
+      const page = this.pages.get(row.id);
+      if (!page || this.outbox.some((e) => "id" in e && e.id === row.id)) continue;
+      // An edit saved while the bodies were loading is newer than this row.
+      if (page.updated_at && row.updated_at && Date.parse(page.updated_at) > Date.parse(row.updated_at)) continue;
+      const title = typeof row.data?.title === "string" ? { title: row.data.title } : {};
+      this.pages.set(row.id, { ...page, ...title, body: typeof row.data?.body === "string" ? row.data.body : "", locked: false });
+    }
+    this.snapshot();
+    this.changed();
+  }
+
   // What the server's search answers, from the records on this device.
   localSearch(query: string): SearchResults {
     const q = query.trim().toLowerCase();
@@ -1486,6 +1660,42 @@ export class Store extends EventTarget {
   pageByTitle(title: string) {
     const wanted = title.trim().toLowerCase();
     return this.pageList.find((p) => p.title.toLowerCase() === wanted) || null;
+  }
+
+  // The note a [[link]] goes to: a title before an alias, and a note in the
+  // trash only when no other has the name. Encrypted notes are resolved
+  // here; the server cannot read their titles.
+  linkTarget(name: string): Page | null {
+    return this.linkResolver()(name);
+  }
+
+  // linkTarget for many names at once, such as every link in a body.
+  linkResolver(): (name: string) => Page | null {
+    const names = this.linkNames();
+    return (name) => { const id = names.get(name.trim().toLowerCase()); return (id && this.pages.get(id)) || null; };
+  }
+
+  // The lowercased names `page` links to.
+  linksOf(page: Page) { return [...namesOf(page).links]; }
+
+  // Pages with a link that goes to `page`.
+  backlinksOf(page: Page): Page[] {
+    const names = this.linkNames();
+    return [...this.pages.values()]
+      .filter((p) => p.id !== page.id && [...namesOf(p).links].some((name) => names.get(name) === page.id))
+      .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  // Lowercased name => note id, ranked as linkTarget says.
+  private linkNames() {
+    const notes = [...this.pages.values()].filter(isNote);
+    const names = new Map<string, string>();
+    const add = (name: string, id: string) => { if (name && !names.has(name)) names.set(name, id); };
+    for (const group of [notes.filter((p) => !p.archived_at), notes.filter((p) => p.archived_at)]) {
+      for (const p of group) add(p.title.trim().toLowerCase(), p.id);
+      for (const p of group) for (const a of namesOf(p).aliases) add(a, p.id);
+    }
+    return names;
   }
 
   // Persistence ------------------------------------------------------------
@@ -1576,6 +1786,24 @@ function byRecent(a: { updated_at?: string }, b: { updated_at?: string }) {
 // Records from before kinds existed have none and are notes.
 export function isNote(page: Page) {
   return !page.kind || page.kind === "page";
+}
+
+// The lowercased names a page links to and its aliases: from the body once
+// it is on this device, else from the server's columns, which an encrypted
+// note leaves empty. Page objects are replaced, never changed, on update.
+const NAMES = new WeakMap<Page, { links: Set<string>; aliases: string[] }>();
+function namesOf(page: Page) {
+  let names = NAMES.get(page);
+  if (!names) {
+    const loaded = page.body != null;
+    const aliases = loaded ? derivedFields(page.body!).aliases : page.aliases ?? [];
+    names = {
+      links: loaded ? linkTargets(page.body!) : new Set((page.links || []).map((t) => t.trim().toLowerCase())),
+      aliases: aliases.map((a) => a.trim().toLowerCase()).filter(Boolean)
+    };
+    NAMES.set(page, names);
+  }
+  return names;
 }
 
 const KIND_ORDER: Record<string, number> = { section: 0, folder: 1, page: 2 };

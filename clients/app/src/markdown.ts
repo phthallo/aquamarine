@@ -1,5 +1,6 @@
 import { marked, type Tokens } from "marked";
 import DOMPurify from "dompurify";
+import { parseReference } from "./references";
 
 // Obsidian-flavoured Markdown: frontmatter, [[wikilinks]], ==highlights==,
 // #tags and > [!type] callouts on top of GitHub Markdown. The server renders
@@ -94,7 +95,9 @@ marked.use({
   gfm: true,
   breaks: false,
   renderer: {
-    link({ href, text }: Tokens.Link) {
+    link({ href, text, tokens }: Tokens.Link) {
+      const ref = parseReference(href);
+      if (ref) return `<a href="#" class="ref" data-ref="${escapeAttr(`${ref.extensionId}/${ref.recordId}`)}">${this.parser.parseInline(tokens)}</a>`;
       if (!href.startsWith("wiki:")) return false;
       const title = decodeURIComponent(href.slice(5));
       return `<a href="#" class="wikilink" data-wiki="${escapeAttr(title)}">${text}</a>`;
@@ -120,9 +123,30 @@ marked.use({
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
 export function render(source: string, { exists = () => true }: { exists?: (title: string) => boolean } = {}) {
-  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout"] });
+  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout", "data-ref"] });
   return html.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
     exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
+}
+
+// Same rule as Page::TAG on the server.
+const TAG = /(?<![\w/&#])#(?=[\w/-]*[^\d\W])([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu;
+
+function list(value: string | undefined) {
+  return (value ?? "").split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+}
+
+// What the server parses from a body (Page#apply_frontmatter), for a body
+// it cannot read because the device encrypted it.
+export function derivedFields(source: string) {
+  const props = properties(source);
+  const links = [...new Set([...source.matchAll(WIKILINK)].map((m) => m[2].trim()).filter(Boolean))];
+  const code = withoutFrontmatter(source).replace(/```[\s\S]*?```|`[^`]*`/g, "");
+  const inline = [...code.matchAll(TAG)].map((m) => m[1]);
+  const tags = [...new Set([...list(props.tags ?? props.tag).map((t) => t.replace(/^#/, "")), ...inline].filter(Boolean))];
+  return {
+    links, tags, aliases: [...new Set(list(props.aliases ?? props.alias))],
+    category: props.category?.replace(/^["']|["']$/g, "") || null, date: props.date?.replace(/^["']|["']$/g, "") || null
+  };
 }
 
 // Titles this page links to, without headings and aliases.

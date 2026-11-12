@@ -73,6 +73,29 @@ full example.
 - Uninstalling an extension removes its tools but keeps its records, so
   installing it again brings them back.
 
+## Links, images and the calendar
+
+- `references` lets notes link to an extension's records. Each entry has a
+  one-character `prefix` (one of `@ % & ^ ~ $ !`), a declared `collection`,
+  `title` and optional `subtitle` fields to show in the picker, and the
+  `view` that opens a record. An extension claims a prefix once; if
+  several extensions claim the same one, the editor asks which to use. See
+  the [people manifest](people/manifest.json).
+- `aquamarine.files.put` stores an encrypted image (up to 1 MB) and
+  returns a handle to keep in a record. It needs no scope. Files are not
+  deleted with their record.
+- `aquamarine.calendar.*` needs `read:calendar` and `write:calendar`, and
+  an extension can only change its own events.
+
+Before opening a pull request, check that the extension:
+
+- requests only the scopes it uses, and says why in the pull request;
+- deletes its image files and calendar events when it deletes the record
+  they belong to;
+- saves a replaced image in this order: put the new file, update the
+  record, then delete the old file;
+- raises `version` when `collections`, `tools` or `references` change.
+
 ## Adding it to the index
 
 1. Put the folder next to this file, named after its `id`.

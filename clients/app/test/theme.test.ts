@@ -25,11 +25,11 @@ describe("theme tokens", () => {
   });
 
   it("puts the look on the document, with preset CSS between the tokens and custom CSS", () => {
-    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "spotify", custom_css: "body { color: red }" };
+    const prefs = { theme: "dark", accent: "rose", font: "mono", density: "compact", panels: "rounded", theme_tokens: { dark: { bg: "#101010" } }, theme_style: "spotify", custom_css: "body { color: red }" };
     applyTheme(document, prefs);
     applyTheme(document, { ...prefs, custom_css: "body { color: blue }" });
     const root = document.documentElement;
-    expect([root.dataset.theme, root.dataset.accent, root.dataset.font, root.dataset.density]).toEqual(["dark", "rose", "mono", "compact"]);
+    expect([root.dataset.theme, root.dataset.accent, root.dataset.font, root.dataset.density, root.dataset.panels]).toEqual(["dark", "rose", "mono", "compact", "rounded"]);
     const sheets = [...document.head.querySelectorAll("style")];
     expect(sheets.map((s) => s.id)).toEqual(["theme-tokens", "preset-css", "custom-css"]);
     expect(sheets[0].textContent).toContain("--bg: #101010");
@@ -70,7 +70,7 @@ describe("presets and theme files", () => {
   });
 
   it("round-trips a theme through its file and rejects other files", () => {
-    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "slack" };
+    const prefs = { theme: "light", accent: "rose", font: "serif", density: "compact", panels: "rounded", theme_tokens: { light: paper.tokens }, custom_css: ".x { }", theme_style: "slack" };
     const snap = snapshot(prefs);
     const imported = importTheme(exportTheme("Mine", snap));
     expect(imported.name).toBe("Mine");

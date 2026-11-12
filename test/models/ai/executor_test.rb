@@ -36,11 +36,13 @@ class Ai::ExecutorTest < ActiveSupport::TestCase
 
   test "rescheduling an event and putting it back" do
     starts = Time.zone.parse("2026-11-10 09:00")
-    event = as_account(@account) { @account.calendar_events.create!(title: "Standup", starts_at: starts, ends_at: starts + 15.minutes, source: "aquamarine", tag_names: "work") }
-    round_trip("events_update", { "id" => event.id, "starts_at" => "2026-11-11T10:00:00Z", "ends_at" => "2026-11-11T10:30:00Z" }) do
+    event = as_account(@account) { @account.calendar_events.create!(title: "Standup", starts_at: starts, ends_at: starts + 15.minutes, source: "aquamarine", tag_names: "work", record_refs: "people/ann-1") }
+    round_trip("events_update", { "id" => event.id, "starts_at" => "2026-11-11T10:00:00Z", "ends_at" => "2026-11-11T10:30:00Z", "record_refs" => [ "people/bo-2" ] }) do
       assert_equal Time.utc(2026, 11, 11, 10), event.reload.starts_at
+      assert_equal [ "people/bo-2" ], event.ref_list
     end
     assert_equal starts, event.reload.starts_at
+    assert_equal [ "people/ann-1" ], event.ref_list
     assert_equal "work", event.tag_names
   end
 

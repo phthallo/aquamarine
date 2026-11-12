@@ -7,6 +7,8 @@ import { keymap } from "prosemirror-keymap";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule, undoInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { schema } from "./markdown_doc";
+import { fillPill } from "../extensions/icons";
+import type { Pill } from "../links";
 
 // Commands, keys and input rules of the rich editor. Every command maps to
 // Markdown the serializer can write.
@@ -210,7 +212,30 @@ export interface RichOptions {
   onChange: (doc: Node) => void;
   onSelection: (view: EditorView) => void;
   onLinkKey: (view: EditorView) => void;
-  onOpen: (link: { wiki?: string; href?: string }) => void;
+  onOpen: (link: { wiki?: string; href?: string; text?: string }) => void;
+  // Runs before the editor's own keys; true when it handled the key.
+  onKey?: (event: KeyboardEvent) => boolean;
+  // The current name of a referenced record, or null when it cannot be read.
+  referenceLabel?: (href: string, saved: string) => Promise<Pill | null>;
+  // The pill shown from the saved label until referenceLabel answers.
+  referenceSaved?: (href: string, saved: string) => Pill;
+}
+
+class ReferenceView implements NodeView {
+  dom: HTMLAnchorElement;
+  constructor(node: Node, label: RichOptions["referenceLabel"], first: RichOptions["referenceSaved"]) {
+    const { href, label: saved } = node.attrs as { href: string; label: string };
+    this.dom = document.createElement("a");
+    this.dom.className = "ref";
+    this.dom.contentEditable = "false";
+    this.dom.dataset.ref = href.replace(/^aquamarine:/, "");
+    this.dom.dataset.label = saved;
+    fillPill(this.dom, first?.(href, saved) ?? { text: saved, icon: null }, saved);
+    label?.(href, saved).then((shown) => {
+      if (this.dom.isConnected) fillPill(this.dom, shown, saved);
+    });
+  }
+  ignoreMutation() { return true; }
 }
 
 class TaskView implements NodeView {
@@ -304,9 +329,11 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     state,
     nodeViews: {
       list_item: (node, v, getPos) => new TaskView(node, v, getPos),
-      raw: (node) => new RawView(node, options.renderRaw)
+      raw: (node) => new RawView(node, options.renderRaw),
+      reference: (node) => new ReferenceView(node, options.referenceLabel, options.referenceSaved)
     },
     handleKeyDown(v, event) {
+      if (options.onKey?.(event)) return true;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "k") {
         event.preventDefault();
         options.onLinkKey(v);
@@ -316,10 +343,11 @@ export function createView(parent: HTMLElement, state: EditorState, options: Ric
     },
     handleClickOn(_v, _pos, _node, _nodePos, event) {
       if (!(event.ctrlKey || event.metaKey)) return false;
-      const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], a[href]");
+      const el = (event.target as HTMLElement).closest<HTMLElement>("[data-wiki], [data-ref], a[href]");
       if (!el) return false;
       if (el.dataset.wiki != null) options.onOpen({ wiki: el.dataset.wiki });
-      else options.onOpen({ href: el.getAttribute("href") || "" });
+      else if (el.dataset.ref != null) options.onOpen({ href: `aquamarine:${el.dataset.ref}`, text: el.dataset.label || "" });
+      else options.onOpen({ href: el.getAttribute("href") || "", text: el.textContent || "" });
       return true;
     },
     dispatchTransaction(tr) {

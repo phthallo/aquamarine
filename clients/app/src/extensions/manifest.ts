@@ -1,5 +1,7 @@
 // An extension's manifest.json, checked before anything of it runs.
 import spec from "./spec.json";
+import { PREFIXES, RESERVED_KEYWORDS } from "../references";
+import { EXTENSION_ICONS } from "./icons";
 
 declare const __APP_VERSION__: string;
 export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
@@ -18,9 +20,27 @@ export interface Manifest {
   // Declared data, registered with the server, which checks it in full.
   collections: Record<string, { description?: string; schema: Record<string, unknown> }>;
   tools: { name: string; collection: string; action: string; description: string }[];
+  // Records notes can refer to: typing `prefix`, or `keyword` and a colon,
+  // in a note picks one by the `title` field; opening it goes to `view` at
+  // the record's id. A pill shows `icon` in place of the prefix. Without a
+  // `keyword`, the collection name made singular is used when it can be.
+  references: { prefix: string; keyword: string | null; icon: string | null; collection: string; title: string; subtitle: string | null; view: string }[];
+  // Fields where a collection's records keep "<extension>/<record id>"
+  // links, so the linked record can list them. `record` names the field
+  // holding the id to open instead of the record's own, such as a person.
+  links: { collection: string; fields: string[]; title: string; record: string | null }[];
 }
 
 const NAME = /^[a-z][a-z0-9_]{0,30}$/;
+const KEYWORD = /^[a-z]{2,20}$/;
+
+// "recipes" to "recipe", "stories" to "story"; a manifest names irregular
+// words itself.
+function singular(name: string) {
+  const word = name.replace(/[^a-z]/g, "");
+  if (word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  return word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+}
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const ID = /^[a-z0-9][a-z0-9-]{1,63}$/;
@@ -48,6 +68,7 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   };
   const id = text("id", 64);
   if (!ID.test(id)) throw new Error('manifest.json "id" must be lowercase letters, digits and dashes');
+  if (id === "aquamarine") throw new Error('manifest.json "id" cannot be "aquamarine", which the app keeps for itself');
   const name = text("name", 60);
   const version = text("version", 20);
   if (!SEMVER.test(version)) throw new Error('manifest.json "version" must be like 1.0.0');
@@ -72,7 +93,49 @@ export function validateManifest(raw: unknown, appVersion = APP_VERSION): Manife
   for (const tool of tools) {
     if (!tool || !NAME.test(String(tool.name)) || !Object.hasOwn(collections, String(tool.collection))) throw new Error(`manifest.json tool ${JSON.stringify(tool?.name)} must name a declared collection`);
   }
-  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools };
+  const rawReferences = m.references ?? [];
+  if (!Array.isArray(rawReferences)) throw new Error('manifest.json "references" must be a list');
+  const references = rawReferences.map((r: Record<string, unknown> | null) => {
+    const prefix = String(r?.prefix ?? "");
+    if (prefix.length !== 1 || !PREFIXES.includes(prefix)) throw new Error(`manifest.json reference prefix must be one of ${PREFIXES.split("").join(" ")}`);
+    if (!Object.hasOwn(collections, String(r!.collection))) throw new Error(`manifest.json reference ${prefix} must name a declared collection`);
+    const field = (key: string, required: boolean) => {
+      const value = r![key];
+      if (value == null && !required) return null;
+      if (typeof value !== "string" || !NAME.test(value)) throw new Error(`manifest.json reference ${prefix} needs "${key}" naming a field`);
+      return value;
+    };
+    const usable = (word: string) => KEYWORD.test(word) && !RESERVED_KEYWORDS.includes(word);
+    let keyword: string | null = null;
+    if (r!.keyword != null) {
+      keyword = String(r!.keyword);
+      if (!usable(keyword)) throw new Error(`manifest.json reference ${prefix} needs "keyword", 2 to 20 lowercase letters that do not start a link such as "https"`);
+    } else if (usable(singular(String(r!.collection)))) {
+      keyword = singular(String(r!.collection));
+    }
+    const icon = r!.icon == null ? null : String(r!.icon);
+    if (icon != null && !Object.hasOwn(EXTENSION_ICONS, icon)) throw new Error(`manifest.json reference ${prefix} names an unknown icon ${JSON.stringify(icon)}`);
+    return { prefix, keyword, icon, collection: String(r!.collection), title: field("title", true)!, subtitle: field("subtitle", false), view: field("view", true)! };
+  });
+  if (new Set(references.map((r) => r.prefix)).size < references.length) throw new Error("manifest.json claims one reference prefix twice");
+  const rawLinks = m.links ?? [];
+  if (!Array.isArray(rawLinks) || rawLinks.length > 10) throw new Error('manifest.json "links" must be a list of at most 10');
+  const links = rawLinks.map((l: Record<string, unknown> | null) => {
+    const collection = String(l?.collection ?? "");
+    if (!Object.hasOwn(collections, collection)) throw new Error(`manifest.json links must each name a declared collection`);
+    const fields = l!.fields;
+    if (!Array.isArray(fields) || !fields.length || fields.length > 10 || !fields.every((f) => typeof f === "string" && NAME.test(f))) {
+      throw new Error(`manifest.json links for ${collection} need "fields", a list of field names`);
+    }
+    const field = (key: string, required: boolean) => {
+      const value = l![key];
+      if (value == null && !required) return null;
+      if (typeof value !== "string" || !NAME.test(value)) throw new Error(`manifest.json links for ${collection} need "${key}" naming a field`);
+      return value;
+    };
+    return { collection, fields: fields as string[], title: field("title", true)!, record: field("record", false) };
+  });
+  return { id, name, version, minAppVersion, description: text("description", 300, false), author: text("author", 100, false), scopes: scopes as string[], main, collections, tools, references, links };
 }
 
 export interface IndexEntry {

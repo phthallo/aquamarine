@@ -262,9 +262,12 @@ accessible name and tooltip.
 ## Icons
 
 Extension HTML cannot contain SVG, so the app draws icons from a fixed
-set: `archive`, `check`, `download`, `more`, `filter`, `pencil`, `plus`,
-`refresh`, `search`, `settings`, `share`, `star`, `trash`, `upload` and
-`x`. The builders take these names as `icon`. Your own markup can use
+set: `archive`, `book`, `briefcase`, `calendar`, `check`, `check-square`,
+`chef-hat`, `download`, `file`, `film`, `filter`, `folder`, `gift`,
+`heart`, `home`, `map-pin`, `more`, `music`, `pencil`, `plus`, `refresh`,
+`search`, `settings`, `share`, `star`, `tag`, `trash`, `upload`, `user`,
+`users`, `utensils` and `x`. A reference claim's `icon` takes the same
+names. The builders take these names as `icon`. Your own markup can use
 `<span data-icon="plus"></span>`.
 
 ## Toasts and Undo
@@ -353,6 +356,38 @@ Chips with a text box that suggests the workspace's tags. Enter or a
 comma adds what was typed, Backspace removes the last chip. It sends
 `tags[]`, so the action gets `tags` as a list.
 
+## ui.recordPicker
+
+```js
+aquamarine.ui.recordPicker("refs", entry.data.refs)
+```
+
+Chips with a text box that finds records of every running extension whose
+manifest lists `references`, such as people or recipes, by their title. It
+sends `refs[]`, a list of `"<extension>/<record id>"`. The app fills in the
+titles, so an extension can link another's records without being able to
+read them.
+
+## ui.recordLink
+
+```js
+aquamarine.ui.recordLink("recipes/0b9e…")
+```
+
+A link that shows the record's current title, with its reference prefix,
+and opens it in its extension's tab. It reads "Unavailable" when that
+extension is off or the record was deleted.
+
+## ui.choicesPicker
+
+```js
+aquamarine.ui.choicesPicker("with", people.map((p) => ({ value: p.id, label: p.data.name })), entry.data.with_ids, { label: "With" })
+```
+
+Chips with a text box that finds the given options as you type. Backspace
+in the empty box removes the last chip. It sends `with[]`, the chosen
+values, so the action gets `with` as a list.
+
 ## ui.sortable
 
 ```js
@@ -377,6 +412,82 @@ aquamarine.ui.chart({ type: "spark", data: [3, 5, 2, 6, 4] });
 The app draws the chart in the theme's accent color, with a tooltip on
 hover and a table for screen readers. Charts work in widgets as well as
 tabs.
+
+## ui.tabs
+
+```js
+const tabs = [
+  { label: "About", go: record.id },
+  { label: "Gifts", go: `${record.id}/gifts`, count: 3 }
+];
+aquamarine.ui.tabs(tabs, path, { label: `About ${name}` })
+```
+
+A row of tabs that split one record's page into sections. Each `go` is a
+path of the view, as for `data-go`. The tab whose `go` equals `current`
+(the second argument, usually the `path` that `render` received) is marked
+as the one shown. `count` shows a number next to the label and is left out
+when it is 0. `label` is the name a screen reader announces for the row;
+it defaults to "Sections".
+
+## ui.image
+
+```js
+aquamarine.ui.image(recipe.data.photo, { alt: recipe.data.name })
+aquamarine.ui.image(person.data.photo, { round: true })
+```
+
+Draws an image stored with `aquamarine.files.put`. `handle` is the string
+that `put` returned. `alt` is the text for a screen reader; leave it empty
+for a picture that only decorates. `round` crops the image to a small
+circle, for a portrait. Nothing shows when the handle is empty or the
+image cannot be opened, so you can pass `record.data.photo` without
+checking it. Needs no scope.
+
+## ui.imageInput
+
+```js
+html`<label class="ext-field"><span>Photo</span>${aquamarine.ui.imageInput("photo", { label: "Add a photo" })}</label>`
+```
+
+A form field for choosing a photo. The app shrinks it to at most 1024
+pixels a side and submits it as a JPEG `data:` URL in the field `name`.
+Nothing is submitted when no photo was chosen. `label` is the button's
+text and defaults to "Choose a photo".
+
+The field gives you a `data:` URL, not a stored file. Store it in the
+action, in this order: put the new file, update the record, and only then
+delete the old file. A failure part-way then leaves the record pointing at
+a file that exists.
+
+```js
+if (name === "save") {
+  const before = (await aquamarine.records.get("recipes", id)).data;
+  const recipe = { name: data.name };
+  if (String(data.photo).startsWith("data:image/")) recipe.photo = await aquamarine.files.put(data.photo);
+  await aquamarine.records.update("recipes", id, recipe);
+  if (recipe.photo && before.photo) await aquamarine.files.delete(before.photo).catch(() => {});
+}
+```
+
+A form that fails validation renders again without the chosen photo. To
+keep it, carry the `data:` URL in a hidden field, as the recipes
+extension does. Deleting a record does not delete its images: call
+`files.delete` first.
+
+## ui.mentions
+
+```js
+aquamarine.ui.mentions(record.id, { empty: `Nothing links ${name} yet.` })
+```
+
+A list of links to everything that links one of the extension's records,
+for a "Linked from" section: notes, tasks, calendar events, and records of
+extensions whose manifest declares `links` (see
+[Link records](guide.md#7-link-records)). The app
+fills the list in, so the extension needs no scope and never sees what
+links the record. `empty` is the text shown when nothing does. To get the notes
+into your own code, use `notes.mentioning(recordId)` with `read:notes`.
 
 ## Keyboard shortcuts
 

@@ -6,6 +6,8 @@ class Api::V1::ExtensionsController < Api::V1::BaseController
     render json: account.extension_installs.order(:name).map { serialize(_1) }
   end
 
+  before_action :refuse_core, only: %i[update destroy]
+
   def update
     install = account.extension_installs.find_or_initialize_by(extension_id: params[:extension_id])
     install.update!(name: params[:name], version: params[:version], declaration: declaration)
@@ -18,6 +20,10 @@ class Api::V1::ExtensionsController < Api::V1::BaseController
   end
 
   private
+
+  def refuse_core
+    render json: { error: "#{Sealed::CORE} is reserved for the app itself" }, status: :unprocessable_entity if params[:extension_id] == Sealed::CORE
+  end
 
   def declaration
     raw = params.to_unsafe_h.slice(:collections, :tools).to_h

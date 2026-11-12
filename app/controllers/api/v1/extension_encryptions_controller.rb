@@ -1,4 +1,8 @@
 # PUT /extensions/<extension>/encryption/<collection> moves a collection to
+# a new key; `aquamarine/encryption/pages` and `.../calendar_events` do the
+# same for the workspace's pages and its own calendar events (see Sealed).
+#
+# It moves a collection to
 # a new key: the first time, from plain records to end-to-end encryption;
 # after that, a re-key. The device sends every record of the collection
 # encrypted under the new key, with the updated_at it read, and the new key
@@ -9,10 +13,34 @@
 #
 # Like CollectionKeysController, only the app's own sessions reach this.
 class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
+  include SealedRows
   class Conflict < StandardError; end
+  PAGE = 500
+
+  # Every page or app calendar event as moveToNewKey reads extension
+  # records: the sealed fields as `data` when plain, else the ciphertext.
+  def core_records
+    install = ExtensionInstall.core_for(account)
+    collection = params[:collection].to_s
+    raise ActiveRecord::RecordNotFound unless install.collection?(collection)
+    return render json: sealed_stamps(install.records(collection)) if params[:stamps].present?
+    rows = if params.key?(:ids)
+      install.records(collection).where(id: listed_ids)
+    else
+      install.records(collection).order(:id).limit(PAGE).offset(params[:offset].to_i.clamp(0, nil))
+    end
+    render json: rows.map { |row|
+      base = { id: row.id, updated_at: row.updated_at.utc.iso8601(3) }
+      row.sealed? ? base.merge(ciphertext: row.ciphertext, key_version: row.key_version, **unsealed_fields(row)) : base.merge(data: row.slice(*row.sealed_fields))
+    }
+  end
 
   def update
-    install = account.extension_installs.find_by!(extension_id: params[:extension_id])
+    install = if params[:extension_id] == Sealed::CORE
+      ExtensionInstall.core_for(account)
+    else
+      account.extension_installs.find_by!(extension_id: params[:extension_id])
+    end
     collection = params[:collection].to_s
     raise ActiveRecord::RecordNotFound unless install.collection?(collection)
 
@@ -54,7 +82,7 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
       install.redact_ai_history(collection) if version == 1
       CollectionKey.where(account: account).for_collection(install.extension_id, collection).where("key_version < ?", version).delete_all
       revoked.destroy_all
-      account.update_columns(collections_to_rekey: account.collections_to_rekey - [ { "extension_id" => install.extension_id, "collection" => collection } ])
+      account.update_columns(collections_to_rekey: account.collections_to_rekey.reject { _1["extension_id"] == install.extension_id && _1["collection"] == collection })
       render json: serialize(install)
     end
   rescue CollectionKeyGrants::Invalid => e
@@ -64,6 +92,13 @@ class Api::V1::ExtensionEncryptionsController < Api::V1::BaseController
   end
 
   private
+
+  # Fields of a row sealed before they joined the sealed ones (a page's
+  # title), still plain; the device adds them to the data it re-encrypts.
+  def unsealed_fields(row)
+    plain = row.sealed_fields.to_h { [ _1, row.read_attribute(_1).to_s ] }.reject { _2.empty? }
+    plain.any? ? { data: plain } : {}
+  end
 
   def held(install, collection, version)
     CollectionKey.where(account: account).for_collection(install.extension_id, collection).where(key_version: version)

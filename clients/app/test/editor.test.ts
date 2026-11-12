@@ -145,6 +145,15 @@ describe("rich editor Markdown", () => {
     const out = format("[!note] tip and [[Page]]\n", "tip", "bold");
     expect(out).toBe("[!note] **tip** and [[Page]]\n");
   });
+
+  it("keeps a record reference as one unit written back as it was", () => {
+    const source = "met [@Anna \\[A\\]](aquamarine:people/r1) today\n";
+    const { doc } = fromMarkdown(source);
+    const ref = doc.firstChild!.child(1);
+    expect(ref.type.name).toBe("reference");
+    expect(ref.attrs).toMatchObject({ href: "aquamarine:people/r1", label: "@Anna [A]" });
+    expect(format(source, "today", "bold")).toBe("met [@Anna \\[A\\]](aquamarine:people/r1) **today**\n");
+  });
 });
 
 describe("source formatting", () => {

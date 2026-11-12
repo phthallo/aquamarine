@@ -83,6 +83,8 @@ Rails.application.routes.draw do
         member { post :archive; post :restore; post :favorite; post :duplicate }
         resource :publication, only: %i[show update destroy] do
           get :check
+          # An end-to-end encrypted page's body is too long for a query string.
+          post :check
         end
       end
       resources :publishing_domains, only: %i[index show create destroy] do
@@ -98,7 +100,7 @@ Rails.application.routes.draw do
       end
       resource :today, only: :show
       resource :calendar, only: :show, controller: "calendar"
-      resources :calendar_events, only: %i[index create update destroy]
+      resources :calendar_events, only: %i[index show create update destroy]
       resources :focus_sessions, only: %i[index show create update] do
         member { post :finish }
       end
@@ -121,11 +123,17 @@ Rails.application.routes.draw do
         put "extensions/:extension_id", to: "extensions#update"
         delete "extensions/:extension_id", to: "extensions#destroy"
         put "extensions/:extension_id/encryption/:collection", to: "extension_encryptions#update"
+        get "extensions/aquamarine/encryption/:collection/records", to: "extension_encryptions#core_records"
         scope "extensions/:extension_id/records/:collection", controller: :extension_records do
           get "/", action: :index
           post "/", action: :create
           get ":id", action: :show
           patch ":id", action: :update
+          delete ":id", action: :destroy
+        end
+        scope "extensions/:extension_id/files", controller: :extension_files do
+          post "/", action: :create
+          get ":id", action: :show
           delete ":id", action: :destroy
         end
       end

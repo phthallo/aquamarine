@@ -40,7 +40,23 @@ class Api::V1::PublicationsController < Api::V1::BaseController
     params.permit(:password, :expires_at, :slug, :domain_id)
   end
 
+  # Publishing a sealed page makes its text public on purpose, so the device
+  # sends the title and body it decrypted, and `link_targets`: the page id
+  # each [[link]] in the body goes to, keyed by the lowercased link text,
+  # since the server cannot read the titles to resolve them. They are used
+  # for the check and the snapshot and never saved to the page: a save
+  # without the key raises Locked. Only the person's own app may send them;
+  # a scoped token could otherwise publish any text as the page.
   def set_page
     @page = account.pages.find(params[:page_id])
+    return if @page.readable? || !(action_name == "check" || (action_name == "update" && request.put?))
+    unless params[:body].is_a?(String) && params[:title].is_a?(String)
+      raise ExtensionRecord::Locked, "this page is end-to-end encrypted; send the title and body to publish it"
+    end
+    raise ExtensionRecord::Locked, "this page is end-to-end encrypted; publish it from the app" unless Current.session&.full?
+    @page.title = params[:title]
+    @page.body = params[:body]
+    sent = params[:link_targets]
+    @page.device_link_targets = sent.respond_to?(:permit!) ? sent.permit!.to_h.to_h { |k, v| [ k.to_s.downcase, v.to_s ] } : {}
   end
 end

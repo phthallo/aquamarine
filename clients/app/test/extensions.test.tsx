@@ -6,19 +6,27 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { createHash } from "node:crypto";
+import { File as NodeFile } from "node:buffer";
+import { zipSync } from "fflate";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { ExtensionHost, ScopeError } from "../src/extensions/host";
-import { keysFor } from "../src/collection_keys";
+import { keysFor, CORE } from "../src/collection_keys";
+import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
 import { person, identityKey, identityIndex, grant } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
-import { sanitizeView } from "../src/extensions/view";
-import { prepareHtml, suggestions } from "../src/extensions/enhance";
+import { sanitizeView, viewRoute, extensionViewScreen } from "../src/extensions/view";
+import { pageScreen } from "../src/screens/pages";
+import type { Nav } from "../src/screens/shell";
+import type { CalendarEvent } from "../src/types";
+import { EditorView } from "@codemirror/view";
+import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
 import { drawIcons } from "../src/extensions/icons";
+import { linkedFrom } from "../src/links";
 import spec from "../src/extensions/spec.json";
 
 vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => !!window.__TAURI_INTERNALS__ }));
@@ -67,12 +75,32 @@ describe("manifest", () => {
     expect(validateManifest(MANIFEST).description).toBe("");
     expect(validateManifest({ ...MANIFEST, scopes: undefined }).scopes).toEqual([]);
     expect(() => validateManifest({ ...MANIFEST, id: "Has Space" })).toThrow(/id/);
+    expect(() => validateManifest({ ...MANIFEST, id: "aquamarine" })).toThrow(/keeps for itself/);
     expect(() => validateManifest({ ...MANIFEST, version: "1" })).toThrow(/version/);
     expect(() => validateManifest({ ...MANIFEST, minAppVersion: "99.0.0" }, "0.1.0")).toThrow(/needs Aquamarine 99.0.0/);
     expect(() => validateManifest({ ...MANIFEST, scopes: ["read:everything"] })).toThrow(/unknown scope "read:everything"/);
     expect(() => validateManifest({ ...MANIFEST, main: "../../main.js" })).toThrow(/main/);
     expect(() => validateIndex({ not: "a list" })).toThrow(/list/);
     expect(() => validateIndex([{ id: "x", name: "X" }])).toThrow(/url/);
+  });
+
+  it("refuses a reference claim the editor could not offer", () => {
+    const base = { ...MANIFEST, collections: { people: { schema: { type: "object" } } } };
+    const claim = { prefix: "@", collection: "people", title: "name", view: "people" };
+    expect(validateManifest({ ...base, references: [claim] }).references).toEqual([{ ...claim, keyword: "people", icon: null, subtitle: null }]);
+    expect(validateManifest({ ...base, references: [{ ...claim, icon: "user" }] }).references[0].icon).toBe("user");
+    expect(() => validateManifest({ ...base, references: [{ ...claim, icon: "skull" }] })).toThrow(/unknown icon/);
+    expect(validateManifest({ ...base, collections: { files: { schema: {} } }, references: [{ ...claim, collection: "files" }] }).references[0].keyword).toBeNull();
+    expect(validateManifest({ ...base, collections: { recipes: { schema: {} } }, references: [{ ...claim, collection: "recipes" }] }).references[0].keyword).toBe("recipe");
+    expect(() => validateManifest({ ...base, references: [{ ...claim, keyword: "https" }] })).toThrow(/keyword/);
+    expect(() => validateManifest({ ...base, references: [{ ...claim, keyword: "two words" }] })).toThrow(/keyword/);
+    expect(() => validateManifest({ ...base, references: [{ ...claim, prefix: "#" }] })).toThrow(/prefix/);
+    expect(() => validateManifest({ ...base, references: [{ ...claim, collection: "pets" }] })).toThrow(/declared collection/);
+    expect(() => validateManifest({ ...base, references: [claim, claim] })).toThrow(/prefix twice/);
+    const link = { collection: "people", fields: ["refs"], title: "name" };
+    expect(validateManifest({ ...base, links: [link] }).links).toEqual([{ ...link, record: null }]);
+    expect(() => validateManifest({ ...base, links: [{ ...link, collection: "pets" }] })).toThrow(/declared collection/);
+    expect(() => validateManifest({ ...base, links: [{ ...link, fields: [] }] })).toThrow(/fields/);
   });
 
   // test/models/extension_docs_test.rb checks the list against the server's.
@@ -195,6 +223,28 @@ describe("install, enable, disable, uninstall", () => {
     await settle();
     expect(again.updates(entries)).toEqual([]);
     expect(again.states()[0]).toMatchObject({ id: "word-count", enabled: true, running: true, manifest: { version: "1.0.0" } });
+  });
+
+  it("holds an update that asks for more scopes until they are allowed", async () => {
+    const { store, host } = await workspace();
+    const entries = await host.index();
+    const people = entries.find((e) => e.id === "people")!;
+    await host.install(people);
+    const saved = JSON.parse(store.read("ext:people")!);
+    store.write("ext:people", JSON.stringify({ ...saved, manifest: { ...saved.manifest, version: "1.0.0", scopes: ["write:tasks"] } }));
+    const again = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await again.load();
+    await again.enable("people");
+
+    await again.install(people);
+    await settle();
+    expect(again.missingScopes("people")).toEqual(["read:calendar", "write:calendar"]);
+    expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: false, error: expect.stringContaining("Allow access") });
+
+    await again.grantScopes("people");
+    await settle();
+    expect(again.missingScopes("people")).toEqual([]);
+    expect(again.states().find((s) => s.id === "people")).toMatchObject({ enabled: true, running: true });
   });
 
   it("refuses an index entry whose manifest claims another id", async () => {
@@ -428,6 +478,62 @@ describe("end-to-end encrypted collections", () => {
     return ids;
   }
 
+  it("opens a sealed calendar event, which carries extension_id like extension records do", async () => {
+    const { server, store } = await running("", [], NOTES);
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    const eventKey = cc.randomBytes(32);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", CORE, "calendar_events", eventKey, key, me, key.id));
+    await keys.ready(true);
+    await keys.trustApproval();
+    const id = crypto.randomUUID();
+    const ciphertext = await cc.encrypt(eventKey, JSON.stringify({ title: "Therapy", location: "Oslo", meeting_url: "" }), cc.recordAad("a1", CORE, "calendar_events", id, 1));
+    const served = { id, starts_at: "2026-11-10T10:00:00Z", extension_id: null, record_id: null, title: null, location: null, meeting_url: null, ciphertext, key_version: 1 };
+    expect(await new Sealing(store).open({ days: [{ events: [served] }] })).toMatchObject({ days: [{ events: [{ title: "Therapy", location: "Oslo", record_refs: [] }] }] });
+
+    server.state.encrypted[CORE] = { ...server.state.encrypted[CORE], calendar_events: 1 };
+    await keys.ready(true);
+    const sealed = await new Sealing(store).event(id, { title: "Lunch", location: "", meeting_url: "", record_refs: ["people/ada-1", "recipes/soup"] });
+    expect(JSON.stringify(sealed)).not.toContain("ada-1");
+    const reopened = await new Sealing(store).open({ ...served, ...sealed });
+    expect(reopened).toMatchObject({ title: "Lunch", record_refs: ["people/ada-1", "recipes/soup"] });
+  });
+
+  it("finds what encrypted events link on the device, and next time opens only the events that changed", async () => {
+    const { server, store } = await running("", [], NOTES);
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", CORE, "calendar_events", cc.randomBytes(32), key, me, key.id));
+    server.state.encrypted[CORE] = { calendar_events: 1 };
+    await keys.ready(true);
+    await keys.trustApproval();
+    const at = { starts_at: "2026-11-10T10:00:00Z", ends_at: "2026-11-10T11:00:00Z", location: "", meeting_url: "" };
+    const lunch = await store.api.createEvent({ ...at, title: "Lunch", record_refs: ["people/ada-1"] });
+    const gym = await store.api.createEvent({ ...at, title: "Gym", record_refs: [] });
+    const dentist = await store.api.createEvent({ ...at, title: "Dentist", record_refs: [] });
+    expect(JSON.stringify(server.state.events)).not.toContain("ada-1");
+    const opened = (from: number) => server.state.requests.slice(from)
+      .filter((r) => r.path.endsWith("/calendar_events/records") && r.query.includes("ids="))
+      .map((r) => new URLSearchParams(r.query).get("ids")!.split(",").sort());
+    const found = async () => (await linkedFrom(store, "people/ada-1"))!.map((l) => [l.label, l.kind]);
+
+    let from = server.state.requests.length;
+    expect(await found()).toEqual([["Lunch", "event"]]);
+    expect(opened(from)).toEqual([[lunch.id, gym.id, dentist.id].sort()]);
+
+    await store.api.updateEvent(gym.id, { ...at, title: "Gym", record_refs: ["people/ada-1"] });
+    await store.api.deleteEvent(lunch.id);
+    from = server.state.requests.length;
+    expect(await found()).toEqual([["Gym", "event"]]);
+    expect(opened(from)).toEqual([[gym.id]]);
+  });
+
   it("sends an encrypted collection's records only as ciphertext and searches them on the device", async () => {
     const { call, server, store } = await running("", [], NOTES);
     const [plum] = await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
@@ -442,6 +548,22 @@ describe("end-to-end encrypted collections", () => {
     const sent = JSON.stringify(server.state.requests.slice(from).map((r: any) => r.body)) + JSON.stringify(server.state.records);
     for (const word of ["Plum", "Lemon", "cake", "done"]) expect(sent).not.toContain(word);
     expect(server.state.records.every((r: any) => r.ciphertext && !("data" in r))).toBe(true);
+  });
+
+  it("saves the kind of record, not its name, when a plain note links an encrypted record", async () => {
+    const { server, store } = await running("", [], { ...NOTES, references: [{ prefix: "@", collection: "notes", title: "text", view: "v" }] });
+    const [plum] = await encryptedNotes(server, store, [{ text: "Plum crumble" }]);
+    server.state.pages.push({ id: "n1", title: "Plain", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const { screen, view, cycle, options, enter, typeAtEnd } = await sourceEditor(store, nav, "n1");
+    typeAtEnd("@plu");
+    await vi.waitFor(() => expect(options()).toEqual(["@Plum crumble"]));
+    enter();
+    expect(view.state.doc.toString()).toBe(`[@Probe](aquamarine:probe/${plum}) `);
+    await cycle();
+    await vi.waitFor(() => expect(screen.el.querySelector(".prose a.ref")?.textContent).toBe("@Plum crumble"));
+    screen.dispose!();
   });
 
   it("cannot read an encrypted collection on a device that holds no key for it", async () => {
@@ -482,7 +604,8 @@ describe("end-to-end encrypted collections", () => {
     function fakeKeychain(fail?: "locked", status?: object) {
       let held: { publicKey: string; privateKey: CryptoKey } | null = null;
       mockIPC(async (cmd, args: any) => {
-        if (fail) throw { kind: fail, message: fail };
+        // The text src-tauri/src/keys/store.rs sends.
+        if (fail) throw { kind: fail, message: "The system keychain did not give access to this device's keys. Unlock it and try again." };
         if (cmd === "device_key_public") return held?.publicKey ?? null;
         if (cmd === "device_key_create") {
           held ??= await cc.generateKeyPair();
@@ -569,6 +692,120 @@ describe("end-to-end encrypted collections", () => {
   });
 });
 
+describe("end-to-end encrypted note bodies", () => {
+  // Plays a desktop that encrypted the workspace's note bodies and approved
+  // this browser; the one page holds `body`.
+  async function encryptedPage(body: string) {
+    const { server, store } = await workspace();
+    const keys = keysFor(store);
+    await keys.ready(true, true);
+    const me = await person();
+    const key = await identityKey(me, 1);
+    const pagesKey = cc.randomBytes(32);
+    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+    server.state.grants.push(await grant("a1", "aquamarine", "pages", pagesKey, key, me, key.id));
+    server.state.encrypted.aquamarine = { pages: 1 };
+    const id = crypto.randomUUID();
+    const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ title: "Diary", body }), cc.recordAad("a1", "aquamarine", "pages", id, 1));
+    server.state.pages = [
+      { id, title: null, ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" },
+      { id: "bob", title: "Bob", body: "", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    await keys.ready(true);
+    await keys.trustApproval();
+    await store.refresh();
+    return { server, store, id, pagesKey };
+  }
+
+  it("opens a title and body on this device, sends edits only as ciphertext, and publishes the decrypted text", async () => {
+    const { server, store, id, pagesKey } = await encryptedPage("Lunch with [[Anna]] #friends");
+    expect(await store.loadPage(id)).toMatchObject({ title: "Diary", body: "Lunch with [[Anna]] #friends" });
+    const from = server.state.requests.length;
+
+    await store.updatePage(id, { body: "---\naliases: [D]\n---\nDinner with [[Bob|B]] #family `#code`" });
+    await store.flush();
+    const patch = server.state.requests.slice(from).find((r) => r.method === "PATCH")!.body;
+    expect(patch).toMatchObject({ key_version: 1, tag_names: "friends,family" });
+    for (const plain of ["body", "title", "links", "aliases"]) expect(patch).not.toHaveProperty(plain);
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toMatch(/Dinner|Diary/);
+    const sealed = JSON.parse(await cc.decrypt(pagesKey, patch.ciphertext, cc.recordAad("a1", "aquamarine", "pages", id, 1)));
+    expect(sealed).toMatchObject({ title: "Diary", body: expect.stringContaining("Dinner") });
+    expect(store.pages.get(id)!.body).toContain("Dinner");
+
+    expect((await store.search("dinner")).pages.map((p) => p.id)).toEqual([id]);
+    await store.publish(id, {}, false);
+    expect(server.state.requests.at(-1)!.body).toMatchObject({ title: "Diary", body: expect.stringContaining("Dinner with [[Bob|B]]"), link_targets: { bob: "bob" } });
+  });
+
+  it("resolves links to an encrypted note's title and aliases on this device", async () => {
+    const { store, id } = await encryptedPage("---\naliases: [Journal]\n---\nSee [[Bob]]");
+    await store.loadPage(id);
+    await store.updatePage("bob", { body: "Back to [[journal]] and [[Diary]]" });
+    expect(store.linkTarget("JOURNAL")?.id).toBe(id);
+    expect(store.backlinksOf(store.pages.get(id)!).map((p) => p.id)).toEqual(["bob"]);
+    expect(store.backlinksOf(store.pages.get("bob")!).map((p) => p.id)).toEqual([id]);
+  });
+
+  it("imports a vault on this device and sends its notes only as ciphertext", async () => {
+    const { server, store, id } = await encryptedPage("old text");
+    // Copied into this realm's Uint8Array, which fflate checks for; the
+    // encoders here answer another realm's.
+    const u8 = (s: string) => new Uint8Array(Buffer.from(s));
+    const zip = zipSync({
+      "Trips/Oslo.md": u8("Fjords with [[Diary]]"),
+      "Diary.md": u8("new text"),
+      ".obsidian/workspace.md": u8("hidden"),
+      "Trips/photo.png": u8("png")
+    });
+    const from = server.state.requests.length;
+    // Node's File: jsdom's has no arrayBuffer().
+    expect(await store.importNotes([new NodeFile([zip as Uint8Array<ArrayBuffer>], "vault.zip") as unknown as File])).toEqual({ created: 1, updated: 1, skipped: 0 });
+    const oslo = store.pageByTitle("Oslo")!;
+    expect(store.pages.get(oslo.parent_id!)).toMatchObject({ title: "Trips", kind: "folder" });
+    expect(store.pages.get(id)!.body).toBe("new text");
+    const sent = server.state.requests.slice(from);
+    expect(sent.map((r) => r.path)).not.toContain("/settings/import");
+    expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
+  });
+
+  it("makes the daily note on this device, since the server cannot find it by its encrypted title", async () => {
+    const { server, store } = await encryptedPage("");
+    const from = server.state.requests.length;
+    const daily = await store.dailyPage();
+    expect(daily.title).toBe(store.today!.date);
+    expect(await store.dailyPage()).toBe(store.pages.get(daily.id));
+    await store.flush();
+    const sent = server.state.requests.slice(from);
+    expect(sent.map((r) => r.path)).not.toContain("/pages/daily");
+    expect(JSON.stringify(sent)).not.toContain(store.today!.date);
+  });
+
+  it("finds mentions in encrypted bodies on this device and never sends which records a note refers to", async () => {
+    const { server, store, id } = await encryptedPage("Lunch with [@Anna](aquamarine:people/r1)");
+    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
+    await store.loadPage(id);
+    expect((await host.mentioning("people", "r1")).map((p) => p.id)).toEqual([id]);
+    expect(await host.mentioning("people", "r2")).toEqual([]);
+
+    const from = server.state.requests.length;
+    await store.updatePage(id, { body: "Dinner with [@Bo](aquamarine:people/r9)" });
+    await store.flush();
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("r9");
+  });
+
+  it("keeps a body it has no key for locked, and sends no plain text in its place", async () => {
+    const { server, store, id } = await encryptedPage("Lunch with Anna");
+    server.state.devicePublicKey = (await cc.generateKeyPair()).publicKey;
+    await keysFor(store).ready(true);
+    const page = await store.loadPage(id);
+    expect(page).toMatchObject({ body: null, locked: true });
+    const from = server.state.requests.length;
+    await store.updatePage(id, { body: "typed over" });
+    await store.flush();
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("typed over");
+  });
+});
+
 describe("extension tabs", () => {
   it("registers the recipes extension's collections, saves through its token, and lays a recipe out as a table", async () => {
     const { host, server, store } = await community("recipes");
@@ -604,8 +841,19 @@ describe("extension tabs", () => {
 
     await host.viewAction("recipes", "recipes", "servings", { value: "2" }, id);
     expect(await host.renderView("recipes", "recipes", id)).toContain("4 eggs");
+
+    const form = submitted(await host.renderView("recipes", "recipes", `${id}/edit`), "save");
+    await host.viewAction("recipes", "recipes", "save", { ...form, photo: `data:image/jpeg;base64,${btoa("a loaf")}` }, `${id}/edit`);
+    const photo = server.state.records[0].data.photo;
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("a loaf"));
+    expect(await host.renderView("recipes", "recipes", "")).toContain(`data-image="${photo}"`);
+    const page = await host.renderView("recipes", "recipes", id);
+    expect(page).toContain(`data-image="${photo}"`);
+    expect(page).toContain(`data-mentions="${id}"`);
+
     expect((await host.viewAction("recipes", "recipes", "delete", {}, `${id}/delete`)).path).toBe("");
     expect(server.state.records).toEqual([]);
+    expect(server.state.files).toEqual([]);
 
     await host.uninstall("recipes");
     expect(server.state.extensions.recipes).toBeUndefined();
@@ -650,17 +898,109 @@ describe("extension tabs", () => {
     expect(await names()).toEqual(["Toast", "Banana bread"]);
   });
 
+  it("switches between a view's paths in the same frame, keeping the old page until the new one is in", async () => {
+    const { host, store } = await community("people");
+    host.makeFrame = inlineFrame;
+    const nav = { go: vi.fn() } as unknown as Nav;
+    const screen = extensionViewScreen(store, nav, "ext/people/people");
+    document.body.append(screen.el);
+    const waitFor = async (check: () => boolean) => { for (let i = 0; i < 50 && !check(); i++) await settle(); return check(); };
+    expect(await waitFor(() => !!screen.el.querySelector(".ext-html")?.textContent)).toBe(true);
+    const frame = screen.el.querySelector(".ext-html")!;
+    const before = frame.innerHTML;
+
+    expect(screen.show!("ext/people/people/new")).toBe(true);
+    expect(screen.el.querySelector(".empty")).toBeNull();
+    expect(screen.el.querySelector(".ext-html")).toBe(frame);
+    expect(await waitFor(() => frame.innerHTML !== before)).toBe(true);
+    expect(screen.show!("ext/recipes/recipes")).toBe(false);
+    screen.dispose!();
+    screen.el.remove();
+  });
+
+  it("links a recipe from a person's timeline and credits a person on a recipe, naming each only in the app", async () => {
+    const { host, server, store } = await community("people");
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await settle();
+    const ada = (await host.viewAction("people", "people", "save", { full_name: "Ada" }, "new")).path;
+    const drawn = (found: { value: string; label: string; svg?: string }[]) => found.map((s) => [s.value, s.label, s.svg?.startsWith("<svg")]);
+    expect(drawn(await suggestions(store, "record", "ada", []))).toEqual([[`people/${ada}`, "Ada", true]]);
+    const bread = (await host.viewAction("recipes", "recipes", "save", { ...BANANA_BREAD, credits: [`people/${ada}`, "../evil", `people/${ada}`] }, "new")).path;
+    expect(server.state.records.find((r: any) => r.id === bread)!.data.credits).toEqual([`people/${ada}`]);
+    expect(drawn(await suggestions(store, "record", "banana", []))).toEqual([[`recipes/${bread}`, "Banana bread", true]]);
+
+    await host.viewAction("people", "people", "log", { kind: "meal", date: "2026-11-01", refs: [`recipes/${bread}`] }, `${ada}/timeline`);
+    expect(server.state.records.find((r: any) => r.data.kind === "meal")!.data.refs).toEqual([`recipes/${bread}`]);
+    const shown = async (ext: string, path: string) => {
+      const el = document.createElement("div");
+      el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView(ext, ext, path)), store), store, ext);
+      return el;
+    };
+    const pill = (el: Element) => `${el.querySelector(".ref-icon svg") ? "[icon]" : ""}${el.textContent}`;
+    expect(pill((await shown("people", `${ada}/timeline`)).querySelector(".ext-ref")!)).toBe("[icon]Banana bread");
+    expect(pill((await shown("recipes", bread)).querySelector(".ext-ref")!)).toBe("[icon]Ada");
+    const editing = (await shown("recipes", `${bread}/edit`)).innerHTML;
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const opened: string[][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], ref: (e, id) => opened.push([e, id]) });
+    // The picker's chip shows the person's icon, which the app drew.
+    frame.post({ t: "render", html: editing });
+    await settle();
+    expect([...frame.el.querySelectorAll(".ext-chips .chip")].map(pill)).toEqual(["[icon]Ada×"]);
+    frame.post({ t: "render", html: (await shown("recipes", bread)).innerHTML });
+    await settle();
+    frame.el.querySelector<HTMLElement>(".ext-ref")!.click();
+    await settle();
+    expect(opened).toEqual([["people", ada]]);
+    frame.destroy();
+
+    await host.disable("people");
+    const orphan = (await shown("recipes", bread)).querySelector(".ext-ref")!;
+    expect([orphan.textContent, orphan.classList.contains("unavailable")]).toEqual(["Unavailable", true]);
+  });
+
   it("keeps the people extension's log with each person and turns a date into a task", async () => {
     const { host, server, store } = await community("people");
     const act = async (name: string, data: Record<string, unknown>, path: string) => (await host.viewAction("people", "people", name, data, path)).path;
-    const ada = await act("save", { full_name: "Ada", birthday_month: ["12"], birthday_day: ["10"], birthday_year: [""] }, "new");
-    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["friend"] }, "new");
-    await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, ada);
-    await act("log", { kind: "met", date: "2026-11-02" }, grace);
+    const ada = await act("save", {
+      full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
+      contact_type: ["email"], contact_label: ["work"], contact_value: ["ada@example.test"],
+      social_network: ["mastodon"], social_handle: ["@ada@example.social"], social_label: [""]
+    }, "new");
+    const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["parent"] }, "new");
+    const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
+    expect(adaData()).toMatchObject({ birthday: "--12-10", contacts: [{ type: "email", label: "work", value: "ada@example.test" }] });
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("a portrait"));
+    expect(server.state.events).toEqual([expect.objectContaining({ title: "Ada's birthday", recurrence: "yearly", all_day: true, extension_id: "people", record_id: ada })]);
 
-    const page = await host.renderView("people", "people", ada);
+    const overview = await host.renderView("people", "people", ada);
+    expect(overview).toContain(`data-image="${adaData().photo}"`);
+    expect(overview).toContain('data-url="mailto:ada@example.test"');
+    expect(overview).toContain('data-url="https://example.social/@ada"');
+    expect(overview).toMatch(/Grace<\/strong><span class="muted">child</);
+
+    await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, `${ada}/timeline`);
+    await act("log", { kind: "met", date: "2026-11-02" }, grace);
+    await act("log", { kind: "meal", date: "2099-01-02", time: "19:30", calendar: "1" }, `${grace}/timeline`);
+    const meal = server.state.events.find((e: any) => e.title === "Meal with Grace")!;
+    expect(meal).toMatchObject({ all_day: false, record_id: grace });
+    const planned = server.state.records.find((r: any) => r.data.kind === "meal")!;
+    expect(planned.data.event_id).toBe(meal.id);
+    await act("forget", { value: planned.id }, `${grace}/timeline`);
+    expect(server.state.events.map((e: any) => e.title)).toEqual(["Ada's birthday"]);
+
+    const page = await host.renderView("people", "people", `${ada}/timeline`);
     expect(page).toContain("Looms");
     expect(page.match(/data-action="forget"/g)).toHaveLength(1);
+
+    server.state.records.find((r: any) => r.id === grace)!.data.email = "grace@example.test";
+    expect(await host.renderView("people", "people", `${grace}/edit`)).toContain('value="grace@example.test"');
+    await act("save", { full_name: "Grace", contact_type: ["email"], contact_label: [""], contact_value: ["grace@example.test"], rel_person: [ada], rel_kind: ["parent"] }, `${grace}/edit`);
+    const graceData = server.state.records.find((r: any) => r.id === grace)!.data;
+    expect(graceData.email).toBeUndefined();
+    expect(graceData.contacts).toEqual([{ type: "email", value: "grace@example.test" }]);
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 11, 20));
@@ -682,12 +1022,41 @@ describe("extension tabs", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(await host.renderView("people", "people", ada)).toContain("They owe you 17.50");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("They owe you 17.50");
     await act("gift_given", { value: idea }, ada);
     await act("settle", { value: server.state.records.find((r: any) => r.data.direction === "they_owe")!.id }, ada);
-    const settled = await host.renderView("people", "people", ada);
-    expect(settled).toContain("You owe them 12.50");
-    expect(settled).not.toContain("Mark given");
+    expect(await host.renderView("people", "people", `${ada}/money`)).toContain("You owe them 12.50");
+    expect(await host.renderView("people", "people", `${ada}/gifts`)).not.toContain("Mark given");
+
+    // Other people on a log entry, a gift and a bill; a bill is split equally unless asked otherwise.
+    await act("log", { kind: "meal", date: "2099-03-01", calendar: "1", with: [grace, "nobody", ada] }, `${ada}/timeline`);
+    const shared = server.state.records.find((r: any) => r.data.date === "2099-03-01")!;
+    expect(shared.data.person_ids).toEqual([ada, grace]);
+    expect(server.state.events.find((e: any) => e.id === shared.data.event_id)).toMatchObject({ title: "Meal with Ada and Grace" });
+    expect(await host.renderView("people", "people", `${grace}/timeline`)).toContain("with Ada");
+    await act("forget", { value: shared.id }, `${ada}/timeline`);
+    await act("gift", { gift_status: "idea", gift_title: "Board game", gift_with: [grace] }, ada);
+    expect(await host.renderView("people", "people", `${grace}/gifts`)).toMatch(/Board game.*with Ada/);
+    await act("debt", { debt_direction: "they_owe", debt_amount: "10", debt_reason: "Pizza", debt_with: [grace], debt_split: "with_me" }, ada);
+    await act("debt", { debt_direction: "they_owe", debt_amount: "8", debt_reason: "Tickets", debt_with: [grace] }, ada);
+    await act("debt", { debt_direction: "they_owe", debt_amount: "5", debt_reason: "Cab", debt_with: [grace], debt_split: "each" }, ada);
+    const bills = server.state.records.filter((r: any) => r.collection === "debts" && r.data.with_ids)
+      .map((r: any) => [r.data.reason, r.data.person_id === ada ? "ada" : "grace", r.data.amount, r.data.total]);
+    expect(bills).toEqual([
+      ["Pizza", "ada", 3.34, 10], ["Pizza", "grace", 3.33, 10],
+      ["Tickets", "ada", 4, 8], ["Tickets", "grace", 4, 8],
+      ["Cab", "ada", 5, 5], ["Cab", "grace", 5, 5]
+    ]);
+    const graceMoney = await host.renderView("people", "people", `${grace}/money`);
+    expect(graceMoney).toContain("They owe you 12.33");
+    expect(graceMoney).toContain("split with Ada");
+    expect(graceMoney).toContain("10 in all");
+
+    await act("notes", { value: "Likes <tea>" }, `${ada}/notes`);
+    expect(adaData().notes).toBe("Likes <tea>");
+    expect(await host.renderView("people", "people", `${ada}/notes`)).toContain("Likes &lt;tea&gt;</textarea>");
+    await act("notes", { value: "  " }, `${ada}/notes`);
+    expect(adaData().notes).toBeUndefined();
 
     const list = () => host.renderView("people", "people", "");
     const order = (html: string) => [ada, grace].sort((a, b) => html.lastIndexOf(`data-go="${a}"`) - html.lastIndexOf(`data-go="${b}"`));
@@ -705,8 +1074,15 @@ describe("extension tabs", () => {
     expect(archived).toContain(`data-go="${grace}"`);
     expect(archived).not.toContain(`data-go="${ada}"`);
 
+    await act("log", { kind: "trip", date: "2099-02-01", calendar: "1" }, ada);
+    server.state.records.find((r: any) => r.data.kind === "trip")!.data.person_ids = [ada, grace];
     expect(await act("delete", {}, `${ada}/delete`)).toBe("");
-    expect(server.state.records.map((r: any) => r.data.name || r.data.kind)).toEqual(["Grace", "met"]);
+    expect(server.state.records.map((r: any) => r.data.name || r.data.kind || r.data.title || r.data.reason)).toEqual(["Grace", "met", "Board game", "Pizza", "Tickets", "Cab", "trip"]);
+    const game = server.state.records.find((r: any) => r.data.title === "Board game")!.data;
+    expect([game.person_id, game.person_ids]).toEqual([grace, undefined]);
+    expect(server.state.events).toEqual([expect.objectContaining({ record_id: grace, starts_at: expect.stringContaining("2099-0") })]);
+    expect(server.state.files).toEqual([]);
+    expect(await host.renderView("people", "people", ada)).toContain("This person was deleted");
   });
 
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
@@ -752,9 +1128,10 @@ describe("extension tabs", () => {
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {
     const { host, store } = await running(`
-      const { html, notePicker, tagPicker, sortable, chart } = aquamarine.ui;
+      const { html, notePicker, tagPicker, choicesPicker, sortable, chart } = aquamarine.ui;
+      const people = [{ value: "r1", label: "Ada" }, { value: "r2", label: "Grace" }, { value: "r3", label: "<i>Lin</i>" }];
       aquamarine.views.register({ id: "v", name: "V", render: () => html\`
-        <form data-action="save">\${notePicker("page", "")}\${tagPicker("tags", ["<b>"])}</form>
+        <form data-action="save">\${notePicker("page", "")}\${tagPicker("tags", ["<b>"])}\${choicesPicker("with", people, ["r3"], { label: "With" })}</form>
         \${sortable([{ id: "a", t: "A" }, { id: "b", t: "B" }, { id: "c", t: "C" }], { action: "reorder", label: (i) => i.t })}
         \${chart({ type: "bar", label: "Books", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }] })}
         <button data-go="new" data-key="n">New</button>\` });
@@ -771,17 +1148,24 @@ describe("extension tabs", () => {
     await settle();
     const root = frame.el.querySelector<HTMLElement>(".ext-html")!;
 
-    const [pageBox, tagBox] = root.querySelectorAll<HTMLInputElement>("form input[role=combobox]");
+    const [pageBox, tagBox, withBox] = root.querySelectorAll<HTMLInputElement>("form input[role=combobox]");
     pageBox.value = "hom";
     pageBox.dispatchEvent(new Event("input"));
     await settle();
     pageBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     tagBox.value = "#reading";
     tagBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    withBox.value = "gra";
+    withBox.dispatchEvent(new Event("input"));
+    await settle();
+    expect([...root.querySelectorAll(".ext-combo-list li")].map((li) => li.textContent)).toEqual(["Grace"]);
+    withBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     const form = new FormData(root.querySelector("form")!);
     expect(pageBox.value).toBe("Home");
     expect(form.get("page")).toBe("p1");
     expect(form.getAll("tags[]")).toEqual(["<b>", "reading"]);
+    expect(form.getAll("with[]")).toEqual(["r3", "r2"]);
+    expect([...root.querySelectorAll(".ext-chips li")].map((li) => li.firstChild!.textContent)).toContain("<i>Lin</i>");
 
     const b = root.querySelectorAll<HTMLElement>("[data-reorder] li")[1];
     b.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
@@ -807,6 +1191,30 @@ describe("extension tabs", () => {
     frame.destroy();
   });
 
+  it("keeps what the person is typing when a new render arrives, and still saves it", async () => {
+    const frame = inlineFrame("view");
+    document.body.append(frame.el);
+    const sent: unknown[][] = [];
+    connectFrame(frame, { note: () => {}, url: () => {}, command: () => {}, suggest: () => [], act: (action, data) => sent.push([action, data]) });
+    const page = (saved: string) => `<p>${saved}</p><textarea name="notes" data-action="notes">${saved}</textarea><input name="other">`;
+    frame.post({ t: "render", html: page("old") });
+    await settle();
+    const before = frame.el.querySelector<HTMLTextAreaElement>("textarea")!;
+    before.focus();
+    before.value = "old and new";
+    before.setSelectionRange(3, 3);
+    frame.post({ t: "render", html: page("synced") });
+    await settle();
+    const after = frame.el.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(after).not.toBe(before);
+    expect([after.value, after.ownerDocument.activeElement === after, after.selectionStart]).toEqual(["old and new", true, 3]);
+    expect(frame.el.querySelector("p")!.textContent).toBe("synced");
+    after.blur();
+    await settle();
+    expect(sent).toEqual([["notes", { value: "old and new" }]]);
+    frame.destroy();
+  });
+
   it("cleans a view's HTML down to the forms and tables extensions build with", () => {
     const html = sanitizeView(`
       <form data-action="save" action="https://evil"><input name="full_name" value="x" onfocus="alert(1)"><input name="name"><button formaction="https://evil">Go</button></form>
@@ -826,6 +1234,161 @@ describe("extension tabs", () => {
     expect(el.querySelector("a")!.getAttribute("data-url")).toBe("https://ok");
     expect(el.querySelector("img, script")).toBeNull();
     expect(el.querySelector("[data-go]")!.hasAttribute("data-other")).toBe(false);
+  });
+});
+
+// A note open in source mode, with helpers to type at its end and read the
+// reference picker.
+async function sourceEditor(store: Store, nav: Nav, pageId: string) {
+  const screen = pageScreen(store, nav, pageId);
+  document.body.append(screen.el);
+  const cycle = async () => {
+    screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
+    await settle();
+  };
+  await settle();
+  await cycle();
+  await cycle();
+  await vi.waitFor(() => expect(screen.el.querySelector(".source-host .cm-editor")).not.toBeNull(), { timeout: 10000 });
+  const view = EditorView.findFromDOM(screen.el.querySelector<HTMLElement>(".source-host .cm-editor")!)!;
+  // jsdom does no layout; the picker places itself under the cursor.
+  Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+  view.focus();
+  return {
+    screen, view, cycle,
+    options: () => [...document.querySelectorAll(".ref-picker .ref-option")].map((o) => `${o.querySelector("svg") ? "[icon]" : ""}${o.textContent}`),
+    enter: () => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    typeAtEnd: (text: string) => {
+      const end = view.state.doc.length;
+      view.dispatch({ changes: { from: end, insert: text }, selection: { anchor: end + text.length } });
+    }
+  };
+}
+
+describe("note references", () => {
+  it("inserts the record picked after @, people: or task: and shows it as a pill with the claim's icon", async () => {
+    const references = [{ prefix: "@", icon: "user", collection: "people", title: "name", view: "people" }];
+    const { call, store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references });
+    const tart = (await call("records.create", "people", { name: "Lemon Tart" })) as { id: string };
+    const plum = (await call("records.create", "people", { name: "Plum" })) as { id: string };
+    server.state.pages.push({ id: "n1", title: "Met", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    server.state.tasks.push({ id: "t1", title: "Call Anna", status: "inbox", record_refs: ["aquamarine/note-n1"] });
+    await store.refresh();
+    const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn(), go: vi.fn() } as unknown as Nav;
+    const { screen, view, cycle, options, enter, typeAtEnd } = await sourceEditor(store, nav, "n1");
+    // The note lists the task that links it.
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".linked-from li")].map((li) => li.textContent)).toEqual(["Call AnnaTask"]));
+
+    typeAtEnd("Note:");
+    // The note being edited is not offered.
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Home"]));
+    enter();
+    expect(view.state.doc.toString()).not.toContain("aquamarine:");
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
+
+    typeAtEnd("Lunch with @le");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Lemon Tart"]));
+    enter();
+    expect(view.state.doc.toString()).toBe(`Lunch with [@Lemon Tart](aquamarine:probe/${tart.id}) `);
+    expect(document.querySelector(".ref-picker")).toBeNull();
+
+    typeAtEnd("and People:pl");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Plum"]));
+    enter();
+    typeAtEnd("about task:ca");
+    await vi.waitFor(() => expect(options()).toEqual(["[icon]Call Anna"]));
+    enter();
+    expect(view.state.doc.toString()).toBe(`Lunch with [@Lemon Tart](aquamarine:probe/${tart.id}) and [@Plum](aquamarine:probe/${plum.id}) about [Call Anna](aquamarine:aquamarine/task-t1) `);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: `Lunch with [@Lemon Tart](aquamarine:probe/${tart.id}) about [Call Anna](aquamarine:aquamarine/task-t1) ` } });
+
+    await call("records.update", "people", tart.id, { name: "Lemon Meringue" });
+    await cycle();
+    const pills = (root: string) => [...screen.el.querySelectorAll(`${root} a.ref`)].map((a) => `${a.querySelector(".ref-icon svg") ? "[icon]" : ""}${a.textContent}`);
+    await vi.waitFor(() => expect(pills(".prose")).toEqual(["[icon]Lemon Meringue", "[icon]Call Anna"]));
+    screen.el.querySelector<HTMLAnchorElement>("a.ref")!.click();
+    expect(nav.go).toHaveBeenCalledWith(viewRoute("probe", "people", tart.id));
+
+    await cycle();
+    await vi.waitFor(() => expect(pills(".rich")).toEqual(["[icon]Lemon Meringue", "[icon]Call Anna"]));
+    screen.dispose!();
+  });
+
+  it("lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", async () => {
+    const { host, store, server, call } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.mentions(path, { empty: "Nobody yet" }) });
+    `, [], {
+      collections: { people: { schema: { type: "object" } }, meetups: { schema: { type: "object" } } },
+      references: [{ prefix: "@", collection: "people", title: "name", view: "v" }],
+      links: [{ collection: "meetups", fields: ["refs"], title: "summary", record: "person_ids" }]
+    });
+    server.state.pages.push(
+      { id: "n1", title: "Lunch <3", body: "with [@Anna](aquamarine:probe/r1)", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "n2", title: "Other", body: "with [@Anna](aquamarine:people/r1)", updated_at: "2026-11-01T10:00:00Z" }
+    );
+    server.state.tasks.push({ id: "t1", title: "Call Anna", status: "inbox", record_refs: ["probe/r1"] }, { id: "t2", title: "Unrelated", status: "inbox", record_refs: [] });
+    server.state.events.push({ id: "ev1", title: "Dinner", starts_at: "2026-11-03T18:00:00Z", ends_at: "2026-11-03T20:00:00Z", record_refs: ["probe/r1"] });
+    await call("records.create", "meetups", { person_ids: ["p9"], summary: "Picnic", refs: ["probe/r1"] });
+    await call("records.create", "meetups", { person_ids: ["p9"], summary: "Elsewhere", refs: ["probe/r2"] });
+    const shown = async (path: string) => {
+      const el = document.createElement("div");
+      el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", path)), store), store, "probe");
+      return el;
+    };
+    const r1 = await shown("r1");
+    expect([...r1.querySelectorAll("button[data-note]")].map((b) => `${b.getAttribute("data-note")}:${b.textContent}`)).toEqual(["n1:Lunch <3"]);
+    expect([...r1.querySelectorAll("button[data-ref]")].map((b) => `${b.getAttribute("data-ref")}:${b.textContent}`))
+      .toEqual(["aquamarine/task-t1:Call Anna", "aquamarine/event-ev1:Dinner", "probe/p9:Picnic"]);
+    expect((await shown("r3")).textContent).toBe("Nobody yet");
+    await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
+  });
+
+  it("puts an extension's yearly event on the calendar and lets it change only its own", async () => {
+    const { server, call } = await running("", ["read:calendar", "write:calendar"]);
+    const r1 = crypto.randomUUID();
+    const made = await call("calendar.create", { title: "Anna's birthday", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", all_day: true, recurrence: "yearly", record_id: r1 }) as CalendarEvent;
+    expect(server.state.events.at(-1)).toMatchObject({ extension_id: "probe", record_id: r1, recurrence: "yearly" });
+    expect((await call("calendar.list", { record_id: r1 }) as CalendarEvent[]).map((e) => e.id)).toEqual([made.id]);
+
+    await call("calendar.update", made.id, { location: "Park" });
+    expect(server.state.events.at(-1)).toMatchObject({ title: "Anna's birthday", location: "Park" });
+    await expect(call("calendar.create", { title: "x", starts_at: "2000-03-14T00:00:00Z", ends_at: "2000-03-15T00:00:00Z", recurrence: "weekly" })).rejects.toThrow(/yearly/);
+
+    server.state.events.push({ id: "mine", title: "Dentist", starts_at: "2026-11-03T10:00:00Z", ends_at: "2026-11-03T11:00:00Z" });
+    await expect(call("calendar.delete", "mine")).rejects.toThrow(/no event/);
+    await call("calendar.delete", made.id);
+    expect(server.state.events.map((e: CalendarEvent) => e.id)).toEqual(["mine"]);
+  });
+
+  it("stores an image only as ciphertext and draws it where the view placed it", async () => {
+    const { host, store, server, call } = await running(`
+      aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.image(path.replace("/", "#"), { alt: "Anna" }) + aquamarine.ui.imageInput("photo") });
+    `, []);
+    const photo = `data:image/png;base64,${btoa("not really a png")}`;
+    const handle = await call("files.put", photo) as string;
+    expect(JSON.stringify(server.state.files)).not.toContain(btoa("not really a png"));
+    expect(await call("files.get", handle)).toBe(photo);
+    await expect(call("files.put", "data:text/html;base64,PGI+")).rejects.toThrow(/PNG, JPEG/);
+
+    const el = document.createElement("div");
+    el.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "v", handle.replace("#", "/"))), store), store, "probe");
+    expect(el.querySelector("img")!.getAttribute("src")).toBe(photo);
+    expect(el.querySelector("img")!.getAttribute("alt")).toBe("Anna");
+    expect(el.querySelector("input[type=file][data-image-input]")).not.toBeNull();
+    expect(el.querySelector<HTMLInputElement>("input[type=hidden]")!.name).toBe("photo");
+
+    await call("files.delete", handle);
+    expect(server.state.files).toEqual([]);
+  });
+
+  it("shows a reference whose record cannot be read as not available", async () => {
+    const { store, server } = await running("", [], { collections: { people: { schema: { type: "object" } } }, references: [{ prefix: "@", collection: "people", title: "name", view: "people" }] });
+    server.state.pages.push({ id: "n1", title: "Met", body: "Lunch with [@Anna](aquamarine:probe/gone) and [@Bo](aquamarine:unknown/x1)", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const screen = pageScreen(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    document.body.append(screen.el);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["Not available", "Not available"]));
+    screen.dispose!();
   });
 });
 

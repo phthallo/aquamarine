@@ -15,13 +15,17 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api } from "../api";
+import { Api, ApiError } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { Page, Task } from "../types";
+import type { CalendarEvent, Page, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
+import { referenceLabel } from "../references";
+import { coreLabel, notesLinking, parseCoreRef, type Backlink } from "../links";
+import { linkIndexFor, refsIn } from "../link_index";
+import * as cc from "../collection_crypto";
 
 const CODE_LIMIT = 512 * 1024;
 const RENDER_LIMIT = 200 * 1024;
@@ -37,6 +41,8 @@ const VIEW_PATH = /^([\w-]+(\/[\w-]+)*)?$/;
 const FOLDER = ".aquamarine/extensions";
 const KIND = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROUTE = /^[\w-]+(\/[\w-]+)*$/;
+const REFERENCE_LIMIT = 8;
+const LINK_SCAN_LIMIT = 500;
 
 export type Source = "index" | "folder";
 
@@ -51,6 +57,9 @@ export interface Installed {
 export interface WidgetEntry { extensionId: string; kind: string; name: string }
 export interface CommandEntry { extensionId: string; extensionName: string; id: string; name: string }
 export interface ViewEntry { extensionId: string; id: string; name: string; icon: string }
+export type ReferenceEntry = Manifest["references"][number] & { extensionId: string; extensionName: string };
+// `saved` is the name written into the note when it must not be the title.
+export interface ReferenceMatch { id: string; title: string; subtitle: string | null; saved?: string }
 // What a view's action may answer: a path in the same view to open, and a
 // status line, optionally with a button that runs another action.
 export interface ViewResult { go?: string; toast?: string | { text?: string; undo?: { action?: string; value?: unknown; label?: string } } }
@@ -334,7 +343,9 @@ export class ExtensionHost extends EventTarget {
 
   // Index pages and extension files are fetched without the user's token.
   private async fetchOk(url: string) {
-    const response = await this.fetchFn(url, { headers: { Accept: "application/json, text/javascript" } });
+    // Static hosts often send no Cache-Control, and the web view would then
+    // keep offering a stale index and never show an update.
+    const response = await this.fetchFn(url, { cache: "no-cache", headers: { Accept: "application/json, text/javascript" } });
     if (!response.ok) throw new Error(`${url} answered ${response.status}`);
     return response;
   }
@@ -358,6 +369,21 @@ export class ExtensionHost extends EventTarget {
     this.errors.delete(id);
     this.start(id);
     this.changed();
+  }
+
+  // Scopes an enabled extension's manifest asks for beyond its token's, as
+  // after an update; it does not start until they are granted.
+  missingScopes(id: string) {
+    const ext = this.installed.get(id);
+    if (!ext || !this.list(this.enabledKey).includes(id)) return [];
+    const granted = this.list(this.key("ext_scopes", id));
+    return ext.manifest.scopes.filter((s) => !granted.includes(s));
+  }
+
+  // A new token with the manifest's scopes in place of the old one.
+  async grantScopes(id: string) {
+    await this.disable(id);
+    await this.enable(id);
   }
 
   // Stops the extension and revokes its token on the server.
@@ -400,8 +426,11 @@ export class ExtensionHost extends EventTarget {
     const { manifest } = ext;
     const granted = this.list(this.key("ext_scopes", id));
     const added = manifest.scopes.filter((s) => !granted.includes(s));
-    if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")}; disable and enable it again to allow that.`); return; }
+    if (added.length) { this.errors.set(id, `It now asks for ${added.join(", ")} and stays off until you choose Allow access.`); return; }
     const api = new Api({ server: this.store.server!, token, account: this.store.accountId, fetch: this.store.fetchFn });
+    // An extension granted notes or calendar access reads and writes them
+    // decrypted, as the app does; the keys never enter its frame.
+    api.sealing = this.store.api.sealing;
     const sandbox = this.makeSandbox(ext.code, {
       manifest: { id: manifest.id, name: manifest.name, version: manifest.version, collections: Object.fromEntries(Object.entries(manifest.collections).map(([name, c]) => [name, c.schema])) },
       methods: Object.keys(METHOD_SCOPES), appVersion: APP_VERSION, apiVersion: API_VERSION
@@ -592,6 +621,111 @@ export class ExtensionHost extends EventTarget {
     }
   }
 
+  // References -----------------------------------------------------------------
+
+  // What running extensions let notes refer to, in the order they started.
+  references(): ReferenceEntry[] {
+    return [...this.running.values()].flatMap((ext) => ext.manifest.references.map((r) => ({ ...r, extensionId: ext.manifest.id, extensionName: ext.manifest.name })));
+  }
+
+  // The claim a reference link belongs to: the one whose prefix starts its
+  // label, else the extension's first.
+  referenceFor(extensionId: string, label: string): ReferenceEntry | null {
+    const claims = this.references().filter((r) => r.extensionId === extensionId);
+    return claims.find((r) => label.startsWith(r.prefix)) || claims[0] || null;
+  }
+
+  // Records whose text matches `query`, for the picker. The host reads them
+  // as the extension, so an encrypted collection is searched on the device.
+  async findReferences(entry: ReferenceEntry, query: string): Promise<ReferenceMatch[]> {
+    const ext = this.running.get(entry.extensionId);
+    if (!ext) return [];
+    const rows = await HANDLERS["records.list"].call(this, ext, [entry.collection, { query: query.trim() || undefined, limit: REFERENCE_LIMIT }]) as StoredRecord[];
+    const text = (data: Record<string, unknown> | undefined, key: string | null) => (key && typeof data?.[key] === "string" ? (data[key] as string).trim() : "");
+    return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+      const title = text(row.data, entry.title);
+      return title ? [{ id: row.id, title, subtitle: text(row.data, entry.subtitle) || null }] : [];
+    });
+  }
+
+  // One of an extension's images as a data: URL, for the app to draw where
+  // the view placed `ui.image`.
+  // With `size`, a thumbnail that small is kept instead of the whole image,
+  // so a long list holds small pictures.
+  async image(extensionId: string, handle: string, size?: number): Promise<string> {
+    const thumbKey = `${extensionId} ${handle} ${size}`;
+    const hit = size ? THUMB_CACHE.get(thumbKey) : cached(extensionId, handle);
+    if (hit) return hit;
+    let full = cached(extensionId, handle);
+    if (!full) {
+      const row = await this.store.api.get<{ ciphertext: string }>(`/extensions/${extensionId}/files/${fileHandle(handle).fileId}`);
+      full = await openImage(extensionId, handle, row.ciphertext);
+      if (!size) return remember(extensionId, handle, full);
+    }
+    const thumb = await thumbnail(full, size!);
+    return thumb === full ? full : keep(THUMB_CACHE, THUMB_CACHE_SIZE, thumbKey, thumb);
+  }
+
+  // Notes that refer to an extension's record: the server finds them in the
+  // bodies it can read, this device in the encrypted bodies it decrypted.
+  async mentioning(extensionId: string, recordId: string): Promise<Page[]> {
+    return notesLinking(this.store, `${extensionId}/${recordId}`);
+  }
+
+  // Records of running extensions that link `ref`, through the fields their
+  // manifest's `links` name. Each collection is read as its extension, so
+  // encrypted records are searched on the device; only the newest
+  // LINK_SCAN_LIMIT of each are looked at.
+  async recordsLinking(ref: string): Promise<Backlink[]> {
+    const found = await Promise.all([...this.running.values()].flatMap((ext) => ext.manifest.links.map(async (link) => {
+      // What one record links and how its backlink reads, or null when it
+      // names no record to show.
+      const entry = (id: string, data: Record<string, unknown>) => {
+        const target = link.record ? [data[link.record]].flat()[0] : id;
+        if (typeof target !== "string" || !/^[\w-]{1,64}$/.test(target)) return null;
+        const title = typeof data[link.title] === "string" ? (data[link.title] as string).replace(/\s+/g, " ").trim() : "";
+        const label = title.length > 80 ? `${title.slice(0, 79)}…` : title || ext.manifest.name;
+        return { refs: link.fields.flatMap((f) => refsIn(data[f])), target: `${ext.manifest.id}/${target}`, label };
+      };
+      const keys = await this.collectionKeys(ext, link.collection);
+      if (keys) {
+        const rows = await linkIndexFor(this.store).linking({
+          key: `${ext.manifest.id}/${link.collection} ${JSON.stringify(link)}`,
+          api: ext.api,
+          path: recordsPath(ext, link.collection),
+          extensionId: ext.manifest.id,
+          collection: link.collection,
+          keys,
+          entry
+        }, ref).catch(() => []);
+        return rows.map((e) => ({ ref: e.target, label: e.label, kind: "record" as const }));
+      }
+      const rows = await (HANDLERS["records.list"].call(this, ext, [link.collection, { limit: LINK_SCAN_LIMIT }]) as Promise<StoredRecord[]>).catch(() => []);
+      return (Array.isArray(rows) ? rows : []).flatMap((row) => {
+        const e = entry(row.id, row.data || {});
+        return e && e.refs.includes(ref) ? [{ ref: e.target, label: e.label, kind: "record" as const }] : [];
+      });
+    })));
+    return found.flat();
+  }
+
+  // The current label of a linked record, or null when it cannot be read:
+  // the extension is off, the record is gone, or its key is locked.
+  async currentReferenceLabel(extensionId: string, recordId: string, label: string): Promise<string | null> {
+    const core = parseCoreRef(`${extensionId}/${recordId}`);
+    if (core) return coreLabel(this.store, core.kind, core.id);
+    const entry = this.referenceFor(extensionId, label);
+    const ext = this.running.get(extensionId);
+    if (!entry || !ext) return null;
+    try {
+      const row = await HANDLERS["records.get"].call(this, ext, [entry.collection, recordId]) as StoredRecord | null;
+      const title = row?.data?.[entry.title];
+      return typeof title === "string" && title.trim() ? referenceLabel(entry.prefix, title.trim()) : null;
+    } catch {
+      return null;
+    }
+  }
+
   // API ------------------------------------------------------------------------
 
   // Checks the scope, then runs the method. Public so tests can call it as
@@ -657,6 +791,7 @@ const HANDLERS: Record<string, Handler> = {
   "notes.list"() { return this.store.pageList.map(withoutBody); },
   "notes.get"(ext, [pageId]) { return this.fetchPage(ext, id(pageId)); },
   "notes.search"(_ext, [query]) { return this.store.localSearch(str(query, "query")).pages.map(withoutBody); },
+  async "notes.mentioning"(ext, [recordId]) { return (await this.mentioning(ext.manifest.id, id(recordId))).map(withoutBody); },
   async "notes.create"(ext, [attrs]) {
     const a = pick(attrs, ["title", "body"], "note");
     const page = await ext.api.createPage(str(a.title, "title"), typeof a.body === "string" ? a.body : "");
@@ -690,6 +825,29 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "tasks.complete"(ext, [taskId]) { return this.adoptTask(await ext.api.completeTask(id(taskId))); },
   async "tasks.reopen"(ext, [taskId]) { return this.adoptTask(await ext.api.reopenTask(id(taskId))); },
+  // Calendar events go through the app's own session, which seals their
+  // text when the workspace encrypts its calendar; the host keeps each
+  // extension to its own events.
+  async "calendar.list"(ext, [options]) {
+    const o = options == null ? {} : obj(options, "options");
+    return this.store.api.extensionEvents(ext.manifest.id, o.record_id == null ? {} : { record_id: id(o.record_id) });
+  },
+  async "calendar.create"(ext, [attrs]) {
+    const a = eventAttrs(attrs);
+    str(a.title, "title");
+    return this.store.api.createEvent({ location: "", meeting_url: "", ...a, extension_id: ext.manifest.id });
+  },
+  async "calendar.update"(ext, [eventId, attrs]) {
+    const current = await ownEvent(this.store, ext, eventId);
+    const a = eventAttrs(attrs);
+    const text = ["title", "location", "meeting_url"].some((f) => f in a)
+      ? { title: current.title, location: current.location ?? "", meeting_url: current.meeting_url ?? "", record_refs: current.record_refs ?? [] }
+      : {};
+    return this.store.api.updateEvent(current.id, { ...text, ...a });
+  },
+  async "calendar.delete"(ext, [eventId]) {
+    await this.store.api.deleteEvent((await ownEvent(this.store, ext, eventId)).id);
+  },
   "routines.list"() { return this.store.routineList; },
   "routines.get"(_ext, [routineId]) {
     const routine = this.store.routines.get(id(routineId));
@@ -747,7 +905,9 @@ const HANDLERS: Record<string, Handler> = {
     return rows;
   },
   async "records.get"(ext, [name, recordId]) {
-    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`);
+    const row = await ext.api.get<StoredRecord>(`${recordsPath(ext, name)}/${id(recordId)}`).catch((e) => {
+      throw e instanceof ApiError && e.status === 404 ? new Error("not found") : e;
+    });
     const keys = await this.collectionKeys(ext, name) ?? (row?.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   },
@@ -769,7 +929,23 @@ const HANDLERS: Record<string, Handler> = {
     const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version });
     return withData(row, merged);
   },
-  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); }
+  async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); },
+  async "files.put"(ext, [image]) {
+    const sealed = await sealImage(ext.manifest.id, image);
+    await ext.api.post(filesPath(ext), { id: sealed.fileId, ciphertext: sealed.ciphertext });
+    remember(ext.manifest.id, sealed.handle, image as string);
+    return sealed.handle;
+  },
+  async "files.get"(ext, [handle]) {
+    const hit = cached(ext.manifest.id, handle);
+    if (hit) return hit;
+    const row = await ext.api.get<{ ciphertext: string }>(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
+    return remember(ext.manifest.id, handle as string, await openImage(ext.manifest.id, handle, row.ciphertext));
+  },
+  async "files.delete"(ext, [handle]) {
+    await ext.api.delete(`${filesPath(ext)}/${fileHandle(handle).fileId}`);
+    forgetImage(ext.manifest.id, handle);
+  }
 };
 
 // A toast is plain text the app shows itself; its button can only run one
@@ -786,6 +962,106 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
 
 function withData({ ciphertext: _c, key_version: _k, ...row }: StoredRecord, data: Record<string, unknown>) {
   return { ...row, data };
+}
+
+const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "recurrence", "record_id", "tags"];
+function eventAttrs(attrs: unknown) {
+  const a = pick(attrs, EVENT_FIELDS, "event") as Partial<CalendarEvent>;
+  if (a.recurrence != null && a.recurrence !== "yearly") throw new Error("recurrence must be \"yearly\" or null");
+  if (a.record_id != null) id(a.record_id);
+  return a;
+}
+
+async function ownEvent(store: Store, ext: Running, eventId: unknown) {
+  const wanted = str(eventId, "id");
+  // By id, since the list of all of an extension's events stops at 200.
+  const event = (await store.api.extensionEvents(ext.manifest.id, { id: wanted })).find((e) => e.id === wanted);
+  if (!event) throw new Error(`${ext.manifest.name} has no event ${JSON.stringify(eventId)}`);
+  return event;
+}
+
+// Files: images only, each encrypted under a key of its own that lives in
+// the extension's record as part of the handle (`<fileId>#<key>`).
+const IMAGE_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+const IMAGE_TYPE = /^image\/(?:png|jpeg|webp|gif)$/;
+const FILE_HANDLE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})$/i;
+const MAX_FILE_BYTES = 1024 * 1024;
+const fileAad = (extensionId: string, fileId: string) => `file|${extensionId}|${fileId}`;
+const filesPath = (ext: Running) => `/extensions/${ext.manifest.id}/files`;
+
+function fileHandle(value: unknown) {
+  const m = typeof value === "string" ? FILE_HANDLE.exec(value) : null;
+  if (!m) throw new Error("not a file handle from files.put");
+  return { fileId: m[1].toLowerCase(), key: cc.decode(m[2]) };
+}
+
+async function sealImage(extensionId: string, image: unknown) {
+  const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
+  if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
+  const body = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  if (body.length > MAX_FILE_BYTES) throw new Error("the image is larger than 1 MB");
+  const head = new TextEncoder().encode(`${m[1]}\n`);
+  const plain = new Uint8Array(head.length + body.length);
+  plain.set(head);
+  plain.set(body, head.length);
+  const fileId = crypto.randomUUID();
+  const key = cc.randomBytes(cc.KEY_BYTES);
+  return { fileId, handle: `${fileId}#${cc.encode(key)}`, ciphertext: await cc.encrypt(key, plain, fileAad(extensionId, fileId)) };
+}
+
+async function openImage(extensionId: string, handle: unknown, ciphertext: string) {
+  const { fileId, key } = fileHandle(handle);
+  const plain = await cc.decryptBytes(key, ciphertext, fileAad(extensionId, fileId));
+  const split = plain.indexOf(10);
+  const type = new TextDecoder().decode(plain.subarray(0, Math.max(split, 0)));
+  if (split < 0 || !IMAGE_TYPE.test(type)) throw new Error("the file is not an image");
+  let s = "";
+  for (let i = split + 1; i < plain.length; i += 0x8000) s += String.fromCharCode(...plain.subarray(i, i + 0x8000));
+  return `data:${type};base64,${btoa(s)}`;
+}
+
+// Opened images by extension and handle: a view draws again after every
+// action. Keyed by extension too, so a handle copied into another extension
+// does not skip the server's check.
+const IMAGE_CACHE = new Map<string, string>();
+const IMAGE_CACHE_SIZE = 100;
+// Thumbnails are a few kilobytes each, so a whole list of them fits.
+const THUMB_CACHE = new Map<string, string>();
+const THUMB_CACHE_SIZE = 2000;
+const cached = (extensionId: string, handle: unknown) => IMAGE_CACHE.get(`${extensionId} ${handle}`);
+function remember(extensionId: string, handle: string, url: string) {
+  return keep(IMAGE_CACHE, IMAGE_CACHE_SIZE, `${extensionId} ${handle}`, url);
+}
+function keep(cache: Map<string, string>, limit: number, key: string, url: string) {
+  cache.set(key, url);
+  if (cache.size > limit) cache.delete(cache.keys().next().value!);
+  return url;
+}
+function forgetImage(extensionId: string, handle: unknown) {
+  IMAGE_CACHE.delete(`${extensionId} ${handle}`);
+  for (const key of THUMB_CACHE.keys()) if (key.startsWith(`${extensionId} ${handle} `)) THUMB_CACHE.delete(key);
+}
+
+// The shorter side is drawn at twice `size`, sharp on high-density screens
+// and when cropped to a circle; the whole image is used when it cannot be
+// drawn.
+async function thumbnail(url: string, size: number) {
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, (size * 2) / Math.min(img.naturalWidth, img.naturalHeight));
+    if (scale === 1) return url;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return url;
+    context.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } catch {
+    return url;
+  }
 }
 
 // Only the extension's own declared collections, so a name never reaches

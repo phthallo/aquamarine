@@ -152,6 +152,33 @@ describe("workspace", () => {
     expect(ws.layout.tabs[0].route).toBe("today");
   });
 
+  it("opens the other workspace's saved active tab after a switch and saves nothing into it", async () => {
+    const first = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "page/p1" }], active: 0 } } });
+    const second = fakeServer({ accountId: "a2", preferences: { layout: { tabs: [{ route: "routines" }], active: 0 } } });
+    const fetch = (url, init) => (init?.headers?.["X-Aquamarine-Account"] === "a2" ? second : first).fetch(url, init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    const went = [];
+    const ws = workspace(store, { ...nav, go: (p) => went.push(p) }, { onTabChange() {}, restoreTab: true });
+    await store.refresh();
+    ws.update();
+    ws.setRoute("page/p1");
+    ws.setRoute("page/p2");
+
+    store.switchWorkspace("a2");
+    ws.update();
+    // The old page stays on screen until the workspace loads.
+    ws.setRoute("page/p2");
+    // The switch starts loading the new workspace itself.
+    await wait(50);
+    ws.update();
+    expect(went).toEqual(["routines"]);
+    expect(ws.layout.tabs).toEqual([{ route: "routines" }]);
+    await wait(450);
+    const saved = second.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").map((r) => r.body.preferences.layout.tabs);
+    expect(saved.flat().map((t) => t.route)).not.toContain("page/p2");
+    store.stop();
+  });
+
   it("splits on a body drop and stacks as a tab on a header drop", async () => {
     const { store, ws } = await setup({ root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }], sizes: [0.3, 0.7] }, tabs: [{ route: "today" }, { route: "page/p2" }], active: 0 });
     ws.setRoute("today");

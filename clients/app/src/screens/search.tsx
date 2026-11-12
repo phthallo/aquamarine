@@ -35,7 +35,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string }) {
     setSearching(true);
     timer = setTimeout(async () => {
       try {
-        const next = await props.store.api.search(q.trim());
+        const next = await props.store.search(q.trim());
         if (mine === generation) { setResults(next); setError(""); }
       } catch (e) {
         if (mine !== generation) return;

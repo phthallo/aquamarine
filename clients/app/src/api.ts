@@ -4,6 +4,7 @@ import type {
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
+import type { Sealing } from "./sealing";
 
 export class ApiError extends Error {
   status: number;
@@ -44,6 +45,10 @@ export interface SignInResult {
   accounts?: Me["accounts"];
 }
 
+// An encrypted page's text for publishing: `link_targets` maps each
+// lowercased [[link]] to the note it goes to.
+export interface PublishedText { title: string; body: string; link_targets: Record<string, string> }
+
 // JSON client for /api/v1. Device tokens come from the sign-in flow; the
 // workspace goes in a header so one token serves every workspace.
 export class Api {
@@ -52,6 +57,9 @@ export class Api {
   account: string | null;
   fetch: Fetch;
   onUnauthenticated: ((e: ApiError) => void) | null;
+  // Opens encrypted pages and events in every response and seals what
+  // page and event writes send; the store's own Api has one.
+  sealing: Sealing | null = null;
 
   constructor({ server, token = null, account = null, fetch: fetchFn = globalThis.fetch.bind(globalThis), onUnauthenticated = null }: ApiOptions) {
     this.server = server;
@@ -97,12 +105,14 @@ export class Api {
     const response = await this.request(method, path, options);
     if (response.status === 204) return null as T;
     const text = await response.text();
+    let json: T;
     try {
-      return (text ? JSON.parse(text) : null) as T;
+      json = (text ? JSON.parse(text) : null) as T;
     } catch {
       // A proxy or error page answered instead of the API.
       throw new ApiError(response.status, `Unexpected reply from ${this.server} (${response.status})`);
     }
+    return this.sealing ? this.sealing.open(json) : json;
   }
 
   get<T = any>(path: string, query?: Query) { return this.send<T>("GET", path, { query }); }
@@ -150,9 +160,25 @@ export class Api {
   // Days from `from` to `to` inclusive (YYYY-MM-DD), at most 31.
   calendar(from: string, to: string) { return this.get<Calendar>("/calendar", { from, to }); }
   taggedEvents(tag: string) { return this.get<CalendarEvent[]>("/calendar_events", { tag }); }
-  createEvent(attrs: Partial<CalendarEvent>) { return this.post<CalendarEvent>("/calendar_events", attrs); }
-  updateEvent(id: string, attrs: Partial<CalendarEvent>) { return this.patch<CalendarEvent>(`/calendar_events/${id}`, attrs); }
+  event(id: string) { return this.get<CalendarEvent>(`/calendar_events/${id}`); }
+  // Plain events only: the device's link index finds the encrypted ones.
+  eventsLinking(ref: string) { return this.get<CalendarEvent[]>("/calendar_events", { reference: ref }); }
+  // An encrypted event's id is bound into its ciphertext, so this device picks it.
+  async createEvent(attrs: Partial<CalendarEvent>) {
+    const id = (await this.sealing?.encrypts("calendar_events")) ? crypto.randomUUID() : null;
+    return this.post<CalendarEvent>("/calendar_events", id ? { ...(await this.sealing!.event(id, attrs)), id } : attrs);
+  }
+  // `external`: the event came from a connected calendar, whose text stays plain.
+  async updateEvent(id: string, attrs: Partial<CalendarEvent>, external = false) {
+    return this.patch<CalendarEvent>(`/calendar_events/${id}`, this.sealing ? await this.sealing.event(id, attrs, external) : attrs);
+  }
   deleteEvent(id: string) { return this.delete(`/calendar_events/${id}`); }
+  extensionEvents(extensionId: string, only: { record_id?: string; id?: string } = {}) {
+    const query: Record<string, string> = { extension_id: extensionId };
+    if (only.record_id) query.record_id = only.record_id;
+    if (only.id) query.id = only.id;
+    return this.get<CalendarEvent[]>("/calendar_events", query);
+  }
   changes(since: number) { return this.get<{ cursor: number; changes: Change[]; more?: boolean }>("/changes", { since: String(since) }); }
   search(q: string) { return this.get<SearchResults>("/search", { q }); }
   // The week holding `date` (YYYY-MM-DD); this week without one.
@@ -162,6 +188,7 @@ export class Api {
 
   // Records
   tasks() { return this.get<Task[]>("/tasks"); }
+  tasksLinking(ref: string) { return this.get<Task[]>("/tasks", { reference: ref }); }
   // Archived projects come too, so the projects screen can restore them.
   projects() { return this.get<Project[]>("/projects", { archived: "1" }); }
   project(id: string) { return this.get<Project>(`/projects/${id}`); }
@@ -173,22 +200,38 @@ export class Api {
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   // Archived pages come too, so the pages screen can restore them.
   pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
+  // Notes that refer to an extension's record, "<extension>/<record id>".
+  pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }
-  createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page") {
-    return this.post<Page>("/pages", { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) });
+  async createPage(title: string, body: string, parentId?: string | null, kind: PageKind = "page") {
+    const attrs = { title, body, kind, ...(parentId ? { parent_id: parentId } : {}) };
+    if (!this.sealing || !(await this.sealing.encrypts("pages"))) return this.post<Page>("/pages", attrs);
+    const id = crypto.randomUUID();
+    return this.post<Page>("/pages", { ...(await this.sealing.page(id, attrs, {})), id });
   }
-  updatePage(id: string, attrs: Partial<Page>) { return this.patch<Page>(`/pages/${id}`, attrs); }
+  // `tags`: the page's tags before this write, kept beside those parsed from an encrypted body.
+  async updatePage(id: string, attrs: Partial<Page>, tags: string[] = []) {
+    if (!this.sealing || !("title" in attrs || "body" in attrs) || !(await this.sealing.encrypts("pages"))) return this.patch<Page>(`/pages/${id}`, attrs);
+    // An encrypted title and body are sent together, so the one this write
+    // leaves out comes from the server's copy, not from a stale local one.
+    const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
+    return this.patch<Page>(`/pages/${id}`, await this.sealing.page(id, attrs, current, tags));
+  }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
   }
   restorePage(id: string) { return this.post<Page>(`/pages/${id}/restore`); }
   publication(pageId: string) { return this.get<Publication>(`/pages/${pageId}/publication`); }
-  publicationCheck(pageId: string) { return this.get<{ items: PublicationCheckItem[] }>(`/pages/${pageId}/publication/check`); }
+  // `text`: an end-to-end encrypted page's text, which the server cannot read.
+  publicationCheck(pageId: string, text?: PublishedText) {
+    const path = `/pages/${pageId}/publication/check`;
+    return text == null ? this.get<{ items: PublicationCheckItem[] }>(path) : this.post<{ items: PublicationCheckItem[] }>(path, text);
+  }
   // Snapshots the page as it is now. Links that will go grey need
   // `confirm`, or the server answers 409.
-  publish(pageId: string, settings: PublicationSettings, confirm: boolean) {
-    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm } });
+  publish(pageId: string, settings: PublicationSettings, confirm: boolean, text?: PublishedText) {
+    return this.send<Publication>("PUT", `/pages/${pageId}/publication`, { body: { ...settings, confirm, ...text } });
   }
   // Changes settings and keeps the snapshot.
   updatePublication(pageId: string, settings: PublicationSettings) { return this.patch<Publication>(`/pages/${pageId}/publication`, settings); }
@@ -352,7 +395,15 @@ export class Api {
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   aiConversation(id: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`); }
   deleteAiConversation(id: string) { return this.delete(`/ai/runs/${id}`); }
-  applyAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/apply`); }
+  // A proposed event on an encrypted calendar is encrypted here, under an id this device picks.
+  async applyAiAction(action: AiAction) {
+    if (action.tool !== "events_create" || !(await this.sealing?.encrypts("calendar_events"))) {
+      return this.post<AiAction>(`/ai/actions/${action.id}/apply`);
+    }
+    const id = crypto.randomUUID();
+    const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
+    return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: { id, ciphertext, key_version } });
+  }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }

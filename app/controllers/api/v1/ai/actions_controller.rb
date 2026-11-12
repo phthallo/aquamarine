@@ -15,13 +15,14 @@ class Api::V1::Ai::ActionsController < Api::V1::Ai::BaseController
   end
 
   def apply
-    render json: ::Ai::Executor.new(@action).apply!.as_json
+    render json: ::Ai::Executor.new(@action).apply!(sealed: sealed_event).as_json
   end
 
   def reject
     @action.with_lock do
       raise ::Ai::Executor::Refused, "This change was already #{@action.status}." unless @action.status == "proposed"
       @action.update!(status: "rejected")
+      @action.forget_sealed_text! if @action.tool == "events_create" && account.core_install&.encrypted?("calendar_events")
     end
     render json: @action.as_json
   end
@@ -34,6 +35,15 @@ class Api::V1::Ai::ActionsController < Api::V1::Ai::BaseController
 
   def actions
     AiAction.where(user: Current.user, account: account)
+  end
+
+  # An event the app encrypted when accepting it; its id is bound into the ciphertext.
+  def sealed_event
+    sealed = params[:sealed] or return
+    sealed = sealed.permit(:id, :ciphertext, :key_version)
+    raise ActionController::BadRequest, "sealed.id must be a UUID" unless sealed[:id].to_s.match?(Api::V1::ExtensionRecordsController::UUID)
+    raise ActionController::BadRequest, "sealed needs ciphertext and key_version" if sealed[:ciphertext].blank? || sealed[:key_version].blank?
+    sealed.to_h.symbolize_keys
   end
 
   def set_action

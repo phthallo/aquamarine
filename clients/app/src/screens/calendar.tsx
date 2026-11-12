@@ -13,8 +13,11 @@ import { moveTask } from "../task_drop";
 import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
+import { openRecord } from "./open_reference";
 import { autoplan } from "./tasks";
-import { Clock, Ellipsis, MapPin, Tag, Trash2, Video } from "lucide-solid";
+import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
+import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
+import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
@@ -188,6 +191,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   };
   const open = (item: Item) => {
     if (item.kind === "task") props.nav.task(item.task.id);
+    else if (item.event.extension_id && item.event.record_id) openRecord(props.store, props.nav, item.event.extension_id, item.event.record_id);
     else editEvent({ event: item.event });
   };
   // Pressing on a column's empty space and dragging selects the quarter hours
@@ -457,6 +461,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
+  const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
@@ -507,15 +512,22 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       all_day: allDay(),
       location: location().trim() || null,
       meeting_url: meetingUrl().trim() || null,
+      record_refs: refs(),
       tags: splitTags(tags())
     };
   }
 
+  // Saves first so edits made in the sheet are not lost on the way out.
+  async function openRef(ref: string) {
+    const parts = refParts(ref);
+    if (parts && await save()) openRecord(props.store, hashNav, parts[0], parts[1]);
+  }
+
   async function save() {
-    if (!title().trim()) { titleInput.focus(); return; }
-    if (!starts() || !ends()) return;
+    if (!title().trim()) { titleInput.focus(); return false; }
+    if (!starts() || !ends()) return false;
     // Checked here because the write may be queued offline.
-    if (new Date(ends()) <= new Date(starts())) { setStatus("The end must be after the start"); return; }
+    if (new Date(ends()) <= new Date(starts())) { setStatus("The end must be after the start"); return false; }
     clearTimeout(parseTimer);
     setStatus("Saving");
     await parseNow();
@@ -523,6 +535,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     if (existing) props.store.updateEvent(existing.id, a);
     else props.store.createEvent(a);
     props.onClose(true);
+    return true;
   }
 
   async function remove() {
@@ -575,6 +588,14 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       </EditorRow>
       <EditorRow icon={<MapPin />}>
         <LocationField store={props.store} prefix="event" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
+      </EditorRow>
+      <EditorRow icon={<Link2 />}>
+        <Field id="event-record_refs" label="Linked">
+          <RecordLinksField store={props.store} id="event-record_refs" self={existing && coreRef("event", existing.id)} value={refs()} onChange={setRefs} onOpen={openRef} />
+        </Field>
+        <Show when={existing}>
+          <LinkedFrom store={props.store} self={coreRef("event", existing!.id)} onOpen={openRef} />
+        </Show>
       </EditorRow>
       <EditorRow icon={<Video />}>
         <Field id="event-meeting_url" label="Meeting link">
