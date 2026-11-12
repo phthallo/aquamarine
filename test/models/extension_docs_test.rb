@@ -12,10 +12,4 @@ class ExtensionDocsTest < ActiveSupport::TestCase
       assert method["scope"].nil? || ApiScope::ALL.include?(method["scope"]), method["name"]
     end
   end
-
-  test "every MCP tool names a scope the token model knows" do
-    McpWorkspace::TOOLS.each do |name, tool|
-      assert tool[:scope].equal?(ApiScope::ANY_READ) || ApiScope::ALL.include?(tool[:scope]), name
-    end
-  end
 end

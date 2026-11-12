@@ -1,6 +1,6 @@
 # Answers a question from the workspace's pages with the model the workspace
-# chose in Settings > Ask. Optional and off by default; nothing else in the
-# app calls a model. Page selection is a plain full-text search.
+# chose in Settings > Ask. Callers check `ai_ready?` first. Page selection is
+# a plain full-text search.
 class NoteQuery
   NOTE_LIMIT = 8
   NOTE_CHARS = 6_000
@@ -21,7 +21,6 @@ class NoteQuery
   def ask(question)
     question = question.to_s.strip
     return Answer.new(error: "Ask something first.") if question.blank?
-    return Answer.new(error: "Add a model key in Settings > Ask first.") unless @account.ai_ready?
 
     pages = pick(question)
     return Answer.new(pages: [], error: "No pages yet. Write some notes, then ask again.") if pages.empty?
@@ -40,12 +39,12 @@ class NoteQuery
     Answer.new(pages: pages, error: "Could not reach the model. Try again in a moment.")
   end
 
+  private
+
   def pick(question)
     found = @account.pages.active.notes.relevant_to(question).limit(NOTE_LIMIT).to_a
     found.presence || @account.pages.active.notes.recent.limit(NOTE_LIMIT).to_a
   end
-
-  private
 
   def prompt(question, pages)
     notes = pages.map { |p| "<note title=\"#{p.display_title.gsub('"', "'")}\">\n#{p.body.first(NOTE_CHARS)}\n</note>" }

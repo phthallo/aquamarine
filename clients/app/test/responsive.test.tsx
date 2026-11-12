@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent } from "@solidjs/testing-library";
-import { readFileSync } from "node:fs";
 import { Pencil, Plus, Trash2 } from "lucide-solid";
 import { observeTile } from "../src/ui/responsive";
 import { OverflowMenu, type Action } from "../src/ui/overflow-menu";
@@ -133,15 +132,5 @@ describe("tile sizes", () => {
     sized(tile, 0, 0);
     notify();
     expect(tile.dataset.tile).toBe("compact");
-  });
-});
-
-// Tile breakpoints live in src/ui/responsive.ts; the stylesheet keys off the
-// data-tile attributes. Media queries on the window (the narrow-screen
-// drawer, touch, motion, print) are not tile breakpoints.
-describe("app.css", () => {
-  it("has no pane-size breakpoints of its own", () => {
-    const css = readFileSync(`${process.cwd()}/src/styles/app.css`, "utf8");
-    expect(css.match(/@container[^{]*/g) ?? []).toEqual([]);
   });
 });

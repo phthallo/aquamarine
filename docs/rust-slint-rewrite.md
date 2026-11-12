@@ -234,7 +234,7 @@ No app code changes.
 
       The TypeScript itself is not refactored, since it is being replaced.
       Result: `docs/rewrite/kit-spec.md`, with 33 open questions.
-- [ ] Test purge, before anything is ported. Scope: the Rails suite (`test/`,
+- [x] Test purge, before anything is ported. Scope: the Rails suite (`test/`,
       about 5.6k lines) and the vitest suite (`clients/app/test/`). Cut tests
       that are:
       - outdated: they cover removed features or old behaviour;
@@ -251,6 +251,10 @@ No app code changes.
       source for the Phase 2 core tests and the Phase 5 contract suite.
       Vitest tests carry over only as behaviour, since their UI code is
       replaced.
+
+      Result: 5 Rails tests and 2 vitest tests cut, 1 Rails test merged into
+      another; the ledger, follow-ups and behaviour map are in
+      [rewrite/test-purge.md](rewrite/test-purge.md).
 - [ ] Behaviour spec: run the `product-description` skill over every feature
       (what the user sees and what happens at each edge, including stopping
       halfway), plus the kept tests. This is the acceptance checklist for the

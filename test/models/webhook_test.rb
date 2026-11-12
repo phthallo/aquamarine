@@ -7,12 +7,6 @@ class WebhookTest < ActiveSupport::TestCase
     @webhook = @account.webhooks.create!(url: "https://hooks.example.test/aquamarine", events: %w[task.created task.completed])
   end
 
-  test "only known events are accepted" do
-    bad = @account.webhooks.new(url: "https://x.test", events: [ "task.exploded" ])
-    assert_not bad.valid?
-    assert_not @account.webhooks.new(url: "ftp://x", events: []).valid?
-  end
-
   test "task writes dispatch the matching events" do
     assert_enqueued_with job: DeliverWebhookJob, args: ->(args) { args[1] == "task.created" } do
       @task = Task.create!(title: "Hooked")

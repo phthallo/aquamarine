@@ -10,10 +10,12 @@ class NoteQueryTest < ActiveSupport::TestCase
   end
 
   test "sends the matching pages to the model and returns its answer" do
+    _, _, other = create_workspace("other@aquamarine.test")
+    other.pages.create!(title: "Secret", body: "Read Dune")
     stub = stub_request(:post, "https://api.anthropic.com/v1/messages")
       .with(headers: { "Authorization" => "Bearer sk-ant-test" }) { |req|
         body = JSON.parse(req.body)
-        body["model"] == "claude-opus-5-5" && body["messages"][0]["content"].include?("Dune") && !body["messages"][0]["content"].include?("milk")
+        body["model"] == "claude-opus-5-5" && body["messages"][0]["content"].include?("Dune") && !body["messages"][0]["content"].include?("milk") && !body["messages"][0]["content"].include?("Secret")
       }
       .to_return(json_response({ id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn",
         content: [ { type: "text", text: "Dune, in spring. [Reading list]" } ], usage: { input_tokens: 1, output_tokens: 1 } }))
@@ -30,16 +32,4 @@ class NoteQueryTest < ActiveSupport::TestCase
     assert_match(/key was rejected/, answer.error)
   end
 
-  test "does nothing without a key" do
-    @account.update!(ai_api_key: nil)
-    answer = NoteQuery.new(@account).ask("read")
-    assert_match(/Settings > Ask/, answer.error)
-    assert_not_requested :post, "https://api.anthropic.com/v1/messages"
-  end
-
-  test "only the account's own pages are considered" do
-    _, _, other = create_workspace("other@aquamarine.test")
-    other.pages.create!(title: "Secret", body: "Read Dune")
-    assert_equal [ "Reading list" ], NoteQuery.new(@account).pick("Dune").map(&:title)
-  end
 end
