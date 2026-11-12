@@ -2,12 +2,14 @@ pub mod api;
 pub mod crypto;
 mod error;
 pub mod keys;
+pub mod links;
 pub mod markdown;
 pub mod messages;
 pub mod sealed;
 pub mod store;
 pub mod trust;
 mod types;
+pub mod workspace_folder;
 
 pub use error::{Error, Result};
 pub use types::IdentityKey;

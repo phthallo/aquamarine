@@ -371,8 +371,14 @@ wasm now and for iOS once a Mac is available.
       Result: `aquamarine_core::api` round-trips 163 fixtures captured from
       the Rails API (`tests/api/`), and `tests/api.rs` gives every `/api/v1`
       route a fixture or a reason it has none.
-- [ ] Store, sync, workspace folder and link index, ported from `store.ts`,
+- [x] Store, sync, workspace folder and link index, ported from `store.ts`,
       `vault.ts` and `link_index.ts`.
+      Result: `aquamarine_core::store` keeps records, the outbox and
+      change-feed sync with no workspace folder needed; `workspace_folder`
+      mirrors notes through a client-implemented `Folder` (a renamed or
+      deleted file renames or archives its note, import previews first), and
+      `links` resolves links, backlinks and renames on this device
+      (`tests/store.rs`, `tests/workspace_folder.rs`, `tests/links.rs`).
 
 ## Phase 3: `aquamarine-kit`
 

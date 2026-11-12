@@ -275,6 +275,12 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         self.state.borrow().account.clone()
     }
 
+    /// Whether page text written now can be sent: pages are plain, or this
+    /// device holds their key.
+    pub fn can_write_pages(&self) -> bool {
+        !matches!(self.keys.pages(), Encryption::Sealed(None))
+    }
+
     /// Keeps the token of a finished sign-in. Choose a workspace next.
     pub fn sign_in(&self, token: &str) {
         self.state.borrow_mut().token = Some(token.to_string());
