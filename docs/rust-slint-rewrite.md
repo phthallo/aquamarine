@@ -475,8 +475,9 @@ wasm now and for iOS once a Mac is available.
             Result: every route shows "Not built yet" until its screen is
             added; renders and behaviour tests in `tests/ui/app.rs` run
             against a fake server.
-- [ ] Theme editor and importable theme file, plus the upgrade importer for
+- [x] Theme editor and importable theme file, plus the upgrade importer for
       custom CSS (see Themes).
+      Result: the settings Theme tab, JSON theme files, and `aquamarine_core::custom_css`. On a workspace's first open on a device, its custom CSS fills theme tokens and the font where none are saved. The CSS is kept, and the rules that were not carried over are listed on the Theme tab.
 - [ ] Carry over local data from existing installs. Keep the app identifier
       `app.aquamarine.desktop` and the same keyring slot names as
       `clients/app/src-tauri/src/keys/mod.rs` (device keys, identity pin), so
@@ -490,11 +491,9 @@ wasm now and for iOS once a Mac is available.
       `aquamarine.ui` builders emit JSON for the kit renderer rather than
       HTML. Port the three community extensions (`community/word-count`,
       `community/people`, `community/recipes`) and rewrite the SDK docs.
-- [ ] Extension transition: while old Tauri clients exist, the extension
-      index serves each client the build that matches its extension API
-      version (`API_VERSION` in the manifest): HTML builds for old clients
-      and JSON builds for new ones. HTML builds are dropped when the Tauri
-      client is removed.
+- Dropped (owner, 2026-11-13): the extension transition, in which the
+  extension index serves HTML builds to old Tauri clients and JSON builds
+  to new ones. Extensions are published as JSON builds only.
 - [ ] Android build, with keys in Keystore and biometric unlock. Ships
       without screen reader support until Slint's Android backend has it
       (see Web app).
@@ -504,6 +503,8 @@ wasm now and for iOS once a Mac is available.
       today. The Slint client needs its own packaging for the same formats,
       signing, and auto-update. Android ships through an app store; as an
       open source app, F-Droid is an option alongside Google Play.
+      Order (owner, 2026-11-13): rpm and AppImage first; deb and auto-update
+      after.
 - [ ] Check the client performance targets from Phase 0.
 - [ ] Remove the Tauri client once the behaviour spec checklist passes and
       the performance targets are met. The Solid build also serves the web
