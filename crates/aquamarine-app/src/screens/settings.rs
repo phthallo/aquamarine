@@ -27,7 +27,9 @@ mod ai;
 mod ai_history;
 mod ask_key;
 mod connections;
+mod data;
 mod devices;
+mod folder;
 mod members;
 mod passkeys;
 mod tags;
@@ -49,7 +51,7 @@ pub(crate) const TABS: [&str; 12] = [
     "Data",
 ];
 
-const UNBUILT: [&str; 1] = ["Data"];
+const UNBUILT: [&str; 0] = [];
 
 thread_local! {
     // The tab stays chosen while the app runs.
@@ -200,6 +202,8 @@ impl Settings {
         ask_key::show(&window, &self.cx, *name == "Ask");
         let theme = *name == "Theme";
         *self.theme.borrow_mut() = theme.then(|| theme::fill(&window, &self.cx));
+        data::show(&window, &self.cx, *name == "Data");
+        folder::show(&window, &self.cx, workspace);
         let g = window.global::<SettingsState>();
         g.set_tab(index as i32);
         g.set_domains(workspace);

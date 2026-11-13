@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use aquamarine_app::api::{Backend, Reply};
 use aquamarine_app::browser::Browser;
 use aquamarine_app::keychain::{Keychain, MemoryKeychain};
+use aquamarine_app::picker::{Picked, Picker};
 use aquamarine_app::{App, AppWindow, Config, GateState, GateStep, ShellState};
 use aquamarine_core::store::{Method, Request, Response, Unreachable};
 use aquamarine_kit::shortcuts::Os;
@@ -76,12 +77,38 @@ pub struct FakeServer {
     pub answers: RefCell<Vec<(Method, String, u16, Value)>>,
     /// Each web address the app opened in the browser.
     pub opened: RefCell<Vec<String>>,
+    /// What the file dialogs answer; empty or `None` is a cancel.
+    pub picked_files: RefCell<Vec<PathBuf>>,
+    pub picked_folder: RefCell<Option<PathBuf>>,
+    pub save_to: RefCell<Option<PathBuf>>,
+    /// The title of each dialog opened.
+    pub dialogs: RefCell<Vec<String>>,
 }
 
 impl Browser for FakeServer {
     fn open(&self, url: &str) -> Result<(), String> {
         self.opened.borrow_mut().push(url.to_string());
         Ok(())
+    }
+}
+
+impl Picker for FakeServer {
+    fn files(&self, title: &str, _extensions: &[&str]) -> Picked<Vec<PathBuf>> {
+        self.dialogs.borrow_mut().push(title.to_string());
+        let picked = self.picked_files.borrow().clone();
+        Box::pin(async move { picked })
+    }
+
+    fn folder(&self, title: &str) -> Picked<Option<PathBuf>> {
+        self.dialogs.borrow_mut().push(title.to_string());
+        let picked = self.picked_folder.borrow().clone();
+        Box::pin(async move { picked })
+    }
+
+    fn save(&self, title: &str, name: &str) -> Picked<Option<PathBuf>> {
+        self.dialogs.borrow_mut().push(format!("{title}: {name}"));
+        let picked = self.save_to.borrow().clone();
+        Box::pin(async move { picked })
     }
 }
 
@@ -573,6 +600,7 @@ pub fn open_with(
     aquamarine_kit_render::live(|| {
         App::new(Config {
             browser: server.clone(),
+            picker: server.clone(),
             data_dir: dir.0.clone(),
             backend: server,
             keychain,

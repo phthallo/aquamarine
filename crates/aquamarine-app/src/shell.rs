@@ -130,6 +130,12 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     });
     palette::connect(state, window);
     notifications::connect(state, window);
+    let weak = Rc::downgrade(state);
+    state.folder.set_after(Rc::new(move || {
+        if let Some(state) = weak.upgrade() {
+            deliver(&state, false);
+        }
+    }));
 }
 
 fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
@@ -337,6 +343,8 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
             }
         }),
         browser: state.browser.clone(),
+        picker: state.picker.clone(),
+        folder: state.folder.clone(),
     })
 }
 
@@ -421,6 +429,9 @@ fn deliver(state: &Rc<AppState>, synced: bool) {
         notifications::refresh(state);
     }
     state.shell.models.apply(&store, &events);
+    if synced || !events.is_empty() {
+        state.folder.schedule(&store);
+    }
     if let Some(shown) = state.shell.shown.borrow().as_ref() {
         shown.changed(&events);
     }

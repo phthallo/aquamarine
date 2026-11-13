@@ -21,6 +21,11 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # Clears the device key and recovery code from memory once dropped.
 zeroize = "1.9.1"
+# System file and folder dialogs. On Linux, the XDG desktop portal through
+# libdbus loaded at run time, so no GTK and it works on Wayland.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Reading Markdown zips to import and writing the Markdown export.
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 slint-build = { version = "=1.18.1", features = ["experimental-module-builds"] }

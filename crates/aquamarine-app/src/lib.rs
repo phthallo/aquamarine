@@ -16,6 +16,7 @@ mod look;
 pub mod models;
 mod notifications;
 mod palette;
+pub mod picker;
 mod publish;
 pub mod route;
 mod screens;
@@ -26,6 +27,7 @@ mod tag_menu;
 mod task_editor;
 mod task_line;
 mod task_views;
+mod workspace_folder;
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -43,6 +45,7 @@ use crate::api::{Api, Backend, Http};
 use crate::browser::{Browser, SystemBrowser};
 use crate::keychain::{Keychain, SystemKeychain};
 use crate::keys::AppKeys;
+use crate::picker::{Picker, SystemPicker};
 use crate::storage::{AppStorage, Files};
 
 pub type AppStore = Store<AppStorage, Api, AppKeys, SystemClock>;
@@ -64,6 +67,8 @@ pub struct Config {
     pub backend: Rc<dyn Backend>,
     pub keychain: Arc<dyn Keychain>,
     pub browser: Rc<dyn Browser>,
+    /// The file and folder dialogs.
+    pub picker: Rc<dyn Picker>,
     pub os: Os,
 }
 
@@ -76,6 +81,7 @@ impl Config {
             backend: Rc::new(Http::new()),
             keychain: Arc::new(SystemKeychain),
             browser: Rc::new(SystemBrowser),
+            picker: Rc::new(SystemPicker),
             os: Os::current(),
         }
     }
@@ -111,6 +117,11 @@ impl App {
             backend: config.backend,
             keychain: RefCell::new(config.keychain),
             browser: config.browser,
+            picker: config.picker,
+            folder: workspace_folder::WorkspaceFolder::new(
+                Files::new(&config.data_dir),
+                window.as_weak(),
+            ),
             keys: AppKeys::default(),
             store: RefCell::new(None),
             preferences: RefCell::new(Preferences::default()),
@@ -150,6 +161,8 @@ pub(crate) struct AppState {
     backend: Rc<dyn Backend>,
     keychain: RefCell<Arc<dyn Keychain>>,
     browser: Rc<dyn Browser>,
+    picker: Rc<dyn Picker>,
+    folder: Rc<workspace_folder::WorkspaceFolder>,
     keys: AppKeys,
     store: RefCell<Option<Rc<AppStore>>>,
     preferences: RefCell<Preferences>,

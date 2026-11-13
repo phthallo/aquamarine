@@ -1,0 +1,157 @@
+// The Data tab (docs/behaviour/notes/import-and-export.md): "Export" with
+// the JSON and Markdown downloads, and "Import" with "Choose files", whose
+// files are shown as a plan in a dialog before anything is written.
+// `aquamarine_app::screens::settings::data` fills DataState.
+
+import {
+    Heading, SettingsRow, TileSize, Button, ButtonVariant, ControlSize, Dialog, Table,
+    TableColumn, ProgressBar, Notice, NoticeKind,
+} from "@kit/kit.slint";
+
+export global DataState {
+    in property <bool> shown;
+    // "json" or "zip" while that export is prepared.
+    in property <string> preparing;
+    // The chosen files are read and planned.
+    in property <bool> reading;
+
+    // The plan: "4 new notes, 1 overwritten, 2 skipped."
+    in property <string> summary;
+    // File, then what happens to it.
+    in property <[[string]]> plan;
+    in property <int> overwrites;
+    in property <bool> can-apply;
+    // The plan's writes are being sent.
+    in property <bool> sending;
+    in property <float> sent;
+    in property <float> total;
+    // Counts the plans made; each new one opens the dialog.
+    in property <int> plans;
+    in property <int> closes;
+
+    callback download(format: string);
+    callback choose-files();
+    callback apply();
+    callback cancel();
+}
+
+export component DataSettings inherits VerticalLayout {
+    in property <bool> narrow;
+    property <bool> busy: DataState.preparing != "";
+    property <int> plans: DataState.plans;
+    property <int> closes: DataState.closes;
+
+    changed plans => {
+        dialog.show();
+    }
+    changed closes => {
+        dialog.close();
+    }
+
+    spacing: 8px;
+
+    Heading {
+        text: "Export";
+        level: 2;
+    }
+    SettingsRow {
+        label: "Everything as JSON";
+        hint: "Every page, task, project, event, focus session and routine in one file.";
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        Button {
+            label: DataState.preparing == "json" ? "Preparing" : "Download";
+            description: "Everything as JSON";
+            size: ControlSize.small;
+            enabled: !root.busy;
+            clicked => {
+                DataState.download("json");
+            }
+        }
+    }
+    SettingsRow {
+        label: "Pages as Markdown";
+        hint: "A zip of Markdown files that opens in Obsidian, one folder per page with subpages.";
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        Button {
+            label: DataState.preparing == "zip" ? "Preparing" : "Download";
+            description: "Pages as Markdown";
+            size: ControlSize.small;
+            enabled: !root.busy;
+            clicked => {
+                DataState.download("zip");
+            }
+        }
+    }
+
+    Rectangle {
+        height: 16px;
+    }
+    Heading {
+        text: "Import";
+        level: 2;
+    }
+    SettingsRow {
+        label: "Markdown zip or files";
+        hint: "Folders become subpages and a note with the same name as a page updates it.";
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        Button {
+            label: DataState.reading ? "Reading" : DataState.sending ? "Importing" : "Choose files";
+            size: ControlSize.small;
+            enabled: !DataState.reading && !DataState.sending;
+            clicked => {
+                DataState.choose-files();
+            }
+        }
+    }
+
+    dialog := Dialog {
+        label: "Import notes";
+        description: DataState.summary;
+        panel-max-width: 640px;
+        saving: DataState.sending;
+        dismissed => {
+            DataState.cancel();
+        }
+
+        if DataState.overwrites > 0: Notice {
+            kind: NoticeKind.warning;
+            text: DataState.overwrites == 1 ? "1 note will have its text replaced." : DataState.overwrites + " notes will have their text replaced.";
+        }
+        Table {
+            label: "Files to import";
+            tile: root.narrow ? TileSize.compact : TileSize.full;
+            columns: [
+                { title: "File", weight: 3 },
+                { title: "Result", weight: 2 },
+            ];
+            rows: DataState.plan;
+        }
+        if DataState.sending: ProgressBar {
+            label: "Sending";
+            value: DataState.sent;
+            maximum: DataState.total;
+            text: DataState.sent + " of " + DataState.total;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                label: "Cancel";
+                enabled: !DataState.sending;
+                clicked => {
+                    dialog.close();
+                    DataState.cancel();
+                }
+            }
+            Button {
+                label: "Import";
+                variant: ButtonVariant.primary;
+                enabled: DataState.can-apply && !DataState.sending;
+                loading: DataState.sending;
+                clicked => {
+                    DataState.apply();
+                }
+            }
+        }
+    }
+}

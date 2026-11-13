@@ -53,6 +53,8 @@ pub struct Context {
     /// Call after `store.write`, so the change shows before the next sync.
     pub changed: Rc<dyn Fn()>,
     pub browser: Rc<dyn Browser>,
+    pub picker: Rc<dyn crate::picker::Picker>,
+    pub(crate) folder: Rc<crate::workspace_folder::WorkspaceFolder>,
 }
 
 /// A screen while it is shown; dropped when the route changes.

@@ -21,6 +21,8 @@ import { AiSettings, AiSettingsState } from "../settings/ai.slint";
 import { AskKey, AskKeyState } from "../settings/ask_key.slint";
 import { ThemeEditor, SavedThemes } from "../settings/theme.slint";
 import { AccountKey } from "../settings/account_key.slint";
+import { DataSettings, DataState } from "../settings/data.slint";
+import { FolderGroup, FolderState } from "../settings/folder.slint";
 
 // One preference with its control's choices and current value.
 export struct PreferenceRow {
@@ -173,6 +175,12 @@ export component Screen {
                         narrow: root.narrow;
                     }
                     if SettingsState.domains: Domains { }
+                    if FolderState.shown: FolderGroup {
+                        narrow: root.narrow;
+                    }
+                    if DataState.shown: DataSettings {
+                        narrow: root.narrow;
+                    }
                     if SettingsState.account: PasskeysGroup {
                         narrow: root.narrow;
                     }
