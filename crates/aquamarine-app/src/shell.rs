@@ -16,6 +16,7 @@ use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use crate::drops::Drops;
 use crate::models::Models;
 use crate::notifications::{self, Notifications};
+use crate::onboarding;
 use crate::palette::{self, Palette};
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
@@ -263,6 +264,7 @@ pub(crate) fn open(state: &Rc<AppState>) {
     };
     window.set_signed_in(true);
     workspace_changed(state);
+    onboarding::check(state);
     open_pages(state, &window);
     let route = crate::workspace::opened(state);
     navigate(state, route);
@@ -275,6 +277,7 @@ fn close(state: &Rc<AppState>) {
     state.shell.shown.borrow_mut().take();
     state.shell.pages.borrow_mut().take();
     crate::workspace::reset(state);
+    onboarding::hide(state);
     if let Some(window) = state.window.upgrade() {
         window.set_signed_in(false);
     }
@@ -423,6 +426,12 @@ fn deliver(state: &Rc<AppState>, synced: bool) {
             Event::StorageFailed { message } => eprintln!("aquamarine: {message}"),
             _ => {}
         }
+    }
+    if events
+        .iter()
+        .any(|e| matches!(e, Event::ProfileChanged | Event::Reloaded))
+    {
+        onboarding::check(state);
     }
     *state.shell.status.borrow_mut() = store.status();
     if synced || refused {

@@ -1,0 +1,313 @@
+// Onboarding (docs/behaviour/start/profile-and-onboarding.md): "Your
+// workday", "Look" and "First projects" for a workspace that has not
+// finished it, after the "Workspace folder" screen when this device has
+// no folder for it. One per window, in app.slint, over the shell;
+// `aquamarine_app::onboarding` fills OnboardingState.
+
+import { Theme, Region, ButtonVariant, TextTone, NoticeKind } from "@aquamarine_kit";
+import {
+    KitRegion, Button, TextField, Heading, BodyText, Logo, Spinner, Notice, Stack, Checkbox,
+    ProgressBar, SettingsRow, TileSize,
+} from "@kit/kit.slint";
+import { PreferenceControl } from "../fields/preference.slint";
+import { PreferenceRow } from "../screens/settings.slint";
+
+export enum OnboardingStep { workday, look, first, folder }
+
+export global OnboardingState {
+    in property <bool> shown;
+    in-out property <OnboardingStep> step;
+    in property <string> workspace;
+    // The workspace's onboarding state is being read, or could not be.
+    in property <bool> loading;
+    // A call that the buttons wait for.
+    in property <bool> busy;
+    in property <string> error;
+    in property <[PreferenceRow]> workday;
+    in property <[PreferenceRow]> look;
+    in property <[string]> placeholders: ["Work", "Home", "Side project"];
+    in-out property <bool> starter: true;
+
+    callback workday-changed(index: int);
+    callback workday-toggled(index: int, box: int, checked: bool);
+    callback look-changed(index: int);
+    callback project-edited(index: int, text: string);
+    callback next();
+    callback back();
+    callback skip();
+    callback finish();
+    callback retry();
+    callback new-folder();
+    callback use-existing-folder();
+    callback sign-out();
+}
+
+component Rows inherits VerticalLayout {
+    in property <[PreferenceRow]> rows;
+    in property <bool> narrow;
+    callback changed(index: int);
+    callback toggled(index: int, box: int, checked: bool);
+
+    for row[i] in root.rows: SettingsRow {
+        label: row.label;
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+
+        PreferenceControl {
+            label: row.label;
+            kind: row.kind;
+            segments: row.segments;
+            options: row.options;
+            checks: row.checks;
+            selected <=> row.selected;
+            text <=> row.text;
+            changed => {
+                root.changed(i);
+            }
+            toggled(box, on) => {
+                root.toggled(i, box, on);
+            }
+        }
+    }
+}
+
+component Buttons inherits HorizontalLayout {
+    alignment: start;
+    spacing: Theme.space;
+}
+
+component Workday inherits Stack {
+    in property <bool> narrow;
+    alignment: start;
+
+    if OnboardingState.loading: HorizontalLayout {
+        alignment: start;
+        Spinner {
+            label: "Loading";
+            size: 20px;
+        }
+    }
+    if OnboardingState.loading && OnboardingState.error != "": Buttons {
+        Button {
+            label: "Try again";
+            clicked => {
+                OnboardingState.retry();
+            }
+        }
+    }
+    if !OnboardingState.loading: Rows {
+        rows: OnboardingState.workday;
+        narrow: root.narrow;
+        changed(i) => {
+            OnboardingState.workday-changed(i);
+        }
+        toggled(i, box, on) => {
+            OnboardingState.workday-toggled(i, box, on);
+        }
+    }
+    if !OnboardingState.loading: Buttons {
+        Button {
+            label: "Next";
+            variant: ButtonVariant.primary;
+            loading: OnboardingState.busy;
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.next();
+            }
+        }
+
+        Button {
+            label: "Skip for now";
+            variant: ButtonVariant.quiet;
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.skip();
+            }
+        }
+    }
+}
+
+component Look inherits Stack {
+    in property <bool> narrow;
+    alignment: start;
+
+    Rows {
+        rows: OnboardingState.look;
+        narrow: root.narrow;
+        changed(i) => {
+            OnboardingState.look-changed(i);
+        }
+    }
+
+    Buttons {
+        Button {
+            label: "Next";
+            variant: ButtonVariant.primary;
+            clicked => {
+                OnboardingState.next();
+            }
+        }
+
+        Button {
+            label: "Back";
+            variant: ButtonVariant.quiet;
+            clicked => {
+                OnboardingState.back();
+            }
+        }
+
+        Button {
+            label: "Skip for now";
+            variant: ButtonVariant.quiet;
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.skip();
+            }
+        }
+    }
+}
+
+component Folder inherits Stack {
+    alignment: start;
+
+    BodyText {
+        text: "Notes already in a folder are kept.";
+    }
+
+    Buttons {
+        Button {
+            label: "New folder";
+            variant: ButtonVariant.primary;
+            enabled: !OnboardingState.busy && OnboardingState.workspace != "";
+            clicked => {
+                OnboardingState.new-folder();
+            }
+        }
+
+        Button {
+            label: "Use existing folder";
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.use-existing-folder();
+            }
+        }
+
+        Button {
+            label: "Sign out";
+            variant: ButtonVariant.quiet;
+            clicked => {
+                OnboardingState.sign-out();
+            }
+        }
+    }
+}
+
+component First inherits Stack {
+    alignment: start;
+
+    for placeholder[i] in OnboardingState.placeholders: TextField {
+        label: "Project " + (i + 1);
+        hide-label: true;
+        placeholder: placeholder;
+        edited(text) => {
+            OnboardingState.project-edited(i, text);
+        }
+    }
+
+    Checkbox {
+        label: "Add a sample page, routine and two tasks";
+        checked <=> OnboardingState.starter;
+    }
+
+    Buttons {
+        Button {
+            label: "Open workspace";
+            variant: ButtonVariant.primary;
+            loading: OnboardingState.busy;
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.finish();
+            }
+        }
+
+        Button {
+            label: "Back";
+            variant: ButtonVariant.quiet;
+            enabled: !OnboardingState.busy;
+            clicked => {
+                OnboardingState.back();
+            }
+        }
+    }
+}
+
+export component OnboardingHost {
+    property <bool> narrow: root.width < 640px;
+    property <int> index: OnboardingState.step == OnboardingStep.workday ? 0 : OnboardingState.step == OnboardingStep.look ? 1 : 2;
+
+    // Keeps clicks and the pointer off the shell underneath.
+    TouchArea { }
+
+    flick := Flickable {
+        width: root.width;
+        height: root.height;
+        content-height: max(root.height, column.preferred-height);
+
+        KitRegion {
+            region: Region.main;
+            width: root.width;
+            height: flick.content-height;
+
+            column := VerticalLayout {
+                alignment: center;
+                padding: root.narrow ? 16px : 24px;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    Stack {
+                        alignment: start;
+                        width: min(560px, root.width - (root.narrow ? 32px : 48px));
+
+                        HorizontalLayout {
+                            alignment: start;
+                            Logo {
+                                size: 32px;
+                            }
+                        }
+
+                        if OnboardingState.step != OnboardingStep.folder: ProgressBar {
+                            label: "Step " + (root.index + 1) + " of 3";
+                            hide-label: true;
+                            value: root.index + 1;
+                            maximum: 3;
+                        }
+
+                        Heading {
+                            text: OnboardingState.step == OnboardingStep.folder ? "Workspace folder" : OnboardingState.step == OnboardingStep.workday ? "Your workday" : OnboardingState.step == OnboardingStep.look ? "Look" : "First projects";
+                            level: 1;
+                        }
+
+                        BodyText {
+                            text: OnboardingState.workspace;
+                            tone: TextTone.muted;
+                        }
+
+                        if OnboardingState.error != "": Notice {
+                            text: OnboardingState.error;
+                            kind: NoticeKind.error;
+                        }
+
+                        if OnboardingState.step == OnboardingStep.workday: Workday {
+                            narrow: root.narrow;
+                        }
+                        if OnboardingState.step == OnboardingStep.look: Look {
+                            narrow: root.narrow;
+                        }
+                        if OnboardingState.step == OnboardingStep.first: First { }
+                        if OnboardingState.step == OnboardingStep.folder: Folder { }
+                    }
+                }
+            }
+        }
+    }
+}

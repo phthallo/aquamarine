@@ -8,6 +8,7 @@ mod calendar;
 mod fields;
 mod focus;
 mod models;
+mod onboarding;
 mod page;
 mod page_tree;
 mod palette;

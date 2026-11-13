@@ -167,7 +167,7 @@ impl Settings {
             fields.push(PreferenceField::of(field, &value));
             drawn.push(value);
         }
-        let rows: Vec<PreferenceRow> = fields.iter().zip(&drawn).map(|(f, v)| row(f, v)).collect();
+        let rows: Vec<PreferenceRow> = fields.iter().zip(&drawn).map(|(f, v)| f.row(v)).collect();
         self.rows.set_vec(rows);
         *self.fields.borrow_mut() = fields;
         *self.drawn.borrow_mut() = drawn;
@@ -225,7 +225,7 @@ impl Settings {
         for (i, field) in fields.iter().enumerate() {
             let value = saved.get(&field.key).cloned().unwrap_or(Value::Null);
             if drawn.get(i) != Some(&value) {
-                self.rows.set_row_data(i, row(field, &value));
+                self.rows.set_row_data(i, field.row(&value));
                 drawn[i] = value;
             }
         }
@@ -248,7 +248,7 @@ impl Settings {
         };
         match value {
             Some(value) if value != current => self.save(&field.key, value),
-            _ => self.rows.set_row_data(i, row(&field, &current)),
+            _ => self.rows.set_row_data(i, field.row(&current)),
         }
     }
 
@@ -288,22 +288,6 @@ fn tab_fields(name: &str) -> Vec<&'static Field> {
             .collect(),
         "Theme" => appearance.filter(on_theme_tab).collect(),
         name => preferences::group(name).iter().collect(),
-    }
-}
-
-fn row(field: &PreferenceField, value: &Value) -> PreferenceRow {
-    PreferenceRow {
-        label: field.label.as_str().into(),
-        hint: field.hint.as_deref().unwrap_or_default().into(),
-        kind: field.control(),
-        segments: field.segments(),
-        options: field.select_options(),
-        swatches: field.swatches(),
-        checks: field.checks(value),
-        unit: field.unit.as_deref().unwrap_or_default().into(),
-        selected: field.selected(value),
-        text: field.text(value).into(),
-        checked: value.as_bool() == Some(true),
     }
 }
 

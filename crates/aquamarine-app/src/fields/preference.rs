@@ -7,7 +7,7 @@ use aquamarine_kit::{CheckOption, IconName, OptionItem, SegmentOption};
 use serde_json::{Number, Value};
 use slint::{Color, ModelRc, VecModel};
 
-use crate::{PreferenceKind, Swatch};
+use crate::{PreferenceKind, PreferenceRow, Swatch};
 
 /// A preference as the settings groups describe it. `kind` is "segment",
 /// "select", "timezone", "accent", "checks", "time", "number", "check",
@@ -95,6 +95,23 @@ impl PreferenceField {
             checked: chosen.contains(v),
             disabled: false,
         }))
+    }
+
+    /// The settings row that shows this preference holding `value`.
+    pub fn row(&self, value: &Value) -> PreferenceRow {
+        PreferenceRow {
+            label: self.label.as_str().into(),
+            hint: self.hint.as_deref().unwrap_or_default().into(),
+            kind: self.control(),
+            segments: self.segments(),
+            options: self.select_options(),
+            swatches: self.swatches(),
+            checks: self.checks(value),
+            unit: self.unit.as_deref().unwrap_or_default().into(),
+            selected: self.selected(value),
+            text: self.text(value).into(),
+            checked: value.as_bool() == Some(true),
+        }
     }
 
     /// The option `value` is, or -1.

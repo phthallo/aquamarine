@@ -15,6 +15,7 @@ mod keys;
 mod look;
 pub mod models;
 mod notifications;
+mod onboarding;
 mod palette;
 pub mod picker;
 mod publish;
@@ -129,6 +130,7 @@ impl App {
             saved_look: RefCell::default(),
             gate: RefCell::new(gate::Gate::default()),
             shell: shell::Shell::new(config.os),
+            onboarding: onboarding::Onboarding::default(),
         });
         apply_theme(
             &window,
@@ -148,6 +150,7 @@ impl App {
         capture::connect(&state, &window);
         tag_menu::connect(&state, &window);
         ai_bar::connect(&state, &window);
+        onboarding::connect(&state, &window);
         window.show()?;
         gate::start(&state);
         Ok(App {
@@ -172,6 +175,7 @@ pub(crate) struct AppState {
     saved_look: RefCell<Map<String, Value>>,
     gate: RefCell<gate::Gate>,
     shell: shell::Shell,
+    onboarding: onboarding::Onboarding,
 }
 
 impl AppState {

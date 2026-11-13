@@ -14,6 +14,7 @@ import { TagMenuHost, TagMenuState } from "tag_menu.slint";
 import { PublishHost, PublishState, CheckLine } from "publish/publish.slint";
 import { DomainsHost, DomainsState, DomainRow } from "publish/domains.slint";
 import { AiBarHost, AiBarState, AiRunRow, AiActionRow } from "ai_bar/ai_bar.slint";
+import { OnboardingHost, OnboardingState, OnboardingStep } from "onboarding/onboarding.slint";
 
 export { Theme, Device, KitText, KitDrag, KitEditor, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
 // The shared fields' globals and the types `aquamarine_app::fields` fills.
@@ -25,6 +26,7 @@ export { NotificationsState } from "notifications.slint";
 export { TagMenuState }
 export { PublishState, CheckLine, DomainsState, DomainRow }
 export { AiBarState, AiRunRow, AiActionRow }
+export { OnboardingState, OnboardingStep }
 export { AiSettingsState, AiProviderRow, AiServerRow, AiToolRow, AiConversationRow } from "settings/ai.slint";
 export { AskKeyState } from "settings/ask_key.slint";
 export { DataState } from "settings/data.slint";
@@ -68,6 +70,10 @@ export component AppWindow inherits KitWindow {
         height: root.height;
     }
     if root.signed-in: Shell {
+        width: root.width;
+        height: root.height;
+    }
+    if root.signed-in && OnboardingState.shown: OnboardingHost {
         width: root.width;
         height: root.height;
     }
