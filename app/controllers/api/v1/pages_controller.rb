@@ -3,15 +3,18 @@ class Api::V1::PagesController < Api::V1::BaseController
 
   # Active pages; `archived=1` lists the archived ones with them. Every
   # folder and section comes along so the tree is never missing a branch.
+  # Notes come 200 at a time; `offset` skips that many. Folders and sections
+  # are not paged and only come with the first page (offset 0).
   def index
     scope = params[:archived].present? ? account.pages : account.pages.active
     scope = scope.includes(:tags, :publication)
     records = if params[:reference].present?
-      scope.notes.referring_to(params[:reference].to_s).recent.limit(200)
+      note_page(scope.notes.referring_to(params[:reference].to_s))
     elsif params[:q].present?
-      scope.notes.search(params[:q]).recent.limit(200)
+      note_page(scope.notes.search(params[:q]))
     else
-      scope.where.not(kind: "page").to_a + scope.notes.recent.limit(200)
+      structure = offset.zero? ? scope.where.not(kind: "page").to_a : []
+      structure + note_page(scope.notes)
     end
     render json: records.map { serialize(_1).except(:body, :ciphertext) }
   end
@@ -68,6 +71,18 @@ class Api::V1::PagesController < Api::V1::BaseController
   end
 
   private
+
+  NOTE_LIMIT = 200
+  MAX_OFFSET = 1_000_000
+
+  # The id breaks ties so pages never repeat or skip a note.
+  def note_page(notes)
+    notes.recent.order(:id).limit(NOTE_LIMIT).offset(offset)
+  end
+
+  def offset
+    @offset ||= params[:offset].to_s.match?(/\A\d+\z/) ? [ params[:offset].to_i, MAX_OFFSET ].min : 0
+  end
 
   def set_page
     @page = account.pages.find(params[:id])

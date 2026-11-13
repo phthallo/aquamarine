@@ -166,6 +166,26 @@ class ApiTest < ActionDispatch::IntegrationTest
     assert_empty json
   end
 
+  test "pages list 200 notes at a time and skip with offset" do
+    as_account(@account) do
+      @account.pages.create!(title: "Projects", kind: "folder")
+      203.times { |i| @account.pages.create!(title: "Note #{i}") }
+    end
+    get api_v1_pages_path, headers: @headers
+    first = json
+    assert_equal 200, first.count { _1["kind"] == "page" }
+    assert_equal [ "Projects" ], first.reject { _1["kind"] == "page" }.map { _1["title"] }
+
+    get api_v1_pages_path, headers: @headers, params: { offset: 200 }
+    assert_equal 3, json.size
+    assert_empty json.map { _1["id"] } & first.map { _1["id"] }
+
+    get api_v1_pages_path, headers: @headers, params: { offset: "-5" }
+    assert_equal first.map { _1["id"] }, json.map { _1["id"] }
+    get api_v1_pages_path, headers: @headers, params: { offset: "soon" }
+    assert_equal first.map { _1["id"] }, json.map { _1["id"] }
+  end
+
   test "pages list the notes that refer to an extension's record" do
     as_account(@account) do
       @account.pages.create!(title: "Lunch", body: "with [@Anna](aquamarine:people/r1)")

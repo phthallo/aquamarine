@@ -460,9 +460,10 @@ wasm now and for iOS once a Mac is available.
 
 ## Phase 4: Slint client against the Rails backend
 
-- [ ] Rails: `GET /api/v1/pages` accepts an `offset` query parameter, so the
+- [x] Rails: `GET /api/v1/pages` accepts an `offset` query parameter, so the
       client pages past the 200-note limit (bug 7). It is an additive change
       to API v1; the core store already sends it.
+      Result: `offset` (non-negative integer, invalid is 0, capped at 1,000,000) applies to the note query in all three branches, ties broken by id; folders and sections come only with offset 0. Request test in `test/integration/api_test.rb`.
 - [ ] Screens one at a time, built only from kit components, each passing the
       UI/UX checks. The note read view and editor follow the approach chosen
       in the Phase 1 spikes.
