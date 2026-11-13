@@ -27,6 +27,7 @@ pub use platform::{
     Unreachable,
 };
 pub use records::NotePage;
+pub(crate) use sync::PAGE_LOCKED;
 pub use text::is_local;
 pub use write::{EventDraft, EventTextDraft, PageAction, PageEdit, Shelf, TaskAction, Write};
 

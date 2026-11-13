@@ -35,7 +35,8 @@ const PAGE_NOTES: usize = 200;
 /// The rows `GET .../encryption/pages/records` answers at once.
 const CORE_ROWS: usize = 500;
 
-const PAGE_LOCKED: &str = "This page is end-to-end encrypted and this device has no key for it.";
+pub(crate) const PAGE_LOCKED: &str =
+    "This page is end-to-end encrypted and this device has no key for it.";
 pub(super) const EVENT_LOCKED: &str =
     "This event is end-to-end encrypted and this device has no key for it.";
 const PUBLISHED: &str = "Not moved to trash: this page was published from another device.";

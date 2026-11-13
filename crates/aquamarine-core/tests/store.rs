@@ -11,7 +11,9 @@ use aquamarine_core::api::ai::Action;
 use aquamarine_core::api::calendar::EventContent;
 use aquamarine_core::api::tasks::TaskInput;
 use aquamarine_core::crypto;
-use aquamarine_core::sealed::{CollectionKey, EventText, PageText, SealedEvent};
+use aquamarine_core::links::LinkIndex;
+use aquamarine_core::notes::{Backlink, backlinks};
+use aquamarine_core::sealed::{CollectionKey, EventText, PageText, SealedEvent, SealedPage};
 use aquamarine_core::store::{
     Clock, Collection, Encryption, Event, Keys, Method, PageEdit, Request, Response, Storage,
     StorageError, Store, Transport, Unreachable, Unsent, Write,
@@ -1034,4 +1036,117 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
     assert_eq!(location.as_deref(), Some("High Street"));
     assert_eq!(meeting_url, None);
     assert_eq!(record_refs, ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"]);
+}
+
+const TODAY: &str = "2026-11-12";
+
+#[test]
+fn the_daily_note_is_the_servers_until_one_titled_today_is_here() {
+    let world = World::new();
+    let store = world.signed_in();
+    world.server.fixture("pages_daily");
+
+    let first = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    assert!(!first.unreachable);
+    assert_eq!(first.page.title(), Some(TODAY));
+    assert!(store.page(first.page.id()).is_some());
+
+    world.server.forget_log();
+    let again = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    assert_eq!(again.page.id(), first.page.id());
+    assert!(world.server.sent().is_empty());
+}
+
+#[test]
+fn out_of_reach_the_daily_note_is_made_here_from_the_template() {
+    let world = World::new();
+    let store = world.signed_in();
+    let template_id = "1d1a0f43-7a0c-4f4e-9d38-3c1f0e6b8a21";
+    let mut template = fixture("pages_daily")["response"].clone();
+    template["id"] = json!(template_id);
+    template["title"] = json!("Daily note");
+    template["body"] = json!("# {{date}}\nFor {{title}}, not {{ date }}");
+    template["template"] = json!(true);
+    template["parent_id"] = Value::Null;
+    world
+        .server
+        .answer(&format!("GET /pages/{template_id}"), 200, template);
+    block_on(store.load_page(template_id)).unwrap();
+    world.server.offline.set(true);
+
+    let made = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    assert!(made.unreachable);
+    assert_eq!(made.page.title(), Some(TODAY));
+    assert_eq!(
+        made.page.body(),
+        Some("# 2026-11-12\nFor 2026-11-12, not {{ date }}")
+    );
+    let folder = store
+        .page(made.page.fields.parent_id.as_deref().unwrap())
+        .unwrap();
+    assert_eq!(
+        (folder.fields.kind.as_str(), folder.title()),
+        ("folder", Some("Daily notes"))
+    );
+
+    let again = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    assert_eq!(again.page.id(), made.page.id());
+    assert!(!again.unreachable);
+}
+
+#[test]
+fn an_encrypted_workspace_finds_or_makes_the_daily_note_without_the_server() {
+    let world = World::new();
+    world.keys.add(1);
+    let store = world.signed_in();
+
+    let made = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    let again = block_on(store.open_daily_note(Some(TODAY))).unwrap();
+    assert_eq!(again.page.id(), made.page.id());
+    assert!(world.server.sent().is_empty());
+    drop(store);
+
+    let no_key = TestKeys::without_key();
+    let locked = Store::new(&world.disk, &world.server, &no_key, &world.clock);
+    let refused = block_on(locked.open_daily_note(Some(TODAY))).unwrap_err();
+    assert_eq!(refused.status, 403);
+    assert!(world.server.sent().is_empty());
+}
+
+#[test]
+fn a_sealed_note_links_back_by_its_opened_title() {
+    let world = World::new();
+    world.keys.add(1);
+    let store = world.signed_in();
+    let packing = store
+        .write(Write::CreatePage {
+            id: String::new(),
+            page_kind: "page".into(),
+            parent_id: None,
+            title: "Packing list".into(),
+            body: String::new(),
+        })
+        .unwrap();
+
+    let trip = "f4962dc3-5b98-4a38-9308-68784cd8493e";
+    let key = (&world.keys).pages_at(1).unwrap();
+    let text = PageText {
+        title: Some("Trip".into()),
+        body: "Bring the [[packing list]]".into(),
+    };
+    let sealed = serde_json::to_value(SealedPage::seal(&key, trip, &text).unwrap()).unwrap();
+    let mut row = fixture("pages_show_sealed")["response"].clone();
+    row["ciphertext"] = sealed["ciphertext"].clone();
+    row["key_version"] = sealed["key_version"].clone();
+    world.server.answer(&format!("GET /pages/{trip}"), 200, row);
+    block_on(store.load_page(trip)).unwrap();
+
+    let index = LinkIndex::new(&store.pages());
+    assert_eq!(
+        backlinks(&store, &index, &packing),
+        [Backlink {
+            id: trip.into(),
+            title: "Trip".into()
+        }]
+    );
 }

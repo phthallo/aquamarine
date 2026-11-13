@@ -5,6 +5,8 @@ pub mod keys;
 pub mod links;
 pub mod markdown;
 pub mod messages;
+pub mod notes;
+pub mod recurrence;
 pub mod sealed;
 pub mod store;
 pub mod trust;

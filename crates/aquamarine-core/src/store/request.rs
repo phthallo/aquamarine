@@ -13,7 +13,7 @@ use super::{ApiError, Store};
 use crate::api::ai::SealedRow;
 use crate::api::calendar::{CalendarEvent, EventContent};
 use crate::api::pages::{FoundPage, FoundTitle, ListedPage, Page, PageContent};
-use crate::sealed::{EventText, SealedEvent};
+use crate::sealed::{EventText, PageText, SealedEvent};
 
 impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
     /// Sends one request to `/api/v1` now, outside the outbox, and reads
@@ -158,6 +158,10 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
 
     pub(crate) fn generation(&self) -> u64 {
         self.generation.get()
+    }
+
+    pub(crate) fn page_encryption(&self) -> Encryption<PageText> {
+        self.keys.pages()
     }
 
     /// A new event's text sealed under an id picked here, while the
