@@ -1,0 +1,244 @@
+// The page tree under the sidebar's "Pages" heading
+// (docs/behaviour/notes/page-tree.md), with its context menu, and the icon
+// picker, delete confirmation and status note it opens. Rust fills
+// PageTreeState from the store and runs every action.
+
+import { Theme, IconName, Region, ButtonVariant, ControlSize } from "@aquamarine_kit";
+import {
+    Tree, TreeItem, ContextMenu, MenuEntry, Dialog, ConfirmDialog, Toast, ToastKind, SidebarHeading, IconButton,
+    Button, TextField, StaticText,
+} from "@kit/kit.slint";
+
+export global PageTreeState {
+    // The visible rows, an empty section's "Drag pages or folders here"
+    // line included.
+    in property <[TreeItem]> items;
+    in-out property <int> selected: -1;
+    in-out property <int> renaming: -1;
+    in property <[MenuEntry]> menu;
+    in property <string> menu-label;
+    // The shell's scope, for the overlays' keys.
+    in property <int> scope;
+
+    in property <string> icon-title;
+    in property <string> icon-current;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> note;
+    in property <ToastKind> note-kind;
+    in property <string> note-action;
+    // Raised by Rust to open the icon picker, the delete confirmation or
+    // the status note; each change opens it once.
+    in property <int> icon-requests;
+    in property <int> confirm-requests;
+    in property <int> note-requests;
+
+    callback activated(index: int);
+    callback toggled(index: int);
+    callback renamed(index: int, text: string);
+    // Fills `menu` and `menu-label` for the row.
+    callback menu-requested(index: int);
+    callback menu-chosen(id: string);
+    // "page", "folder" or "section", at the top level.
+    callback create(kind: string);
+    // "" removes the icon.
+    callback icon-chosen(icon: string);
+    callback delete-confirmed();
+    callback note-action-pressed();
+}
+
+export component PageTreePanel {
+    // A note was opened, so a drawer around the tree can close.
+    callback picked();
+
+    vertical-stretch: 1;
+
+    VerticalLayout {
+        spacing: 4px;
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 2px;
+            SidebarHeading {
+                text: "Pages";
+            }
+            IconButton {
+                label: "New section";
+                icon: IconName.menu;
+                size: ControlSize.small;
+                region: Region.sidebar;
+                clicked => {
+                    PageTreeState.create("section");
+                }
+            }
+            IconButton {
+                label: "New folder";
+                icon: IconName.folder;
+                size: ControlSize.small;
+                region: Region.sidebar;
+                clicked => {
+                    PageTreeState.create("folder");
+                }
+            }
+            IconButton {
+                label: "New page";
+                icon: IconName.plus;
+                size: ControlSize.small;
+                region: Region.sidebar;
+                clicked => {
+                    root.picked();
+                    PageTreeState.create("page");
+                }
+            }
+        }
+
+        if PageTreeState.items.length == 0: HorizontalLayout {
+            vertical-stretch: 0;
+            // In line with the heading's text.
+            padding-left: 16px;
+            StaticText {
+                text: "No pages yet";
+                font-family: Theme.font-family;
+                font-size: Theme.font-size - 1px;
+                color: Theme.at(Region.sidebar).palette.ink-2;
+            }
+        }
+
+        flick := Flickable {
+            vertical-stretch: 1;
+            content-height: tree.preferred-height;
+
+            tree := Tree {
+                width: flick.width;
+                label: "Pages";
+                items: PageTreeState.items;
+                // TREE_ZONE in src/sidebar/page_tree.rs.
+                name: "page-tree";
+                accepts: "page folder";
+                region: Region.sidebar;
+                selected <=> PageTreeState.selected;
+                renaming <=> PageTreeState.renaming;
+                activated(i) => {
+                    if !PageTreeState.items[i].expandable {
+                        root.picked();
+                    }
+                    PageTreeState.activated(i);
+                }
+                toggled(i) => {
+                    PageTreeState.toggled(i);
+                }
+                renamed(i, text) => {
+                    PageTreeState.renamed(i, text);
+                }
+                menu-requested(i, x, y) => {
+                    PageTreeState.menu-requested(i);
+                    menu.show-at(x, y);
+                }
+            }
+        }
+    }
+
+    menu := ContextMenu {
+        label: PageTreeState.menu-label;
+        items: PageTreeState.menu;
+        scope: PageTreeState.scope;
+        region: Region.sidebar;
+        chosen(id) => {
+            PageTreeState.menu-chosen(id);
+        }
+    }
+}
+
+// The tree's dialogs and status note, placed once in the shell so they
+// outlive the narrow window's drawer.
+export component PageTreeOverlays {
+    in property <[string]> emoji: [
+        "📄", "📝", "📓", "📔", "📒", "📕", "📗", "📘", "📙", "📚",
+        "🗂️", "📁", "📂", "🗃️", "📌", "📎", "🔖", "🏷️", "✏️", "🖊️",
+        "💡", "⭐", "🔥", "✅", "❗", "❓", "🎯", "🚀", "🧠", "💼",
+        "🏠", "🛒", "💰", "📅", "⏰", "✈️", "🍳", "🏋️", "🎵", "🎮",
+        "🌱", "🌊", "☀️", "🌙", "❤️", "🐛", "🔧", "⚙️", "🧪", "💻",
+    ];
+    property <int> icon-requests: PageTreeState.icon-requests;
+    property <int> confirm-requests: PageTreeState.confirm-requests;
+    property <int> note-requests: PageTreeState.note-requests;
+
+    changed icon-requests => {
+        picker.show();
+    }
+    changed confirm-requests => {
+        confirm.show();
+    }
+    changed note-requests => {
+        note.show();
+    }
+
+    picker := Dialog {
+        label: PageTreeState.icon-title;
+        scope: PageTreeState.scope;
+
+        FlexboxLayout {
+            flex-wrap: wrap;
+            spacing: 2px;
+            for emoji in root.emoji: Button {
+                label: emoji;
+                variant: ButtonVariant.quiet;
+                clicked => {
+                    picker.close();
+                    PageTreeState.icon-chosen(emoji);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            custom := TextField {
+                label: "Icon";
+                hide-label: true;
+                placeholder: "Or type an emoji";
+                text: PageTreeState.icon-current;
+                horizontal-stretch: 1;
+                accepted(text) => {
+                    picker.close();
+                    PageTreeState.icon-chosen(text);
+                }
+            }
+            Button {
+                label: "Set";
+                clicked => {
+                    picker.close();
+                    PageTreeState.icon-chosen(custom.text);
+                }
+            }
+            Button {
+                label: "Remove";
+                variant: ButtonVariant.quiet;
+                enabled: PageTreeState.icon-current != "";
+                clicked => {
+                    picker.close();
+                    PageTreeState.icon-chosen("");
+                }
+            }
+        }
+    }
+
+    confirm := ConfirmDialog {
+        label: PageTreeState.confirm-title;
+        body: PageTreeState.confirm-body;
+        confirm-label: "Delete and unpublish";
+        danger: true;
+        scope: PageTreeState.scope;
+        confirmed => {
+            PageTreeState.delete-confirmed();
+        }
+    }
+
+    note := Toast {
+        message: PageTreeState.note;
+        kind: PageTreeState.note-kind;
+        action-label: PageTreeState.note-action;
+        action => {
+            PageTreeState.note-action-pressed();
+        }
+    }
+}

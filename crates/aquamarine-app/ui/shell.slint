@@ -8,6 +8,7 @@ import {
     Drawer, LauncherList, StaticText,
 } from "@kit/kit.slint";
 import { ScreenHost } from "@screens";
+import { PageTreePanel, PageTreeOverlays } from "sidebar/page_tree.slint";
 
 export enum SyncTone { normal, offline, failed }
 
@@ -57,9 +58,9 @@ component Sidebar inherits KitRegion {
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
-        alignment: start;
 
         HorizontalLayout {
+            vertical-stretch: 0;
             spacing: 4px;
             SidebarHeading {
                 text: ShellState.workspace;
@@ -78,6 +79,7 @@ component Sidebar inherits KitRegion {
         }
 
         VerticalLayout {
+            vertical-stretch: 0;
             spacing: 2px;
             for entry in ShellState.nav: NavItem {
                 label: entry.label;
@@ -87,6 +89,12 @@ component Sidebar inherits KitRegion {
                     root.picked();
                     ShellState.go(entry.route);
                 }
+            }
+        }
+
+        PageTreePanel {
+            picked => {
+                root.picked();
             }
         }
     }
@@ -272,5 +280,10 @@ export component Shell {
             self.close();
             ShellState.palette-picked(index);
         }
+    }
+
+    PageTreeOverlays {
+        width: root.width;
+        height: root.height;
     }
 }

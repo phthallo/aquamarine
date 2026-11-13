@@ -23,6 +23,8 @@ i-slint-compiler = "=1.18.1"
 
 [dev-dependencies]
 aquamarine-kit-render = { path = "../aquamarine-kit-render" }
+# The renders' image type, as the render crate returns it.
+image = { version = "0.25.10", default-features = false }
 # Element queries by accessible name.
 i-slint-backend-testing = { version = "=1.18.1", default-features = false }
 # Model change listeners, to see which rows a model update touched.

@@ -11,6 +11,7 @@ pub mod models;
 pub mod route;
 mod screens;
 mod shell;
+mod sidebar;
 pub mod storage;
 
 use std::cell::RefCell;

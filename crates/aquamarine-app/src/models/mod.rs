@@ -19,6 +19,7 @@ use aquamarine_core::api::tasks::Task;
 use aquamarine_core::store::{Clock, Collection, Event, Keys, NotePage, Storage, Store, Transport};
 use slint::{Model, ModelRc, VecModel};
 
+pub(crate) use page_tree::patch;
 pub use page_tree::{Accepts, DropTarget, NodeKind, PageNode, PageTree};
 
 /// A view model that follows the store.

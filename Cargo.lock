@@ -149,6 +149,7 @@ dependencies = [
  "i-slint-backend-testing",
  "i-slint-compiler",
  "i-slint-core",
+ "image",
  "keyring",
  "serde",
  "serde_json",

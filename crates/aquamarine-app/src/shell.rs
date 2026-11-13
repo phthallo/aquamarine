@@ -16,6 +16,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use crate::models::Models;
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
+use crate::sidebar::page_tree::Panel;
 use crate::{
     AppState, AppStore, AppWindow, KitShortcuts, NavEntry, ShellState, SyncTone, SystemClock, gate,
 };
@@ -45,6 +46,7 @@ pub(crate) struct Shell {
     timer: Timer,
     commands: RefCell<Vec<Command>>,
     models: Rc<Models<AppStore>>,
+    pages: RefCell<Option<Rc<Panel>>>,
 }
 
 #[derive(Clone)]
@@ -66,6 +68,7 @@ impl Shell {
             timer: Timer::default(),
             commands: RefCell::new(Vec::new()),
             models: Rc::default(),
+            pages: RefCell::new(None),
         }
     }
 }
@@ -238,6 +241,7 @@ pub(crate) fn open(state: &Rc<AppState>) {
     };
     window.set_signed_in(true);
     workspace_changed(state);
+    open_pages(state, &window);
     navigate(state, Route::Today);
     start_sync(state);
 }
@@ -246,10 +250,36 @@ pub(crate) fn open(state: &Rc<AppState>) {
 fn close(state: &Rc<AppState>) {
     state.shell.timer.stop();
     state.shell.shown.borrow_mut().take();
+    state.shell.pages.borrow_mut().take();
     if let Some(window) = state.window.upgrade() {
         window.set_signed_in(false);
     }
     gate::sign_out(state);
+}
+
+/// The sidebar's page tree, which lives as long as the shell.
+fn open_pages(state: &Rc<AppState>, window: &AppWindow) {
+    let Some(store) = state.store() else { return };
+    let to = Rc::downgrade(state);
+    let after_write = Rc::downgrade(state);
+    let panel = Panel::open(
+        window,
+        store,
+        state.files.clone(),
+        ScopeId::GLOBAL.raw(),
+        Rc::new(move |route| {
+            if let Some(state) = to.upgrade() {
+                navigate(&state, route);
+            }
+        }),
+        Rc::new(move || {
+            if let Some(state) = after_write.upgrade() {
+                deliver(&state, false);
+            }
+        }),
+    );
+    state.shell.models.add(&panel);
+    *state.shell.pages.borrow_mut() = Some(panel);
 }
 
 pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
@@ -257,6 +287,10 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
     // The old screen goes before the new one opens.
     state.shell.shown.borrow_mut().take();
     *state.shell.route.borrow_mut() = route.clone();
+    let pages = state.shell.pages.borrow().clone();
+    if let Some(pages) = pages {
+        pages.show_route(&route);
+    }
     raise(state, |g| {
         g.set_current(route.nav().unwrap_or("").into());
         g.set_screen(route.screen().into());

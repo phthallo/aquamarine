@@ -332,7 +332,7 @@ impl PageTree {
     fn redraw(&self) {
         let next = self.flatten();
         let old: Vec<PageNode> = self.rows.iter().collect();
-        patch(&self.rows, &old, next);
+        patch(&self.rows, &old, next, |a, b| a.id == b.id);
     }
 
     fn flatten(&self) -> Vec<PageNode> {
@@ -502,13 +502,18 @@ fn within(entries: &BTreeMap<String, Entry>, node: &str, id: &str) -> bool {
     false
 }
 
-/// Turns `old` (the model's rows) into `next`: rows the same at both ends
-/// stay, changed ones there are set, and only the middle is replaced.
-fn patch(model: &VecModel<PageNode>, old: &[PageNode], next: Vec<PageNode>) {
+/// Turns `old` (the model's rows) into `next`: rows that are `same` at both
+/// ends stay, changed ones there are set, and only the middle is replaced.
+pub(crate) fn patch<T: Clone + PartialEq + 'static>(
+    model: &VecModel<T>,
+    old: &[T],
+    next: Vec<T>,
+    same: impl Fn(&T, &T) -> bool,
+) {
     let prefix = old
         .iter()
         .zip(&next)
-        .take_while(|(a, b)| a.id == b.id)
+        .take_while(|(a, b)| same(a, b))
         .count();
     let rest = old.len().min(next.len()) - prefix;
     let suffix = old
@@ -516,7 +521,7 @@ fn patch(model: &VecModel<PageNode>, old: &[PageNode], next: Vec<PageNode>) {
         .rev()
         .zip(next.iter().rev())
         .take(rest)
-        .take_while(|(a, b)| a.id == b.id)
+        .take_while(|(a, b)| same(a, b))
         .count();
     for i in (0..prefix).chain(next.len() - suffix..next.len()) {
         let at_old = if i < prefix {
