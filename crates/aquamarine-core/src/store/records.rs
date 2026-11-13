@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::event::Collection;
 use super::platform::Encryption;
 use super::write::{PageSecret, Secret, Write};
+use crate::api::calendar::Calendar;
 use crate::api::extensions::{CoreContent, CoreRecord};
 use crate::api::focus::FocusSession;
 use crate::api::notifications::Notification;
@@ -326,6 +327,8 @@ pub(super) struct Saved {
     pub adopted: Vec<(String, String)>,
     pub cursor: i64,
     pub refreshed_at: Option<i64>,
+    #[serde(default)]
+    pub calendars: Vec<Calendar>,
 }
 
 #[derive(Serialize, Deserialize)]

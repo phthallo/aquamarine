@@ -45,6 +45,11 @@ pub struct FakeServer {
     pub report: Option<Value>,
     /// Active projects for `GET /projects`.
     pub projects: Option<Value>,
+    /// Plain events for `GET /calendar`, which lays them and `tasks` on
+    /// the days asked for (the week of 2026-11-12 without dates). With them
+    /// the server accepts event writes; a created event gets the id
+    /// "created-event".
+    pub events: Option<Vec<Value>>,
     /// Laid over the recorded account preferences of `GET /me`; `PATCH /me`
     /// adds to it.
     pub preferences: RefCell<Map<String, Value>>,
@@ -97,6 +102,11 @@ impl FakeServer {
         };
         if let Some(tasks) = &self.tasks
             && let Some(answer) = task_call(tasks, request)
+        {
+            return answer;
+        }
+        if let Some(events) = &self.events
+            && let Some(answer) = calendar_call(events, self.tasks.as_deref(), request)
         {
             return answer;
         }
@@ -281,6 +291,91 @@ fn task_call(tasks: &[Value], request: &Request) -> Option<Result<Response, Unre
             without_subtasks(task).map(|t| reply(200, &t.to_string()))
         }
         (Method::Delete, ["tasks", _]) => Some(reply(204, "")),
+        _ => None,
+    }
+}
+
+/// The answer to a calendar call, or `None` for any other path. Days hold
+/// the events and tasks whose times are written on that date.
+fn calendar_call(
+    events: &[Value],
+    tasks: Option<&[Value]>,
+    request: &Request,
+) -> Option<Result<Response, Unreachable>> {
+    let body: Value = request
+        .body
+        .as_deref()
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_else(|| json!({}));
+    let edited = |mut event: Value| {
+        for (key, value) in body.as_object().into_iter().flatten() {
+            event[key] = value.clone();
+        }
+        event
+    };
+    let (path, query) = request
+        .path
+        .split_once('?')
+        .unwrap_or((request.path.as_str(), ""));
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match (request.method, segments.as_slice()) {
+        (Method::Get, ["calendar"]) => {
+            let asked = |key: &str| {
+                query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix(&format!("{key}=")))
+                    .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+            };
+            let monday = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+            let from = asked("from").unwrap_or(monday);
+            let to = asked("to").unwrap_or(monday + chrono::Duration::days(6));
+            let on = |at: &Value, date: &str| at.as_str().is_some_and(|a| a.starts_with(date));
+            let tasks = tasks.unwrap_or_default();
+            let days: Vec<Value> = from
+                .iter_days()
+                .take_while(|d| *d <= to)
+                .map(|d| {
+                    let date = d.format("%Y-%m-%d").to_string();
+                    let listed = |keep: &dyn Fn(&Value) -> bool| {
+                        let list: Vec<Value> = tasks
+                            .iter()
+                            .filter(|t| keep(t))
+                            .map(|t| {
+                                let mut t = t.clone();
+                                t.as_object_mut().unwrap().remove("subtasks");
+                                t
+                            })
+                            .collect();
+                        list
+                    };
+                    json!({
+                        "date": date,
+                        "events": events.iter().filter(|e| on(&e["starts_at"], &date)).collect::<Vec<_>>(),
+                        "scheduled": listed(&|t| on(&t["scheduled_at"], &date)),
+                        "due": listed(&|t| t["scheduled_at"].is_null() && t["status"] != "done" && t["due_on"] == date.as_str()),
+                    })
+                })
+                .collect();
+            let calendar = json!({
+                "from": from.format("%Y-%m-%d").to_string(),
+                "to": to.format("%Y-%m-%d").to_string(),
+                "today": "2026-11-12",
+                "hours": (8..=17).collect::<Vec<u32>>(),
+                "days": days,
+            });
+            Some(reply(200, &calendar.to_string()))
+        }
+        (Method::Post, ["calendar_events"]) => {
+            let mut event = edited(events.first()?.clone());
+            event["id"] = json!("created-event");
+            event["source"] = json!("aquamarine");
+            Some(reply(201, &event.to_string()))
+        }
+        (Method::Patch, ["calendar_events", id]) => {
+            let event = events.iter().find(|e| e["id"] == *id)?.clone();
+            Some(reply(200, &edited(event).to_string()))
+        }
+        (Method::Delete, ["calendar_events", _]) => Some(reply(204, "")),
         _ => None,
     }
 }

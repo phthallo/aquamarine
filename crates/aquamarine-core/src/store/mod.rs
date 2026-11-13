@@ -8,6 +8,7 @@
 //! Nothing here spawns or sleeps: the client's own executor drives the
 //! futures. The store is not `Send`; a native client runs it on one
 //! thread.
+mod calendars;
 mod event;
 mod platform;
 mod records;
@@ -31,6 +32,7 @@ pub(crate) use sync::PAGE_LOCKED;
 pub use text::is_local;
 pub use write::{EventDraft, EventTextDraft, PageAction, PageEdit, Shelf, TaskAction, Write};
 
+use crate::api::calendar::Calendar;
 use crate::api::focus::FocusSession;
 use crate::api::notifications::Notification;
 use crate::api::projects::Project;
@@ -93,6 +95,9 @@ struct State {
     waiting_for_key: bool,
     synced_at: Option<i64>,
     refresh_again: bool,
+    /// The calendar ranges fetched last, oldest first, as the server sent
+    /// them.
+    calendars: Vec<Calendar>,
 }
 
 impl State {
@@ -217,6 +222,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         st.adopted = saved.adopted.into_iter().collect();
         st.cursor = saved.cursor;
         st.refreshed_at = saved.refreshed_at;
+        st.calendars = saved.calendars;
         drop(st);
         self.unlock();
     }
@@ -1071,6 +1077,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                     .collect(),
                 cursor: st.cursor,
                 refreshed_at: st.refreshed_at,
+                calendars: st.calendars.clone(),
             };
             (
                 account,

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use aquamarine_core::api::ai::Action;
-use aquamarine_core::api::calendar::EventContent;
+use aquamarine_core::api::calendar::{CalendarDay, EventContent, EventInput};
 use aquamarine_core::api::pages::FoundTitle;
 use aquamarine_core::api::tasks::TaskInput;
 use aquamarine_core::crypto;
@@ -16,8 +16,8 @@ use aquamarine_core::links::LinkIndex;
 use aquamarine_core::notes::{Backlink, backlinks};
 use aquamarine_core::sealed::{CollectionKey, EventText, PageText, SealedEvent, SealedPage};
 use aquamarine_core::store::{
-    Clock, Collection, Encryption, Event, Keys, Method, PageEdit, Request, Response, Storage,
-    StorageError, Store, Transport, Unreachable, Unsent, Write,
+    Clock, Collection, Encryption, Event, EventDraft, EventTextDraft, Keys, Method, PageEdit,
+    Request, Response, Storage, StorageError, Store, Transport, Unreachable, Unsent, Write,
 };
 use serde_json::{Value, json};
 
@@ -1061,6 +1061,117 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
     assert_eq!(location.as_deref(), Some("High Street"));
     assert_eq!(meeting_url, None);
     assert_eq!(record_refs, ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"]);
+}
+
+fn new_event(title: &str, starts_at: &str, ends_at: &str) -> Write {
+    Write::CreateEvent {
+        id: String::new(),
+        draft: EventDraft {
+            input: EventInput {
+                starts_at: Some(starts_at.into()),
+                ends_at: Some(ends_at.into()),
+                ..EventInput::default()
+            },
+            text: Some(EventTextDraft {
+                title: title.into(),
+                ..EventTextDraft::default()
+            }),
+        },
+    }
+}
+
+fn titles(day: &CalendarDay) -> Vec<String> {
+    day.events
+        .iter()
+        .map(|e| match &e.content {
+            EventContent::Plain { title, .. } => title.clone(),
+            EventContent::Sealed { .. } => format!("sealed {}", e.fields.id),
+        })
+        .collect()
+}
+
+#[test]
+fn out_of_reach_the_calendar_is_built_from_the_ranges_kept_and_the_tasks_here() {
+    let world = World::new();
+    let store = world.signed_in();
+    world.server.serve(
+        "GET /calendar?from=2026-11-12&to=2026-11-13",
+        "calendar_show",
+    );
+    block_on(store.calendar(Some("2026-11-12"), Some("2026-11-13"))).unwrap();
+    world.server.offline.set(true);
+    store.write(Write::CreateTask {
+        id: String::new(),
+        input: task_input(json!({
+            "title": "Swim",
+            "scheduled_at": "2026-11-13T07:00:00.000Z",
+        })),
+    });
+    let made = store
+        .write(new_event(
+            "Lunch",
+            "2026-11-13T12:00:00Z",
+            "2026-11-13T13:00:00Z",
+        ))
+        .unwrap();
+    store.write(Write::DeleteEvent {
+        id: "da716cd0-33de-43ce-a248-4d889e98f27c".into(),
+    });
+
+    // Kept on the device: a fresh start out of reach still has them.
+    let again = world.open();
+    let calendar = block_on(again.calendar(Some("2026-11-12"), Some("2026-11-14"))).unwrap();
+
+    assert_eq!(calendar.today, "2026-11-12");
+    let dates: Vec<_> = calendar.days.iter().map(|d| d.date.as_str()).collect();
+    assert_eq!(dates, ["2026-11-12", "2026-11-13", "2026-11-14"]);
+    assert_eq!(
+        titles(&calendar.days[0]),
+        ["sealed 3afd6e35-1245-41f3-8c4f-1b411dc787a7"]
+    );
+    assert_eq!(
+        titles(&calendar.days[1]),
+        ["sealed c4a24a74-6513-4867-a870-c1ce32262def", "Lunch"]
+    );
+    assert_eq!(calendar.days[1].events[1].fields.id, made);
+    let swim: Vec<_> = calendar.days[1]
+        .scheduled
+        .iter()
+        .map(|t| &t.title)
+        .collect();
+    assert_eq!(swim, ["Swim"]);
+    assert!(calendar.days[2].events.is_empty());
+}
+
+#[test]
+fn an_event_made_in_an_encrypted_calendar_shows_at_once_and_is_sent_sealed() {
+    let world = World::new();
+    let bytes = crypto::random::<{ crypto::KEY_BYTES }>();
+    let key = Rc::new(CollectionKey::<EventText>::new(ACCOUNT, 1, bytes.as_ref()).unwrap());
+    *world.keys.events.borrow_mut() = Some(key.clone());
+    let store = world.signed_in();
+    world.server.offline.set(true);
+    store.write(new_event(
+        "Dentist",
+        "2026-11-12T08:00:00Z",
+        "2026-11-12T09:00:00Z",
+    ));
+
+    let shown = block_on(store.calendar(Some("2026-11-12"), Some("2026-11-12"))).unwrap();
+    assert_eq!(titles(&shown.days[0]), ["Dentist"]);
+    assert!(!world.disk.workspace(ACCOUNT).unwrap().contains("Dentist"));
+
+    world.server.offline.set(false);
+    world.server.fixture("calendar_events_create_sealed");
+    block_on(store.flush());
+
+    let sent = &world.server.sent_to("POST /calendar_events")[0];
+    assert!(!sent.body.as_deref().unwrap().contains("Dentist"));
+    let sent = body(sent);
+    let sealed: SealedEvent = serde_json::from_value(sent.clone()).unwrap();
+    let text = sealed.open(&key, sent["id"].as_str().unwrap()).unwrap();
+    assert_eq!(text.title, "Dentist");
+    assert_eq!(sent["starts_at"], "2026-11-12T08:00:00Z");
 }
 
 const TODAY: &str = "2026-11-12";

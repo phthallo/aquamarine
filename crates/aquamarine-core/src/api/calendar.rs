@@ -9,24 +9,8 @@ use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
 // Event writes go through the outbox: `Write::CreateEvent` and its kin.
 // Every event these answer comes with its sealed text opened when this
 // device holds the key.
+// `Store::calendar` is in store/calendars.rs, beside the ranges it keeps.
 impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
-    /// `GET /calendar`: the days from `from` to `to` (YYYY-MM-DD), at most
-    /// 31; the server's current week without them.
-    pub async fn calendar(
-        &self,
-        from: Option<&str>,
-        to: Option<&str>,
-    ) -> Result<Calendar, ApiError> {
-        let query = optional(&[("from", from), ("to", to)]);
-        let mut calendar: Calendar = self
-            .request(Method::Get, "/calendar", &query, NO_BODY)
-            .await?;
-        for day in &mut calendar.days {
-            day.events = self.open_events(std::mem::take(&mut day.events));
-        }
-        Ok(calendar)
-    }
-
     pub async fn event(&self, id: &str) -> Result<CalendarEvent, ApiError> {
         let path = format!("/calendar_events/{}", self.server_id(id));
         let event = self.request(Method::Get, &path, &[], NO_BODY).await?;
