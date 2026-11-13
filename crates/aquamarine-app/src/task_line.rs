@@ -3,7 +3,7 @@
 
 use aquamarine_core::api::projects::Project;
 use aquamarine_core::recurrence::{Day, summary};
-use chrono::{DateTime, Datelike, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 
 use crate::task_editor::values::minutes;
 
@@ -48,12 +48,37 @@ pub(crate) fn day(iso: &str, today: Day) -> String {
     if date == today.add_days(-1) {
         return "yesterday".into();
     }
-    let month = MONTHS[usize::from(date.month() - 1)];
     if date.year() == today.year() {
-        format!("{} {month}", date.day())
+        day_month(date)
     } else {
-        format!("{} {month} {}", date.day(), date.year())
+        format!("{} {}", day_month(date), date.year())
     }
+}
+
+/// "13 Nov".
+pub(crate) fn day_month(date: Day) -> String {
+    format!("{} {}", date.day(), MONTHS[usize::from(date.month() - 1)])
+}
+
+/// The day of a server time in the offset it is written in, which is the
+/// workspace's, as the task editor reads it.
+pub(crate) fn written_day(iso: &str) -> Option<Day> {
+    day_of(DateTime::parse_from_rfc3339(iso).ok()?.date_naive())
+}
+
+/// The clock of a server time in the offset it is written in: "09:30", or
+/// "9:30 am" with `twelve_hour`.
+pub(crate) fn clock(iso: &str, twelve_hour: bool) -> Option<String> {
+    let local = DateTime::parse_from_rfc3339(iso).ok()?;
+    if !twelve_hour {
+        return Some(local.format("%H:%M").to_string());
+    }
+    let suffix = if local.hour() < 12 { "am" } else { "pm" };
+    let hour = match local.hour() % 12 {
+        0 => 12,
+        h => h,
+    };
+    Some(format!("{hour}:{:02} {suffix}", local.minute()))
 }
 
 /// A server time as this device's day and clock, such as "tomorrow 17:00".

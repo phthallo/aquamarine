@@ -52,14 +52,14 @@ fn primary_and_a_digit_move_between_the_sidebar_routes() {
     assert_eq!(shell.get_title(), "Tasks");
     chord(window, Key::Control, "5");
     assert_eq!(shell.get_current(), "pages");
-    chord(window, Key::Control, "1");
-    assert_eq!(shell.get_current(), "today");
     assert!(
         ElementHandle::find_by_accessible_label(window, "Not built yet")
             .next()
             .is_some(),
         "a route without a screen says so"
     );
+    chord(window, Key::Control, "1");
+    assert_eq!(shell.get_current(), "today");
 }
 
 /// The shell's bindings come from the kit defaults; a conflict makes

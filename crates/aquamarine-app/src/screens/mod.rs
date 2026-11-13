@@ -26,7 +26,7 @@ macro_rules! screens {
     };
 }
 
-screens! { page, tasks }
+screens! { page, tasks, today }
 
 /// What a screen gets when its route opens.
 #[derive(Clone)]

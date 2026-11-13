@@ -21,10 +21,19 @@ pub fn swatches() -> ModelRc<Swatch> {
         .iter()
         .map(|(_, name, rgb)| Swatch {
             name: (*name).into(),
-            color: Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8),
+            color: rgb_color(*rgb),
         })
         .collect();
     ModelRc::new(VecModel::from(swatches))
+}
+
+/// The colour drawn for a saved colour name.
+pub fn color_of(name: &str) -> Color {
+    rgb_color(COLORS[index_of(name) as usize].2)
+}
+
+fn rgb_color(rgb: u32) -> Color {
+    Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 /// The swatch index of a saved colour name; an unknown or missing name

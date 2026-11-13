@@ -39,6 +39,12 @@ pub struct FakeServer {
     /// accepts captures, making one inbox task with the id "captured" from
     /// these fields.
     pub parse: Option<Value>,
+    /// `GET /today` in place of the recorded one.
+    pub today: Option<Value>,
+    /// `GET /report`; without it the report is unreachable.
+    pub report: Option<Value>,
+    /// Laid over the recorded account preferences of `GET /me`.
+    pub preferences: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -103,15 +109,28 @@ impl FakeServer {
         if request.method != Method::Get {
             return Err(Unreachable);
         }
+        if request.path.starts_with("/report") {
+            let report = self.report.as_ref().ok_or(Unreachable)?;
+            return reply(200, &report.to_string());
+        }
         match request.path.as_str() {
-            "/me" => reply(200, &me()),
+            "/me" => {
+                let mut me: Value = serde_json::from_str(&me()).unwrap();
+                for (key, value) in self.preferences.iter().flat_map(|p| p.as_object().unwrap()) {
+                    me["account"]["preferences"][key] = value.clone();
+                }
+                reply(200, &me.to_string())
+            }
             "/tasks"
             | "/projects?archived=1"
             | "/routines?archived=1"
             | "/focus_sessions"
             | "/notifications" => reply(200, "[]"),
             "/pages?archived=1" => reply(200, &pages.to_string()),
-            "/today" => reply(200, &today()),
+            "/today" => match &self.today {
+                Some(day) => reply(200, &day.to_string()),
+                None => reply(200, &today()),
+            },
             path => {
                 let id = path.strip_prefix("/pages/").ok_or(Unreachable)?;
                 let body = self.bodies.get(id).ok_or(Unreachable)?;
