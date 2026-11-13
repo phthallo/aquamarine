@@ -1,0 +1,220 @@
+// The command palette (docs/behaviour/shell/command-palette.md). One per
+// shell; `aquamarine_app::palette` fills PaletteState.
+
+import { Theme } from "@aquamarine_kit";
+import { Dialog, SearchField, Icon, IconName, StaticText, Kbd, KbdPlace, EmptyState } from "@kit/kit.slint";
+
+export struct PaletteRow {
+    label: string,
+    // "Go", "Do", "Page", "Task" and so on.
+    kind: string,
+    // The key label of the shortcut that does the same, or empty.
+    shortcut: string,
+    icon: IconName,
+}
+
+export global PaletteState {
+    in property <[PaletteRow]> items;
+    // The server is being asked for more rows.
+    in property <bool> searching;
+    in-out property <string> query;
+    in-out property <int> active;
+    // Raised by Rust to open the palette from a shortcut.
+    in property <int> open-requests;
+
+    callback searched(text: string);
+    callback picked(index: int);
+}
+
+component PaletteItem {
+    in property <PaletteRow> entry;
+    in property <bool> active;
+    in property <int> index;
+    in property <int> count;
+    callback hovered();
+    callback picked();
+
+    property <length> pad: 12px;
+
+    min-height: 36px;
+    accessible-role: list-item;
+    accessible-label: root.entry.label;
+    accessible-description: root.entry.shortcut != "" ? root.entry.kind + ", " + root.entry.shortcut : root.entry.kind;
+    accessible-item-index: root.index;
+    accessible-item-count: root.count;
+    accessible-item-selected: root.active;
+    accessible-action-default => {
+        root.picked();
+    }
+
+    Rectangle {
+        x: 4px;
+        width: parent.width - 8px;
+        border-radius: 4px;
+        background: root.active ? Theme.main.palette.accent-soft : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: root.pad;
+        padding-right: root.pad;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.entry.icon;
+                color: Theme.main.palette.ink-2;
+                size: 16px;
+            }
+        }
+
+        StaticText {
+            text: root.entry.label;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size;
+            color: Theme.main.palette.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+
+        if root.entry.shortcut != "": VerticalLayout {
+            alignment: center;
+            Kbd {
+                label: root.entry.shortcut;
+                place: KbdPlace.row;
+                accessible-role: none;
+            }
+        }
+
+        StaticText {
+            text: root.entry.kind;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size - 2px;
+            color: Theme.main.palette.ink-3;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            min-width: 64px;
+            horizontal-stretch: 0;
+            accessible-role: none;
+        }
+    }
+
+    TouchArea {
+        changed has-hover => {
+            if self.has-hover {
+                root.hovered();
+            }
+        }
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
+// A component of its own: the dialog's popup cannot reach elements placed
+// in it as children.
+component PaletteBody inherits FocusScope {
+    callback pick(index: int);
+
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    capture-key-pressed(e) => {
+        if e.text == Key.DownArrow {
+            PaletteState.active = min(PaletteState.active + 1, PaletteState.items.length - 1);
+            return accept;
+        }
+        if e.text == Key.UpArrow {
+            PaletteState.active = max(PaletteState.active - 1, 0);
+            return accept;
+        }
+        if e.text == "\n" {
+            root.pick(PaletteState.active);
+            return accept;
+        }
+        reject
+    }
+
+    // The dialog focuses itself after the field's `autofocus` has run, so
+    // the field takes focus back once the popup is up.
+    Timer {
+        interval: 1ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            field.focus();
+        }
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        field := SearchField {
+            label: "Search or run a command";
+            placeholder: "Search or run a command";
+            autofocus: true;
+            debounce: 0ms;
+            text <=> PaletteState.query;
+            searching: PaletteState.searching;
+            search(text) => {
+                PaletteState.active = 0;
+                PaletteState.searched(text);
+            }
+        }
+
+        VerticalLayout {
+            accessible-role: list;
+            accessible-label: "Results";
+            for row[i] in PaletteState.items: PaletteItem {
+                entry: row;
+                active: PaletteState.active == i;
+                index: i;
+                count: PaletteState.items.length;
+                hovered => {
+                    PaletteState.active = i;
+                }
+                picked => {
+                    root.pick(i);
+                }
+            }
+        }
+
+        if PaletteState.items.length == 0 && !PaletteState.searching: EmptyState {
+            text: "Nothing matches";
+        }
+    }
+}
+
+export component Palette {
+    in property <int> scope;
+    out property <bool> open: dialog.open;
+    property <int> open-requests: PaletteState.open-requests;
+
+    public function show() {
+        if !dialog.open {
+            PaletteState.query = "";
+            PaletteState.active = 0;
+            PaletteState.searched("");
+            dialog.show();
+        }
+    }
+
+    changed open-requests => {
+        root.show();
+    }
+
+    dialog := Dialog {
+        label: "Search and commands";
+        launcher: true;
+        scope: root.scope;
+
+        PaletteBody {
+            pick(i) => {
+                if i >= 0 && i < PaletteState.items.length {
+                    dialog.close();
+                    PaletteState.picked(i);
+                }
+            }
+        }
+    }
+}

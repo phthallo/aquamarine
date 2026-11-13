@@ -6,7 +6,7 @@ mod common;
 use std::path::Path;
 use std::rc::Rc;
 
-use aquamarine_app::{App, AppWindow, FocusMode, FocusState, ShellState};
+use aquamarine_app::{App, AppWindow, FocusMode, FocusState, PaletteState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
 use aquamarine_kit_render::compare::{self, Tolerance};
@@ -142,14 +142,14 @@ fn opened(
         ..FakeServer::default()
     });
     let app = signed_in_with(&dir, Os::Linux, server.clone());
-    let shell = app.component.window.global::<ShellState>();
-    shell.invoke_palette_searched("Focus".into());
-    let index = shell
-        .get_palette_items()
+    let palette = app.component.window.global::<PaletteState>();
+    palette.invoke_searched("Focus".into());
+    let index = palette
+        .get_items()
         .iter()
         .position(|item| item.label == "Focus")
         .expect("Focus in the palette");
-    shell.invoke_palette_picked(index as i32);
+    palette.invoke_picked(index as i32);
     wait_until("the focus screen", || {
         app.render(State::Default, DESKTOP, 1.0).unwrap();
         let focus = app.component.window.global::<FocusState>();

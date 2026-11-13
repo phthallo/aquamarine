@@ -20,7 +20,7 @@ use crate::route::Route;
 use crate::screens::{Context, Shown};
 use crate::{PreferenceKind, PreferenceRow, SettingsState};
 
-const TABS: [&str; 12] = [
+pub(crate) const TABS: [&str; 12] = [
     "Appearance",
     "Theme",
     "Preferences",

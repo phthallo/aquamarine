@@ -6,19 +6,20 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use aquamarine_core::store::{Clock, Event, SYNC_EVERY_MS, Status};
+use aquamarine_kit::IconName;
 use aquamarine_kit::shortcuts::{
     BindingHandle, KeyEvent, Os, Registry, ScopeHandle, ScopeId, ScopeKind, SlintModifiers,
 };
-use aquamarine_kit::{IconName, OptionItem};
 use serde_json::json;
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::drops::Drops;
 use crate::models::Models;
+use crate::notifications::{self, Notifications};
+use crate::palette::{self, Palette};
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
-use crate::task_editor::{self, TaskTarget};
 use crate::{
     AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState, SyncTone,
     SystemClock, capture, gate,
@@ -28,7 +29,7 @@ use crate::{
 const LAYOUT_FILE: &str = "layout";
 
 /// The kit shortcut action for each entry of `NAV`, in the same order.
-const GO_ACTIONS: [&str; 5] = [
+pub(crate) const GO_ACTIONS: [&str; 5] = [
     "go.today",
     "go.tasks",
     "go.calendar",
@@ -37,7 +38,7 @@ const GO_ACTIONS: [&str; 5] = [
 ];
 
 pub(crate) struct Shell {
-    registry: Registry,
+    pub(crate) registry: Registry,
     handles: RefCell<Vec<BindingHandle>>,
     drawer: RefCell<Option<ScopeHandle>>,
     route: RefCell<Route>,
@@ -47,19 +48,11 @@ pub(crate) struct Shell {
     /// finishes without a refusal.
     failed: Cell<bool>,
     timer: Timer,
-    commands: RefCell<Vec<Command>>,
+    pub(crate) palette: Palette,
+    pub(crate) notifications: Notifications,
     models: Rc<Models<AppStore>>,
     pages: RefCell<Option<Rc<Panel>>>,
     drops: Rc<Drops>,
-}
-
-#[derive(Clone)]
-enum Command {
-    Go(Route),
-    Sync,
-    NewTask,
-    Capture,
-    Focus,
 }
 
 impl Shell {
@@ -73,7 +66,8 @@ impl Shell {
             status: RefCell::new(Status::default()),
             failed: Cell::new(false),
             timer: Timer::default(),
-            commands: RefCell::new(Vec::new()),
+            palette: Palette::default(),
+            notifications: Notifications::default(),
             models: Rc::default(),
             pages: RefCell::new(None),
             drops: Rc::default(),
@@ -81,7 +75,7 @@ impl Shell {
     }
 }
 
-fn icon(route: &Route) -> IconName {
+pub(crate) fn icon(route: &Route) -> IconName {
     match route {
         Route::Today => IconName::Home,
         Route::Tasks { .. } => IconName::Inbox,
@@ -134,40 +128,8 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
             let _ = state.files.set(LAYOUT_FILE, &layout.to_string());
         }
     });
-    let weak = Rc::downgrade(state);
-    shell.on_palette_searched(move |query| {
-        if let Some(state) = weak.upgrade() {
-            search(&state, &query);
-        }
-    });
-    let weak = Rc::downgrade(state);
-    shell.on_palette_picked(move |index| {
-        let Some(state) = weak.upgrade() else { return };
-        let command = usize::try_from(index)
-            .ok()
-            .and_then(|i| state.shell.commands.borrow().get(i).cloned());
-        match command {
-            Some(Command::Go(route)) => navigate(&state, route),
-            Some(Command::Sync) => sync(&state),
-            Some(Command::NewTask) => {
-                if let Some(cx) = context(&state) {
-                    task_editor::open(&cx, TaskTarget::New(Box::default()));
-                }
-            }
-            Some(Command::Capture) => open_capture(&state),
-            Some(Command::Focus) => {
-                if let Some(cx) = context(&state) {
-                    if screens::focus_running(&cx) {
-                        screens::stop_focus(&cx);
-                    } else {
-                        screens::focus_now(&cx);
-                    }
-                }
-            }
-            None => {}
-        }
-    });
-    search(state, "");
+    palette::connect(state, window);
+    notifications::connect(state, window);
 }
 
 fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
@@ -191,9 +153,7 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
     handles.push(bind(
         ScopeId::GLOBAL,
         "palette.open",
-        on(|s| {
-            raise(s, |g| g.set_palette_requests(g.get_palette_requests() + 1));
-        }),
+        on(|s| palette::open(s)),
     ));
     handles.push(bind(ScopeId::GLOBAL, "sync.now", on(sync)));
     handles.push(bind(ScopeId::GLOBAL, "capture.open", on(open_capture)));
@@ -255,7 +215,7 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
         });
 }
 
-fn open_capture(state: &Rc<AppState>) {
+pub(crate) fn open_capture(state: &Rc<AppState>) {
     if let Some(cx) = context(state) {
         capture::open(&cx);
     }
@@ -358,131 +318,6 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
     })
 }
 
-fn search(state: &AppState, text: &str) {
-    let text = text.trim();
-    let query = text.to_lowercase();
-    let registry = &state.shell.registry;
-    let mut all: Vec<(Command, OptionItem)> = NAV
-        .iter()
-        .zip(GO_ACTIONS)
-        .map(|((route, label), action)| {
-            let item = OptionItem {
-                label: (*label).into(),
-                detail: registry.label(action).unwrap_or_default().into(),
-                icon: icon(route),
-                disabled: false,
-            };
-            (Command::Go(route.clone()), item)
-        })
-        .collect();
-    all.push((
-        Command::Go(Route::Page("daily".into())),
-        OptionItem {
-            label: "Daily note".into(),
-            detail: SharedString::new(),
-            icon: IconName::File,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Go(Route::Search(None)),
-        OptionItem {
-            label: "Search".into(),
-            detail: SharedString::new(),
-            icon: IconName::Search,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Go(Route::Projects),
-        OptionItem {
-            label: "Projects".into(),
-            detail: SharedString::new(),
-            icon: IconName::Folder,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Go(Route::Settings(None)),
-        OptionItem {
-            label: "Settings".into(),
-            detail: SharedString::new(),
-            icon: IconName::More,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Capture,
-        OptionItem {
-            label: "Capture".into(),
-            detail: registry.label("capture.open").unwrap_or_default().into(),
-            icon: IconName::Inbox,
-            disabled: false,
-        },
-    ));
-    let running = state
-        .store()
-        .is_some_and(|store| store.focus_sessions().iter().any(|s| s.ended_at.is_none()));
-    all.push((
-        Command::Go(Route::Focus(None)),
-        OptionItem {
-            label: "Focus".into(),
-            detail: SharedString::new(),
-            icon: IconName::Clock,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Focus,
-        OptionItem {
-            label: if running {
-                "Stop focus session"
-            } else {
-                "Start focus session"
-            }
-            .into(),
-            detail: SharedString::new(),
-            icon: IconName::Clock,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::NewTask,
-        OptionItem {
-            label: "New task".into(),
-            detail: SharedString::new(),
-            icon: IconName::Plus,
-            disabled: false,
-        },
-    ));
-    all.push((
-        Command::Sync,
-        OptionItem {
-            label: "Sync now".into(),
-            detail: registry.label("sync.now").unwrap_or_default().into(),
-            icon: IconName::ArrowRight,
-            disabled: false,
-        },
-    ));
-    let (mut commands, mut items): (Vec<Command>, Vec<OptionItem>) = all
-        .into_iter()
-        .filter(|(_, item)| item.label.to_lowercase().contains(&query))
-        .unzip();
-    if !text.is_empty() {
-        commands.push(Command::Go(Route::Search(Some(text.to_string()))));
-        items.push(OptionItem {
-            label: format!("Search everything for “{text}”").into(),
-            detail: SharedString::new(),
-            icon: IconName::Search,
-            disabled: false,
-        });
-    }
-    *state.shell.commands.borrow_mut() = commands;
-    raise(state, |g| {
-        g.set_palette_items(ModelRc::new(VecModel::from(items)))
-    });
-}
-
 fn workspace_changed(state: &AppState) {
     let Some(me) = state.store().and_then(|s| s.me()) else {
         return;
@@ -518,7 +353,7 @@ fn start_sync(state: &Rc<AppState>) {
     });
 }
 
-fn sync(state: &Rc<AppState>) {
+pub(crate) fn sync(state: &Rc<AppState>) {
     let Some(store) = state.store() else { return };
     syncing(state);
     let state = state.clone();
@@ -558,6 +393,10 @@ fn deliver(state: &Rc<AppState>, synced: bool) {
         state.shell.failed.set(refused);
     }
     show_status(state);
+    // After each sync too, so the rows' times stay current.
+    if synced || events.iter().any(notifications::concerns) {
+        notifications::refresh(state);
+    }
     state.shell.models.apply(&store, &events);
     if let Some(shown) = state.shell.shown.borrow().as_ref() {
         shown.changed(&events);

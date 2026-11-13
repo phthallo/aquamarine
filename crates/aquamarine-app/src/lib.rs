@@ -11,6 +11,8 @@ mod gate;
 pub mod keychain;
 mod keys;
 pub mod models;
+mod notifications;
+mod palette;
 mod publish;
 pub mod route;
 mod screens;

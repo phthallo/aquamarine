@@ -6,7 +6,7 @@ mod common;
 
 use std::rc::Rc;
 
-use aquamarine_app::{App, AppWindow, ShellState, TaskEditorState};
+use aquamarine_app::{App, AppWindow, PaletteState, ShellState, TaskEditorState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
 use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
@@ -241,9 +241,9 @@ fn renders_match_the_references() {
     let existing_phone = app.render(State::Default, PHONE, 1.0).unwrap();
     key(window, Key::Escape);
 
-    let shell = window.global::<ShellState>();
-    shell.invoke_palette_searched("New task".into());
-    shell.invoke_palette_picked(0);
+    let palette = window.global::<PaletteState>();
+    palette.invoke_searched("New task".into());
+    palette.invoke_picked(0);
     let new_phone = app.render(State::Default, PHONE, 1.0).unwrap();
     let new_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
     assert_eq!(

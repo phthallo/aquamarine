@@ -2,14 +2,16 @@
 // screen and the footer (docs/behaviour/shell). Under 768 px the sidebar
 // moves into a drawer behind a top bar (narrow-window.md).
 
-import { Theme, Region, IconName, OptionItem, ButtonVariant, NoticeKind } from "@aquamarine_kit";
+import { Theme, Region, IconName, ButtonVariant, NoticeKind, ControlSize } from "@aquamarine_kit";
 import {
     KitRegion, ShortcutScope, Button, IconButton, NavItem, Resizer, SidebarHeading, EmptyState, Notice,
-    Drawer, LauncherList, StaticText,
+    Drawer, StaticText,
 } from "@kit/kit.slint";
 import { ScreenHost } from "@screens";
 import { PageTreePanel, PageTreeOverlays } from "sidebar/page_tree.slint";
 import { CaptureState } from "capture/capture.slint";
+import { Palette } from "palette.slint";
+import { NotificationsBell, NotificationsState } from "notifications.slint";
 
 export enum SyncTone { normal, offline, failed }
 
@@ -38,17 +40,13 @@ export global ShellState {
     // again next time.
     in property <string> keychain-error;
     in-out property <length> sidebar-width: 220px;
-    in property <[OptionItem]> palette-items;
-    // Raised by Rust to open the palette or close the drawer from a
-    // shortcut; the shell reacts to each change.
-    in property <int> palette-requests;
+    // Raised by Rust to close the drawer from a shortcut; the shell reacts
+    // to each change.
     in property <int> drawer-close-requests;
 
     callback go(route: string);
     callback sync-now();
     callback sidebar-resized(width: length);
-    callback palette-searched(text: string);
-    callback palette-picked(index: int);
 }
 
 component Sidebar inherits KitRegion {
@@ -60,16 +58,26 @@ component Sidebar inherits KitRegion {
         padding: 12px;
         spacing: 8px;
 
+        // Small buttons with no gaps leave the workspace name its width;
+        // the row keeps the height medium buttons gave it.
         HorizontalLayout {
             vertical-stretch: 0;
-            spacing: 4px;
+            min-height: Theme.row;
             SidebarHeading {
                 text: ShellState.workspace;
+            }
+
+            NotificationsBell {
+                scope: ShellState.scope;
+                followed => {
+                    root.picked();
+                }
             }
 
             IconButton {
                 label: "Capture";
                 icon: IconName.plus;
+                size: ControlSize.small;
                 shortcut: CaptureState.shortcut;
                 region: Region.sidebar;
                 clicked => {
@@ -81,6 +89,7 @@ component Sidebar inherits KitRegion {
             IconButton {
                 label: "Search and commands";
                 icon: IconName.search;
+                size: ControlSize.small;
                 shortcut: ShellState.palette-shortcut;
                 region: Region.sidebar;
                 clicked => {
@@ -184,14 +193,17 @@ export component Shell {
     property <bool> narrow: root.width < 768px;
     property <length> footer-height: 36px;
     property <length> top-bar-height: 52px;
-    property <int> palette-requests: ShellState.palette-requests;
     property <int> drawer-close-requests: ShellState.drawer-close-requests;
+    property <int> notifications-requests: NotificationsState.open-requests;
 
-    changed palette-requests => {
-        palette.show();
-    }
     changed drawer-close-requests => {
         drawer.close();
+    }
+    // In a narrow window the bell is in the drawer, which opens first.
+    changed notifications-requests => {
+        if root.narrow && !drawer.open {
+            drawer.show();
+        }
     }
 
     // Holds focus when nothing inside does, so the shell's shortcuts work
@@ -300,18 +312,8 @@ export component Shell {
         }
     }
 
-    palette := LauncherList {
-        label: "Search and commands";
-        placeholder: "Search or run a command";
+    palette := Palette {
         scope: ShellState.scope;
-        items: ShellState.palette-items;
-        searched(text) => {
-            ShellState.palette-searched(text);
-        }
-        picked(index) => {
-            self.close();
-            ShellState.palette-picked(index);
-        }
     }
 
     PageTreeOverlays {

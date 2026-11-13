@@ -29,6 +29,8 @@ macro_rules! screens {
 
 screens! { calendar, focus, page, projects, routines, search, settings, tag, tasks, today }
 
+pub(crate) use settings::TABS as SETTINGS_TABS;
+
 pub(crate) use focus::{
     is_running as focus_running, start as start_focus, start_now as focus_now, stop as stop_focus,
 };
