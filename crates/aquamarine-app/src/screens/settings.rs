@@ -22,6 +22,9 @@ use crate::screens::{Context, Shown};
 use crate::{PreferenceKind, PreferenceRow, SettingsState};
 use crate::{AppWindow, SettingsNote, ToastKind};
 
+mod ai;
+mod ai_history;
+mod ask_key;
 mod connections;
 mod devices;
 mod members;
@@ -44,7 +47,7 @@ pub(crate) const TABS: [&str; 12] = [
     "Data",
 ];
 
-const UNBUILT: [&str; 2] = ["AI", "Data"];
+const UNBUILT: [&str; 1] = ["Data"];
 
 thread_local! {
     // The tab stays chosen while the app runs.
@@ -182,6 +185,8 @@ impl Settings {
             connections::fill(&window, self.cx.store.clone(), self.cx.browser.clone());
             webhooks::fill(&window, self.cx.store.clone());
         }
+        ai::show(&window, &self.cx, *name == "AI");
+        ask_key::show(&window, &self.cx, *name == "Ask");
         let g = window.global::<SettingsState>();
         g.set_tab(index as i32);
         g.set_domains(workspace);

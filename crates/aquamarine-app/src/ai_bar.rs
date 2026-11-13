@@ -431,7 +431,7 @@ fn describe(context: &RunContext) -> String {
     }
 }
 
-fn run_row(run: &Run, deciding: &HashSet<String>) -> AiRunRow {
+pub(crate) fn run_row(run: &Run, deciding: &HashSet<String>) -> AiRunRow {
     let reply = markdown_blocks(run.reply.as_deref().unwrap_or_default());
     let error = match (&run.error, run.status.as_str()) {
         (Some(error), "failed") => error.as_str(),

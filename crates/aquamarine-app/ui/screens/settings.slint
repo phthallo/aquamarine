@@ -17,6 +17,8 @@ import { Webhooks } from "../settings/webhooks.slint";
 import { MembersGroup } from "../settings/members.slint";
 import { PasskeysGroup } from "../settings/passkeys.slint";
 import { DevicesGroup } from "../settings/devices.slint";
+import { AiSettings, AiSettingsState } from "../settings/ai.slint";
+import { AskKey, AskKeyState } from "../settings/ask_key.slint";
 
 // One preference with its control's choices and current value.
 export struct PreferenceRow {
@@ -172,6 +174,12 @@ export component Screen {
                         narrow: root.narrow;
                     }
                     if SettingsState.integrations: Webhooks {
+                        narrow: root.narrow;
+                    }
+                    if AskKeyState.shown: AskKey {
+                        narrow: root.narrow;
+                    }
+                    if AiSettingsState.shown: AiSettings {
                         narrow: root.narrow;
                     }
                     if SettingsState.unbuilt: EmptyState {

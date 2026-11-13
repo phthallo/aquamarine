@@ -462,6 +462,15 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         self.state.borrow().records.me.clone()
     }
 
+    /// Shows the "Use AI" setting `PATCH /ai/settings` answered, which
+    /// `GET /me` is not read again for.
+    pub fn set_ai_enabled(&self, on: bool) {
+        if let Some(me) = self.state.borrow_mut().records.me.as_mut() {
+            me.user.ai_enabled = on;
+        }
+        self.emit(Event::ProfileChanged);
+    }
+
     pub fn tasks(&self) -> Vec<Task> {
         self.state
             .borrow()
