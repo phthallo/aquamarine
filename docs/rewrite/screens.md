@@ -1,0 +1,159 @@
+# Screens work list (Phase 4)
+
+Input to the Phase 4 step "Screens one at a time, built only from kit
+components" in `docs/rust-slint-rewrite.md`. Written on branch
+`rewrite/pages-offset`. Nothing in this file has been built or run.
+
+## Ground rules used here
+
+- The app crate (`crates/aquamarine-app`) does not exist yet. Another agent
+  is building its shell and gate. Out of this list: `screens/shell.tsx` (473
+  lines), `screens/gate.tsx` (385) and `screens/sidebar.tsx` (231). If the
+  shell agent does not also take the sidebar, add it to batch 1.
+- Behaviour paths are under `docs/behaviour/`. Source paths are under
+  `clients/app/src/`. Line counts come from `wc -l`.
+- Kit component names are those in `docs/rewrite/kit-spec.md` section 1. All
+  of 1.1 to 1.6 are built (`crates/aquamarine-kit/ui/kit/*.slint`); the note
+  editor is `ui/kit/editor.slint`; the extension renderer is
+  `ui/kit/extension.slint`.
+- Core today (`crates/aquamarine-core/src`): `api/*.rs` are request and
+  response types only (no request functions). `store/` holds the synced
+  collections tasks, projects, pages, routines, focus sessions and
+  notifications (`store/event.rs` `Collection`), with `Store::write(Write)`
+  for local writes. Also present: `links.rs` (link index, rename),
+  `workspace_folder/` (mirror, import preview and apply), `crypto.rs`,
+  `keys.rs`, `sealed.rs`, `markdown/`. Not in the store: calendar events,
+  extension records, tags, search, today, week report, AI, settings,
+  members, devices, sessions, publication. Those need typed calls over
+  `Transport` (gap C1).
+- Size: S under about 150 source lines, M up to about 400, L above that or
+  with a new interaction model.
+
+## 1. Inventory
+
+Unit ids are used in sections 2 to 4. "Sources" gives `file (lines)`.
+
+| Id | Screen or view | Behaviour specs | Sources (lines) | Kit components | Gaps | Size |
+|---|---|---|---|---|---|---|
+| F1 | Form fields and pickers (Field, date, colour, tag and note pickers, record links, confirm) | `extensions/reference-picker.md`, `notes/references-and-mentions.md`, `notes/page-properties.md`, `foundations/actions-and-input.md` | `screens/shared_fields.tsx` (294), `screens/reference_picker.tsx` (158), `screens/record_links_field.tsx` (149), `screens/open_reference.ts` (28), `screens/confirm.tsx` (35), `screens/preference_control.tsx` (83) | Field, TextField, DateField, ColorSwatches, Picker, ChipInput, LauncherList, Popover, ConfirmDialog, Select | C2 (app-side field state for pickers), K4 | M |
+| N1 | Notes: page tree, create, rename, move, delete, restore | `notes/page-tree.md`, `notes/create-a-page.md`, `notes/rename-a-page.md`, `notes/move-a-page.md`, `notes/delete-and-restore-a-page.md`, `notes/page-actions.md`, `shell/sidebar.md` | `screens/page_tree.tsx` (330), `screens/icon_picker.tsx` (53) | Tree, ContextMenu, Dialog, ConfirmDialog, SortableList, NavItem, EmptyState | K1 (cross-container drag), C3 (link rename uses `links::rename_note`, present) | M |
+| N2 | Note screen: read view, editor, properties, links and backlinks, daily note, templates, conflict copies | `notes/page-editor.md`, `notes/page-properties.md`, `notes/links-and-backlinks.md`, `notes/references-and-mentions.md`, `notes/daily-note.md`, `notes/templates.md`, `notes/conflict-copies.md`, `encryption/locked-records.md` | `screens/pages.tsx` (518), `screens/page_editors.tsx` (254) | note editor (`editor.slint`), Toolbar, ActionBar, Dialog, BacklinkList, RecordLink, Chip, Field, EmptyState, Notice | K3 (embedded image display), C4 (daily page, template, backlink loading calls) | L |
+| N3 | Publish panel and custom domains | `notes/publishing.md`, `notes/custom-domains.md`, `external/published-pages-for-visitors.md` | `screens/publish.tsx` (269), `screens/settings/domains.tsx` (96) | Field, TextField, Switch, StatusDot, Table, SecretDisplay, Dialog, ConfirmDialog, Notice | C5 (publication and domain calls; types in `api/pages.rs` only) | M |
+| T1 | Tasks inbox and quick capture | `tasks/inbox.md`, `tasks/title-parsing.md`, `tasks/complete-pause-and-reopen.md`, `shell/quick-capture.md` | `screens/tasks.tsx` (146) | TaskRow, CheckButton, TextArea, SortableList, EmptyState, Kbd | none (parse is in `api/tasks.rs` `CaptureText`, `Parsed`; the store writes tasks) | S |
+| T2 | Task editor (dialog) | `tasks/task-editor.md`, `tasks/subtasks.md`, `tasks/recurrence.md`, `tasks/autoplan.md` | `screens/task_editor.tsx` (376) | Dialog, Form, Field, TextField, TextArea, DateField, Select, Picker, ChipInput, TaskRow, CheckButton, ConfirmDialog | C6 (autoplan call; type `Autoplan` exists) | M |
+| T3 | Task views and filters (list, kanban, grid, planner, skyline, stream, workload, matrix, calendar) | `tasks/task-views.md`, `tasks/task-filters.md`, `tasks/drag-tasks.md` | `screens/views.tsx` (147), `views/task_views.tsx` (537), `views/task_filters.tsx` (93) | TaskRow/TaskCard, ListToolbar, SegmentedControl, MonthGrid (board, week), Chart, SortableList, Stepper, Select | K1, K2 (skyline, workload and matrix charts: check `Chart` covers them) | L |
+| T4 | Projects and tag screens | `tasks/projects.md`, `settings/tags.md` | `screens/projects.tsx` (223), `screens/tag.tsx` (86), `screens/tag_menu.tsx` (69) | RowList, Chip, ColorSwatches, Dialog, Form, Field, Popover, ProgressBar | none beyond F1 | S |
+| D1 | Today dashboard, week report, dashboard tiles | `today/today-dashboard.md`, `today/week-report.md`, `shell/panes-and-widgets.md` (widgets section) | `screens/today.tsx` (291), `screens/week_card.tsx` (96), `screens/widgets.tsx` (360), `screens/screen_widget.tsx` (23), `today_dashboard.ts` (76) | DashboardTile, StatTile, Card, Table, ProgressBar, Chart, MonthGrid, TaskRow, Stepper, LauncherList | C7 (`Today` and `Week` report calls; types in `api/workspace.rs`) | M |
+| C1 | Calendar (day, week, events, connected calendars) | `calendar/calendar-views.md`, `calendar/calendar-events.md`, `tasks/drag-tasks.md` | `screens/calendar.tsx` (629), `calendar.ts` (139) | MonthGrid (week grid), Stepper, SegmentedControl, Dialog, Form, DateTimeField, Select, ColorSwatches, ChipInput | C8 (events not in the store; types in `api/calendar.rs`), K1 (drag a task onto a day) | L |
+| R1 | Routines and runs | `routines/routines.md`, `routines/routine-runs.md` | `screens/routines.tsx` (362) | RowList, SortableList, Form, Checkbox, TextField, Select, ProgressBar, ActionBar, ConfirmDialog | none (routines in store; run calls need C9) | M |
+| FO1 | Focus sessions | `focus/focus-sessions.md` | `screens/focus.tsx` (413) | CheckButton, Chip, Switch, ProgressBar, TextField, DropdownMenu, Kbd, TaskRow | K5 (timer tick and bare-key shortcuts: check shortcut registry bare-key rule), C10 (focus calls; store holds sessions) | M |
+| SE1 | Search and Ask | `search/search.md`, `search/ask.md` | `screens/search.tsx` (165) | SearchField, LauncherList or RowList, EmptyState, Notice, Spinner | C11 (search and ask calls; types `Search`, `AskRequest`, `Answer`) | S |
+| PA1 | Command palette | `shell/command-palette.md` | `screens/palette.tsx` (176) | LauncherList, Dialog (launcher), Kbd | needs the shortcut registry's command list from the shell | S |
+| NT1 | Notifications | `shell/notifications.md` | `screens/notifications.tsx` (50) | Popover, RowList, Badge, StatusDot, EmptyState | none (store has notifications) | S |
+| AI1 | AI bar and proposed actions | `ai/ai-bar.md`, `ai/proposed-actions.md` | `screens/ai_bar.tsx` (203) | TextArea, Notice, Spinner, Button, RowList | C12 (AI run calls, streaming; types in `api/ai.rs`) | M |
+| W1 | Workspace layout: tabs, panes, widget tray | `shell/tabs.md`, `shell/panes-and-widgets.md`, `shell/narrow-window.md`, `foundations/navigation.md` | `screens/workspace.tsx` (720), `layout.ts` (276), `dnd.ts` (195) | Tabs (closable, draggable), Resizer, DashboardTile, DropdownMenu, LauncherList | K1, K6 (pane split and drop targets) | L |
+| ST0 | Settings frame and preferences | `settings/preferences.md` | `screens/settings.tsx` (228), `screens/preference_control.tsx` (83), `screens/settings/row.tsx` (15) | Tabs (vertical), SettingsRow, Select, Switch, SegmentedControl, ColorSwatches | C13 (preference option lists: kit-spec 4.7) | M |
+| ST1 | Settings: theme editor | `settings/theme.md` | `screens/settings/theme.tsx` (234), `theme.ts` (314), `theme_styles.ts` (156) | SettingsRow, ColorSwatches, TextField, Select, Dialog, ConfirmDialog | K7 (colour input; theme runtime exists), plan item "Theme editor and importable theme file" | M |
+| ST2 | Settings: members, passkeys, devices, sessions | `settings/members.md`, `settings/passkeys-and-devices.md`, `encryption/approve-a-device.md` | `settings/members.tsx` (66), `settings/passkeys.tsx` (47), `settings/devices.tsx` (172) | SettingsRow, SecretDisplay, Table, ConfirmDialog, Chip, Notice | C14 (passkey registration needs a platform WebAuthn bridge; types in `api/settings.rs`, `api/keys.rs`) | M |
+| ST3 | Settings: tags, webhooks, connections | `settings/tags.md`, `settings/webhooks.md`, `settings/connections.md` | `settings/tags.tsx` (63), `settings/webhooks.tsx` (80), `settings/connections.tsx` (85) | SettingsRow, ColorSwatches, SecretDisplay, Switch, Form, ConfirmDialog | C15 (OAuth redirect and external browser open for connections) | S |
+| ST4 | Settings: AI providers, MCP servers, history, ask key | `ai/models-and-servers.md`, `ai/ai-history.md`, `settings/ask-key.md` | `settings/ai.tsx` (293), `settings/ai_history.tsx` (50), `settings/ask_key.tsx` (47) | SettingsRow, Form, Select, Switch, TextField (password), Table, Notice | C12 | M |
+| ST5 | Settings: account key and collection encryption | `encryption/account-key.md`, `encryption/encrypt-a-collection.md`, `encryption/approve-a-device.md` | `settings/account_key.tsx` (215), `settings/collection_encryption.tsx` (60) | SecretDisplay, Dialog, ConfirmDialog, Field, TextField, Notice, ProgressBar | C16 (key calls over `keys.rs` types; recovery-code flow) | M |
+| ST6 | Settings: import and export, workspace folder | `notes/import-and-export.md`, `workspace-folder/workspace-folder.md`, `start/choose-a-workspace-folder.md` | `settings/import.tsx` (35), `settings/export.tsx` (28), `vault_import.ts` (49) | SettingsRow, Dialog (preview plan), Table, ProgressBar, Notice | core `workspace_folder::import::preview/apply` exists; native file pick is an app-crate service (C17) | S |
+| ST7 | Settings: extensions manager | `extensions/manage-extensions.md`, `extensions/community-extensions.md` | `settings/extensions.tsx` (128) | RowList, Switch, ConfirmDialog, Notice | blocked on the extension runtime (plan: `rquickjs` item) | S |
+| X1 | Extension views and widgets, extension records | `extensions/extension-views-and-widgets.md`, `extensions/extension-records.md` | `extensions/view.tsx` (170), `extensions/widget.tsx` (69), `extensions/host.ts`, `extensions/sandbox.ts` | extension renderer (`extension.slint`), slots | blocked on the sandbox; vocabulary lacks image input, choices picker, record picker, mentions (plan follow-up) | L |
+| ON1 | Onboarding and profile | `start/profile-and-onboarding.md`, `start/workspaces.md` | `screens/onboarding.tsx` (192) | Card, Field, TextField, ProgressBar, Button | confirm with the shell agent whether this ships with the gate | S |
+
+Count: 27 units (the shell, sidebar and gate are excluded; see ground rules).
+Not screens, listed for completeness: browser extension
+(`behaviour/browser-extension/`, `clients/extension`) is out of Phase 4;
+`behaviour/external/` (api tokens, email, integrations, MCP) is server side
+except the token and webhook rows in ST3.
+
+## 2. Dependencies
+
+Edges read as "needs". Derived from imports in `clients/app/src/screens/` and
+`views/`.
+
+| Shared piece | Used by (current imports) | Build first as |
+|---|---|---|
+| Form fields: `Field`, `DateField`, `ColorSwatches`, `Picker`, `PageLinkField` (`shared_fields.tsx`) | projects, routines, tag_menu, calendar, pages, tag, task_editor, settings/tags | F1 |
+| Record links field and reference picker (`record_links_field.tsx`, `reference_picker.tsx`, `open_reference.ts`) | calendar, task_editor, pages, page_editors | F1 |
+| Confirm dialog (`confirm.tsx`) | 21 files, all settings pages | F1 (kit `ConfirmDialog` already built; F1 adds the app-side wrapper) |
+| Task editor (`task_editor.tsx`) | tasks, calendar, focus, shell | T2 before C1 and FO1 |
+| Task views and filters (`views/task_views.tsx`, `task_filters.tsx`) | views, projects, tag, today, widgets, page_tree, shared_fields | T3 before D1, T4 |
+| Dashboard widgets (`widgets.tsx`) | today, workspace, focus, screen_widget | D1 before W1, FO1 |
+| Page tree (`page_tree.tsx`) | shell, pages | N1 before N2 (the note screen opens from the tree) |
+| Publish (`publish.tsx`) | pages | N3 after N2 |
+| `preference_control.tsx` | settings, onboarding | ST0 before ON1 |
+| AI bar (`ai_bar.tsx`) | shell, settings/ai_history | AI1 before ST4 |
+| Tag chip and menu (`tag.tsx`, `tag_menu.tsx`) | shell, widgets | T4 |
+
+Note: `shared_fields.tsx:6` imports only `tagChipClass` from
+`views/task_views.tsx`. In the kit that is the Chip tag variant, so F1 does
+not depend on T3.
+
+## 3. Order
+
+Each batch is two units that touch different new files: one module
+`src/screens/<id>.rs` and one `ui/screens/<id>.slint` per unit. Router
+registration is done by the coordinator after the batch merges, so units
+never edit the same file. Gaps in section 4 marked "before" must be merged
+before the unit starts. Builds queue (one heavy build at a time).
+
+| Batch | Unit A | Unit B | Why this order | Gaps first |
+|---|---|---|---|---|
+| 1 | F1 form fields and pickers | N1 page tree | F1 is the shared base; N1 needs no shared new file and is the most used navigation | K4, C2 |
+| 2 | N2 note screen | T2 task editor | Notes and tasks are the most used; both need F1 | C4, C6, K3 |
+| 3 | T1 tasks inbox | T3 task views and filters | Tasks screen is T1 plus T2; views are needed by Today | K1, K2 |
+| 4 | D1 Today | SE1 search and Ask | Today is the most used; needs T3 and widgets | C7, C11 |
+| 5 | C1 calendar | T4 projects and tags | Calendar needs T2 and F1 | C8 |
+| 6 | N3 publish and domains | R1 routines | N3 needs N2 | C5, C9 |
+| 7 | FO1 focus | PA1 palette and NT1 notifications | FO1 needs T2 and D1 widgets | C10, K5 |
+| 8 | ST0 settings frame and preferences | AI1 AI bar | ST0 gates every settings page | C13, C12 |
+| 9 | ST3 tags, webhooks, connections | ST4 AI settings and ask key | both use ST0 | C15 |
+| 10 | ST2 members, passkeys, devices | ST5 account key and collection encryption | both use ST0; keys code is sensitive, review closely | C14, C16 |
+| 11 | ST1 theme editor | ST6 import, export, workspace folder | independent after ST0 | K7, C17 |
+| 12 | W1 workspace tabs and panes | ON1 onboarding | W1 needs D1 and a stable router | K6 |
+| Later | ST7 extensions manager, X1 extension views | none | blocked on the sandbox | extension runtime |
+
+## 4. Gaps list
+
+Each is a candidate for a small task. "Before" is the batch that needs it.
+
+### Kit or extension vocabulary
+
+| Id | Gap | Evidence | Before |
+|---|---|---|---|
+| K1 | Cross-container drag and drop: kit `SortableList` reorders inside one list only. Needed for task to day, task to project, page to folder, widget to pane | `behaviour/tasks/drag-tasks.md`, `screens/workspace.tsx:178`, `dnd.ts` (195), kit-spec 1.5 | 1 (N1), 3 |
+| K2 | Check that `Chart` covers the skyline, workload and matrix views, or add a view-specific component | `views/task_views.tsx` (537), kit-spec 1.5 | 3 |
+| K3 | Embedded image display inside the note editor, and image input for properties | `screens/pages.tsx`, kit-spec `ImageInput`, editor spike | 2 |
+| K4 | Field-level wiring: kit `Picker` and `ChipInput` take a source; confirm they take async sources (notes loaded in pages, record search) | `shared_fields.tsx:120-235`, `record_links_field.tsx` | 1 |
+| K5 | Bare-key shortcuts while a session runs (1-9, S, P, Space, +, -) and their suppression in text inputs | `focus.tsx:182`, `docs/rewrite/shortcuts.md` | 7 |
+| K6 | Pane split model and drop-zone overlay for panes and widgets | `layout.ts`, `workspace.tsx:495-537`, `behaviour/shell/panes-and-widgets.md` | 12 |
+| K7 | Colour value input (hex field with preview) for the theme editor; `ColorSwatches` is presets only | `settings/theme.tsx`, kit-spec 1.1 | 11 |
+| K8 | Extension vocabulary: image input, choices picker, record picker, mentions; trees carry no vocabulary version (already noted in the plan under "Kit reference docs") | plan Phase 3 follow-up | X1 |
+
+### Core or app crate
+
+| Id | Gap | Evidence | Before |
+|---|---|---|---|
+| C1 | Typed request layer over `Transport` for every non-store endpoint (the `api/*.rs` modules are types only). One generic call plus a function per endpoint, with `ApiError` mapping | `crates/aquamarine-core/src/api/mod.rs`, `store/sync.rs` | all |
+| C2 | App-side state glue: the Slint view model for store records (tasks, projects, pages) as models with change events from `Store::take_events` | `store/event.rs` | 1 |
+| C3 | Page tree view model: folders, sections, drag targets, rename via `links::rename_note` | `links.rs`, `api/pages.rs` | 1 |
+| C4 | Daily page, templates, backlink and link-index loading, conflict-copy listing | `api/pages.rs` `DailyPage`, `links.rs` `LinkIndex`, `workspace_folder::ConflictCopy` | 2 |
+| C5 | Publication and domain calls | `api/pages.rs` `Publication`, `PublishingDomain`, `NewDomain` | 6 |
+| C6 | Autoplan call; recurrence helpers | `api/tasks.rs` `Autoplan`, `behaviour/tasks/recurrence.md` | 2 |
+| C7 | Today and week report calls | `api/workspace.rs` `Today`, `Week`, `Report` | 4 |
+| C8 | Calendar events: store collection or direct calls, with sealed text handling | `api/calendar.rs`, `Keys::events` | 5 |
+| C9 | Routine run calls (start, advance) | `api/routines.rs` `StartRun`, `Advance` | 6 |
+| C10 | Focus start, update, finish writes (types exist; check `Write` has them) | `api/focus.rs`, `store/write.rs` | 7 |
+| C11 | Search and Ask calls | `api/workspace.rs` `Search`, `api/ai.rs` `AskRequest` | 4 |
+| C12 | AI run, providers, MCP servers, settings calls; streamed run results | `api/ai.rs` | 8 |
+| C13 | Preference option lists in core (kit-spec 4.7) | `docs/rewrite/kit-spec.md` 4.7 | 8 |
+| C14 | Platform WebAuthn bridge for passkey registration | `api/settings.rs` `PasskeyOptions` | 10 |
+| C15 | Open external browser and receive OAuth redirect | `api/settings.rs` `Connect`, `Redirect` | 9 |
+| C16 | Account-key and collection-encryption flows (create, rotate, grant, recovery code) | `api/keys.rs`, `crypto.rs`, `keys.rs` | 10 |
+| C17 | Native file and folder picker, workspace folder service | `workspace_folder/` | 11 |
+
+Suggested first small tasks: C1 (unblocks every unit), K4, C2, C3, then C4,
+C6 for batch 2.
