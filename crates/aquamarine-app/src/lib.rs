@@ -14,6 +14,7 @@ mod screens;
 mod shell;
 mod sidebar;
 pub mod storage;
+mod task_editor;
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -110,6 +111,7 @@ impl App {
         });
         gate::connect(&state, &window);
         shell::connect(&state, &window);
+        task_editor::connect(&state, &window);
         window.show()?;
         gate::start(&state);
         Ok(App {

@@ -17,6 +17,7 @@ use crate::models::Models;
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
+use crate::task_editor::{self, TaskTarget};
 use crate::{
     AppState, AppStore, AppWindow, KitShortcuts, NavEntry, ShellState, SyncTone, SystemClock, gate,
 };
@@ -53,6 +54,7 @@ pub(crate) struct Shell {
 enum Command {
     Go(Route),
     Sync,
+    NewTask,
 }
 
 impl Shell {
@@ -140,6 +142,11 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
         match command {
             Some(Command::Go(route)) => navigate(&state, route),
             Some(Command::Sync) => sync(&state),
+            Some(Command::NewTask) => {
+                if let Some(cx) = context(&state) {
+                    task_editor::open(&cx, TaskTarget::New(Box::default()));
+                }
+            }
             None => {}
         }
     });
@@ -283,7 +290,7 @@ fn open_pages(state: &Rc<AppState>, window: &AppWindow) {
 }
 
 pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
-    let Some(store) = state.store() else { return };
+    let Some(cx) = context(state) else { return };
     // The old screen goes before the new one opens.
     state.shell.shown.borrow_mut().take();
     *state.shell.route.borrow_mut() = route.clone();
@@ -296,9 +303,16 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
         g.set_screen(route.screen().into());
         g.set_title(route.title().into());
     });
+    *state.shell.shown.borrow_mut() = screens::open(&cx, &route);
+}
+
+/// What a screen or dialog gets to write and move between routes; `None`
+/// before a workspace is open.
+pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
+    let store = state.store()?;
     let weak = Rc::downgrade(state);
     let after_write = Rc::downgrade(state);
-    let cx = Context {
+    Some(Context {
         window: state.window.clone(),
         store,
         navigate: Rc::new(move |route| {
@@ -312,8 +326,7 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
                 deliver(&state, false);
             }
         }),
-    };
-    *state.shell.shown.borrow_mut() = screens::open(&cx, &route);
+    })
 }
 
 fn search(state: &AppState, query: &str) {
@@ -338,6 +351,15 @@ fn search(state: &AppState, query: &str) {
             label: "Settings".into(),
             detail: SharedString::new(),
             icon: IconName::More,
+            disabled: false,
+        },
+    ));
+    all.push((
+        Command::NewTask,
+        OptionItem {
+            label: "New task".into(),
+            detail: SharedString::new(),
+            icon: IconName::Plus,
             disabled: false,
         },
     ));

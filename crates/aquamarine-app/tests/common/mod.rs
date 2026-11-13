@@ -29,6 +29,9 @@ pub const GOOD_CODE: &str = "K7Q2M9XA";
 #[derive(Default)]
 pub struct FakeServer {
     pub pages: Option<Value>,
+    /// Tasks as `GET /tasks/:id` gives them, each with its `subtasks`. With
+    /// them the server lists them and accepts task writes.
+    pub tasks: Option<Vec<Value>>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -58,6 +61,11 @@ impl FakeServer {
         let Some(pages) = &self.pages else {
             return Err(Unreachable);
         };
+        if let Some(tasks) = &self.tasks
+            && let Some(answer) = task_call(tasks, request)
+        {
+            return answer;
+        }
         if request.method != Method::Get {
             return Err(Unreachable);
         }
@@ -109,6 +117,78 @@ impl Backend for FakeServer {
         };
         Box::pin(async move { answer })
     }
+}
+
+/// The answer to a task call, or `None` for any other path. Writes answer
+/// with the task as the body would leave it; a created one gets the id
+/// "created-<title with dashes>".
+fn task_call(tasks: &[Value], request: &Request) -> Option<Result<Response, Unreachable>> {
+    let body: Value = request
+        .body
+        .as_deref()
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_else(|| json!({}));
+    let find = |id: &str| tasks.iter().find(|t| t["id"] == id).cloned();
+    let without_subtasks = |mut task: Value| {
+        task.as_object_mut()?.remove("subtasks");
+        Some(task)
+    };
+    let edited = |mut task: Value| {
+        for (key, value) in body.as_object().into_iter().flatten() {
+            task[key] = value.clone();
+        }
+        without_subtasks(task).map(|t| reply(200, &t.to_string()))
+    };
+    let path = request.path.as_str();
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    match (request.method, segments.as_slice()) {
+        (Method::Get, ["tasks"]) => {
+            let list: Vec<Value> = tasks.iter().cloned().filter_map(without_subtasks).collect();
+            Some(reply(200, &Value::from(list).to_string()))
+        }
+        (Method::Get, ["tasks", id]) => Some(match find(id) {
+            Some(task) => reply(200, &task.to_string()),
+            None => reply(404, r#"{"error":"Not found"}"#),
+        }),
+        (Method::Post, ["tasks"]) => {
+            let mut task = tasks.first()?.clone();
+            for key in ["location", "category", "due_on", "scheduled_at"] {
+                task[key] = json!(null);
+            }
+            task["notes"] = json!("");
+            let title = body["title"].as_str()?.replace(' ', "-");
+            task["id"] = json!(format!("created-{title}"));
+            task["status"] = json!("inbox");
+            task["tags"] = json!([]);
+            task["record_refs"] = json!([]);
+            task["project_id"] = json!(null);
+            task["parent_id"] = json!(null);
+            let created = edited(task)?.ok()?;
+            Some(reply(201, &created.body))
+        }
+        (Method::Patch, ["tasks", id]) => edited(find(id)?),
+        (Method::Post, ["tasks", id, action]) => {
+            let mut task = find(id).unwrap_or_else(|| tasks[0].clone());
+            task["id"] = json!(id);
+            match *action {
+                "complete" => task["status"] = json!("done"),
+                "reopen" => task["status"] = json!("inbox"),
+                _ => {}
+            }
+            without_subtasks(task).map(|t| reply(200, &t.to_string()))
+        }
+        (Method::Delete, ["tasks", _]) => Some(reply(204, "")),
+        _ => None,
+    }
+}
+
+/// The recorded `GET /tasks/:id`: "Plant tomatoes", with one subtask.
+pub fn recorded_task() -> Value {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../aquamarine-core/tests/api/tasks_show.json"
+    ))
+    .unwrap();
+    recorded["response"].clone()
 }
 
 /// A page as `GET /pages` lists it.

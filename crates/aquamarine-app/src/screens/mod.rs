@@ -28,12 +28,13 @@ macro_rules! screens {
 screens! {}
 
 /// What a screen gets when its route opens.
-#[expect(dead_code, reason = "no screen is registered yet")]
+#[derive(Clone)]
 pub struct Context {
     pub window: slint::Weak<AppWindow>,
     pub store: Rc<AppStore>,
     pub navigate: Rc<dyn Fn(Route)>,
     /// Add the screen's view models here; the shell keeps them current.
+    #[expect(dead_code, reason = "no screen is registered yet")]
     pub models: Rc<Models<AppStore>>,
     /// Hands the store's events to the models and the screen at once.
     /// Call after `store.write`, so the change shows before the next sync.

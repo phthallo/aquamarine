@@ -1,0 +1,391 @@
+// The task editor dialog (docs/behaviour/tasks/task-editor.md, subtasks.md,
+// recurrence.md). One per window, in app.slint; `aquamarine_app::task_editor`
+// opens it on a task or a new one and fills TaskEditorState.
+
+import { Region, OptionItem, IconName, ControlSize, Action, TextStyle, TextTone } from "@aquamarine_kit";
+import {
+    Dialog, Form, Field, TextField, TextArea, Select, Button, ButtonVariant, IconButton, CheckButton, CheckButtonStyle,
+    ActionBar, TileSize, BodyText, ChipItem, StaticText, Theme,
+} from "@kit/kit.slint";
+import { DateInput, TimeInput } from "../fields/date.slint";
+import { TagsInput, ValueInput, NoteLink } from "../fields/values.slint";
+import { RecordLinksField } from "../fields/references.slint";
+
+export struct SubtaskItem {
+    title: string,
+    done: bool,
+    // Typed for a new task: made when the task saves.
+    pending: bool,
+}
+
+export global TaskEditorState {
+    // Raised by Rust: each change opens or closes the dialog once.
+    in property <int> open-requests;
+    in property <int> close-requests;
+    in property <string> heading;
+    // The task is not on this device: "This task was deleted."
+    in property <bool> missing;
+    in property <bool> saving;
+    in property <string> status;
+
+    in-out property <string> title;
+    // "Saved as “<title>”" once the title parsed, or the example while blank.
+    in property <string> title-hint;
+    in-out property <string> scheduled-date;
+    in-out property <string> scheduled-time;
+    in property <[OptionItem]> durations;
+    in-out property <int> duration: -1;
+    in property <[OptionItem]> repeats;
+    in-out property <int> repeat;
+    in-out property <string> due;
+    in property <[OptionItem]> priorities;
+    in-out property <int> priority;
+    in property <[OptionItem]> projects;
+    in-out property <int> project: -1;
+    in-out property <string> category;
+    in property <[OptionItem]> category-suggestions;
+    in property <bool> category-searching;
+    in property <[ChipItem]> tag-chips;
+    in property <[OptionItem]> tag-suggestions;
+    in property <bool> tag-searching;
+    in-out property <string> tag-text;
+    in-out property <string> location;
+    in property <[OptionItem]> location-suggestions;
+    in property <bool> location-searching;
+    in-out property <string> page-text;
+    in property <[OptionItem]> page-suggestions;
+    in property <bool> page-searching;
+    in property <bool> page-linked;
+    in property <bool> page-can-open;
+    in property <[ChipItem]> link-chips;
+    in property <[OptionItem]> link-suggestions;
+    in property <bool> link-searching;
+    in-out property <string> link-text;
+    in-out property <string> notes;
+    in property <[SubtaskItem]> subtasks;
+    in-out property <string> subtask-text;
+    // Done, Focus, Pause and the rest, for an existing task.
+    in property <[Action]> actions;
+
+    // Opens the editor on a task, or on a new empty one; any screen may call
+    // these. A Rust screen that gives a new task its starting fields calls
+    // `task_editor::open`.
+    callback open-task(id: string);
+    callback new-task();
+
+    // False with a blank title, which keeps the dialog open.
+    callback save() -> bool;
+    callback dismissed();
+    callback title-edited(text: string);
+    callback action(id: string);
+    callback category-query(text: string);
+    callback tag-query(text: string);
+    callback tag-picked(index: int);
+    callback tag-added(text: string);
+    callback tag-removed(index: int);
+    callback location-query(text: string);
+    callback page-query(text: string);
+    callback page-picked(index: int);
+    callback page-new();
+    callback page-open();
+    callback link-query(text: string);
+    callback link-picked(index: int);
+    callback link-removed(index: int);
+    callback subtask-added(text: string);
+    callback subtask-toggled(index: int, done: bool);
+    callback subtask-removed(index: int);
+}
+
+component Pair inherits HorizontalLayout {
+    spacing: 12px;
+}
+
+component SubtaskLine {
+    in property <SubtaskItem> item;
+    callback toggled(done: bool);
+    callback removed();
+
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: stretch;
+
+        CheckButton {
+            label: "Complete " + root.item.title;
+            style: CheckButtonStyle.subtask;
+            checked: root.item.done;
+            enabled: !root.item.pending;
+            toggled(done) => {
+                root.toggled(done);
+            }
+        }
+
+        StaticText {
+            text: root.item.title;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size;
+            color: root.item.done ? Theme.main.palette.ink-3 : Theme.main.palette.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+
+        IconButton {
+            label: "Remove " + root.item.title;
+            icon: IconName.x;
+            size: ControlSize.small;
+            clicked => {
+                root.removed();
+            }
+        }
+    }
+}
+
+export component TaskEditorHost {
+    // The window is phone-sized: the actions collapse into a menu.
+    in property <bool> narrow;
+    property <int> open-requests: TaskEditorState.open-requests;
+    property <int> close-requests: TaskEditorState.close-requests;
+
+    changed open-requests => {
+        dialog.show();
+    }
+    changed close-requests => {
+        dialog.close();
+    }
+
+    dialog := Dialog {
+        label: TaskEditorState.heading;
+        saving: TaskEditorState.saving;
+        panel-max-width: 576px;
+        dismissed => {
+            TaskEditorState.dismissed();
+        }
+
+        if TaskEditorState.missing: BodyText {
+            text: "This task was deleted.";
+            tone: TextTone.muted;
+        }
+
+        if !TaskEditorState.missing: Form {
+            label: TaskEditorState.heading;
+            saving: TaskEditorState.saving;
+            submitted => {
+                if !TaskEditorState.save() {
+                    title.focus();
+                }
+            }
+
+            title := TextField {
+                label: "Title";
+                placeholder: "Add title";
+                hint: TaskEditorState.title-hint;
+                text <=> TaskEditorState.title;
+                init => {
+                    self.focus();
+                }
+                edited(text) => {
+                    TaskEditorState.title-edited(text);
+                }
+                accepted => {
+                    if !TaskEditorState.save() {
+                        self.focus();
+                    }
+                }
+            }
+
+            Pair {
+                DateInput {
+                    label: "Scheduled";
+                    value <=> TaskEditorState.scheduled-date;
+                }
+                TimeInput {
+                    label: "Start time";
+                    value <=> TaskEditorState.scheduled-time;
+                }
+            }
+
+            Pair {
+                Select {
+                    label: "Duration";
+                    options: TaskEditorState.durations;
+                    allow-none: true;
+                    none-label: "No duration";
+                    selected <=> TaskEditorState.duration;
+                }
+                Select {
+                    label: "Repeat";
+                    options: TaskEditorState.repeats;
+                    selected <=> TaskEditorState.repeat;
+                }
+            }
+
+            Pair {
+                DateInput {
+                    label: "Due";
+                    value <=> TaskEditorState.due;
+                }
+                Select {
+                    label: "Priority";
+                    options: TaskEditorState.priorities;
+                    selected <=> TaskEditorState.priority;
+                }
+            }
+
+            Pair {
+                Select {
+                    label: "Project";
+                    options: TaskEditorState.projects;
+                    allow-none: true;
+                    none-label: "No project";
+                    selected <=> TaskEditorState.project;
+                }
+                ValueInput {
+                    label: "Category";
+                    placeholder: "Add category";
+                    suggestions: TaskEditorState.category-suggestions;
+                    searching: TaskEditorState.category-searching;
+                    value <=> TaskEditorState.category;
+                    query(text) => {
+                        TaskEditorState.category-query(text);
+                    }
+                }
+            }
+
+            NoteLink {
+                suggestions: TaskEditorState.page-suggestions;
+                searching: TaskEditorState.page-searching;
+                linked: TaskEditorState.page-linked;
+                can-open: TaskEditorState.page-can-open;
+                text <=> TaskEditorState.page-text;
+                query(text) => {
+                    TaskEditorState.page-query(text);
+                }
+                picked(index) => {
+                    TaskEditorState.page-picked(index);
+                }
+                new-page => {
+                    TaskEditorState.page-new();
+                }
+                open-page => {
+                    TaskEditorState.page-open();
+                }
+            }
+
+            TagsInput {
+                placeholder: "Add tags";
+                chips: TaskEditorState.tag-chips;
+                suggestions: TaskEditorState.tag-suggestions;
+                searching: TaskEditorState.tag-searching;
+                text <=> TaskEditorState.tag-text;
+                query(text) => {
+                    TaskEditorState.tag-query(text);
+                }
+                picked(index) => {
+                    TaskEditorState.tag-picked(index);
+                }
+                added(text) => {
+                    TaskEditorState.tag-added(text);
+                }
+                removed(index) => {
+                    TaskEditorState.tag-removed(index);
+                }
+            }
+
+            ValueInput {
+                label: "Location";
+                placeholder: "Add location";
+                suggestions: TaskEditorState.location-suggestions;
+                searching: TaskEditorState.location-searching;
+                value <=> TaskEditorState.location;
+                query(text) => {
+                    TaskEditorState.location-query(text);
+                }
+            }
+
+            RecordLinksField {
+                chips: TaskEditorState.link-chips;
+                suggestions: TaskEditorState.link-suggestions;
+                searching: TaskEditorState.link-searching;
+                text <=> TaskEditorState.link-text;
+                query(text) => {
+                    TaskEditorState.link-query(text);
+                }
+                picked(index) => {
+                    TaskEditorState.link-picked(index);
+                }
+                removed(index) => {
+                    TaskEditorState.link-removed(index);
+                }
+            }
+
+            TextArea {
+                label: "Notes";
+                placeholder: "Add notes";
+                min-lines: 1;
+                text <=> TaskEditorState.notes;
+            }
+
+            Field {
+                label: "Subtasks";
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    for item[i] in TaskEditorState.subtasks: SubtaskLine {
+                        item: item;
+                        toggled(done) => {
+                            TaskEditorState.subtask-toggled(i, done);
+                        }
+                        removed => {
+                            TaskEditorState.subtask-removed(i);
+                        }
+                    }
+
+                    TextField {
+                        label: "Add a subtask";
+                        hide-label: true;
+                        placeholder: "Add a subtask";
+                        text <=> TaskEditorState.subtask-text;
+                        accepted(text) => {
+                            TaskEditorState.subtask-added(text);
+                        }
+                    }
+                }
+            }
+
+            if TaskEditorState.actions.length > 0: ActionBar {
+                label: "Task actions";
+                actions: TaskEditorState.actions;
+                tile: root.narrow ? TileSize.compact : TileSize.full;
+                activated(id) => {
+                    TaskEditorState.action(id);
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                if TaskEditorState.status != "": StaticText {
+                    text: TaskEditorState.status;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-size;
+                    color: Theme.main.palette.ink-3;
+                    vertical-alignment: center;
+                }
+
+                Button {
+                    label: "Save";
+                    variant: ButtonVariant.primary;
+                    loading: TaskEditorState.saving;
+                    clicked => {
+                        if !TaskEditorState.save() {
+                            title.focus();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
