@@ -2,6 +2,24 @@
 use serde::{Deserialize, Serialize};
 
 use super::AccountRef;
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+// The sign-in calls (/server, /session, /session/code, /session/github/*)
+// are made before the store holds a token, so they are not here.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// `POST /profile`, after the first sign-in.
+    pub async fn create_profile(&self, profile: &ProfileRequest) -> Result<Profile, ApiError> {
+        self.request(Method::Post, "/profile", &[], Some(profile))
+            .await
+    }
+
+    /// `POST /accounts`: a new workspace.
+    pub async fn create_workspace(&self, name: &str) -> Result<AccountRef, ApiError> {
+        let body = NewAccount { name: name.into() };
+        self.request(Method::Post, "/accounts", &[], Some(&body))
+            .await
+    }
+}
 
 /// `GET /server`, which needs no token.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

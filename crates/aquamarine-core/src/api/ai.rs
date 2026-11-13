@@ -2,6 +2,236 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::{Empty, NO_BODY};
+use crate::sealed::EventText;
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+/// The tool whose action makes a calendar event, sealed on the device while
+/// the workspace encrypts its calendar.
+const EVENTS_CREATE: &str = "events_create";
+
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    pub async fn ai_settings(&self) -> Result<AiSettings, ApiError> {
+        self.request(Method::Get, "/ai/settings", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn update_ai_settings(
+        &self,
+        input: &AiSettingsInput,
+    ) -> Result<AiSettings, ApiError> {
+        self.request(Method::Patch, "/ai/settings", &[], Some(input))
+            .await
+    }
+
+    pub async fn ai_providers(&self) -> Result<Vec<Provider>, ApiError> {
+        self.request(Method::Get, "/ai/providers", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn create_ai_provider(&self, input: &ProviderInput) -> Result<Provider, ApiError> {
+        self.request(Method::Post, "/ai/providers", &[], Some(input))
+            .await
+    }
+
+    /// A blank `api_key` keeps the saved one; `clear_key` removes it.
+    pub async fn update_ai_provider(
+        &self,
+        id: &str,
+        input: &ProviderInput,
+    ) -> Result<Provider, ApiError> {
+        let path = format!("/ai/providers/{id}");
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    pub async fn delete_ai_provider(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/ai/providers/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    /// `POST /ai/providers/:id/test`: a failed test is a result with `ok`
+    /// false, not an error.
+    pub async fn test_ai_provider(&self, id: &str) -> Result<TestResult, ApiError> {
+        let path = format!("/ai/providers/{id}/test");
+        self.tested(&path).await
+    }
+
+    pub async fn save_web_search(&self, input: &WebSearchInput) -> Result<WebSearch, ApiError> {
+        self.request(Method::Patch, "/ai/web_search", &[], Some(input))
+            .await
+    }
+
+    pub async fn delete_web_search(&self) -> Result<(), ApiError> {
+        self.request_unread(Method::Delete, "/ai/web_search", NO_BODY)
+            .await
+    }
+
+    /// As [`test_ai_provider`](Self::test_ai_provider).
+    pub async fn test_web_search(&self) -> Result<TestResult, ApiError> {
+        self.tested("/ai/web_search/test").await
+    }
+
+    async fn tested(&self, path: &str) -> Result<TestResult, ApiError> {
+        self.request_or(Method::Post, path, &[], Some(&Empty {}), 422)
+            .await
+            .map(|answer| answer.unwrap_or_else(|failed| failed))
+    }
+
+    pub async fn mcp_servers(&self) -> Result<Vec<McpServer>, ApiError> {
+        self.request(Method::Get, "/ai/servers", &[], NO_BODY).await
+    }
+
+    pub async fn create_mcp_server(&self, input: &McpServerInput) -> Result<McpServer, ApiError> {
+        self.request(Method::Post, "/ai/servers", &[], Some(input))
+            .await
+    }
+
+    pub async fn update_mcp_server(
+        &self,
+        id: &str,
+        input: &McpServerInput,
+    ) -> Result<McpServer, ApiError> {
+        let path = format!("/ai/servers/{id}");
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    pub async fn delete_mcp_server(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/ai/servers/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    /// Connects and lists the server's tools again. A failed connection
+    /// (422) answers the error with the server as it recorded it.
+    pub async fn refresh_mcp_server(
+        &self,
+        id: &str,
+    ) -> Result<Result<McpServer, RefreshFailed>, ApiError> {
+        let path = format!("/ai/servers/{id}/refresh");
+        self.request_or(Method::Post, &path, &[], Some(&Empty {}), 422)
+            .await
+    }
+
+    /// The OAuth page to open in the browser.
+    pub async fn mcp_server_sign_in(&self, id: &str) -> Result<SignIn, ApiError> {
+        let path = format!("/ai/servers/{id}/sign_in");
+        self.request(Method::Post, &path, &[], Some(&Empty {}))
+            .await
+    }
+
+    /// `POST /ai/runs`: the run comes back "running"; poll it with
+    /// [`ai_run`](Self::ai_run).
+    pub async fn start_ai_run(&self, run: &NewRun) -> Result<Run, ApiError> {
+        self.request(Method::Post, "/ai/runs", &[], Some(run)).await
+    }
+
+    pub async fn ai_run(&self, id: &str) -> Result<Run, ApiError> {
+        let path = format!("/ai/runs/{id}");
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn ai_conversations(&self) -> Result<Vec<Conversation>, ApiError> {
+        self.request(Method::Get, "/ai/runs", &[], NO_BODY).await
+    }
+
+    /// Every run of the conversation `id` belongs to.
+    pub async fn ai_conversation(&self, id: &str) -> Result<Vec<Run>, ApiError> {
+        let path = format!("/ai/runs/{id}/conversation");
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn delete_ai_conversation(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/ai/runs/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    /// `GET /ai/actions`: what MCP clients changed, newest first.
+    pub async fn ai_actions(&self) -> Result<Vec<Action>, ApiError> {
+        self.request(Method::Get, "/ai/actions", &[], NO_BODY).await
+    }
+
+    /// `POST /ai/actions/:id/apply`. A proposed event on an encrypted
+    /// calendar is sealed here under an id this device picks, so the
+    /// server never sees its text. An action no longer proposed is refused
+    /// (409) with the action as it is now.
+    pub async fn apply_ai_action(
+        &self,
+        action: &Action,
+    ) -> Result<Result<Action, ActionConflict>, ApiError> {
+        let sealed = if action.tool == EVENTS_CREATE {
+            self.seal_new_event(&proposed_event(&action.arguments))?
+        } else {
+            None
+        };
+        let path = format!("/ai/actions/{}/apply", action.id);
+        self.request_or(Method::Post, &path, &[], Some(&ApplyAction { sealed }), 409)
+            .await
+    }
+
+    pub async fn reject_ai_action(
+        &self,
+        id: &str,
+    ) -> Result<Result<Action, ActionConflict>, ApiError> {
+        self.ai_action(id, "reject").await
+    }
+
+    pub async fn undo_ai_action(
+        &self,
+        id: &str,
+    ) -> Result<Result<Action, ActionConflict>, ApiError> {
+        self.ai_action(id, "undo").await
+    }
+
+    async fn ai_action(
+        &self,
+        id: &str,
+        verb: &str,
+    ) -> Result<Result<Action, ActionConflict>, ApiError> {
+        let path = format!("/ai/actions/{id}/{verb}");
+        self.request_or(Method::Post, &path, &[], Some(&Empty {}), 409)
+            .await
+    }
+
+    /// `POST /ask`: a question answered from the workspace's notes. A
+    /// question it could not answer is an [`Answer`] with `error` set.
+    pub async fn ask(&self, question: &str) -> Result<Answer, ApiError> {
+        let body = AskRequest {
+            question: question.into(),
+        };
+        self.request_or(Method::Post, "/ask", &[], Some(&body), 422)
+            .await
+            .map(|answer| answer.unwrap_or_else(|failed| failed))
+    }
+}
+
+// The text fields of an events_create action's arguments; refs may come as
+// a list or joined with commas.
+fn proposed_event(arguments: &Map<String, Value>) -> EventText {
+    let text = |name: &str| {
+        arguments
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let record_refs = match arguments.get("record_refs") {
+        Some(Value::Array(refs)) => refs
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        Some(Value::String(refs)) if !refs.is_empty() => {
+            refs.split(',').map(str::to_string).collect()
+        }
+        _ => Vec::new(),
+    };
+    EventText {
+        title: text("title"),
+        location: text("location"),
+        meeting_url: text("meeting_url"),
+        record_refs: Some(record_refs),
+    }
+}
+
 /// A tool call the assistant proposed or made.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Action {

@@ -11,6 +11,7 @@
 mod event;
 mod platform;
 mod records;
+mod request;
 mod sync;
 mod text;
 mod write;

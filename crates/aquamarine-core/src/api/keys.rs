@@ -3,8 +3,102 @@
 //! holders). Nothing here is trusted until [`crate::trust`] checks it.
 use serde::{Deserialize, Serialize};
 
+use super::NO_BODY;
 use super::settings::Session;
 pub use crate::IdentityKey;
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+// What these answer is untrusted until `crate::trust` checks it; what they
+// send is wrapped and signed by the caller with `crate::keys` and
+// `crate::crypto`.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    pub async fn identity_keys(&self) -> Result<IdentityIndex, ApiError> {
+        self.request(Method::Get, "/identity_key", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn create_identity_key(
+        &self,
+        create: &CreateIdentityKey,
+    ) -> Result<IdentityKey, ApiError> {
+        self.request(Method::Post, "/identity_key", &[], Some(create))
+            .await
+    }
+
+    /// `DELETE /identity_key`: the reset that forgets the account key.
+    pub async fn delete_identity_key(&self) -> Result<(), ApiError> {
+        self.request_unread(Method::Delete, "/identity_key", NO_BODY)
+            .await
+    }
+
+    pub async fn rotate_identity_key(
+        &self,
+        rotate: &RotateIdentityKey,
+    ) -> Result<IdentityKey, ApiError> {
+        self.request(Method::Put, "/identity_key/rotate", &[], Some(rotate))
+            .await
+    }
+
+    /// `POST /identity_key/grants`: approves devices.
+    pub async fn grant_devices(
+        &self,
+        grants: &GrantsRequest,
+    ) -> Result<Vec<IdentityGrant>, ApiError> {
+        self.request(Method::Post, "/identity_key/grants", &[], Some(grants))
+            .await
+    }
+
+    /// `POST /identity_key/signatures`: signs members' keys.
+    pub async fn sign_member_keys(
+        &self,
+        signatures: &SignaturesRequest,
+    ) -> Result<Vec<KeySignature>, ApiError> {
+        self.request(
+            Method::Post,
+            "/identity_key/signatures",
+            &[],
+            Some(signatures),
+        )
+        .await
+    }
+
+    pub async fn collection_keys(&self) -> Result<CollectionIndex, ApiError> {
+        self.request(Method::Get, "/collection_keys", &[], NO_BODY)
+            .await
+    }
+
+    /// `POST /collection_keys`: wraps collection keys for key holders.
+    pub async fn grant_collection_keys(
+        &self,
+        grants: &CollectionGrantsRequest,
+    ) -> Result<Vec<CollectionGrant>, ApiError> {
+        self.request(Method::Post, "/collection_keys", &[], Some(grants))
+            .await
+    }
+
+    pub async fn countersign_grants(
+        &self,
+        countersign: &Countersign,
+    ) -> Result<Vec<CollectionGrant>, ApiError> {
+        self.request(
+            Method::Post,
+            "/collection_keys/countersign",
+            &[],
+            Some(countersign),
+        )
+        .await
+    }
+
+    /// `PUT /collection_keys/device`: registers this session's public key,
+    /// once.
+    pub async fn register_device_key(&self, public_key: &str) -> Result<Session, ApiError> {
+        let body = DeviceKey {
+            public_key: public_key.into(),
+        };
+        self.request(Method::Put, "/collection_keys/device", &[], Some(&body))
+            .await
+    }
+}
 
 /// The account key's private halves wrapped to a device (`session_id`, with
 /// a `certificate` signed by the account key) or to the recovery key.

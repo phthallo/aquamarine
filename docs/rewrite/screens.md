@@ -137,7 +137,7 @@ Each is a candidate for a small task. "Before" is the batch that needs it.
 
 | Id | Gap | Evidence | Before |
 |---|---|---|---|
-| C1 | Typed request layer over `Transport` for every non-store endpoint (the `api/*.rs` modules are types only). One generic call plus a function per endpoint, with `ApiError` mapping | `crates/aquamarine-core/src/api/mod.rs`, `store/sync.rs` | all |
+| C1 | Typed request layer over `Transport` for every non-store endpoint (the `api/*.rs` modules are types only). One generic call plus a function per endpoint, with `ApiError` mapping. **Done:** `Store::request`/`request_or` and 112 endpoint methods; settings export/import (zip, multipart) and pre-token sign-in calls left out | `crates/aquamarine-core/src/api/mod.rs`, `store/sync.rs` | all |
 | C2 | App-side state glue: the Slint view model for store records (tasks, projects, pages) as models with change events from `Store::take_events` | `store/event.rs` | 1 |
 | C3 | Page tree view model: folders, sections, drag targets, rename via `links::rename_note` | `links.rs`, `api/pages.rs` | 1 |
 | C4 | Daily page, templates, backlink and link-index loading, conflict-copy listing | `api/pages.rs` `DailyPage`, `links.rs` `LinkIndex`, `workspace_folder::ConflictCopy` | 2 |

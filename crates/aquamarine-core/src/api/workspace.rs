@@ -2,12 +2,54 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::AccountRef;
 use super::calendar::CalendarEvent;
 use super::pages::FoundPage;
 use super::projects::Project;
 use super::routines::Routine;
 use super::tasks::Task;
+use super::{AccountRef, NO_BODY, optional};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// `GET /today`, for `date` or today; sealed events come opened.
+    pub async fn today(&self, date: Option<&str>) -> Result<Today, ApiError> {
+        let query = optional(&[("date", date)]);
+        let mut today: Today = self.request(Method::Get, "/today", &query, NO_BODY).await?;
+        today.events = self.open_events(today.events);
+        Ok(today)
+    }
+
+    /// `GET /search?q=`; sealed page titles come opened.
+    pub async fn search(&self, q: &str) -> Result<Search, ApiError> {
+        let mut found: Search = self
+            .request(Method::Get, "/search", &[("q", q)], NO_BODY)
+            .await?;
+        found.pages = found
+            .pages
+            .into_iter()
+            .map(|p| self.open_found(p))
+            .collect();
+        Ok(found)
+    }
+
+    /// `GET /report`: the week holding `date`, or this week.
+    pub async fn week_report(&self, date: Option<&str>) -> Result<Report, ApiError> {
+        let query = optional(&[("date", date)]);
+        self.request(Method::Get, "/report", &query, NO_BODY).await
+    }
+
+    pub async fn onboarding(&self) -> Result<Onboarding, ApiError> {
+        self.request(Method::Get, "/onboarding", &[], NO_BODY).await
+    }
+
+    pub async fn update_onboarding(
+        &self,
+        update: &OnboardingUpdate,
+    ) -> Result<Onboarding, ApiError> {
+        self.request(Method::Patch, "/onboarding", &[], Some(update))
+            .await
+    }
+}
 
 /// `GET /me` and `PATCH /me`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

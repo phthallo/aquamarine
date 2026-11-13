@@ -1,7 +1,8 @@
 //! /routines and /routines/:id/runs.
 use serde::{Deserialize, Serialize};
 
-use super::nullable;
+use super::{Empty, NO_BODY, nullable};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Routine {
@@ -117,6 +118,74 @@ pub struct StepInput {
     pub page_id: Option<Option<String>>,
     #[serde(rename = "_destroy", default, skip_serializing_if = "Option::is_none")]
     pub destroy: Option<bool>,
+}
+
+// Routine writes go through the outbox; runs do not, as a run only makes
+// sense with the server.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// `GET /routines/:id`: the routine with its running run's id.
+    pub async fn routine_detail(&self, id: &str) -> Result<RoutineDetail, ApiError> {
+        let path = format!("/routines/{}", self.server_id(id));
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn start_run(
+        &self,
+        routine_id: &str,
+        start: &StartRun,
+    ) -> Result<RoutineRun, ApiError> {
+        let path = format!("/routines/{}/runs", self.server_id(routine_id));
+        self.request(Method::Post, &path, &[], Some(start)).await
+    }
+
+    pub async fn routine_run(
+        &self,
+        routine_id: &str,
+        run_id: &str,
+    ) -> Result<RoutineRun, ApiError> {
+        let path = format!("/routines/{}/runs/{run_id}", self.server_id(routine_id));
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    /// Ends the current step with `advance.outcome` and starts the next.
+    pub async fn advance_run(
+        &self,
+        routine_id: &str,
+        run_id: &str,
+        advance: &Advance,
+    ) -> Result<RoutineRun, ApiError> {
+        self.run_action(routine_id, run_id, "advance", Some(advance))
+            .await
+    }
+
+    /// Moves the current step to the end of the run.
+    pub async fn defer_run(&self, routine_id: &str, run_id: &str) -> Result<RoutineRun, ApiError> {
+        self.run_action(routine_id, run_id, "defer", Some(&Empty {}))
+            .await
+    }
+
+    pub async fn abandon_run(
+        &self,
+        routine_id: &str,
+        run_id: &str,
+    ) -> Result<RoutineRun, ApiError> {
+        self.run_action(routine_id, run_id, "abandon", Some(&Empty {}))
+            .await
+    }
+
+    async fn run_action<B: Serialize>(
+        &self,
+        routine_id: &str,
+        run_id: &str,
+        action: &str,
+        body: Option<&B>,
+    ) -> Result<RoutineRun, ApiError> {
+        let path = format!(
+            "/routines/{}/runs/{run_id}/{action}",
+            self.server_id(routine_id)
+        );
+        self.request(Method::Post, &path, &[], body).await
+    }
 }
 
 /// A run of a routine.

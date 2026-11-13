@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::event::{Collection, Event};
-use super::platform::{Clock, Encryption, Keys, Method, Request, Storage, Transport};
+use super::platform::{Clock, Encryption, Keys, Method, Request, Response, Storage, Transport};
 use super::records::{self, NotePage, Queued, Records};
 use super::text::{self, is_local};
 use super::write::{EventDraft, PageAction, Write};
@@ -36,7 +36,8 @@ const PAGE_NOTES: usize = 200;
 const CORE_ROWS: usize = 500;
 
 const PAGE_LOCKED: &str = "This page is end-to-end encrypted and this device has no key for it.";
-const EVENT_LOCKED: &str = "This event is end-to-end encrypted and this device has no key for it.";
+pub(super) const EVENT_LOCKED: &str =
+    "This event is end-to-end encrypted and this device has no key for it.";
 const PUBLISHED: &str = "Not moved to trash: this page was published from another device.";
 
 pub(super) enum Failure {
@@ -68,7 +69,21 @@ impl Failure {
     }
 }
 
-fn parse<R: DeserializeOwned>(body: &str) -> Result<R, Failure> {
+/// A 4xx answer other than 401.
+pub(super) fn refusal(status: u16, body: &str) -> Failure {
+    let body: Option<ErrorBody> = serde_json::from_str(body).ok();
+    let locked = body.as_ref().and_then(|b| b.locked) == Some(true);
+    let message = body
+        .map(|b| b.error)
+        .unwrap_or_else(|| format!("The server answered {status}."));
+    if status == 403 && locked {
+        Failure::Locked(message)
+    } else {
+        Failure::Refused { status, message }
+    }
+}
+
+pub(super) fn parse<R: DeserializeOwned>(body: &str) -> Result<R, Failure> {
     serde_json::from_str(body).map_err(|e| Failure::Refused {
         status: 200,
         message: format!("The server's answer could not be read: {e}"),
@@ -111,6 +126,21 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         path: String,
         body: Option<String>,
     ) -> Result<String, Failure> {
+        let response = self.exchange(method, path, body).await?;
+        match response.status {
+            200..=299 => Ok(response.body),
+            status => Err(refusal(status, &response.body)),
+        }
+    }
+
+    /// Sends one request. Answers the server's response when it is 2xx or
+    /// a 4xx other than 401.
+    pub(super) async fn exchange(
+        &self,
+        method: Method,
+        path: String,
+        body: Option<String>,
+    ) -> Result<Response, Failure> {
         let (token, account) = {
             let st = self.state.borrow();
             (st.token.clone(), st.account.clone())
@@ -133,24 +163,12 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
             return Err(Failure::Stale);
         }
         match response.status {
-            200..=299 => Ok(response.body),
             401 => {
                 self.signed_out_by_server();
                 Err(Failure::Unauthorized)
             }
             0 | 500.. => Err(Failure::Unreachable),
-            status => {
-                let body: Option<ErrorBody> = serde_json::from_str(&response.body).ok();
-                let locked = body.as_ref().and_then(|b| b.locked) == Some(true);
-                let message = body
-                    .map(|b| b.error)
-                    .unwrap_or_else(|| format!("The server answered {status}."));
-                if status == 403 && locked {
-                    Err(Failure::Locked(message))
-                } else {
-                    Err(Failure::Refused { status, message })
-                }
-            }
+            _ => Ok(response),
         }
     }
 
@@ -1216,7 +1234,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         (false, true)
     }
 
-    fn put<R>(
+    pub(super) fn put<R>(
         &self,
         collection: Collection,
         id: String,

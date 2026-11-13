@@ -5,8 +5,192 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::NO_BODY;
 use super::keys::CollectionGrant;
-use crate::sealed::Sealed;
+use crate::sealed::{EventText, PageText, Sealed};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+// Sealed extension records are sealed and opened by the extension host;
+// these calls carry their ciphertext as given.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    pub async fn extensions(&self) -> Result<Vec<ExtensionInstall>, ApiError> {
+        self.request(Method::Get, "/extensions", &[], NO_BODY).await
+    }
+
+    /// `PUT /extensions/:id`: installs or updates an extension.
+    pub async fn install_extension(
+        &self,
+        id: &str,
+        install: &InstallRequest,
+    ) -> Result<ExtensionInstall, ApiError> {
+        let path = format!("/extensions/{id}");
+        self.request(Method::Put, &path, &[], Some(install)).await
+    }
+
+    pub async fn uninstall_extension(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/extensions/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    /// `PUT /extensions/:id/encryption/:collection`: moves a collection to
+    /// a new key; `aquamarine` for pages and calendar events.
+    pub async fn move_collection_key(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        update: &EncryptionUpdate,
+    ) -> Result<ExtensionInstall, ApiError> {
+        let path = format!("/extensions/{extension_id}/encryption/{collection}");
+        self.request(Method::Put, &path, &[], Some(update)).await
+    }
+
+    /// Up to 500 pages from `offset`, as a move to a new key reads them.
+    pub async fn page_core_records(
+        &self,
+        offset: usize,
+    ) -> Result<Vec<CoreRecord<PageText>>, ApiError> {
+        self.core_records("pages", offset).await
+    }
+
+    /// Up to 500 of the app's calendar events from `offset`.
+    pub async fn event_core_records(
+        &self,
+        offset: usize,
+    ) -> Result<Vec<CoreRecord<EventText>>, ApiError> {
+        self.core_records("calendar_events", offset).await
+    }
+
+    async fn core_records<R: serde::de::DeserializeOwned>(
+        &self,
+        collection: &str,
+        offset: usize,
+    ) -> Result<Vec<R>, ApiError> {
+        let path = format!("/extensions/aquamarine/encryption/{collection}/records");
+        let offset = offset.to_string();
+        self.request(Method::Get, &path, &[("offset", &offset)], NO_BODY)
+            .await
+    }
+
+    pub async fn extension_records(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        query: &RecordQuery,
+    ) -> Result<Vec<ExtensionRecord>, ApiError> {
+        let path = records_path(extension_id, collection);
+        let filter = query
+            .filter
+            .as_ref()
+            .map(|f| Value::Object(f.clone()).to_string());
+        let ids = query.ids.as_ref().map(|ids| ids.join(","));
+        let limit = query.limit.map(|n| n.to_string());
+        let offset = query.offset.map(|n| n.to_string());
+        let pairs = super::optional(&[
+            ("query", query.query.as_deref()),
+            ("filter", filter.as_deref()),
+            ("ids", ids.as_deref()),
+            ("limit", limit.as_deref()),
+            ("offset", offset.as_deref()),
+        ]);
+        self.request(Method::Get, &path, &pairs, NO_BODY).await
+    }
+
+    /// `GET .../records?stamps=1`.
+    pub async fn record_stamps(
+        &self,
+        extension_id: &str,
+        collection: &str,
+    ) -> Result<Vec<RecordStamp>, ApiError> {
+        let path = records_path(extension_id, collection);
+        self.request(Method::Get, &path, &[("stamps", "1")], NO_BODY)
+            .await
+    }
+
+    pub async fn extension_record(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<ExtensionRecord, ApiError> {
+        let path = format!("{}/{id}", records_path(extension_id, collection));
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn create_extension_record(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        input: &RecordInput,
+    ) -> Result<ExtensionRecord, ApiError> {
+        let path = records_path(extension_id, collection);
+        self.request(Method::Post, &path, &[], Some(input)).await
+    }
+
+    pub async fn update_extension_record(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        id: &str,
+        input: &RecordInput,
+    ) -> Result<ExtensionRecord, ApiError> {
+        let path = format!("{}/{id}", records_path(extension_id, collection));
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    pub async fn delete_extension_record(
+        &self,
+        extension_id: &str,
+        collection: &str,
+        id: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("{}/{id}", records_path(extension_id, collection));
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn create_extension_file(
+        &self,
+        extension_id: &str,
+        file: &NewFile,
+    ) -> Result<ExtensionFile, ApiError> {
+        let path = format!("/extensions/{extension_id}/files");
+        self.request(Method::Post, &path, &[], Some(file)).await
+    }
+
+    pub async fn extension_file(
+        &self,
+        extension_id: &str,
+        id: &str,
+    ) -> Result<ExtensionFile, ApiError> {
+        let path = format!("/extensions/{extension_id}/files/{id}");
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn delete_extension_file(
+        &self,
+        extension_id: &str,
+        id: &str,
+    ) -> Result<(), ApiError> {
+        let path = format!("/extensions/{extension_id}/files/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+}
+
+fn records_path(extension_id: &str, collection: &str) -> String {
+    format!("/extensions/{extension_id}/records/{collection}")
+}
+
+/// `GET /extensions/:id/records/:collection`. With `ids` only those
+/// records come; a sealed collection takes no `query` or `filter`, as it
+/// is searched on the device.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RecordQuery {
+    pub query: Option<String>,
+    /// Field name to value.
+    pub filter: Option<Map<String, Value>>,
+    pub ids: Option<Vec<String>>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
 
 /// An installed extension (`GET /extensions`, `PUT /extensions/:id`), or
 /// the app's own (`aquamarine`) after its pages or events move to a new key.

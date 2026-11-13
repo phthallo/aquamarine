@@ -2,8 +2,143 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::nullable;
+use super::{Empty, NO_BODY, nullable};
 use crate::sealed::SealedPage;
+use crate::store::{ApiError, Clock, Keys, Method, NotePage, Storage, Store, Transport};
+
+// Page writes and the archive, restore and favorite actions go through the
+// outbox; `Store::load_page` fetches one page.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// `GET /pages/daily`: today's daily note, made if it was missing, and
+    /// whether this call made it. Kept in the device's copy.
+    pub async fn daily_page(&self) -> Result<(NotePage, bool), ApiError> {
+        let g = self.generation();
+        let daily: DailyPage = self
+            .request(Method::Get, "/pages/daily", &[], NO_BODY)
+            .await?;
+        Ok((self.keep_page(daily.page, g), daily.created))
+    }
+
+    /// `POST /pages/:id/duplicate`. The copy is kept in the device's copy.
+    /// The server refuses a sealed page (403), as it cannot read it.
+    pub async fn duplicate_page(&self, id: &str) -> Result<NotePage, ApiError> {
+        let g = self.generation();
+        let path = format!("/pages/{}/duplicate", self.server_id(id));
+        let page = self
+            .request(Method::Post, &path, &[], Some(&Empty {}))
+            .await?;
+        Ok(self.keep_page(page, g))
+    }
+
+    /// `GET /pages?reference=`: plain notes that refer to an extension
+    /// record, "<extension>/<record id>".
+    pub async fn pages_linking(&self, reference: &str) -> Result<Vec<NotePage>, ApiError> {
+        let rows: Vec<ListedPage> = self
+            .request(Method::Get, "/pages", &[("reference", reference)], NO_BODY)
+            .await?;
+        Ok(rows.into_iter().map(|row| self.listed_note(row)).collect())
+    }
+
+    pub async fn publication(&self, page_id: &str) -> Result<Publication, ApiError> {
+        let path = self.publication_path(page_id, "");
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    /// `PUT /pages/:id/publication`: snapshots the page as it is now. A
+    /// sealed page needs `input.text`. Without `input.confirm`, links that
+    /// would go grey are refused (409) with the check.
+    pub async fn publish(
+        &self,
+        page_id: &str,
+        input: &PublicationInput,
+    ) -> Result<Result<Publication, PublicationCheck>, ApiError> {
+        let path = self.publication_path(page_id, "");
+        self.request_or(Method::Put, &path, &[], Some(input), 409)
+            .await
+    }
+
+    /// `PATCH /pages/:id/publication`: changes the settings and keeps the
+    /// snapshot.
+    pub async fn update_publication(
+        &self,
+        page_id: &str,
+        input: &PublicationInput,
+    ) -> Result<Publication, ApiError> {
+        let path = self.publication_path(page_id, "");
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    /// `DELETE /pages/:id/publication`. Without `confirm_takedown`, a page
+    /// other published pages link to is refused (409) with them.
+    pub async fn unpublish(
+        &self,
+        page_id: &str,
+        confirm_takedown: bool,
+    ) -> Result<Result<Publication, ConfirmationNeeded>, ApiError> {
+        let path = self.publication_path(page_id, "");
+        let body = ConfirmTakedown {
+            confirm_takedown: confirm_takedown.then_some(true),
+        };
+        self.request_or(Method::Delete, &path, &[], Some(&body), 409)
+            .await
+    }
+
+    /// `GET /pages/:id/publication/check`, or for a sealed page, which the
+    /// server cannot read, `POST` with its opened text.
+    pub async fn publication_check(
+        &self,
+        page_id: &str,
+        text: Option<&OpenedText>,
+    ) -> Result<PublicationCheck, ApiError> {
+        let path = self.publication_path(page_id, "/check");
+        match text {
+            None => self.request(Method::Get, &path, &[], NO_BODY).await,
+            Some(text) => self.request(Method::Post, &path, &[], Some(text)).await,
+        }
+    }
+
+    fn publication_path(&self, page_id: &str, rest: &str) -> String {
+        format!("/pages/{}/publication{rest}", self.server_id(page_id))
+    }
+
+    pub async fn publishing_domains(&self) -> Result<Vec<PublishingDomain>, ApiError> {
+        self.request(Method::Get, "/publishing_domains", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn publishing_domain(&self, id: &str) -> Result<PublishingDomain, ApiError> {
+        let path = format!("/publishing_domains/{id}");
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    pub async fn add_publishing_domain(&self, host: &str) -> Result<PublishingDomain, ApiError> {
+        let body = NewDomain { host: host.into() };
+        self.request(Method::Post, "/publishing_domains", &[], Some(&body))
+            .await
+    }
+
+    /// `POST /publishing_domains/:id/check`: looks up its DNS records again.
+    pub async fn check_publishing_domain(&self, id: &str) -> Result<PublishingDomain, ApiError> {
+        let path = format!("/publishing_domains/{id}/check");
+        self.request(Method::Post, &path, &[], Some(&Empty {}))
+            .await
+    }
+
+    /// `DELETE /publishing_domains/:id`. Without `confirm`, a domain with
+    /// live pages is refused (409) with them.
+    pub async fn remove_publishing_domain(
+        &self,
+        id: &str,
+        confirm: bool,
+    ) -> Result<Result<DomainRemoved, ConfirmationNeeded>, ApiError> {
+        let path = format!("/publishing_domains/{id}");
+        let body = RemoveDomain {
+            confirm: confirm.then_some(true),
+        };
+        self.request_or(Method::Delete, &path, &[], Some(&body), 409)
+            .await
+    }
+}
 
 /// What every page row carries besides its text.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

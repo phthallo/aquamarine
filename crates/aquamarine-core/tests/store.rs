@@ -7,9 +7,11 @@ use std::future::Future;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
+use aquamarine_core::api::ai::Action;
+use aquamarine_core::api::calendar::EventContent;
 use aquamarine_core::api::tasks::TaskInput;
 use aquamarine_core::crypto;
-use aquamarine_core::sealed::{CollectionKey, EventText, PageText};
+use aquamarine_core::sealed::{CollectionKey, EventText, PageText, SealedEvent};
 use aquamarine_core::store::{
     Clock, Collection, Encryption, Event, Keys, Method, PageEdit, Request, Response, Storage,
     StorageError, Store, Transport, Unreachable, Unsent, Write,
@@ -181,6 +183,8 @@ struct TestKeys {
     /// device holds no key.
     current: RefCell<Option<Option<u32>>>,
     held: RefCell<Vec<(u32, Rc<CollectionKey<PageText>>)>>,
+    /// `None`: the calendar is not encrypted.
+    events: RefCell<Option<Rc<CollectionKey<EventText>>>>,
 }
 
 impl TestKeys {
@@ -208,7 +212,10 @@ impl Keys for &TestKeys {
     }
 
     fn events(&self) -> Encryption<EventText> {
-        Encryption::Plain
+        match &*self.events.borrow() {
+            None => Encryption::Plain,
+            Some(key) => Encryption::Sealed(Some(key.clone())),
+        }
     }
 
     fn pages_at(&self, version: u32) -> Option<Rc<CollectionKey<PageText>>> {
@@ -218,8 +225,8 @@ impl Keys for &TestKeys {
             .map(|(_, k)| k.clone())
     }
 
-    fn events_at(&self, _version: u32) -> Option<Rc<CollectionKey<EventText>>> {
-        None
+    fn events_at(&self, version: u32) -> Option<Rc<CollectionKey<EventText>>> {
+        self.events.borrow().clone().filter(|_| version == 1)
     }
 
     async fn reload(&self) {}
@@ -928,4 +935,103 @@ fn a_server_that_does_not_page_is_read_once_more_and_no_further() {
         .filter(|r| r.starts_with("GET /pages"))
         .count();
     assert_eq!(reads, 2);
+}
+
+#[test]
+fn a_request_sends_its_query_encoded_with_the_session_and_reads_the_answer() {
+    let world = World::new();
+    let store = world.signed_in();
+    world.server.fixture("search_show");
+
+    let found = block_on(store.search("a&b c=d")).unwrap();
+
+    assert_eq!(found.query, "garden");
+    let sent = &world.server.sent_to("GET /search?q=a%26b%20c%3Dd")[0];
+    assert_eq!(sent.token, "token");
+    assert_eq!(sent.account.as_deref(), Some(ACCOUNT));
+    assert_eq!(sent.body, None);
+}
+
+#[test]
+fn a_refused_request_answers_the_status_and_message_or_the_typed_refusal() {
+    let world = World::new();
+    let store = world.signed_in();
+    world.server.fixture("calendar_events_index_missing");
+    let conflict = fixture("pages_archive_conflict")["response"].clone();
+    world
+        .server
+        .answer("DELETE /pages/p1/publication", 409, conflict);
+
+    let error = block_on(store.tagged_events("")).unwrap_err();
+    let refused = block_on(store.unpublish("p1", false)).unwrap();
+
+    assert_eq!(error.status, 400);
+    assert_eq!(error.message, "tag or extension_id is required");
+    let needed = refused.unwrap_err();
+    assert_eq!(needed.error, "This takes a published page offline.");
+    assert_eq!(needed.publications[0].path, "/p/ideas-haflew");
+}
+
+#[test]
+fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
+    let world = World::new();
+    let bytes = crypto::random::<{ crypto::KEY_BYTES }>();
+    let key = Rc::new(CollectionKey::<EventText>::new(ACCOUNT, 1, bytes.as_ref()).unwrap());
+    *world.keys.events.borrow_mut() = Some(key.clone());
+    let store = world.signed_in();
+    let mut action: Action =
+        serde_json::from_value(fixture("ai_actions_apply")["response"].clone()).unwrap();
+    action.tool = "events_create".into();
+    action.status = "proposed".into();
+    action.arguments = serde_json::from_value(json!({
+        "title": "Dentist",
+        "location": "High Street",
+        "starts_at": "2026-11-13T08:00:00Z",
+        "ends_at": "2026-11-13T09:00:00Z",
+        "record_refs": ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"],
+    }))
+    .unwrap();
+    let applied = fixture("ai_actions_apply")["response"].clone();
+    world.server.answer(
+        &format!("POST /ai/actions/{}/apply", action.id),
+        200,
+        applied,
+    );
+
+    block_on(store.apply_ai_action(&action)).unwrap().unwrap();
+
+    let sent = &world
+        .server
+        .sent_to(&format!("POST /ai/actions/{}/apply", action.id))[0];
+    assert!(!sent.body.as_deref().unwrap().contains("Dentist"));
+    let row = &body(sent)["sealed"];
+    let id = row["id"].as_str().unwrap().to_string();
+    let sealed: SealedEvent = serde_json::from_value(row.clone()).unwrap();
+    let text = sealed.open(&key, &id).unwrap();
+    assert_eq!(text.title, "Dentist");
+    assert_eq!(text.location, "High Street");
+    assert_eq!(text.meeting_url, "");
+
+    // The server answers the event it stored, still sealed.
+    let mut event = fixture("calendar_events_show_sealed")["response"].clone();
+    event["id"] = json!(id);
+    event["ciphertext"] = row["ciphertext"].clone();
+    world
+        .server
+        .answer(&format!("GET /calendar_events/{id}"), 200, event);
+    let opened = block_on(store.event(&id)).unwrap();
+
+    let EventContent::Plain {
+        title,
+        location,
+        meeting_url,
+        record_refs,
+    } = opened.content
+    else {
+        panic!("the event stayed sealed");
+    };
+    assert_eq!(title, "Dentist");
+    assert_eq!(location.as_deref(), Some("High Street"));
+    assert_eq!(meeting_url, None);
+    assert_eq!(record_refs, ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"]);
 }

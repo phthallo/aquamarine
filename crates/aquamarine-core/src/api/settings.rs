@@ -4,6 +4,180 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::keys::{CollectionGrant, HeldKey};
+use super::{Empty, NO_BODY};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+// Not here: `GET /settings/export` answers a zip or JSON file and
+// `POST /settings/import` takes a multipart upload; `Transport` carries JSON
+// text only. Preferences are a store write, `Write::Preferences`.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// Every session of the signed-in person; this one has `current`.
+    pub async fn devices(&self) -> Result<Vec<Session>, ApiError> {
+        self.request(Method::Get, "/settings/devices", &[], NO_BODY)
+            .await
+    }
+
+    /// `POST /settings/devices`: a new token, answered only here.
+    pub async fn create_device(&self, input: &SessionInput) -> Result<NewSession, ApiError> {
+        self.request(Method::Post, "/settings/devices", &[], Some(input))
+            .await
+    }
+
+    pub async fn delete_device(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/devices/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn webhooks(&self) -> Result<Vec<Webhook>, ApiError> {
+        self.request(Method::Get, "/settings/webhooks", &[], NO_BODY)
+            .await
+    }
+
+    /// The webhook's secret is answered only here.
+    pub async fn create_webhook(&self, input: &WebhookInput) -> Result<Webhook, ApiError> {
+        self.request(Method::Post, "/settings/webhooks", &[], Some(input))
+            .await
+    }
+
+    pub async fn update_webhook(
+        &self,
+        id: &str,
+        input: &WebhookInput,
+    ) -> Result<Webhook, ApiError> {
+        let path = format!("/settings/webhooks/{id}");
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    pub async fn delete_webhook(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/webhooks/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn members(&self) -> Result<Members, ApiError> {
+        self.request(Method::Get, "/settings/members", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn remove_member(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/members/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    /// `POST /settings/invitations`: an address with a profile joins at
+    /// once, any other is emailed. Answers the members.
+    pub async fn invite(&self, email_address: &str) -> Result<Members, ApiError> {
+        let body = NewInvitation {
+            email_address: email_address.into(),
+        };
+        self.request(Method::Post, "/settings/invitations", &[], Some(&body))
+            .await
+    }
+
+    pub async fn delete_invitation(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/invitations/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn passkeys(&self) -> Result<Vec<Passkey>, ApiError> {
+        self.request(Method::Get, "/settings/passkeys", &[], NO_BODY)
+            .await
+    }
+
+    /// The WebAuthn creation options for registering a passkey.
+    pub async fn passkey_options(&self) -> Result<PasskeyOptions, ApiError> {
+        self.request(
+            Method::Post,
+            "/settings/passkeys/options",
+            &[],
+            Some(&Empty {}),
+        )
+        .await
+    }
+
+    /// `POST /settings/passkeys`: the authenticator's credential, with the
+    /// options' `challenge_token`.
+    pub async fn register_passkey(&self, passkey: &NewPasskey) -> Result<Passkey, ApiError> {
+        self.request(Method::Post, "/settings/passkeys", &[], Some(passkey))
+            .await
+    }
+
+    pub async fn rename_passkey(&self, id: &str, name: &str) -> Result<Passkey, ApiError> {
+        let path = format!("/settings/passkeys/{id}");
+        let body = RenamePasskey { name: name.into() };
+        self.request(Method::Patch, &path, &[], Some(&body)).await
+    }
+
+    pub async fn delete_passkey(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/passkeys/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn ask_settings(&self) -> Result<AskSettings, ApiError> {
+        self.request(Method::Get, "/settings/ask", &[], NO_BODY)
+            .await
+    }
+
+    /// A blank key keeps the saved one; `clear_key` removes it.
+    pub async fn update_ask_settings(
+        &self,
+        input: &AskSettingsInput,
+    ) -> Result<AskSettings, ApiError> {
+        self.request(Method::Patch, "/settings/ask", &[], Some(input))
+            .await
+    }
+
+    /// Every tag with how many records use it.
+    pub async fn tag_uses(&self) -> Result<Vec<TagUse>, ApiError> {
+        self.request(Method::Get, "/settings/tags", &[], NO_BODY)
+            .await
+    }
+
+    pub async fn update_tag(&self, id: &str, input: &TagInput) -> Result<TagUse, ApiError> {
+        let path = format!("/settings/tags/{id}");
+        self.request(Method::Patch, &path, &[], Some(input)).await
+    }
+
+    pub async fn delete_tag(&self, id: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/tags/{id}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+
+    pub async fn connections(&self) -> Result<Vec<Connection>, ApiError> {
+        self.request(Method::Get, "/settings/connections", &[], NO_BODY)
+            .await
+    }
+
+    /// `POST /settings/connections`: the page that starts the provider's
+    /// OAuth flow, to open in the browser.
+    pub async fn connect(&self, provider: &str) -> Result<Redirect, ApiError> {
+        let body = Connect {
+            provider: provider.into(),
+        };
+        self.request(Method::Post, "/settings/connections", &[], Some(&body))
+            .await
+    }
+
+    pub async fn update_connection(
+        &self,
+        provider: &str,
+        update: &ConnectionUpdate,
+    ) -> Result<Connection, ApiError> {
+        let path = format!("/settings/connections/{provider}");
+        self.request(Method::Patch, &path, &[], Some(update)).await
+    }
+
+    /// Starts a sync with the provider (202); it runs on the server.
+    pub async fn sync_connection(&self, provider: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/connections/{provider}/sync");
+        self.request_unread(Method::Post, &path, Some(&Empty {}))
+            .await
+    }
+
+    pub async fn disconnect(&self, provider: &str) -> Result<(), ApiError> {
+        let path = format!("/settings/connections/{provider}");
+        self.request_unread(Method::Delete, &path, NO_BODY).await
+    }
+}
 
 /// A device or API token of the signed-in person (`GET /settings/devices`),
 /// also sent as the key holders of `GET /collection_keys`.

@@ -1,7 +1,41 @@
 //! /tasks, /parse and /captures.
 use serde::{Deserialize, Serialize};
 
-use super::nullable;
+use super::{NO_BODY, nullable};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+
+// Task writes and captures go through the outbox.
+impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
+    /// `GET /tasks/:id`: the task with its subtasks.
+    pub async fn task_detail(&self, id: &str) -> Result<TaskDetail, ApiError> {
+        let path = format!("/tasks/{}", self.server_id(id));
+        self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    /// `GET /tasks?reference=`: tasks that refer to an extension record,
+    /// "<extension>/<record id>".
+    pub async fn tasks_linking(&self, reference: &str) -> Result<Vec<Task>, ApiError> {
+        self.request(Method::Get, "/tasks", &[("reference", reference)], NO_BODY)
+            .await
+    }
+
+    /// `POST /tasks/autoplan`. The tasks it schedules arrive on the next
+    /// sync.
+    pub async fn autoplan(&self, request: &AutoplanRequest) -> Result<Autoplan, ApiError> {
+        self.request(Method::Post, "/tasks/autoplan", &[], Some(request))
+            .await
+    }
+
+    /// `POST /parse`: what quick capture would read from `text`, without
+    /// saving.
+    pub async fn parse_capture(&self, text: &str) -> Result<Parsed, ApiError> {
+        let body = CaptureText {
+            text: text.into(),
+            source: None,
+        };
+        self.request(Method::Post, "/parse", &[], Some(&body)).await
+    }
+}
 
 /// A task as the server sends it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
