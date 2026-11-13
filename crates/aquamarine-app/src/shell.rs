@@ -59,6 +59,7 @@ enum Command {
     Sync,
     NewTask,
     Capture,
+    Focus,
 }
 
 impl Shell {
@@ -154,6 +155,15 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
                 }
             }
             Some(Command::Capture) => open_capture(&state),
+            Some(Command::Focus) => {
+                if let Some(cx) = context(&state) {
+                    if screens::focus_running(&cx) {
+                        screens::stop_focus(&cx);
+                    } else {
+                        screens::focus_now(&cx);
+                    }
+                }
+            }
             None => {}
         }
     });
@@ -407,6 +417,32 @@ fn search(state: &AppState, text: &str) {
             label: "Capture".into(),
             detail: registry.label("capture.open").unwrap_or_default().into(),
             icon: IconName::Inbox,
+            disabled: false,
+        },
+    ));
+    let running = state
+        .store()
+        .is_some_and(|store| store.focus_sessions().iter().any(|s| s.ended_at.is_none()));
+    all.push((
+        Command::Go(Route::Focus(None)),
+        OptionItem {
+            label: "Focus".into(),
+            detail: SharedString::new(),
+            icon: IconName::Clock,
+            disabled: false,
+        },
+    ));
+    all.push((
+        Command::Focus,
+        OptionItem {
+            label: if running {
+                "Stop focus session"
+            } else {
+                "Start focus session"
+            }
+            .into(),
+            detail: SharedString::new(),
+            icon: IconName::Clock,
             disabled: false,
         },
     ));

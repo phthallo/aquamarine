@@ -245,7 +245,7 @@ impl CalendarScreen {
                 self.show();
             }
             "autoplan" => self.autoplan(),
-            "focus" => (self.cx.navigate)(Route::Focus(None)),
+            "focus" => crate::screens::focus_now(&self.cx),
             "new-event" => {
                 let day = match self.mode() {
                     Mode::Day => self.anchor.get(),

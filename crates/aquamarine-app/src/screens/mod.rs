@@ -27,7 +27,11 @@ macro_rules! screens {
     };
 }
 
-screens! { calendar, page, projects, routines, search, tag, tasks, today }
+screens! { calendar, focus, page, projects, routines, search, tag, tasks, today }
+
+pub(crate) use focus::{
+    is_running as focus_running, start as start_focus, start_now as focus_now, stop as stop_focus,
+};
 
 /// What a screen gets when its route opens.
 #[derive(Clone)]

@@ -10,7 +10,6 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use aquamarine_core::api::focus::StartFocus;
 use aquamarine_core::api::tasks::{Parsed, Task, TaskInput};
 use aquamarine_core::links::{CoreKind, CoreRef, core_label};
 use aquamarine_core::recurrence::Recurrence;
@@ -604,13 +603,7 @@ impl Editor {
             "resume" => self.write(act(TaskAction::Resume)),
             "unschedule" => self.write(act(TaskAction::Unschedule)),
             "focus" => {
-                self.write(Write::StartFocus {
-                    id: String::new(),
-                    input: StartFocus {
-                        task_id: Some(task.id.clone()),
-                        ..StartFocus::default()
-                    },
-                });
+                crate::screens::start_focus(&self.cx, Some(&task.id));
                 self.close();
                 (self.cx.navigate)(Route::Focus(None));
                 return;
