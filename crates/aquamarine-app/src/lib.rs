@@ -27,6 +27,7 @@ mod tag_menu;
 mod task_editor;
 mod task_line;
 mod task_views;
+mod workspace;
 mod workspace_folder;
 
 use std::cell::RefCell;
@@ -142,6 +143,7 @@ impl App {
         });
         gate::connect(&state, &window);
         shell::connect(&state, &window);
+        workspace::connect(&state, &window);
         task_editor::connect(&state, &window);
         capture::connect(&state, &window);
         tag_menu::connect(&state, &window);

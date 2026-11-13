@@ -26,3 +26,4 @@ mod task_editor;
 mod task_views;
 mod tasks;
 mod today;
+mod workspace;

@@ -53,6 +53,7 @@ pub(crate) struct Shell {
     models: Rc<Models<AppStore>>,
     pages: RefCell<Option<Rc<Panel>>>,
     drops: Rc<Drops>,
+    pub(crate) workspace: crate::workspace::Workspace,
 }
 
 impl Shell {
@@ -71,6 +72,7 @@ impl Shell {
             models: Rc::default(),
             pages: RefCell::new(None),
             drops: Rc::default(),
+            workspace: Default::default(),
         }
     }
 }
@@ -262,7 +264,8 @@ pub(crate) fn open(state: &Rc<AppState>) {
     window.set_signed_in(true);
     workspace_changed(state);
     open_pages(state, &window);
-    navigate(state, Route::Today);
+    let route = crate::workspace::opened(state);
+    navigate(state, route);
     start_sync(state);
 }
 
@@ -271,6 +274,7 @@ fn close(state: &Rc<AppState>) {
     state.shell.timer.stop();
     state.shell.shown.borrow_mut().take();
     state.shell.pages.borrow_mut().take();
+    crate::workspace::reset(state);
     if let Some(window) = state.window.upgrade() {
         window.set_signed_in(false);
     }
@@ -318,6 +322,7 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
         g.set_title(route.title().into());
     });
     *state.shell.shown.borrow_mut() = screens::open(&cx, &route);
+    crate::workspace::navigated(state, &route);
 }
 
 /// What a screen or dialog gets to write and move between routes; `None`
@@ -432,6 +437,7 @@ fn deliver(state: &Rc<AppState>, synced: bool) {
     if synced || !events.is_empty() {
         state.folder.schedule(&store);
     }
+    crate::workspace::changed(state, &events);
     if let Some(shown) = state.shell.shown.borrow().as_ref() {
         shown.changed(&events);
     }

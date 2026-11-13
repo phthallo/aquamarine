@@ -12,6 +12,7 @@ import { PageTreePanel, PageTreeOverlays } from "sidebar/page_tree.slint";
 import { CaptureState } from "capture/capture.slint";
 import { Palette } from "palette.slint";
 import { NotificationsBell, NotificationsState } from "notifications.slint";
+import { Workspace, WorkspaceState, PaneLabels } from "workspace/workspace.slint";
 
 export enum SyncTone { normal, offline, failed }
 
@@ -161,6 +162,7 @@ component Footer inherits KitRegion {
 }
 
 component Content inherits KitRegion {
+    in property <bool> narrow;
     region: Region.main;
 
     VerticalLayout {
@@ -173,8 +175,9 @@ component Content inherits KitRegion {
             }
         }
 
-        Rectangle {
+        Workspace {
             vertical-stretch: 1;
+            narrow: root.narrow;
 
             host := ScreenHost {
                 width: 100%;
@@ -233,7 +236,11 @@ export component Shell {
                         }
                     }
 
-                    StaticText {
+                    if WorkspaceState.labels.length > 0: PaneLabels {
+                        horizontal-stretch: 1;
+                    }
+
+                    if WorkspaceState.labels.length == 0: StaticText {
                         text: ShellState.title;
                         font-family: Theme.font-family;
                         font-size: Theme.font-size;
@@ -288,6 +295,7 @@ export component Shell {
 
                 Content {
                     horizontal-stretch: 1;
+                    narrow: root.narrow;
                 }
             }
 
