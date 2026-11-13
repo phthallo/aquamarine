@@ -1,0 +1,27 @@
+[package]
+name = "aquamarine-app"
+version = "0.1.0"
+description = "The Aquamarine desktop app: window, shell, routes and sign-in"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aquamarine-core = { path = "../aquamarine-core" }
+aquamarine-kit = { path = "../aquamarine-kit" }
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "unstable-fontique-011", "backend-winit", "renderer-software", "software-renderer-systemfonts"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+futures-channel = "0.3.34"
+ureq = "3"
+# The system keychain, with the Tauri app's backends.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[build-dependencies]
+slint-build = { version = "=1.18.1", features = ["experimental-module-builds"] }
+i-slint-compiler = "=1.18.1"
+
+[dev-dependencies]
+aquamarine-kit-render = { path = "../aquamarine-kit-render" }
+# Element queries by accessible name.
+i-slint-backend-testing = { version = "=1.18.1", default-features = false }

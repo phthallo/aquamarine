@@ -468,6 +468,13 @@ wasm now and for iOS once a Mac is available.
       UI/UX checks. The note read view and editor follow the approach chosen
       in the Phase 1 spikes.
       Check that winit key events for Primary+letter reach `KeyEvent::from_slint` as the letter, not a control character, on each desktop platform.
+      - [x] App shell and gate (`crates/aquamarine-app`): window, sidebar,
+            narrow-window drawer, palette, footer sync line, routes and the
+            screen registry, and the gate from the keychain read to choosing
+            a workspace. The session token is kept in the system keychain.
+            Result: every route shows "Not built yet" until its screen is
+            added; renders and behaviour tests in `tests/app.rs` run
+            against a fake server.
 - [ ] Theme editor and importable theme file, plus the upgrade importer for
       custom CSS (see Themes).
 - [ ] Carry over local data from existing installs. Keep the app identifier

@@ -1,159 +1,19 @@
-//! Headless render harness: draws kit components and screens to images with
-//! Slint's software renderer. No window, compositor or OS input is involved.
-//!
-//! Output is deterministic for a given font set:
-//! - Text uses Inter and Inter Italic from `fonts/` in aquamarine-kit (the
-//!   upright file is the one Slint embeds on wasm), then Noto Color Emoji from
-//!   a fixed system path. Both replace
-//!   the system's sans-serif and system-ui families, so fontconfig settings do
-//!   not change the result. Characters neither font covers still fall back to
-//!   the system's per-script fonts.
-//! - Animation time comes from a clock that only this harness moves. Before
-//!   each frame it jumps to the next whole minute, past the end of every
-//!   transition, and looping animations whose period divides a minute are
-//!   always on the same frame.
+//! The gallery catalog: every kit component as a stage the render harness
+//! in aquamarine-kit-render draws to images.
 
 use std::any::Any;
-use std::cell::{Cell, OnceCell, RefCell};
-use std::fmt;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Duration;
 
 use image::RgbImage;
-use slint::fontique_011::fontique;
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
+use slint::{ComponentHandle, LogicalPosition, PlatformError};
 
-use aquamarine_kit::theme::{self, Preferences, ResolvedTheme};
+use aquamarine_kit::theme::{self, ResolvedTheme};
+use aquamarine_kit_render::{Poke, capture, open};
 
-const INTER: &[u8] = include_bytes!("../../aquamarine-kit/fonts/Inter-VariableFont.ttf");
-// The software renderer ignores fontique's synthesised slant, so italic
-// text needs a real italic face.
-const INTER_ITALIC: &[u8] = include_bytes!("../../aquamarine-kit/fonts/Inter-Italic.ttf");
-
-/// Where Noto Color Emoji is installed: Fedora, then Debian and Ubuntu.
-pub const EMOJI_FONT_PATHS: [&str; 2] = [
-    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
-    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-];
-
-const CLOCK_STEP: Duration = Duration::from_secs(60);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Default,
-    Hover,
-    Focus,
-    Pressed,
-    Disabled,
-    Loading,
-    Error,
-}
-
-impl State {
-    pub const ALL: [State; 7] = [
-        State::Default,
-        State::Hover,
-        State::Focus,
-        State::Pressed,
-        State::Disabled,
-        State::Loading,
-        State::Error,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            State::Default => "default",
-            State::Hover => "hover",
-            State::Focus => "focus",
-            State::Pressed => "pressed",
-            State::Disabled => "disabled",
-            State::Loading => "loading",
-            State::Error => "error",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<State> {
-        State::ALL.into_iter().find(|s| s.name() == name)
-    }
-}
-
-/// A logical render size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Viewport {
-    pub name: &'static str,
-    pub width: u32,
-    pub height: u32,
-}
-
-pub const PHONE: Viewport = Viewport {
-    name: "phone",
-    width: 390,
-    height: 844,
+pub use aquamarine_kit_render::{
+    DESKTOP, EMOJI_FONT_PATHS, Error, LARGE_TILE, Live, PHONE, SMALL_TILE, Shot, State, TABLET,
+    VIEWPORTS, Viewport, default_look, live,
 };
-pub const TABLET: Viewport = Viewport {
-    name: "tablet",
-    width: 834,
-    height: 1194,
-};
-pub const DESKTOP: Viewport = Viewport {
-    name: "desktop",
-    width: 1280,
-    height: 800,
-};
-// Tile sizes follow the breakpoints in clients/app/src/ui/responsive.ts: a
-// tile is compact below 420 px wide, full from 640 px, and short below 420 px
-// tall. The small tile is the largest compact, short tile; the large tile is
-// the smallest full, not-short tile.
-pub const SMALL_TILE: Viewport = Viewport {
-    name: "small-tile",
-    width: 400,
-    height: 400,
-};
-pub const LARGE_TILE: Viewport = Viewport {
-    name: "large-tile",
-    width: 640,
-    height: 420,
-};
-
-pub const VIEWPORTS: [Viewport; 5] = [PHONE, TABLET, DESKTOP, SMALL_TILE, LARGE_TILE];
-
-impl Viewport {
-    pub fn from_name(name: &str) -> Option<Viewport> {
-        VIEWPORTS.into_iter().find(|v| v.name == name)
-    }
-}
-
-impl Viewport {
-    /// Phones and small tiles take touch input; the others a mouse.
-    pub fn touch(self) -> bool {
-        self == PHONE || self == SMALL_TILE
-    }
-}
-
-/// What one render shows: the state, the size, the scale in physical pixels
-/// per logical pixel, and whether the interface language is right to left.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shot {
-    pub state: State,
-    pub viewport: Viewport,
-    pub scale: f32,
-    pub right_to_left: bool,
-}
-
-impl Shot {
-    pub fn new(state: State, viewport: Viewport, scale: f32) -> Shot {
-        Shot {
-            state,
-            viewport,
-            scale,
-            right_to_left: false,
-        }
-    }
-}
 
 /// A component or screen the harness can render.
 ///
@@ -261,6 +121,7 @@ catalog! {
     "list-toolbar" => ListToolbarStage, 200.0;
     "dialog" => DialogStage, 0.0;
     "confirm-dialog" => ConfirmDialogStage, 0.0;
+    "drawer" => DrawerStage, 0.0;
     "launcher-list" => LauncherListStage, 0.0;
     "launcher-list-empty" => LauncherEmptyStage, 0.0;
     "popover" => PopoverStage, 0.0;
@@ -336,258 +197,6 @@ fn grid(window_width: f32) -> (usize, f32) {
     (per_row, window_width / per_row as f32)
 }
 
-/// The stock default theme with default preferences in the light scheme,
-/// which catalog renders use unless given a theme.
-pub fn default_look() -> ResolvedTheme {
-    theme::resolve(&theme::default_theme(), &Preferences::default(), false)
-}
-
-#[derive(Debug)]
-pub enum Error {
-    UnknownComponent(String),
-    Platform(PlatformError),
-    MissingEmojiFont,
-    Image(image::ImageError),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::UnknownComponent(name) => write!(f, "unknown component or screen {name:?}"),
-            Error::Platform(e) => write!(f, "Slint platform: {e}"),
-            Error::MissingEmojiFont => {
-                write!(
-                    f,
-                    "Noto Color Emoji not found at any of {EMOJI_FONT_PATHS:?}"
-                )
-            }
-            Error::Image(e) => write!(f, "image: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<PlatformError> for Error {
-    fn from(e: PlatformError) -> Self {
-        Error::Platform(e)
-    }
-}
-
-impl From<image::ImageError> for Error {
-    fn from(e: image::ImageError) -> Self {
-        Error::Image(e)
-    }
-}
-
-struct HeadlessPlatform {
-    window: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
-    clock: Rc<Cell<Duration>>,
-    clipboard: RefCell<Option<String>>,
-}
-
-impl Platform for HeadlessPlatform {
-    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
-        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-        *self.window.borrow_mut() = Some(window.clone());
-        Ok(window)
-    }
-
-    fn duration_since_start(&self) -> Duration {
-        self.clock.get()
-    }
-
-    fn set_clipboard_text(&self, text: &str, clipboard: slint::platform::Clipboard) {
-        if clipboard == slint::platform::Clipboard::DefaultClipboard {
-            *self.clipboard.borrow_mut() = Some(text.to_string());
-        }
-    }
-
-    fn clipboard_text(&self, clipboard: slint::platform::Clipboard) -> Option<String> {
-        (clipboard == slint::platform::Clipboard::DefaultClipboard)
-            .then(|| self.clipboard.borrow().clone())
-            .flatten()
-    }
-}
-
-struct Harness {
-    window: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
-    clock: Rc<Cell<Duration>>,
-}
-
-thread_local! {
-    // Slint's platform is per thread and can be set only once.
-    static HARNESS: OnceCell<Harness> = const { OnceCell::new() };
-}
-
-impl Harness {
-    fn new() -> Result<Harness, Error> {
-        let emoji = EMOJI_FONT_PATHS
-            .iter()
-            .find_map(|path| std::fs::read(path).ok())
-            .ok_or(Error::MissingEmojiFont)?;
-
-        let window = Rc::new(RefCell::new(None));
-        let clock = Rc::new(Cell::new(Duration::ZERO));
-        slint::platform::set_platform(Box::new(HeadlessPlatform {
-            window: window.clone(),
-            clock: clock.clone(),
-            clipboard: RefCell::new(None),
-        }))
-        .map_err(|e| Error::Platform(PlatformError::Other(e.to_string())))?;
-
-        let mut collection = slint::fontique_011::shared_collection();
-        let mut families = Vec::new();
-        for data in [INTER.to_vec(), INTER_ITALIC.to_vec(), emoji] {
-            let blob = fontique::Blob::new(Arc::new(data));
-            for (id, _) in collection.register_fonts(blob, None) {
-                if !families.contains(&id) {
-                    families.push(id);
-                }
-            }
-        }
-        for generic in [
-            fontique::GenericFamily::SansSerif,
-            fontique::GenericFamily::SystemUi,
-            fontique::GenericFamily::UiSansSerif,
-        ] {
-            collection.set_generic_families(generic, families.iter().copied());
-        }
-        Ok(Harness { window, clock })
-    }
-
-    /// Moves the clock to the next whole minute and runs timers and
-    /// animations at that time.
-    fn settle(&self) {
-        let minutes = self.clock.get().as_secs() / CLOCK_STEP.as_secs() + 1;
-        self.clock.set(CLOCK_STEP * minutes as u32);
-        slint::platform::update_timers_and_animations();
-    }
-
-    /// Runs `build` and returns the window it shows.
-    fn open<T>(
-        &self,
-        build: impl FnOnce() -> Result<T, PlatformError>,
-    ) -> Result<(T, Rc<MinimalSoftwareWindow>), Error> {
-        self.window.borrow_mut().take();
-        let component = build()?;
-        let window = self.window.borrow_mut().take().ok_or_else(|| {
-            Error::Platform(PlatformError::Other("nothing was shown".to_string()))
-        })?;
-        Ok((component, window))
-    }
-
-    /// Draws `window` at `size` logical pixels after `poke`.
-    fn capture(
-        &self,
-        window: &MinimalSoftwareWindow,
-        poke: Poke,
-        size: (f32, f32),
-        scale: f32,
-    ) -> RgbImage {
-        let width = (size.0 * scale).round() as u32;
-        let height = (size.1 * scale).round() as u32;
-        window.dispatch_event(WindowEvent::ScaleFactorChanged {
-            scale_factor: scale,
-        });
-        window.set_size(PhysicalSize::new(width, height));
-        let mut buffer = vec![Rgb8Pixel::default(); (width * height) as usize];
-        let draw = |buffer: &mut [Rgb8Pixel]| {
-            window.request_redraw();
-            window.draw_if_needed(|renderer| {
-                renderer.render(buffer, width as usize);
-            });
-        };
-
-        self.settle();
-        draw(&mut buffer);
-
-        match poke {
-            Poke::Nothing => {}
-            Poke::Hover(position) => window.dispatch_event(WindowEvent::PointerMoved { position }),
-            Poke::Press(position) => {
-                window.dispatch_event(WindowEvent::PointerMoved { position });
-                window.dispatch_event(WindowEvent::PointerPressed {
-                    position,
-                    button: PointerEventButton::Left,
-                });
-            }
-            Poke::Tab => {
-                window.dispatch_event(WindowEvent::KeyPressed {
-                    text: Key::Tab.into(),
-                });
-                window.dispatch_event(WindowEvent::KeyReleased {
-                    text: Key::Tab.into(),
-                });
-            }
-        }
-
-        // Transitions start when a frame first reads the changed property,
-        // so draw once at the current time, then again after they have ended.
-        draw(&mut buffer);
-        self.settle();
-        draw(&mut buffer);
-
-        let bytes = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-        RgbImage::from_raw(width, height, bytes).expect("buffer matches its size")
-    }
-}
-
-/// The input sent between the first frame and the captured one.
-#[derive(Clone, Copy)]
-enum Poke {
-    Nothing,
-    Hover(LogicalPosition),
-    Press(LogicalPosition),
-    Tab,
-}
-
-impl Poke {
-    /// The input that puts a whole window in `state`, at `point`.
-    fn for_state(state: State, point: LogicalPosition) -> Poke {
-        match state {
-            State::Hover => Poke::Hover(point),
-            State::Pressed => Poke::Press(point),
-            State::Focus => Poke::Tab,
-            State::Default | State::Disabled | State::Loading | State::Error => Poke::Nothing,
-        }
-    }
-}
-
-fn with_harness<T>(f: impl FnOnce(&Harness) -> Result<T, Error>) -> Result<T, Error> {
-    HARNESS.with(|cell| {
-        if cell.get().is_none() {
-            let _ = cell.set(Harness::new()?);
-        }
-        f(cell.get().expect("harness initialised"))
-    })
-}
-
-/// A component the caller keeps, rendered on demand. Changes made to it
-/// between renders, such as applying another theme, show in the next one.
-pub struct Live<C> {
-    pub component: C,
-    window: Rc<MinimalSoftwareWindow>,
-}
-
-/// Creates a component with `build`, which must show it.
-pub fn live<C>(build: impl FnOnce() -> Result<C, PlatformError>) -> Result<Live<C>, Error> {
-    with_harness(|h| {
-        let (component, window) = h.open(build)?;
-        Ok(Live { component, window })
-    })
-}
-
-impl<C> Live<C> {
-    /// Renders the window at `viewport`. Hover and pressed point at the
-    /// window centre; focus presses Tab.
-    pub fn render(&self, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
-        let size = (viewport.width as f32, viewport.height as f32);
-        let centre = LogicalPosition::new(size.0 / 2.0, size.1 / 2.0);
-        with_harness(|h| Ok(h.capture(&self.window, Poke::for_state(state, centre), size, scale)))
-    }
-}
-
 /// Renders the catalog entry `name` in `state` at `viewport`, scaled by
 /// `scale` physical pixels per logical pixel, with the default theme.
 pub fn render(name: &str, state: State, viewport: Viewport, scale: f32) -> Result<RgbImage, Error> {
@@ -620,61 +229,59 @@ pub fn render_shot(name: &str, shot: Shot, look: &ResolvedTheme) -> Result<RgbIm
         cell_height: entry.cell_height,
     };
 
-    with_harness(|h| {
-        if entry.cell_height <= 0.0 {
-            let (_built, window) = h.open(|| (entry.build)(&setup(shot.state)))?;
-            let size = (width, shot.viewport.height as f32);
-            let centre = LogicalPosition::new(size.0 / 2.0, size.1 / 2.0);
-            return Ok(h.capture(
-                &window,
-                Poke::for_state(shot.state, centre),
-                size,
-                shot.scale,
-            ));
-        }
-
-        let per_cell = matches!(shot.state, State::Hover | State::Pressed | State::Focus);
-        let base_state = if per_cell { State::Default } else { shot.state };
-        let (built, window) = h.open(|| (entry.build)(&setup(base_state)))?;
-        let rows = built.cells.div_ceil(per_row);
-        let size = (
-            width,
-            (shot.viewport.height as f32).max(rows as f32 * entry.cell_height),
+    if entry.cell_height <= 0.0 {
+        let (_built, window) = open(|| (entry.build)(&setup(shot.state)))?;
+        let size = (width, shot.viewport.height as f32);
+        let centre = LogicalPosition::new(size.0 / 2.0, size.1 / 2.0);
+        return capture(
+            &window,
+            Poke::for_state(shot.state, centre),
+            size,
+            shot.scale,
         );
-        let mut image = h.capture(&window, Poke::Nothing, size, shot.scale);
-        let cells = built.cells;
-        drop(built);
-        if !per_cell {
-            return Ok(image);
-        }
+    }
 
-        for cell in 0..cells {
-            let x = (cell % per_row) as f32 * cell_width;
-            let y = (cell / per_row) as f32 * entry.cell_height;
-            let (built, window) = h.open(|| (entry.build)(&setup(State::Default)))?;
-            // The centre of the control area of a gallery Cell.
-            let point = LogicalPosition::new(
-                x + cell_width / 2.0,
-                y + 28.0 + (entry.cell_height - 36.0) / 2.0,
-            );
-            let poke = match shot.state {
-                State::Hover => Poke::Hover(point),
-                State::Pressed => Poke::Press(point),
-                _ => {
-                    (built.focus_cell)(cell as i32);
-                    Poke::Nothing
-                }
-            };
-            let cell_image = h.capture(&window, poke, size, shot.scale);
-            paste(
-                &mut image,
-                &cell_image,
-                (x, y, cell_width, entry.cell_height),
-                shot.scale,
-            );
-        }
-        Ok(image)
-    })
+    let per_cell = matches!(shot.state, State::Hover | State::Pressed | State::Focus);
+    let base_state = if per_cell { State::Default } else { shot.state };
+    let (built, window) = open(|| (entry.build)(&setup(base_state)))?;
+    let rows = built.cells.div_ceil(per_row);
+    let size = (
+        width,
+        (shot.viewport.height as f32).max(rows as f32 * entry.cell_height),
+    );
+    let mut image = capture(&window, Poke::Nothing, size, shot.scale)?;
+    let cells = built.cells;
+    drop(built);
+    if !per_cell {
+        return Ok(image);
+    }
+
+    for cell in 0..cells {
+        let x = (cell % per_row) as f32 * cell_width;
+        let y = (cell / per_row) as f32 * entry.cell_height;
+        let (built, window) = open(|| (entry.build)(&setup(State::Default)))?;
+        // The centre of the control area of a gallery Cell.
+        let point = LogicalPosition::new(
+            x + cell_width / 2.0,
+            y + 28.0 + (entry.cell_height - 36.0) / 2.0,
+        );
+        let poke = match shot.state {
+            State::Hover => Poke::Hover(point),
+            State::Pressed => Poke::Press(point),
+            _ => {
+                (built.focus_cell)(cell as i32);
+                Poke::Nothing
+            }
+        };
+        let cell_image = capture(&window, poke, size, shot.scale)?;
+        paste(
+            &mut image,
+            &cell_image,
+            (x, y, cell_width, entry.cell_height),
+            shot.scale,
+        );
+    }
+    Ok(image)
 }
 
 /// Copies the logical rectangle `rect` (x, y, width, height) of `from` into

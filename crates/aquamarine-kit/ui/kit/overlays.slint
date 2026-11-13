@@ -1,4 +1,4 @@
-// Overlays and menus: Dialog, ConfirmDialog, LauncherList, Popover,
+// Overlays and menus: Dialog, ConfirmDialog, Drawer, LauncherList, Popover,
 // DropdownMenu, ContextMenu and Toast. Tooltip is in base.slint, where the
 // buttons use it.
 //
@@ -9,7 +9,7 @@
 // presses inside an overlay never reach the overlays under it, so Escape
 // closes only the innermost one.
 
-import { Theme, Device, Region, ColorPalette } from "../theme.slint";
+import { Theme, Device, Region, ColorPalette, RegionLook } from "../theme.slint";
 import { ControlSize, OptionItem, Metrics, KitFocus, FocusRing, RovingGroup, Icon, IconName, OverlaySurface, Layer, Place, OverlayKeys, StaticText } from "base.slint";
 import { Button, IconButton, ButtonVariant, ButtonWidth } from "buttons.slint";
 import { OptionRow, ListKeys } from "options.slint";
@@ -182,6 +182,86 @@ export component Dialog {
                             @children
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// A modal panel along the reading-direction start edge, at most 300 px and
+// 85% of the window wide, over a scrim: the sidebar of a narrow window.
+// Escape and a click on the scrim close it.
+export component Drawer {
+    // The panel's accessible name, such as "Sidebar".
+    in property <string> label;
+    in property <int> scope;
+    in property <Region> region: Region.sidebar;
+    out property <bool> open: popup.is-open;
+    // Closed by Escape or the scrim.
+    callback dismissed();
+
+    public function show() {
+        popup.show();
+    }
+    public function close() {
+        popup.close();
+    }
+    function dismiss() {
+        popup.close();
+        root.dismissed();
+    }
+
+    popup := PopupWindow {
+        property <RegionLook> look: Theme.at(root.region);
+        property <length> panel-width: min(300px, Layer.width * 0.85);
+
+        x: -root.absolute-position.x;
+        y: -root.absolute-position.y;
+        width: Layer.width;
+        height: Layer.height;
+        close-policy: PopupClosePolicy.no-auto-close;
+
+        FocusScope {
+            accessible-role: groupbox;
+            accessible-label: root.label;
+            focus-on-tab-navigation: false;
+            init => {
+                self.focus();
+            }
+            key-pressed(e) => {
+                if OverlayKeys.offer(e, root.scope) {
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    root.dismiss();
+                    return accept;
+                }
+                reject
+            }
+
+            Rectangle {
+                background: Theme.main.palette.bg.with-alpha(0.8);
+                TouchArea {
+                    clicked => {
+                        root.dismiss();
+                    }
+                }
+            }
+
+            Rectangle {
+                x: Device.right-to-left ? Layer.width - popup.panel-width : 0;
+                width: popup.panel-width;
+                background: popup.look.fill.from == popup.look.fill.to ? popup.look.fill.from : @linear-gradient(popup.look.fill.angle, popup.look.fill.from 0%, popup.look.fill.to 100%);
+                drop-shadow-offset-x: popup.look.overlay.shadow.x;
+                drop-shadow-offset-y: popup.look.overlay.shadow.y;
+                drop-shadow-blur: popup.look.overlay.shadow.blur;
+                drop-shadow-color: popup.look.overlay.shadow.color;
+
+                // Keeps clicks on the panel from reaching the scrim.
+                TouchArea { }
+
+                VerticalLayout {
+                    @children
                 }
             }
         }

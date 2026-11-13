@@ -6,7 +6,7 @@
 import { Theme, Device, Region, KitText, KitEditor, KitExtensions } from "@aquamarine_kit";
 import {
     StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
-    MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
+    MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, Drawer, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
     TabItem, DropSpot, TreeItem, ToolItem, Tabs, NavItem, Tree, Resizer, Toolbar, BackButton,
     Heading, PageHeader, Section, SidebarHeading, Card, Stack, Row, Separator,
     Button, ButtonVariant, IconButton, AdaptiveButton, Stepper, StepperStyle, ActionBar,
@@ -978,6 +978,42 @@ export component ConfirmDialogStage inherits OverlayStage {
         confirm-label: "Endgültig löschen";
         cancel-label: "Abbrechen";
         danger: true;
+    }
+}
+
+export component DrawerStage inherits OverlayStage {
+    open-overlay => {
+        drawer.show();
+    }
+
+    Backdrop { }
+
+    drawer := Drawer {
+        label: "Sidebar";
+        scope: Gallery.overlay-scope;
+        dismissed => {
+            Gallery.dismissals += 1;
+        }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            alignment: start;
+            NavItem {
+                label: "Today";
+                icon: IconName.home;
+                current: true;
+            }
+            NavItem {
+                label: "Tasks";
+                icon: IconName.inbox;
+                count: "3";
+            }
+            NavItem {
+                label: Words.german;
+                icon: IconName.calendar;
+            }
+        }
     }
 }
 

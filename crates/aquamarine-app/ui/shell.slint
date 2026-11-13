@@ -1,0 +1,276 @@
+// The main window once a workspace is open: sidebar, the current route's
+// screen and the footer (docs/behaviour/shell). Under 768 px the sidebar
+// moves into a drawer behind a top bar (narrow-window.md).
+
+import { Theme, Region, IconName, OptionItem, ButtonVariant, NoticeKind } from "@aquamarine_kit";
+import {
+    KitRegion, ShortcutScope, Button, IconButton, NavItem, Resizer, SidebarHeading, EmptyState, Notice,
+    Drawer, LauncherList, StaticText,
+} from "@kit/kit.slint";
+import { ScreenHost } from "@screens";
+
+export enum SyncTone { normal, offline, failed }
+
+export struct NavEntry {
+    route: string,
+    label: string,
+    icon: IconName,
+}
+
+export global ShellState {
+    // The global shortcut scope; key presses go to the registry from here.
+    in property <int> scope;
+    in property <int> drawer-scope;
+    in property <string> workspace;
+    in property <[NavEntry]> nav;
+    // The nav entry of the current route, such as "tasks" for tasks/list.
+    in property <string> current;
+    // The file name in ui/screens of the current route's screen.
+    in property <string> screen;
+    in property <string> title;
+    in property <string> palette-shortcut;
+    in property <string> sync-text;
+    in property <SyncTone> sync-tone;
+    in property <bool> syncing;
+    // The keychain refused to keep the session: this device signs in
+    // again next time.
+    in property <string> keychain-error;
+    in-out property <length> sidebar-width: 220px;
+    in property <[OptionItem]> palette-items;
+    // Raised by Rust to open the palette or close the drawer from a
+    // shortcut; the shell reacts to each change.
+    in property <int> palette-requests;
+    in property <int> drawer-close-requests;
+
+    callback go(route: string);
+    callback sync-now();
+    callback sidebar-resized(width: length);
+    callback palette-searched(text: string);
+    callback palette-picked(index: int);
+}
+
+component Sidebar inherits KitRegion {
+    callback picked();
+    callback search();
+    region: Region.sidebar;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 4px;
+            SidebarHeading {
+                text: ShellState.workspace;
+            }
+
+            IconButton {
+                label: "Search and commands";
+                icon: IconName.search;
+                shortcut: ShellState.palette-shortcut;
+                region: Region.sidebar;
+                clicked => {
+                    root.picked();
+                    root.search();
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            for entry in ShellState.nav: NavItem {
+                label: entry.label;
+                icon: entry.icon;
+                current: ShellState.current == entry.route;
+                activated => {
+                    root.picked();
+                    ShellState.go(entry.route);
+                }
+            }
+        }
+    }
+}
+
+component Footer inherits KitRegion {
+    region: Region.status-bar;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: space-between;
+
+        Button {
+            label: ShellState.sync-text != "" ? ShellState.sync-text : "Sync now";
+            variant: ButtonVariant.quiet;
+            region: Region.status-bar;
+            loading: ShellState.syncing;
+            error: ShellState.sync-tone == SyncTone.failed;
+            description: ShellState.sync-tone == SyncTone.offline ? "Offline" : "";
+            clicked => {
+                ShellState.sync-now();
+            }
+        }
+
+        Button {
+            label: "Settings";
+            variant: ButtonVariant.quiet;
+            region: Region.status-bar;
+            clicked => {
+                ShellState.go("settings");
+            }
+        }
+    }
+}
+
+component Content inherits KitRegion {
+    region: Region.main;
+
+    VerticalLayout {
+        if ShellState.keychain-error != "": VerticalLayout {
+            padding: 12px;
+            Notice {
+                heading: "This device will ask you to sign in again";
+                text: ShellState.keychain-error;
+                kind: NoticeKind.warning;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            host := ScreenHost {
+                screen: ShellState.screen;
+            }
+
+            if !host.built: EmptyState {
+                text: "Not built yet";
+            }
+        }
+    }
+}
+
+export component Shell {
+    property <bool> narrow: root.width < 768px;
+    property <length> footer-height: 36px;
+    property <length> top-bar-height: 52px;
+    property <int> palette-requests: ShellState.palette-requests;
+    property <int> drawer-close-requests: ShellState.drawer-close-requests;
+
+    changed palette-requests => {
+        palette.show();
+    }
+    changed drawer-close-requests => {
+        drawer.close();
+    }
+
+    // Holds focus when nothing inside does, so the shell's shortcuts work
+    // as soon as it opens.
+    ShortcutScope {
+        scope: ShellState.scope;
+        init => {
+            self.focus();
+        }
+
+        VerticalLayout {
+            if root.narrow: KitRegion {
+                region: Region.tab-strip;
+                height: root.top-bar-height;
+
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    spacing: 4px;
+
+                    IconButton {
+                        label: "Open sidebar";
+                        icon: IconName.menu;
+                        region: Region.tab-strip;
+                        clicked => {
+                            drawer.show();
+                        }
+                    }
+
+                    StaticText {
+                        text: ShellState.title;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-size;
+                        font-weight: 600;
+                        color: Theme.tab-strip.palette.ink;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    IconButton {
+                        label: "Search and commands";
+                        icon: IconName.search;
+                        shortcut: ShellState.palette-shortcut;
+                        region: Region.tab-strip;
+                        clicked => {
+                            palette.show();
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                if !root.narrow: Sidebar {
+                    width: ShellState.sidebar-width;
+                    search => {
+                        palette.show();
+                    }
+                }
+
+                if !root.narrow: Resizer {
+                    label: "Sidebar width";
+                    region: Region.sidebar;
+                    minimum: 200px;
+                    maximum: 480px;
+                    value <=> ShellState.sidebar-width;
+                    resized(width) => {
+                        ShellState.sidebar-resized(width);
+                    }
+                }
+
+                Content {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            Footer {
+                height: root.footer-height;
+            }
+        }
+    }
+
+    drawer := Drawer {
+        label: "Sidebar";
+        scope: ShellState.drawer-scope;
+
+        Sidebar {
+            vertical-stretch: 1;
+            picked => {
+                drawer.close();
+            }
+            search => {
+                palette.show();
+            }
+        }
+    }
+
+    palette := LauncherList {
+        label: "Search and commands";
+        placeholder: "Search or run a command";
+        scope: ShellState.scope;
+        items: ShellState.palette-items;
+        searched(text) => {
+            ShellState.palette-searched(text);
+        }
+        picked(index) => {
+            self.close();
+            ShellState.palette-picked(index);
+        }
+    }
+}

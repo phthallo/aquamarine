@@ -624,7 +624,7 @@ Events: `value` is `YYYY-MM-DD`, or `""` when the date is cleared or incomplete.
 
 ### Icons
 
-`icon` takes one of: `none`, `check`, `minus`, `plus`, `x`, `chevron-left`, `chevron-right`, `chevron-down`, `chevron-up`, `search`, `calendar`, `clock`, `more`, `eye`, `eye-off`, `image`, `trash`, `dot`, `arrow-left`, `arrow-right`, `file`, `folder`, `inbox`, `home`, `hash`.
+`icon` takes one of: `none`, `check`, `minus`, `plus`, `x`, `chevron-left`, `chevron-right`, `chevron-down`, `chevron-up`, `search`, `calendar`, `clock`, `more`, `eye`, `eye-off`, `image`, `trash`, `dot`, `arrow-left`, `arrow-right`, `file`, `folder`, `inbox`, `home`, `hash`, `menu`.
 
 ## Events
 

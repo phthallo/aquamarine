@@ -1,0 +1,12 @@
+[package]
+name = "aquamarine-kit-render"
+version = "0.1.0"
+description = "Headless render harness for Aquamarine's Slint components and screens"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aquamarine-kit = { path = "../aquamarine-kit" }
+slint = { version = "=1.18.1", default-features = false, features = ["compat-1-2", "std", "unstable-fontique-011", "renderer-software", "software-renderer-systemfonts"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }

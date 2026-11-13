@@ -1,9 +1,10 @@
-//! A gallery of every kit component (`ui/gallery.slint`) and the headless
-//! harness that renders it to images.
+//! A gallery of every kit component (`ui/gallery.slint`), rendered to images
+//! with the harness in aquamarine-kit-render.
 
 slint::include_modules!();
 
-pub mod compare;
 pub mod editor_stage;
 pub mod extension_stage;
 pub mod render;
+
+pub use aquamarine_kit_render::compare;

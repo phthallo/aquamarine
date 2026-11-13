@@ -1382,6 +1382,7 @@ const ICONS: &[(&str, IconName)] = &[
     ("inbox", IconName::Inbox),
     ("home", IconName::Home),
     ("hash", IconName::Hash),
+    ("menu", IconName::Menu),
 ];
 
 const TEXT_KINDS: &[(&str, TextKind)] = &[
