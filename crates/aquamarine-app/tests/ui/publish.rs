@@ -1,8 +1,6 @@
 //! The Publish panel and custom domains against a fake server: publishing,
 //! unpublishing a linked note, adding a domain, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{
@@ -16,7 +14,9 @@ use image::RgbImage;
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 
-use common::{FakeServer, TempDir, fill, match_references, page, signed_in_with, wait_until};
+use crate::common::{
+    FakeServer, TempDir, fill, match_references, page, signed_in_with, wait_until,
+};
 
 const PLAN: &str = "/pages/n-plan/publication";
 

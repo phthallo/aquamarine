@@ -3,8 +3,6 @@
 //! skipping one writes nothing else, Primary+J and the palette open it, the bar stays shut for a user
 //! with AI off, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{AiBarState, App};
@@ -16,7 +14,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, chord, key, match_references, press, signed_in_with, wait_until,
 };
 

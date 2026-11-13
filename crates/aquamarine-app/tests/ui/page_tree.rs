@@ -1,8 +1,6 @@
 //! The sidebar's page tree against a fake server holding a workspace:
 //! keyboard use, its menu, inline rename, delete and restore, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, PageTreeState, ShellState};
@@ -15,7 +13,7 @@ use slint::LogicalPosition;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, element, key, match_references, page, press, signed_in_with, wait_until,
 };
 

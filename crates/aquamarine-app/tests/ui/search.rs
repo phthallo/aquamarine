@@ -2,8 +2,6 @@
 //! pauses, results open their note or task, Ask shows an answer with its
 //! sources, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, SearchState, ShellState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::ComponentHandle;
 use slint::platform::Key;
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, key, match_references, page, recorded_task, signed_in_with, wait_until,
 };
 

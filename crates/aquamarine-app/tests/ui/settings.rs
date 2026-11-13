@@ -2,8 +2,6 @@
 //! last tab stays chosen, controls save their preference as they change,
 //! and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, ShellState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
 
 fn recorded(name: &str) -> Value {
     let path = format!(

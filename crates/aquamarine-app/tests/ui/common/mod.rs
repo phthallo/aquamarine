@@ -122,7 +122,7 @@ fn reply(status: u16, body: &str) -> Result<Response, Unreachable> {
 /// The recorded `GET /me`, as the account the gate signs in to.
 fn me(saved: &Map<String, Value>) -> String {
     let recorded: Value = serde_json::from_str(include_str!(
-        "../../../aquamarine-core/tests/api/me_show.json"
+        "../../../../aquamarine-core/tests/api/me_show.json"
     ))
     .unwrap();
     let mut me = recorded["response"].clone();
@@ -138,7 +138,7 @@ fn me(saved: &Map<String, Value>) -> String {
 /// The recorded `GET /today`, dated 2026-11-12.
 fn today() -> String {
     let recorded: Value = serde_json::from_str(include_str!(
-        "../../../aquamarine-core/tests/api/today_show.json"
+        "../../../../aquamarine-core/tests/api/today_show.json"
     ))
     .unwrap();
     recorded["response"].to_string()
@@ -555,7 +555,7 @@ fn routine_call(
 /// The recorded `GET /tasks/:id`: "Plant tomatoes", with one subtask.
 pub fn recorded_task() -> Value {
     let recorded: Value = serde_json::from_str(include_str!(
-        "../../../aquamarine-core/tests/api/tasks_show.json"
+        "../../../../aquamarine-core/tests/api/tasks_show.json"
     ))
     .unwrap();
     recorded["response"].clone()
@@ -574,6 +574,8 @@ pub fn page(id: &str, kind: &str, title: &str, parent: Option<&str>, position: i
 pub struct TempDir(pub PathBuf);
 
 impl TempDir {
+    /// Every test file runs in one process, so `name` must be unique across
+    /// all of them, not just within its file.
     pub fn new(name: &str) -> TempDir {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("app-{name}"));
         let _ = std::fs::remove_dir_all(&dir);

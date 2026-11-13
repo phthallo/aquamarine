@@ -2,8 +2,6 @@
 //! capture sends, completing and reopening from a row, opening a row, and
 //! renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow};
@@ -16,7 +14,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, chord, match_references, pick, press, recorded_task, signed_in_with,
     wait_until,
 };

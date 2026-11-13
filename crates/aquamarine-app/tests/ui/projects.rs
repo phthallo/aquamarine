@@ -1,8 +1,6 @@
 //! The projects and tag screens against a fake server: creating and
 //! archiving a project, renaming a tag, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, ShellState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, element, fill, key, match_references, press, recorded_task,
     signed_in_with, wait_until,
 };
@@ -56,7 +54,7 @@ fn server() -> FakeServer {
     weeded["status"] = json!("done");
     weeded["completed_at"] = json!(now());
     let recorded: Value = serde_json::from_str(include_str!(
-        "../../aquamarine-core/tests/api/settings_tags_index.json"
+        "../../../aquamarine-core/tests/api/settings_tags_index.json"
     ))
     .unwrap();
     FakeServer {

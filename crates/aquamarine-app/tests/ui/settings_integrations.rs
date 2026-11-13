@@ -1,8 +1,6 @@
 //! The Tags and Integrations tabs of Settings against a fake server: the
 //! writes each control sends, connecting through the browser, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, ConfirmState, SettingsNote, ShellState, WebhooksState};
@@ -14,7 +12,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
 
 const GARDEN: &str = "/settings/tags/7fe0f739-e85c-49c7-b4a2-2ae91e0c9464";
 const FRIENDS: &str = "/settings/tags/0e1de0b6-66b9-4a36-b998-81c74b8f81de";

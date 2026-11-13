@@ -2,8 +2,6 @@
 //! every view and is saved, a drag on Kanban sends the column, a card opens
 //! the editor, and renders of each view.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::App;
@@ -16,7 +14,7 @@ use serde_json::{Value, json};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, match_references, pick, press, recorded_task, signed_in_with, wait_until,
 };
 

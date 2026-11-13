@@ -4,8 +4,6 @@
 //! written, refused when another workspace has it, and stopped, and
 //! renders.
 
-mod common;
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -18,7 +16,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 
-use common::{FakeServer, TempDir, match_references, page, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, match_references, page, signed_in_with, wait_until};
 
 /// Tall enough to show the Workspace tab down to the folder row.
 const PHONE_TALL: Viewport = Viewport {

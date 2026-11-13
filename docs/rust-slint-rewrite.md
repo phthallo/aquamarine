@@ -473,7 +473,7 @@ wasm now and for iOS once a Mac is available.
             screen registry, and the gate from the keychain read to choosing
             a workspace. The session token is kept in the system keychain.
             Result: every route shows "Not built yet" until its screen is
-            added; renders and behaviour tests in `tests/app.rs` run
+            added; renders and behaviour tests in `tests/ui/app.rs` run
             against a fake server.
 - [ ] Theme editor and importable theme file, plus the upgrade importer for
       custom CSS (see Themes).

@@ -1,8 +1,6 @@
 //! The app headless against a fake server: the gate, the shell's
 //! shortcuts, and renders of both at phone and desktop sizes.
 
-mod common;
-
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -14,7 +12,7 @@ use i_slint_backend_testing::ElementHandle;
 use slint::ComponentHandle;
 use slint::platform::Key;
 
-use common::{
+use crate::common::{
     TempDir, chord, element, match_references, open, press, sign_in, signed_in, step,
     wait_for_step, wait_until,
 };

@@ -2,8 +2,6 @@
 //! against a fake server: the requests each control sends, what shows after,
 //! and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, ConfirmState, DevicesState, MembersState, ShellState};
@@ -16,7 +14,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
 
 const ANA: &str = "/settings/members/8c7f7af6-0abd-448f-ac20-39a65a6bb794";
 const ZOE: &str = "/settings/invitations/fbb0f1a3-d833-4db8-a07d-47fb412278ac";

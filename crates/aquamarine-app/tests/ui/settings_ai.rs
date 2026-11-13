@@ -5,8 +5,6 @@
 //! is saved and removed, a conversation is deleted after asking, and
 //! renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{AiBarState, App, AppWindow, ConfirmState, ShellState};
@@ -19,7 +17,7 @@ use serde_json::{Value, json};
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;
 
-use common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
 
 const PROVIDER: &str = "9cab6c06-8ffc-4209-8707-e30032135fde";
 const SERVER: &str = "212540ad-7e37-4cc1-bbb8-80e04a7c23a6";

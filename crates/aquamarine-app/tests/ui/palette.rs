@@ -2,8 +2,6 @@
 //! server: typing filters, the arrow keys and Enter pick, a notification
 //! is marked read when opened, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, NotificationsState, ShellState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::ComponentHandle;
 use slint::platform::Key;
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, chord, key, match_references, page, press, recorded_task, signed_in_with,
     wait_until,
 };

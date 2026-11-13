@@ -1,8 +1,6 @@
 //! The note screen against a fake server holding a workspace: saving,
 //! "Linked from", the daily note, a locked note, and renders.
 
-mod common;
-
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -15,7 +13,9 @@ use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 
-use common::{FakeServer, TempDir, key, match_references, page, press, signed_in_with, wait_until};
+use crate::common::{
+    FakeServer, TempDir, key, match_references, page, press, signed_in_with, wait_until,
+};
 
 fn workspace() -> Value {
     let mut log = page("n-log", "page", "Weekly log", None, 1);

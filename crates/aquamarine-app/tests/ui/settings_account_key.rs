@@ -2,8 +2,6 @@
 //! holding a key: approving another device, a wrong recovery code, and
 //! renders.
 
-mod common;
-
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,7 +17,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 
-use common::{
+use crate::common::{
     FakeServer, GOOD_CODE, TempDir, match_references, open_with, page, sign_in, wait_until,
 };
 

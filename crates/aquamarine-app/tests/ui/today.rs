@@ -2,8 +2,6 @@
 //! one, the week report's figures, a count opening its screen, and
 //! renders.
 
-mod common;
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,7 +15,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, match_references, page, recorded_task, signed_in_with, wait_until,
 };
 

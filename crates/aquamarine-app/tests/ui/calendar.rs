@@ -1,8 +1,6 @@
 //! The Calendar screen against a fake server: making an event, dropping a
 //! task on a day, stepping weeks, opening an event, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, CalendarState, EventEditorState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, match_references, press, recorded_task, signed_in_with, wait_until,
 };
 

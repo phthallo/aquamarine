@@ -2,8 +2,6 @@
 //! subtasks: what a save sends, subtasks, the repeat rule, Escape, and
 //! renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, PaletteState, ShellState, TaskEditorState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, element, key, match_references, press, recorded_task, signed_in_with,
     wait_until,
 };

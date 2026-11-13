@@ -1,8 +1,6 @@
 //! The focus screen against a fake server: starting a session, the bare
 //! keys while one runs, completing it, and renders.
 
-mod common;
-
 use std::path::Path;
 use std::rc::Rc;
 
@@ -17,7 +15,7 @@ use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::{ComponentHandle, Model};
 
-use common::{
+use crate::common::{
     FakeServer, TempDir, chord, key, match_references, recorded_task, signed_in_with, wait_until,
 };
 

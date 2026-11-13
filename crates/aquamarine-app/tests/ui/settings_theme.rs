@@ -2,8 +2,6 @@
 //! save the preferences the web client saves and change the theme on
 //! screen, a web client theme file imports and exports, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, ConfirmState, ShellState, Theme, ThemeState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{Color, ComponentHandle, LogicalPosition, Model};
 
-use common::{FakeServer, TempDir, key, match_references, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, key, match_references, signed_in_with, wait_until};
 
 /// Tall enough that the whole tab and the preset list are on screen.
 const TALL: Viewport = Viewport {

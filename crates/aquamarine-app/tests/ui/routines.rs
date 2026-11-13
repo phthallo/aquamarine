@@ -1,8 +1,6 @@
 //! The Routines screen against a fake server: making a routine, running
 //! one, reordering steps, and renders.
 
-mod common;
-
 use std::rc::Rc;
 
 use aquamarine_app::{App, AppWindow, RoutineRunState};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use slint::platform::WindowEvent;
 use slint::{ComponentHandle, LogicalPosition};
 
-use common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
+use crate::common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
 
 const MORNING: &str = "e23dff87-a26d-46e0-8c34-d88169d079b4";
 const RUN: &str = "bf210d15-fa52-402e-93b4-974f5c5a9f46";
