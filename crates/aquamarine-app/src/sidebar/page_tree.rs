@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 use aquamarine_core::store::{PageAction, PageEdit, Write};
-use aquamarine_kit::{DragItem, IconName, KitDrag};
+use aquamarine_kit::{DragItem, IconName};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use crate::drops::{Drops, OnDrop};
 use crate::models::{Accepts, DropTarget, NodeKind, PageNode, PageTree, StoreModel, patch};
 use crate::route::Route;
 use crate::storage::Files;
@@ -61,13 +62,16 @@ pub(crate) struct Panel {
     navigate: Rc<dyn Fn(Route)>,
     /// Hands the store's events to the models, this one included.
     changed: Rc<dyn Fn()>,
+    /// Takes every drop no screen routed; held so the route stays.
+    on_drop: RefCell<Option<Rc<OnDrop>>>,
 }
 
 impl Panel {
     /// The tree for `store`, connected to the window's PageTreeState and
-    /// KitDrag. The caller keeps it and adds it to the shell's models.
+    /// to `drops`. The caller keeps it and adds it to the shell's models.
     pub(crate) fn open(
         window: &AppWindow,
+        drops: &Drops,
         store: Rc<AppStore>,
         files: Files,
         scope: i32,
@@ -90,7 +94,16 @@ impl Panel {
             waiting: RefCell::new(Waiting::default()),
             navigate,
             changed,
+            on_drop: RefCell::new(None),
         });
+        let weak = Rc::downgrade(&panel);
+        let on_drop: Rc<OnDrop> = Rc::new(move |item, target, index| {
+            if let Some(panel) = weak.upgrade() {
+                panel.dropped(item, target, index);
+            }
+        });
+        drops.route("", &on_drop);
+        *panel.on_drop.borrow_mut() = Some(on_drop);
         let state = window.global::<PageTreeState>();
         state.set_items(ModelRc::from(panel.items.clone()));
         state.set_scope(scope);
@@ -645,12 +658,4 @@ fn connect(panel: &Rc<Panel>, window: &AppWindow) {
             panel.restore();
         }
     });
-    let weak = Rc::downgrade(panel);
-    window
-        .global::<KitDrag>()
-        .on_dropped(move |item, target, index| {
-            if let Some(panel) = weak.upgrade() {
-                panel.dropped(&item, &target, index);
-            }
-        });
 }

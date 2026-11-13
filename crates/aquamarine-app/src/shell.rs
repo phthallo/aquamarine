@@ -13,6 +13,7 @@ use aquamarine_kit::{IconName, OptionItem};
 use serde_json::json;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
+use crate::drops::Drops;
 use crate::models::Models;
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
@@ -49,6 +50,7 @@ pub(crate) struct Shell {
     commands: RefCell<Vec<Command>>,
     models: Rc<Models<AppStore>>,
     pages: RefCell<Option<Rc<Panel>>>,
+    drops: Rc<Drops>,
 }
 
 #[derive(Clone)]
@@ -73,6 +75,7 @@ impl Shell {
             commands: RefCell::new(Vec::new()),
             models: Rc::default(),
             pages: RefCell::new(None),
+            drops: Rc::default(),
         }
     }
 }
@@ -109,6 +112,7 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     }
 
     bind_shortcuts(state, window);
+    state.shell.drops.connect(window);
 
     let weak = Rc::downgrade(state);
     shell.on_go(move |path| {
@@ -283,6 +287,7 @@ fn open_pages(state: &Rc<AppState>, window: &AppWindow) {
     let after_write = Rc::downgrade(state);
     let panel = Panel::open(
         window,
+        &state.shell.drops,
         store,
         state.files.clone(),
         ScopeId::GLOBAL.raw(),
@@ -334,6 +339,7 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
             }
         }),
         models: state.shell.models.clone(),
+        drops: state.shell.drops.clone(),
         changed: Rc::new(move || {
             if let Some(state) = after_write.upgrade() {
                 deliver(&state, false);

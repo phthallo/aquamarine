@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -237,7 +238,11 @@ fn with_day(cards_shown: Option<Value>) -> FakeServer {
         tasks: Some(tasks()),
         today: Some(day()),
         report: Some(report()),
-        preferences: cards_shown,
+        preferences: RefCell::new(
+            cards_shown
+                .and_then(|p| p.as_object().cloned())
+                .unwrap_or_default(),
+        ),
         ..FakeServer::default()
     }
 }

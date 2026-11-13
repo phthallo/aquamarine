@@ -17,7 +17,8 @@ use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
 use common::{
-    FakeServer, TempDir, chord, match_references, press, recorded_task, signed_in_with, wait_until,
+    FakeServer, TempDir, chord, match_references, pick, press, recorded_task, signed_in_with,
+    wait_until,
 };
 
 /// An inbox task due `due` days from today (none for `None`).
@@ -78,6 +79,7 @@ fn opened(name: &str, server: FakeServer) -> (TempDir, Rc<FakeServer>, Live<App>
     app.render(State::Default, DESKTOP, 1.0).unwrap();
     press(&app.component.window, "Tasks");
     app.render(State::Default, DESKTOP, 1.0).unwrap();
+    pick(&app, "View", "Inbox");
     (dir, server, app)
 }
 

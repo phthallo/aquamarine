@@ -1,8 +1,8 @@
-//! The tasks screen (docs/behaviour/tasks). For now it shows the inbox
-//! (inbox.md): every open top-level task with no scheduled time, then the
-//! inbox tasks done today, where the check button reopens them
-//! (complete-pause-and-reopen.md). Other views (task-views.md) go beside
-//! [`Inbox`].
+//! The tasks screen (docs/behaviour/tasks): the inbox (inbox.md), every
+//! open top-level task with no scheduled time, then the inbox tasks done
+//! today, where the check button reopens them
+//! (complete-pause-and-reopen.md); or one of the task views
+//! (`crate::task_views`).
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -11,29 +11,37 @@ use std::rc::Rc;
 use aquamarine_core::api::projects::Project;
 use aquamarine_core::api::tasks::Task;
 use aquamarine_core::recurrence::Day;
-use aquamarine_core::store::{Collection, Event, TaskAction, Write};
+use aquamarine_core::store::{Collection, Event};
 use slint::{Color, ComponentHandle};
 
-use crate::fields::colors::{COLORS, index_of};
 use crate::models::RecordList;
 use crate::route::Route;
 use crate::screens::{Context, Shown};
 use crate::task_line::{Facts, local_day, project, today};
+use crate::task_views::{View, Views, color, toggle};
 use crate::{TaskLine, TasksState};
 
-pub fn open(cx: &Context, _route: &Route) -> Box<dyn Shown> {
+pub fn open(cx: &Context, route: &Route) -> Box<dyn Shown> {
+    let view = match route {
+        Route::Tasks { inbox: true, .. } => Some(View::Inbox),
+        Route::Tasks { view, .. } => view.as_deref().and_then(View::parse),
+        _ => None,
+    };
     Box::new(TasksScreen {
         inbox: Inbox::open(cx),
+        views: Views::open(cx, view),
     })
 }
 
 struct TasksScreen {
     inbox: Rc<Inbox>,
+    views: Rc<Views>,
 }
 
 impl Shown for TasksScreen {
     fn changed(&self, events: &[Event]) {
         self.inbox.changed(events);
+        self.views.changed(events);
     }
 }
 
@@ -59,14 +67,10 @@ impl Inbox {
             lists: RefCell::new(lists(cx)),
         });
         if let Some(window) = cx.window.upgrade() {
-            let g = window.global::<TasksState>();
-            g.set_heading("Inbox".into());
-            let weak = Rc::downgrade(&inbox);
-            g.on_toggled(move |id, done| {
-                if let Some(inbox) = weak.upgrade() {
-                    inbox.toggled(&id, done);
-                }
-            });
+            let cx = cx.clone();
+            window
+                .global::<TasksState>()
+                .on_toggled(move |id, done| toggle(&cx, &id, done));
         }
         inbox.show();
         inbox
@@ -95,25 +99,6 @@ impl Inbox {
             *self.lists.borrow_mut() = lists(&self.cx);
             self.show();
         }
-    }
-
-    fn toggled(&self, id: &str, done: bool) {
-        let action = if done {
-            TaskAction::Complete
-        } else {
-            TaskAction::Reopen
-        };
-        self.cx.store.write(Write::Task {
-            id: id.to_string(),
-            action,
-        });
-        (self.cx.changed)();
-        let store = self.cx.store.clone();
-        let changed = self.cx.changed.clone();
-        spawn(async move {
-            store.flush().await;
-            changed();
-        });
     }
 }
 
@@ -176,16 +161,5 @@ fn line(task: &Task, projects: &[Project], today: Day) -> TaskLine {
                 .due_on
                 .as_deref()
                 .is_some_and(|d| d < today.to_string().as_str()),
-    }
-}
-
-fn color(name: &str) -> Color {
-    let (_, _, rgb) = COLORS[index_of(name) as usize];
-    Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
-}
-
-fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
-    if let Err(e) = slint::spawn_local(future) {
-        eprintln!("aquamarine: could not start a task: {e}");
     }
 }

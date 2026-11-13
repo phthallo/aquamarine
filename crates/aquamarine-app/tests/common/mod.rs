@@ -13,11 +13,11 @@ use aquamarine_app::keychain::{Keychain, MemoryKeychain};
 use aquamarine_app::{App, AppWindow, Config, GateState, GateStep, ShellState};
 use aquamarine_core::store::{Method, Request, Response, Unreachable};
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::Live;
 use aquamarine_kit_render::compare::{self, Tolerance};
-use i_slint_backend_testing::ElementHandle;
+use aquamarine_kit_render::{DESKTOP, Live, State};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use image::RgbImage;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use slint::ComponentHandle;
 use slint::platform::{Key, WindowEvent};
 
@@ -43,8 +43,11 @@ pub struct FakeServer {
     pub today: Option<Value>,
     /// `GET /report`; without it the report is unreachable.
     pub report: Option<Value>,
-    /// Laid over the recorded account preferences of `GET /me`.
-    pub preferences: Option<Value>,
+    /// Active projects for `GET /projects`.
+    pub projects: Option<Value>,
+    /// Laid over the recorded account preferences of `GET /me`; `PATCH /me`
+    /// adds to it.
+    pub preferences: RefCell<Map<String, Value>>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -57,7 +60,7 @@ fn reply(status: u16, body: &str) -> Result<Response, Unreachable> {
 }
 
 /// The recorded `GET /me`, as the account the gate signs in to.
-fn me() -> String {
+fn me(saved: &Map<String, Value>) -> String {
     let recorded: Value = serde_json::from_str(include_str!(
         "../../../aquamarine-core/tests/api/me_show.json"
     ))
@@ -66,6 +69,9 @@ fn me() -> String {
     me["user"]["id"] = json!("u1");
     me["account"]["id"] = json!("a1");
     me["account"]["name"] = json!("Home");
+    for (key, value) in saved {
+        me["account"]["preferences"][key] = value.clone();
+    }
     me.to_string()
 }
 
@@ -106,6 +112,14 @@ impl FakeServer {
                 _ => {}
             }
         }
+        if request.method == Method::Patch && request.path == "/me" {
+            let body: Value =
+                serde_json::from_str(request.body.as_deref().unwrap_or("{}")).unwrap_or_default();
+            if let Some(changed) = body["preferences"].as_object() {
+                self.preferences.borrow_mut().extend(changed.clone());
+            }
+            return reply(200, &me(&self.preferences.borrow()));
+        }
         if request.method != Method::Get {
             return Err(Unreachable);
         }
@@ -114,12 +128,9 @@ impl FakeServer {
             return reply(200, &report.to_string());
         }
         match request.path.as_str() {
-            "/me" => {
-                let mut me: Value = serde_json::from_str(&me()).unwrap();
-                for (key, value) in self.preferences.iter().flat_map(|p| p.as_object().unwrap()) {
-                    me["account"]["preferences"][key] = value.clone();
-                }
-                reply(200, &me.to_string())
+            "/me" => reply(200, &me(&self.preferences.borrow())),
+            "/projects?archived=1" if self.projects.is_some() => {
+                reply(200, &self.projects.as_ref().unwrap().to_string())
             }
             "/tasks"
             | "/projects?archived=1"
@@ -355,6 +366,23 @@ pub fn fill(window: &AppWindow, label: &str, text: &str) {
 
 pub fn press(window: &AppWindow, label: &str) {
     element(window, label).invoke_accessible_default_action();
+}
+
+/// Opens the drop-down labelled `select` and picks `option`, drawing the
+/// window at desktop size.
+pub fn pick(app: &Live<App>, select: &str, option: &str) {
+    let window = &app.component.window;
+    let shown = |e: &ElementHandle| e.size().height > 0.0;
+    ElementHandle::find_by_accessible_label(window, select)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Combobox))
+        .unwrap_or_else(|| panic!("no {select:?} drop-down"))
+        .invoke_accessible_expand_action();
+    app.render(State::Default, DESKTOP, 1.0).unwrap();
+    ElementHandle::find_by_accessible_label(window, option)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::ListItem) && shown(e))
+        .unwrap_or_else(|| panic!("no {option:?} in {select:?}"))
+        .invoke_accessible_default_action();
+    app.render(State::Default, DESKTOP, 1.0).unwrap();
 }
 
 /// Signs in through the gate with an emailed code; `code` decides whether

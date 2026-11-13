@@ -15,6 +15,7 @@ use std::rc::Rc;
 use aquamarine_core::store::Event;
 use aquamarine_kit::shortcuts::Registry;
 
+use crate::drops::Drops;
 use crate::models::Models;
 use crate::route::Route;
 use crate::{AppStore, AppWindow};
@@ -38,6 +39,8 @@ pub struct Context {
     pub navigate: Rc<dyn Fn(Route)>,
     /// Add the screen's view models here; the shell keeps them current.
     pub models: Rc<Models<AppStore>>,
+    /// Route drops on the screen's own DropZones here.
+    pub drops: Rc<Drops>,
     /// Hands the store's events to the models and the screen at once.
     /// Call after `store.write`, so the change shows before the next sync.
     pub changed: Rc<dyn Fn()>,

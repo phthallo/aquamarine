@@ -5,6 +5,7 @@ slint::include_modules!();
 
 pub mod api;
 mod capture;
+mod drops;
 pub mod fields;
 mod gate;
 pub mod keychain;
@@ -17,6 +18,7 @@ mod sidebar;
 pub mod storage;
 mod task_editor;
 mod task_line;
+mod task_views;
 
 use std::cell::RefCell;
 use std::future::Future;

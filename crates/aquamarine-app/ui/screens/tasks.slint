@@ -1,23 +1,15 @@
-// The tasks screen (docs/behaviour/tasks). For now it shows the inbox
-// (inbox.md): every open task with no scheduled time, then the tasks of
-// the inbox done today. `aquamarine_app::screens::tasks` fills TasksState.
+// The tasks screen (docs/behaviour/tasks): the inbox (inbox.md), every open
+// task with no scheduled time and the inbox tasks done today, or one of the
+// task views (task-views.md) under the filter bar. `aquamarine_app::screens::tasks`
+// fills TasksState and `aquamarine_app::task_views` TaskViewsState.
 
 import {
-    Theme, PageHeader, Section, TaskRow, EmptyState, Button, ButtonVariant,
+    Theme, PageHeader, Section, TaskRow, EmptyState, Button, ButtonVariant, IconButton, IconName,
+    Select, ControlSize,
 } from "@kit/kit.slint";
 import { TaskEditorState } from "../task_editor/task_editor.slint";
 import { CaptureState } from "../capture/capture.slint";
-
-export struct TaskLine {
-    id: string,
-    title: string,
-    // The due day, length, repeat, place and tags.
-    meta: string,
-    project: string,
-    project-color: color,
-    done: bool,
-    overdue: bool,
-}
+import { TaskLine, TaskViewsState, TaskViews, FilterBar } from "../task_views/views.slint";
 
 export global TasksState {
     in property <string> heading;
@@ -91,6 +83,8 @@ component InboxView {
 
 export component Screen {
     property <bool> narrow: root.width < 640px;
+    property <bool> inbox: TaskViewsState.view == 0;
+    property <int> count: root.inbox ? TasksState.open.length : TaskViewsState.shown;
 
     VerticalLayout {
         padding-top: root.narrow ? 12px : 24px;
@@ -102,8 +96,29 @@ export component Screen {
 
             PageHeader {
                 title: TasksState.heading;
-                count: TasksState.open.length > 0 ? "\{TasksState.open.length}" : "";
+                count: root.count > 0 ? "\{root.count}" : "";
 
+                Rectangle {
+                    width: root.narrow ? 112px : 140px;
+                    Select {
+                        width: 100%;
+                        label: "View";
+                        hide-label: true;
+                        options: TaskViewsState.views;
+                        size: ControlSize.small;
+                        selected: TaskViewsState.view;
+                        changed(index) => {
+                            TaskViewsState.view-picked(index);
+                        }
+                    }
+                }
+                if !root.inbox: IconButton {
+                    label: "Filter";
+                    description: TaskViewsState.filter-count > 0 ? "\{TaskViewsState.filter-count} set" : "";
+                    icon: IconName.search;
+                    toggle: true;
+                    checked <=> TaskViewsState.filter-open;
+                }
                 Button {
                     label: "Capture";
                     variant: ButtonVariant.primary;
@@ -114,7 +129,15 @@ export component Screen {
             }
         }
 
-        InboxView {
+        if !root.inbox && TaskViewsState.filter-open: FilterBar {
+            narrow: root.narrow;
+        }
+
+        if root.inbox: InboxView {
+            vertical-stretch: 1;
+            narrow: root.narrow;
+        }
+        if !root.inbox: TaskViews {
             vertical-stretch: 1;
             narrow: root.narrow;
         }
