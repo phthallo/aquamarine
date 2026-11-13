@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 pub mod api;
+pub mod fields;
 mod gate;
 pub mod keychain;
 mod keys;
@@ -88,6 +89,7 @@ impl App {
     pub fn new(config: Config) -> Result<App, slint::PlatformError> {
         let window = AppWindow::new()?;
         aquamarine_kit::text::install(&window);
+        fields::install(&window);
         let state = Rc::new(AppState {
             window: window.as_weak(),
             files: Files::new(&config.data_dir),

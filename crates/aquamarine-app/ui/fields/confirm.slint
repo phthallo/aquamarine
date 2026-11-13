@@ -1,0 +1,35 @@
+// The one confirmation dialog of a window, asked for from Rust with
+// `aquamarine_app::fields::confirm`.
+
+import { ConfirmDialog } from "@kit/kit.slint";
+
+export global ConfirmState {
+    in-out property <string> title;
+    in-out property <string> body;
+    in-out property <string> action;
+    in-out property <bool> danger;
+    // Counts the questions asked; each new one opens the dialog.
+    in-out property <int> asked;
+    callback answered(confirmed: bool);
+}
+
+export component ConfirmHost {
+    property <int> asked: ConfirmState.asked;
+
+    changed asked => {
+        dialog.show();
+    }
+
+    dialog := ConfirmDialog {
+        label: ConfirmState.title;
+        body: ConfirmState.body;
+        confirm-label: ConfirmState.action;
+        danger: ConfirmState.danger;
+        confirmed => {
+            ConfirmState.answered(true);
+        }
+        canceled => {
+            ConfirmState.answered(false);
+        }
+    }
+}

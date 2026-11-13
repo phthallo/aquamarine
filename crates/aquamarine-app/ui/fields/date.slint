@@ -1,0 +1,112 @@
+// Date and time fields that hold the ISO text the store keeps.
+
+import { Region } from "@aquamarine_kit";
+import { Date, Time, DateField, TimeField } from "@kit/kit.slint";
+
+// `aquamarine_app::fields::install` sets the parsers; Slint has no way to
+// take a string apart.
+export global FieldText {
+    // The date of a `YYYY-MM-DD` value.
+    pure callback date-of(iso: string) -> Date;
+    // The time of an `HH:MM` value.
+    pure callback time-of(text: string) -> Time;
+
+    public pure function two(n: int) -> string {
+        return n < 10 ? "0" + n : "" + n;
+    }
+    public pure function iso(d: Date) -> string {
+        return d.year + "-" + FieldText.two(d.month) + "-" + FieldText.two(d.day);
+    }
+    public pure function clock(t: Time) -> string {
+        return FieldText.two(t.hour) + ":" + FieldText.two(t.minute);
+    }
+}
+
+// A date as `YYYY-MM-DD`, or "" for none.
+export component DateInput {
+    in property <string> label: @tr("Date");
+    in property <bool> hide-label;
+    in property <string> hint;
+    in property <bool> required;
+    in property <bool> enabled: true;
+    in property <string> error;
+    in property <bool> show-problems;
+    in property <Region> region: Region.main;
+    in-out property <string> value;
+    out property <bool> valid: field.valid;
+    callback changed(value: string);
+
+    function show() {
+        field.has-value = root.value != "";
+        if root.value != "" {
+            field.date = FieldText.date-of(root.value);
+        }
+    }
+
+    init => {
+        root.show();
+    }
+    changed value => {
+        root.show();
+    }
+
+    horizontal-stretch: 1;
+    preferred-width: 200px;
+    forward-focus: field;
+
+    field := DateField {
+        width: 100%;
+        label: root.label;
+        hide-label: root.hide-label;
+        hint: root.hint;
+        required: root.required;
+        enabled: root.enabled;
+        error: root.error;
+        show-problems: root.show-problems;
+        region: root.region;
+        changed => {
+            root.value = self.has-value ? FieldText.iso(self.date) : "";
+            root.changed(root.value);
+        }
+    }
+}
+
+// A time of day as `HH:MM`, or "" for none.
+export component TimeInput {
+    in property <string> label: @tr("Time");
+    in property <bool> hide-label;
+    in property <bool> enabled: true;
+    in property <Region> region: Region.main;
+    in-out property <string> value;
+    callback changed(value: string);
+
+    function show() {
+        field.has-value = root.value != "";
+        if root.value != "" {
+            field.time = FieldText.time-of(root.value);
+        }
+    }
+
+    init => {
+        root.show();
+    }
+    changed value => {
+        root.show();
+    }
+
+    horizontal-stretch: 1;
+    preferred-width: 160px;
+    forward-focus: field;
+
+    field := TimeField {
+        width: 100%;
+        label: root.label;
+        hide-label: root.hide-label;
+        enabled: root.enabled;
+        region: root.region;
+        changed => {
+            root.value = self.has-value ? FieldText.clock(self.time) : "";
+            root.changed(root.value);
+        }
+    }
+}

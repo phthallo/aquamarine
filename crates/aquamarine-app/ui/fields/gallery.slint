@@ -1,0 +1,175 @@
+// Every shared field in one window, for the renders and behaviour tests in
+// tests/fields.rs. They are compiled with the app, so the window takes the
+// same generated types the `fields` module fills.
+
+import { Theme, Region, OptionItem, RowItem, SegmentOption, CheckOption } from "@aquamarine_kit";
+import { KitWindow, KitRegion, Heading, Button, ButtonVariant, Field, ChipItem, Swatch } from "@kit/kit.slint";
+import { DateInput } from "date.slint";
+import { TagsInput, ValueInput, ColorChoice, NoteLink } from "values.slint";
+import { ReferenceMenu, RecordLinksField } from "references.slint";
+import { ConfirmHost } from "confirm.slint";
+import { PreferenceControl, PreferenceKind } from "preference.slint";
+
+export component FieldsGallery inherits KitWindow {
+    in-out property <string> due;
+    callback due-changed(value: string);
+
+    in property <[ChipItem]> tag-chips;
+    in property <[OptionItem]> tag-suggestions;
+    callback tag-query(text: string);
+    callback tag-picked(index: int);
+    callback tag-added(text: string);
+    callback tag-removed(index: int);
+
+    in property <[OptionItem]> category-suggestions;
+    in-out property <string> category;
+    callback category-query(text: string);
+
+    in property <[Swatch]> swatches;
+    in-out property <int> tag-color: -1;
+
+    in property <[OptionItem]> note-suggestions;
+    in property <bool> note-searching;
+    in property <bool> note-linked;
+    in-out property <string> note-text;
+    callback note-query(text: string);
+    callback note-picked(index: int);
+
+    in property <[ChipItem]> link-chips;
+    in property <[OptionItem]> link-suggestions;
+    callback link-query(text: string);
+    callback link-picked(index: int);
+    callback link-removed(index: int);
+
+    in property <string> menu-label;
+    in property <string> menu-heading;
+    in property <[RowItem]> menu-rows;
+    in property <string> menu-empty;
+    in property <int> menu-active;
+
+    in property <[SegmentOption]> week-starts;
+    in-out property <int> week-start;
+
+    callback delete-asked();
+
+    title: "Fields";
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    KitRegion {
+        width: 100%;
+        height: 100%;
+        region: Region.main;
+
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+            padding: 24px;
+            spacing: 32px;
+
+            VerticalLayout {
+                spacing: 16px;
+                alignment: start;
+                horizontal-stretch: 1;
+
+                Heading {
+                    text: "Fields";
+                }
+                DateInput {
+                    label: "Due";
+                    value <=> root.due;
+                    changed(v) => {
+                        root.due-changed(v);
+                    }
+                }
+                TagsInput {
+                    chips: root.tag-chips;
+                    suggestions: root.tag-suggestions;
+                    query(t) => {
+                        root.tag-query(t);
+                    }
+                    picked(i) => {
+                        root.tag-picked(i);
+                    }
+                    added(t) => {
+                        root.tag-added(t);
+                    }
+                    removed(i) => {
+                        root.tag-removed(i);
+                    }
+                }
+                ValueInput {
+                    label: "Category";
+                    placeholder: "None";
+                    suggestions: root.category-suggestions;
+                    value <=> root.category;
+                    query(t) => {
+                        root.category-query(t);
+                    }
+                }
+                NoteLink {
+                    suggestions: root.note-suggestions;
+                    searching: root.note-searching;
+                    linked: root.note-linked;
+                    text <=> root.note-text;
+                    query(t) => {
+                        root.note-query(t);
+                    }
+                    picked(i) => {
+                        root.note-picked(i);
+                    }
+                }
+                ColorChoice {
+                    swatches: root.swatches;
+                    selected <=> root.tag-color;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 16px;
+                alignment: start;
+                horizontal-stretch: 1;
+
+                RecordLinksField {
+                    chips: root.link-chips;
+                    suggestions: root.link-suggestions;
+                    query(t) => {
+                        root.link-query(t);
+                    }
+                    picked(i) => {
+                        root.link-picked(i);
+                    }
+                    removed(i) => {
+                        root.link-removed(i);
+                    }
+                }
+                Field {
+                    label: "Week starts on";
+
+                    PreferenceControl {
+                        label: "Week starts on";
+                        kind: PreferenceKind.segment;
+                        segments: root.week-starts;
+                        selected <=> root.week-start;
+                    }
+                }
+                ReferenceMenu {
+                    label: root.menu-label;
+                    heading: root.menu-heading;
+                    rows: root.menu-rows;
+                    empty-text: root.menu-empty;
+                    active: root.menu-active;
+                }
+                Button {
+                    label: "Delete note";
+                    variant: ButtonVariant.danger;
+                    clicked => {
+                        root.delete-asked();
+                    }
+                }
+            }
+        }
+    }
+
+    ConfirmHost { }
+}
