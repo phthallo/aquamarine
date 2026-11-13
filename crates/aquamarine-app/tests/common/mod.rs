@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aquamarine_app::api::{Backend, Reply};
+use aquamarine_app::browser::Browser;
 use aquamarine_app::keychain::{Keychain, MemoryKeychain};
 use aquamarine_app::{App, AppWindow, Config, GateState, GateStep, ShellState};
 use aquamarine_core::store::{Method, Request, Response, Unreachable};
@@ -73,6 +74,15 @@ pub struct FakeServer {
     /// Status and body for a method and path, ahead of everything else.
     /// Several for one call answer in turn; the last repeats.
     pub answers: RefCell<Vec<(Method, String, u16, Value)>>,
+    /// Each web address the app opened in the browser.
+    pub opened: RefCell<Vec<String>>,
+}
+
+impl Browser for FakeServer {
+    fn open(&self, url: &str) -> Result<(), String> {
+        self.opened.borrow_mut().push(url.to_string());
+        Ok(())
+    }
 }
 
 fn reply(status: u16, body: &str) -> Result<Response, Unreachable> {
@@ -550,6 +560,7 @@ pub fn open_with(
 ) -> Live<App> {
     aquamarine_kit_render::live(|| {
         App::new(Config {
+            browser: server.clone(),
             data_dir: dir.0.clone(),
             backend: server,
             keychain,

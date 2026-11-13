@@ -336,6 +336,7 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
                 deliver(&state, false);
             }
         }),
+        browser: state.browser.clone(),
     })
 }
 

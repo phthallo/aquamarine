@@ -1,0 +1,118 @@
+// The "Webhooks" group of the Integrations tab
+// (docs/behaviour/settings/webhooks.md): each webhook with Disable or Enable
+// and Remove, the new secret shown once, and the "New webhook" form.
+// `aquamarine_app::screens::settings::webhooks` fills WebhooksState.
+
+import {
+    Heading, SettingsRow, TileSize, Button, ControlSize, SecretDisplay, BodyText,
+    TextStyle, TextTone, Form, TextField, TextKind, CheckboxGroup, CheckOption,
+} from "@kit/kit.slint";
+
+export struct WebhookRow {
+    url: string,
+    // "disabled" first when off, then the events.
+    hint: string,
+    enabled: bool,
+}
+
+export global WebhooksState {
+    in property <[WebhookRow]> rows;
+    // The secret of the webhook just made; empty once it has been left.
+    in property <string> secret;
+    in-out property <string> address;
+    in property <[CheckOption]> events;
+    in property <bool> adding;
+    // Goes up after each webhook is made, to reset the form.
+    in property <int> added;
+
+    callback add();
+    callback event-toggled(index: int, checked: bool);
+    callback toggle(index: int);
+    callback remove(index: int);
+}
+
+export component Webhooks inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 8px;
+
+    property <int> added: WebhooksState.added;
+    changed added => {
+        form.reset();
+    }
+
+    Heading {
+        text: "Webhooks";
+        level: 2;
+    }
+
+    if WebhooksState.secret != "": VerticalLayout {
+        padding-bottom: 8px;
+        spacing: 4px;
+        SecretDisplay {
+            label: "New secret";
+            value: WebhooksState.secret;
+        }
+        BodyText {
+            text: "Sign requests with it. It is shown once.";
+            style: TextStyle.hint;
+            tone: TextTone.muted;
+        }
+    }
+
+    for row[index] in WebhooksState.rows: SettingsRow {
+        label: row.url;
+        hint: row.hint;
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        action-label: "Remove";
+        action => {
+            WebhooksState.remove(index);
+        }
+        Button {
+            label: row.enabled ? "Disable" : "Enable";
+            description: row.url;
+            clicked => {
+                WebhooksState.toggle(index);
+            }
+        }
+    }
+
+    form := Form {
+        label: "New webhook";
+        valid: address.valid;
+        saving: WebhooksState.adding;
+        submitted => {
+            WebhooksState.add();
+        }
+
+        address := TextField {
+            label: "New webhook";
+            hint: "Each event is sent as a signed JSON POST.";
+            placeholder: "https://hooks.yourserver.com/aquamarine";
+            kind: TextKind.url;
+            required: true;
+            show-problems: form.attempted;
+            text <=> WebhooksState.address;
+            accepted => {
+                form.submit();
+            }
+        }
+        CheckboxGroup {
+            label: "Events";
+            options: WebhooksState.events;
+            toggled(index, checked) => {
+                WebhooksState.event-toggled(index, checked);
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                label: "Add webhook";
+                size: ControlSize.small;
+                loading: WebhooksState.adding;
+                clicked => {
+                    form.submit();
+                }
+            }
+        }
+    }
+}

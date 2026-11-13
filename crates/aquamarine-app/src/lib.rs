@@ -5,6 +5,7 @@ slint::include_modules!();
 
 mod ai_bar;
 pub mod api;
+pub mod browser;
 mod capture;
 mod drops;
 pub mod fields;
@@ -38,6 +39,7 @@ use serde_json::{Map, Value};
 use slint::ComponentHandle;
 
 use crate::api::{Api, Backend, Http};
+use crate::browser::{Browser, SystemBrowser};
 use crate::keychain::{Keychain, SystemKeychain};
 use crate::keys::AppKeys;
 use crate::storage::{AppStorage, Files};
@@ -55,11 +57,12 @@ impl Clock for SystemClock {
 }
 
 /// What the app runs against: where it keeps data, how it reaches the
-/// server, and the keychain.
+/// server, the keychain, and the browser web addresses open in.
 pub struct Config {
     pub data_dir: PathBuf,
     pub backend: Rc<dyn Backend>,
     pub keychain: Arc<dyn Keychain>,
+    pub browser: Rc<dyn Browser>,
     pub os: Os,
 }
 
@@ -71,6 +74,7 @@ impl Config {
             data_dir: data_dir().join("app.aquamarine.desktop").join("store"),
             backend: Rc::new(Http::new()),
             keychain: Arc::new(SystemKeychain),
+            browser: Rc::new(SystemBrowser),
             os: Os::current(),
         }
     }
@@ -105,6 +109,7 @@ impl App {
             files: Files::new(&config.data_dir),
             backend: config.backend,
             keychain: RefCell::new(config.keychain),
+            browser: config.browser,
             keys: AppKeys::default(),
             store: RefCell::new(None),
             preferences: RefCell::new(Preferences::default()),
@@ -138,6 +143,7 @@ pub(crate) struct AppState {
     files: Files,
     backend: Rc<dyn Backend>,
     keychain: RefCell<Arc<dyn Keychain>>,
+    browser: Rc<dyn Browser>,
     keys: AppKeys,
     store: RefCell<Option<Rc<AppStore>>>,
     preferences: RefCell<Preferences>,

@@ -15,6 +15,7 @@ use std::rc::Rc;
 use aquamarine_core::store::Event;
 use aquamarine_kit::shortcuts::Registry;
 
+use crate::browser::Browser;
 use crate::drops::Drops;
 use crate::models::Models;
 use crate::route::Route;
@@ -51,6 +52,7 @@ pub struct Context {
     /// Hands the store's events to the models and the screen at once.
     /// Call after `store.write`, so the change shows before the next sync.
     pub changed: Rc<dyn Fn()>,
+    pub browser: Rc<dyn Browser>,
 }
 
 /// A screen while it is shown; dropped when the route changes.

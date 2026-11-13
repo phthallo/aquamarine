@@ -351,7 +351,9 @@ fn start_github(state: &Rc<AppState>) {
         if run.get() != this_run {
             return;
         }
-        open_browser(&started.url);
+        if let Err(e) = state.browser.open(&started.url) {
+            eprintln!("aquamarine: {e}");
+        }
         ui(&state, |g| g.set_github_opened(true));
         loop {
             sleep(GITHUB_POLL_EVERY).await;
@@ -385,21 +387,6 @@ pub(crate) async fn sleep(duration: Duration) {
         let _ = tx.send(());
     });
     let _ = rx.await;
-}
-
-fn open_browser(url: &str) {
-    let command = if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(url).spawn()
-    } else if cfg!(windows) {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-    } else {
-        std::process::Command::new("xdg-open").arg(url).spawn()
-    };
-    if let Err(e) = command {
-        eprintln!("aquamarine: could not open the browser: {e}");
-    }
 }
 
 fn signed_in(state: &Rc<AppState>, signed_in: SignedIn) {

@@ -1,0 +1,139 @@
+// The "Connections" group of the Integrations tab
+// (docs/behaviour/settings/connections.md): each provider with Connect, or
+// Sync now, Disconnect and its settings once connected. Connecting runs in
+// the system browser; the list is read again the first time the window is
+// active again after that. `aquamarine_app::screens::settings::connections`
+// fills ConnectionsState.
+
+import {
+    Heading, SettingsRow, TileSize, Button, ButtonVariant, BodyText, TextStyle, TextTone,
+    TextField, Checkbox, EmptyState, EmptyKind, Separator,
+} from "@kit/kit.slint";
+
+export struct ConnectionSettingRow {
+    label: string,
+    // A tick box; otherwise a text field.
+    boolean: bool,
+    checked: bool,
+    text: string,
+}
+
+export struct ConnectionRow {
+    // The provider's name, with the status in brackets once connected.
+    label: string,
+    hint: string,
+    connected: bool,
+    // The server has the provider's credentials.
+    configured: bool,
+    settings: [ConnectionSettingRow],
+}
+
+export global ConnectionsState {
+    // The list could not be read; shown in its place.
+    in property <string> problem;
+    in property <[ConnectionRow]> rows;
+
+    callback connect(index: int);
+    callback sync(index: int);
+    callback disconnect(index: int);
+    callback setting-changed(index: int, setting: int, text: string, checked: bool);
+    // The window is active again while this group holds the focus.
+    callback returned();
+}
+
+export component Connections inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 8px;
+
+    // Holds the focus while the browser is in front, so that the window
+    // becoming active again reaches it.
+    waiter := FocusScope {
+        height: 0;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        focus-gained(reason) => {
+            if reason == FocusReason.window-activation {
+                ConnectionsState.returned();
+            }
+        }
+    }
+
+    Heading {
+        text: "Connections";
+        level: 2;
+    }
+
+    if ConnectionsState.problem != "": EmptyState {
+        text: ConnectionsState.problem;
+        kind: EmptyKind.error;
+    }
+
+    for row[index] in ConnectionsState.rows: VerticalLayout {
+        SettingsRow {
+            label: row.label;
+            hint: row.hint;
+            tile: root.narrow ? TileSize.compact : TileSize.full;
+            action-label: row.connected ? "Disconnect" : "";
+            action => {
+                ConnectionsState.disconnect(index);
+            }
+            if row.connected: Button {
+                label: "Sync now";
+                description: row.label;
+                clicked => {
+                    ConnectionsState.sync(index);
+                }
+            }
+            if !row.connected && row.configured: Button {
+                label: "Connect";
+                description: row.label;
+                variant: ButtonVariant.primary;
+                clicked => {
+                    waiter.focus();
+                    ConnectionsState.connect(index);
+                }
+            }
+            if !row.connected && !row.configured: VerticalLayout {
+                alignment: center;
+                BodyText {
+                    text: "Not set up on this server";
+                    style: TextStyle.hint;
+                    tone: TextTone.muted;
+                }
+            }
+        }
+        if row.connected: VerticalLayout {
+            for setting[j] in row.settings: VerticalLayout {
+                if setting.boolean: VerticalLayout {
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    Checkbox {
+                        label: setting.label;
+                        checked: setting.checked;
+                        toggled(on) => {
+                            ConnectionsState.setting-changed(index, j, "", on);
+                        }
+                    }
+                }
+                if setting.boolean: Separator { }
+                if !setting.boolean: SettingsRow {
+                    label: setting.label;
+                    tile: root.narrow ? TileSize.compact : TileSize.full;
+                    TextField {
+                        label: setting.label;
+                        hide-label: true;
+                        text: setting.text;
+                        accepted => {
+                            ConnectionsState.setting-changed(index, j, self.text, false);
+                        }
+                        changed has-focus => {
+                            if !self.has-focus {
+                                ConnectionsState.setting-changed(index, j, self.text, false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

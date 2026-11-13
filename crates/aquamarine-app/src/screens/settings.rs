@@ -3,7 +3,8 @@
 //! save the moment they change as one folded preference write. The Theme
 //! tab holds the custom CSS fields and the Workspace tab the custom domains
 //! (`crate::publish::domains`); the other tabs' pages come with their own
-//! units.
+//! units. Tags and Integrations (connections and webhooks) are in the
+//! submodules; their changes go straight to the server.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,6 +20,11 @@ use crate::publish::domains;
 use crate::route::Route;
 use crate::screens::{Context, Shown};
 use crate::{PreferenceKind, PreferenceRow, SettingsState};
+use crate::{AppWindow, SettingsNote, ToastKind};
+
+mod connections;
+mod tags;
+mod webhooks;
 
 pub(crate) const TABS: [&str; 12] = [
     "Appearance",
@@ -35,7 +41,7 @@ pub(crate) const TABS: [&str; 12] = [
     "Data",
 ];
 
-const UNBUILT: [&str; 5] = ["AI", "Tags", "Account", "Integrations", "Data"];
+const UNBUILT: [&str; 3] = ["AI", "Account", "Data"];
 
 thread_local! {
     // The tab stays chosen while the app runs.
@@ -156,9 +162,20 @@ impl Settings {
         if workspace {
             domains::fill(&window, self.cx.store.clone(), self.cx.changed.clone());
         }
+        let tags = *name == "Tags";
+        if tags {
+            tags::fill(&window, self.cx.store.clone());
+        }
+        let integrations = *name == "Integrations";
+        if integrations {
+            connections::fill(&window, self.cx.store.clone(), self.cx.browser.clone());
+            webhooks::fill(&window, self.cx.store.clone());
+        }
         let g = window.global::<SettingsState>();
         g.set_tab(index as i32);
         g.set_domains(workspace);
+        g.set_tags(tags);
+        g.set_integrations(integrations);
         g.set_unbuilt(UNBUILT.contains(name));
     }
 
@@ -250,5 +267,19 @@ fn row(field: &PreferenceField, value: &Value) -> PreferenceRow {
         selected: field.selected(value),
         text: field.text(value).into(),
         checked: value.as_bool() == Some(true),
+    }
+}
+
+/// Shows `message` in the screen's toast.
+fn note(window: &AppWindow, message: &str, kind: ToastKind) {
+    let g = window.global::<SettingsNote>();
+    g.set_message(message.into());
+    g.set_kind(kind);
+    g.set_requests(g.get_requests().wrapping_add(1));
+}
+
+fn spawn(future: impl std::future::Future<Output = ()> + 'static) {
+    if let Err(e) = slint::spawn_local(future) {
+        eprintln!("aquamarine: could not start a task: {e}");
     }
 }

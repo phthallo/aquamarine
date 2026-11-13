@@ -1,0 +1,126 @@
+// The Tags tab of Settings (docs/behaviour/settings/tags.md): every tag with
+// its uses, a name field that saves on Enter or when focus leaves, the
+// colour swatches and Delete. `aquamarine_app::screens::settings::tags`
+// fills TagsState.
+
+import {
+    TextField, ColorSwatches, Button, ButtonVariant, ControlSize, BodyText, TextStyle, TextTone,
+    EmptyState, EmptyKind, Separator, Swatch,
+} from "@kit/kit.slint";
+
+export struct TagRow {
+    // The name the server last answered, for the labels.
+    saved: string,
+    // The name field's text.
+    name: string,
+    // "3 uses" or "1 use".
+    uses: string,
+    color: int,
+}
+
+export global TagsState {
+    in property <bool> loading;
+    // The list could not be read; shown in its place.
+    in property <string> problem;
+    in-out property <[TagRow]> rows;
+    in property <[Swatch]> swatches;
+
+    callback renamed(index: int);
+    callback recolored(index: int);
+    callback delete(index: int);
+}
+
+component TagActions inherits HorizontalLayout {
+    in property <string> name;
+    in-out property <int> color;
+    callback recolored();
+    callback delete();
+    spacing: 12px;
+    alignment: start;
+
+    ColorSwatches {
+        label: "Colour of #" + root.name;
+        swatches: TagsState.swatches;
+        selected <=> root.color;
+        changed => {
+            root.recolored();
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        Button {
+            label: "Delete";
+            description: "Delete #" + root.name;
+            size: ControlSize.small;
+            variant: ButtonVariant.danger;
+            clicked => {
+                root.delete();
+            }
+        }
+    }
+}
+
+export component Tags inherits VerticalLayout {
+    in property <bool> narrow;
+
+    if TagsState.problem != "": EmptyState {
+        text: TagsState.problem;
+        kind: EmptyKind.error;
+    }
+    if !TagsState.loading && TagsState.problem == "" && TagsState.rows.length == 0: EmptyState {
+        text: "Add #tags to tasks and pages and they appear here.";
+    }
+    for row[index] in TagsState.rows: VerticalLayout {
+        padding-top: 8px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                TextField {
+                    label: "Name of #" + row.saved;
+                    hide-label: true;
+                    text <=> row.name;
+                    accepted => {
+                        TagsState.renamed(index);
+                    }
+                    changed has-focus => {
+                        if !self.has-focus {
+                            TagsState.renamed(index);
+                        }
+                    }
+                }
+                BodyText {
+                    text: row.uses;
+                    style: TextStyle.hint;
+                    tone: TextTone.muted;
+                }
+            }
+            if !root.narrow: VerticalLayout {
+                alignment: start;
+                TagActions {
+                    name: row.saved;
+                    color <=> row.color;
+                    recolored => {
+                        TagsState.recolored(index);
+                    }
+                    delete => {
+                        TagsState.delete(index);
+                    }
+                }
+            }
+        }
+        if root.narrow: TagActions {
+            name: row.saved;
+            color <=> row.color;
+            recolored => {
+                TagsState.recolored(index);
+            }
+            delete => {
+                TagsState.delete(index);
+            }
+        }
+        Separator { }
+    }
+}
