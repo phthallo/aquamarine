@@ -1,0 +1,123 @@
+// The quick capture dialog (docs/behaviour/shell/quick-capture.md). One per
+// window, in app.slint; `aquamarine_app::capture` fills CaptureState.
+
+import { Dialog, TextArea, Button, ButtonVariant, BodyText, TextStyle, TextTone, Kbd, KbdPlace } from "@kit/kit.slint";
+
+export global CaptureState {
+    // Raised by Rust: each change opens or closes the dialog once.
+    in property <int> open-requests;
+    in property <int> close-requests;
+    in-out property <string> text;
+    // What the server reads from a single line, once it answered.
+    in property <string> preview;
+    // The capture shortcut, such as "Ctrl+N", for tooltips.
+    in property <string> shortcut;
+
+    // Any screen or the shell may call it.
+    callback open();
+    callback edited(text: string);
+    // False when the text is blank, which keeps the dialog open.
+    callback add() -> bool;
+    callback dismissed();
+}
+
+// A component of its own: the dialog's popup cannot reach elements placed
+// in it as children.
+component CaptureForm inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 12px;
+
+    box := TextArea {
+        label: "Capture";
+        hide-label: true;
+        placeholder: "Call the dentist tomorrow 15m #home";
+        hint: CaptureState.preview;
+        submit-on-enter: true;
+        min-lines: 3;
+        max-lines: 8;
+        text <=> CaptureState.text;
+        init => {
+            self.focus();
+        }
+        edited(text) => {
+            CaptureState.edited(text);
+        }
+        submitted => {
+            if !CaptureState.add() {
+                self.focus();
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+
+        Button {
+            label: "Add to inbox";
+            variant: ButtonVariant.primary;
+            clicked => {
+                if !CaptureState.add() {
+                    box.focus();
+                }
+            }
+        }
+
+        // A narrow window is a phone's, which has no Shift key to hint at.
+        if !root.narrow: HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                BodyText {
+                    text: "Enter to add,";
+                    style: TextStyle.hint;
+                    tone: TextTone.muted;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Kbd {
+                    label: "Shift+Enter";
+                    place: KbdPlace.row;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                BodyText {
+                    text: "for a new line";
+                    style: TextStyle.hint;
+                    tone: TextTone.muted;
+                }
+            }
+        }
+    }
+}
+
+export component CaptureHost {
+    in property <bool> narrow;
+    property <int> open-requests: CaptureState.open-requests;
+    property <int> close-requests: CaptureState.close-requests;
+
+    changed open-requests => {
+        dialog.show();
+    }
+    changed close-requests => {
+        dialog.close();
+    }
+
+    dialog := Dialog {
+        label: "Capture";
+        panel-max-width: 512px;
+        dismissed => {
+            CaptureState.dismissed();
+        }
+
+        CaptureForm {
+            narrow: root.narrow;
+        }
+    }
+}

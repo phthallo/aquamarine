@@ -9,11 +9,13 @@ import { PageTreeState } from "sidebar/page_tree.slint";
 import { FieldText } from "fields/date.slint";
 import { ConfirmHost, ConfirmState } from "fields/confirm.slint";
 import { TaskEditorHost, TaskEditorState, SubtaskItem } from "task_editor/task_editor.slint";
+import { CaptureHost, CaptureState } from "capture/capture.slint";
 
 export { Theme, Device, KitText, KitDrag, KitEditor, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
 // The shared fields' globals and the types `aquamarine_app::fields` fills.
 export { FieldText, ConfirmState }
 export { TaskEditorState, SubtaskItem }
+export { CaptureState }
 export { Date, Time, ChipItem, Swatch } from "@kit/kit.slint";
 export { PreferenceKind } from "fields/preference.slint";
 export { FieldsGallery } from "fields/gallery.slint";
@@ -47,6 +49,9 @@ export component AppWindow inherits KitWindow {
     }
 
     TaskEditorHost {
+        narrow: root.width < 640px;
+    }
+    CaptureHost {
         narrow: root.width < 640px;
     }
     ConfirmHost { }

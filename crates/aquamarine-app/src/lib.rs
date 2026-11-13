@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 pub mod api;
+mod capture;
 pub mod fields;
 mod gate;
 pub mod keychain;
@@ -15,6 +16,7 @@ mod shell;
 mod sidebar;
 pub mod storage;
 mod task_editor;
+mod task_line;
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -112,6 +114,7 @@ impl App {
         gate::connect(&state, &window);
         shell::connect(&state, &window);
         task_editor::connect(&state, &window);
+        capture::connect(&state, &window);
         window.show()?;
         gate::start(&state);
         Ok(App {

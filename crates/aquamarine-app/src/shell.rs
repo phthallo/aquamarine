@@ -19,7 +19,8 @@ use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
 use crate::task_editor::{self, TaskTarget};
 use crate::{
-    AppState, AppStore, AppWindow, KitShortcuts, NavEntry, ShellState, SyncTone, SystemClock, gate,
+    AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState, SyncTone,
+    SystemClock, capture, gate,
 };
 
 /// Where the sidebar width is kept on this device.
@@ -55,6 +56,7 @@ enum Command {
     Go(Route),
     Sync,
     NewTask,
+    Capture,
 }
 
 impl Shell {
@@ -147,6 +149,7 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
                     task_editor::open(&cx, TaskTarget::New(Box::default()));
                 }
             }
+            Some(Command::Capture) => open_capture(&state),
             None => {}
         }
     });
@@ -179,6 +182,7 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
         }),
     ));
     handles.push(bind(ScopeId::GLOBAL, "sync.now", on(sync)));
+    handles.push(bind(ScopeId::GLOBAL, "capture.open", on(open_capture)));
     for ((route, _), action) in NAV.iter().zip(GO_ACTIONS) {
         let weak = Rc::downgrade(state);
         let route = route.clone();
@@ -211,6 +215,8 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
     window
         .global::<ShellState>()
         .set_palette_shortcut(label.into());
+    let label = registry.label("capture.open").unwrap_or_default();
+    window.global::<CaptureState>().set_shortcut(label.into());
 
     let os = registry.os();
     let weak = Rc::downgrade(state);
@@ -233,6 +239,12 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
                     .key_pressed(&event, ScopeId::from_raw(scope))
             })
         });
+}
+
+fn open_capture(state: &Rc<AppState>) {
+    if let Some(cx) = context(state) {
+        capture::open(&cx);
+    }
 }
 
 fn raise(state: &AppState, f: impl FnOnce(&ShellState)) {
@@ -361,6 +373,15 @@ fn search(state: &AppState, query: &str) {
             label: "Settings".into(),
             detail: SharedString::new(),
             icon: IconName::More,
+            disabled: false,
+        },
+    ));
+    all.push((
+        Command::Capture,
+        OptionItem {
+            label: "Capture".into(),
+            detail: registry.label("capture.open").unwrap_or_default().into(),
+            icon: IconName::Inbox,
             disabled: false,
         },
     ));

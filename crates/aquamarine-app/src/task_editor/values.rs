@@ -7,7 +7,7 @@ use aquamarine_core::recurrence::{Recurrence, rule_edit};
 /// The "Duration" choices, in minutes.
 pub(super) const DURATIONS: [i64; 8] = [15, 30, 45, 60, 90, 120, 180, 240];
 
-pub(super) const PRIORITIES: [&str; 4] = [
+pub(crate) const PRIORITIES: [&str; 4] = [
     "No priority",
     "Low priority",
     "Medium priority",
@@ -233,7 +233,7 @@ fn offset_of(at: &str) -> &str {
 }
 
 /// "15 min", "1 hr", "1 hr 30 min".
-pub(super) fn minutes(m: i64) -> String {
+pub(crate) fn minutes(m: i64) -> String {
     match (m / 60, m % 60) {
         (0, m) => format!("{m} min"),
         (h, 0) => format!("{h} hr"),

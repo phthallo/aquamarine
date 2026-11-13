@@ -14,6 +14,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 futures-channel = "0.3.34"
 ureq = "3"
+# The device's date and time zone, for "today" and local clock times. Slint
+# already builds it.
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 # The system keychain, with the Tauri app's backends.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 

@@ -3,7 +3,7 @@
 //! app.slint). Open it with [`open`], or from Slint with
 //! `TaskEditorState.open-task(id)` and `TaskEditorState.new-task()`.
 
-mod values;
+pub(crate) mod values;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

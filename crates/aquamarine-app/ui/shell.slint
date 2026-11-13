@@ -9,6 +9,7 @@ import {
 } from "@kit/kit.slint";
 import { ScreenHost } from "@screens";
 import { PageTreePanel, PageTreeOverlays } from "sidebar/page_tree.slint";
+import { CaptureState } from "capture/capture.slint";
 
 export enum SyncTone { normal, offline, failed }
 
@@ -64,6 +65,17 @@ component Sidebar inherits KitRegion {
             spacing: 4px;
             SidebarHeading {
                 text: ShellState.workspace;
+            }
+
+            IconButton {
+                label: "Capture";
+                icon: IconName.plus;
+                shortcut: CaptureState.shortcut;
+                region: Region.sidebar;
+                clicked => {
+                    root.picked();
+                    CaptureState.open();
+                }
             }
 
             IconButton {
@@ -217,6 +229,16 @@ export component Shell {
                         color: Theme.tab-strip.palette.ink;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
+                    }
+
+                    IconButton {
+                        label: "Capture";
+                        icon: IconName.plus;
+                        shortcut: CaptureState.shortcut;
+                        region: Region.tab-strip;
+                        clicked => {
+                            CaptureState.open();
+                        }
                     }
 
                     IconButton {

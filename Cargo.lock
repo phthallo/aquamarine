@@ -145,6 +145,7 @@ dependencies = [
  "aquamarine-core",
  "aquamarine-kit",
  "aquamarine-kit-render",
+ "chrono",
  "futures-channel",
  "i-slint-backend-testing",
  "i-slint-compiler",

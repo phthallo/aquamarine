@@ -35,6 +35,10 @@ pub struct FakeServer {
     pub tasks: Option<Vec<Value>>,
     /// Note id to body, for `GET /pages/<id>` of a listed page.
     pub bodies: HashMap<String, String>,
+    /// What `POST /parse` reads from any text. With it the server also
+    /// accepts captures, making one inbox task with the id "captured" from
+    /// these fields.
+    pub parse: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -77,6 +81,24 @@ impl FakeServer {
             && let Some(answer) = task_call(tasks, request)
         {
             return answer;
+        }
+        if let Some(parsed) = &self.parse
+            && request.method == Method::Post
+        {
+            match request.path.as_str() {
+                "/parse" => return reply(200, &parsed.to_string()),
+                "/captures" => {
+                    let mut task = recorded_task();
+                    task.as_object_mut().unwrap().remove("subtasks");
+                    for (key, value) in parsed.as_object().unwrap() {
+                        task[key] = value.clone();
+                    }
+                    task["id"] = json!("captured");
+                    task["status"] = json!("inbox");
+                    return reply(201, &json!({ "tasks": [task] }).to_string());
+                }
+                _ => {}
+            }
         }
         if request.method != Method::Get {
             return Err(Unreachable);
@@ -194,8 +216,16 @@ fn task_call(tasks: &[Value], request: &Request) -> Option<Result<Response, Unre
             let mut task = find(id).unwrap_or_else(|| tasks[0].clone());
             task["id"] = json!(id);
             match *action {
-                "complete" => task["status"] = json!("done"),
-                "reopen" => task["status"] = json!("inbox"),
+                "complete" => {
+                    task["status"] = json!("done");
+                    task["completed_at"] = json!(
+                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    );
+                }
+                "reopen" => {
+                    task["status"] = json!("inbox");
+                    task["completed_at"] = json!(null);
+                }
                 _ => {}
             }
             without_subtasks(task).map(|t| reply(200, &t.to_string()))

@@ -26,7 +26,7 @@ macro_rules! screens {
     };
 }
 
-screens! { page }
+screens! { page, tasks }
 
 /// What a screen gets when its route opens.
 #[derive(Clone)]
@@ -37,7 +37,6 @@ pub struct Context {
     pub registry: Registry,
     pub navigate: Rc<dyn Fn(Route)>,
     /// Add the screen's view models here; the shell keeps them current.
-    #[expect(dead_code, reason = "no screen keeps view models yet")]
     pub models: Rc<Models<AppStore>>,
     /// Hands the store's events to the models and the screen at once.
     /// Call after `store.write`, so the change shows before the next sync.
