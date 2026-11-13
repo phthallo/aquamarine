@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use aquamarine_core::store::Event;
 
+use crate::models::Models;
 use crate::route::Route;
 use crate::{AppStore, AppWindow};
 
@@ -32,6 +33,11 @@ pub struct Context {
     pub window: slint::Weak<AppWindow>,
     pub store: Rc<AppStore>,
     pub navigate: Rc<dyn Fn(Route)>,
+    /// Add the screen's view models here; the shell keeps them current.
+    pub models: Rc<Models<AppStore>>,
+    /// Hands the store's events to the models and the screen at once.
+    /// Call after `store.write`, so the change shows before the next sync.
+    pub changed: Rc<dyn Fn()>,
 }
 
 /// A screen while it is shown; dropped when the route changes.

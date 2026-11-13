@@ -7,6 +7,7 @@ pub mod api;
 mod gate;
 pub mod keychain;
 mod keys;
+pub mod models;
 pub mod route;
 mod screens;
 mod shell;

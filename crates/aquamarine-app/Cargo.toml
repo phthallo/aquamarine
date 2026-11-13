@@ -25,3 +25,5 @@ i-slint-compiler = "=1.18.1"
 aquamarine-kit-render = { path = "../aquamarine-kit-render" }
 # Element queries by accessible name.
 i-slint-backend-testing = { version = "=1.18.1", default-features = false }
+# Model change listeners, to see which rows a model update touched.
+i-slint-core = { version = "=1.18.1", default-features = false }

@@ -13,9 +13,12 @@ use aquamarine_kit::{IconName, OptionItem};
 use serde_json::json;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
+use crate::models::Models;
 use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
-use crate::{AppState, AppWindow, KitShortcuts, NavEntry, ShellState, SyncTone, SystemClock, gate};
+use crate::{
+    AppState, AppStore, AppWindow, KitShortcuts, NavEntry, ShellState, SyncTone, SystemClock, gate,
+};
 
 /// Where the sidebar width is kept on this device.
 const LAYOUT_FILE: &str = "layout";
@@ -41,6 +44,7 @@ pub(crate) struct Shell {
     failed: Cell<bool>,
     timer: Timer,
     commands: RefCell<Vec<Command>>,
+    models: Rc<Models<AppStore>>,
 }
 
 #[derive(Clone)]
@@ -61,6 +65,7 @@ impl Shell {
             failed: Cell::new(false),
             timer: Timer::default(),
             commands: RefCell::new(Vec::new()),
+            models: Rc::default(),
         }
     }
 }
@@ -258,12 +263,19 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
         g.set_title(route.title().into());
     });
     let weak = Rc::downgrade(state);
+    let after_write = Rc::downgrade(state);
     let cx = Context {
         window: state.window.clone(),
         store,
         navigate: Rc::new(move |route| {
             if let Some(state) = weak.upgrade() {
                 navigate(&state, route);
+            }
+        }),
+        models: state.shell.models.clone(),
+        changed: Rc::new(move || {
+            if let Some(state) = after_write.upgrade() {
+                deliver(&state, false);
             }
         }),
     };
@@ -366,6 +378,12 @@ fn syncing(state: &AppState) {
 
 /// Handles what the store reported since the last call.
 fn drain(state: &Rc<AppState>) {
+    deliver(state, true);
+}
+
+/// `synced`: a sync just ended, so a sync with no refusal clears "Sync
+/// failed". Between syncs a refusal can only raise it.
+fn deliver(state: &Rc<AppState>, synced: bool) {
     let Some(store) = state.store() else { return };
     let events = store.take_events();
     let mut refused = false;
@@ -379,8 +397,11 @@ fn drain(state: &Rc<AppState>) {
         }
     }
     *state.shell.status.borrow_mut() = store.status();
-    state.shell.failed.set(refused);
+    if synced || refused {
+        state.shell.failed.set(refused);
+    }
     show_status(state);
+    state.shell.models.apply(&store, &events);
     if let Some(shown) = state.shell.shown.borrow().as_ref() {
         shown.changed(&events);
     }

@@ -148,6 +148,7 @@ dependencies = [
  "futures-channel",
  "i-slint-backend-testing",
  "i-slint-compiler",
+ "i-slint-core",
  "keyring",
  "serde",
  "serde_json",
