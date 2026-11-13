@@ -10,6 +10,15 @@ export {
 } from "theme.slint";
 export { TextKind, KitText } from "kit/base.slint";
 export { EditorRun, EditorPara, EditorMark, EditorItem, EditorView, EditorKey, KitEditor } from "kit/editor-state.slint";
+// The extension renderer builds its nodes from these component types.
+export { ExtKind, ExtNode, ExtView, KitExtensions } from "kit/extension-state.slint";
+export { ControlSize, IconName, Collapse, Action, OptionItem } from "kit/base.slint";
+export { ButtonVariant } from "kit/buttons.slint";
+export { CheckOption, SegmentOption } from "kit/toggles.slint";
+export { ChipKind, BadgeTone, LinkKind, TextTone, TextStyle, EmptyKind, NoticeKind } from "kit/display.slint";
+export { RowItem, TableColumn, Fact } from "kit/lists.slint";
+export { ChartKind, ChartPoint } from "kit/charts.slint";
+export { TabItem } from "kit/navigation.slint";
 
 // slint-build writes no Rust at all for a file without a component.
 export component KitGlobals { }

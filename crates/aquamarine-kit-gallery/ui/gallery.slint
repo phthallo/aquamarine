@@ -3,7 +3,7 @@
 // state flags and the cell to focus), then renders hover, pressed and focus
 // one cell at a time.
 
-import { Theme, Device, Region, KitText, KitEditor } from "@aquamarine_kit";
+import { Theme, Device, Region, KitText, KitEditor, KitExtensions } from "@aquamarine_kit";
 import {
     StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
     MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
@@ -16,12 +16,12 @@ import {
     Tiles, ChipKind, Chip, ChipButton, BadgeTone, Badge, DotKind, StatusDot, KbdPlace, Kbd, LinkKind, Link, BacklinkList, TextTone, TextStyle, BodyText, TimeLabel,
     AvatarShape, Avatar, Logo, Spinner, LoadingRow, EmptyKind, EmptyState, NoticeKind, Notice, SecretDisplay,
     RowKind, RowItem, RowList, TaskRowStyle, TaskRow, SortableList, SettingsRow, SortOrder, Table, DescriptionList,
-    StatTile, StatButton, ProgressBar, ChartKind, ChartPoint, Chart, MonthGrid, DashboardTile, NoteEditor,
+    StatTile, StatButton, ProgressBar, ChartKind, ChartPoint, Chart, MonthGrid, DashboardTile, NoteEditor, ExtensionView,
 } from "@kit/kit.slint";
 import { Icon, Layer } from "@kit/kit/base.slint";
 import { MenuBody } from "@kit/kit/overlays.slint";
 
-export { Theme, Device, KitText, KitShortcuts, KitEditor }
+export { Theme, Device, KitText, KitShortcuts, KitEditor, KitExtensions }
 
 export global Gallery {
     in property <length> cell-width: 360px;
@@ -2596,5 +2596,18 @@ export component NoteEditorStage inherits KitWindow {
             background: Theme.main.palette.line;
         }
         NoteEditor { editor: 1; label: "Draft"; }
+    }
+}
+
+// The extension sample tree, which uses every node of the vocabulary; see
+// src/extension_stage.rs.
+export component ExtensionStage inherits KitWindow {
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    VerticalLayout {
+        padding: 24px;
+        alignment: start;
+        ExtensionView { view: 0; label: "Reading log"; }
     }
 }

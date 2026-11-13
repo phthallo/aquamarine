@@ -1,0 +1,95 @@
+// What the extension renderer's Rust side (aquamarine_kit::extension) shows
+// and the events it takes. Every ExtensionView in a window reads its row of
+// `KitExtensions.views`, picked by its `view` number.
+
+import { ControlSize, IconName, TextKind, Action, OptionItem } from "base.slint";
+import { ButtonVariant } from "buttons.slint";
+import { CheckOption, SegmentOption } from "toggles.slint";
+import { ChipKind, BadgeTone, LinkKind, TextTone, TextStyle, EmptyKind, NoticeKind } from "display.slint";
+import { RowItem, TableColumn, Fact } from "lists.slint";
+import { ChartKind, ChartPoint } from "charts.slint";
+import { TabItem } from "navigation.slint";
+
+// One kind per node of the extension vocabulary.
+export enum ExtKind {
+    stack, row, columns, card, section, form,
+    heading, text, button, action-bar, back-button, link, badge, chip, notice, empty, loading, separator,
+    progress, stat, chart, facts, table, list, tabs,
+    text-field, text-area, checkbox, switch, select, segmented, checklist, date-field,
+}
+
+// One node of a validated tree. A node uses only the fields its kind reads;
+// the rest keep their defaults.
+export struct ExtNode {
+    kind: ExtKind,
+    // Indices of the children in the view's `nodes`.
+    children: [int],
+    // The label, title or text a screen reader reads.
+    label: string,
+    // Body text, a stat's or field's value, a progress bar's text.
+    text: string,
+    hint: string,
+    error: string,
+    placeholder: string,
+    // A section's or chip's count, a notice's heading, a link's url, a
+    // field's unit, a chart's summary, an empty state's action label.
+    detail: string,
+    // The form's submit and cancel labels.
+    submit: string,
+    cancel: string,
+    number: float,
+    // A progress bar's or chart's largest value.
+    maximum: float,
+    // A heading's level, a text's maximum lines.
+    level: int,
+    // The chosen option, tab or segment; -1 for none.
+    selected: int,
+    // A checkbox or switch is on, a card is soft, a row wraps, a text area
+    // is monospace, facts are inline.
+    on: bool,
+    required: bool,
+    enabled: bool,
+    // The node runs an action when used.
+    active: bool,
+    // The form was submitted once, so a field shows its problems.
+    problems: bool,
+    // The year, month and day of a date field; year 0 for no date.
+    year: int,
+    month: int,
+    day: int,
+    button-variant: ButtonVariant,
+    size: ControlSize,
+    icon: IconName,
+    text-kind: TextKind,
+    text-tone: TextTone,
+    text-style: TextStyle,
+    badge-tone: BadgeTone,
+    chip-kind: ChipKind,
+    link-kind: LinkKind,
+    notice-kind: NoticeKind,
+    empty-kind: EmptyKind,
+    chart-kind: ChartKind,
+    actions: [Action],
+    options: [OptionItem],
+    segments: [SegmentOption],
+    checks: [CheckOption],
+    rows: [RowItem],
+    columns: [TableColumn],
+    cells: [[string]],
+    facts: [Fact],
+    points: [ChartPoint],
+    tabs: [TabItem],
+}
+
+// The root is node 0.
+export struct ExtView {
+    nodes: [ExtNode],
+}
+
+export global KitExtensions {
+    in property <[ExtView]> views;
+    // Node `node` of view `view` was used. `item` is the option, row, tab
+    // or action index, or -1; `text` is a field's new text, "true" or
+    // "false" for a toggle, or "year-month-day" for a date.
+    callback used(view: int, node: int, item: int, text: string);
+}

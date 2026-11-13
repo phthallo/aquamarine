@@ -9,6 +9,7 @@
 slint::include_modules!();
 
 pub mod editor;
+pub mod extension;
 pub mod shortcuts;
 pub mod text;
 pub mod theme;

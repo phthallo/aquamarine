@@ -1,0 +1,664 @@
+// An extension's tree of kit components, as aquamarine_kit::extension
+// flattened it into `KitExtensions.views`. Slint has no recursive
+// components, so ExtBlock6 down to ExtBlock1 each show one level of
+// containers; the tree nests at most six deep.
+
+import { Theme, Region } from "../theme.slint";
+import { ExtKind, ExtNode, KitExtensions } from "extension-state.slint";
+import { Button, ActionBar } from "buttons.slint";
+import { Checkbox, Switch, SegmentedControl, CheckboxGroup } from "toggles.slint";
+import { Select } from "options.slint";
+import { TextField, TextArea } from "text.slint";
+import { DateField } from "dates.slint";
+import { Form, FormActions } from "forms.slint";
+import { Tabs, BackButton } from "navigation.slint";
+import { Chip, ChipButton, Badge, Link, BodyText, LoadingRow, EmptyState, Notice } from "display.slint";
+import { RowKind, RowList, Table, DescriptionList } from "lists.slint";
+import { StatTile, ProgressBar, Chart } from "charts.slint";
+import { Heading, Section, Card, Stack, Row, Separator } from "layout.slint";
+
+// A node that may sit in a row. A row is a FlexboxLayout, which cannot hold
+// anything whose height depends on its width, such as wrapping text.
+component ExtInline inherits VerticalLayout {
+    in property <int> view;
+    in property <int> index;
+    in property <ExtNode> node;
+    in property <Region> region;
+
+    function used(item: int, text: string) {
+        KitExtensions.used(root.view, root.index, item, text);
+    }
+
+    if root.node.kind == ExtKind.button: HorizontalLayout {
+        alignment: start;
+        Button {
+            label: root.node.label;
+            variant: root.node.button-variant;
+            size: root.node.size;
+            icon: root.node.icon;
+            enabled: root.node.enabled;
+            region: root.region;
+            clicked => {
+                root.used(-1, "");
+            }
+        }
+    }
+    if root.node.kind == ExtKind.back-button: HorizontalLayout {
+        alignment: start;
+        BackButton {
+            label: root.node.label;
+            region: root.region;
+            clicked => {
+                root.used(-1, "");
+            }
+        }
+    }
+    if root.node.kind == ExtKind.link: HorizontalLayout {
+        alignment: start;
+        Link {
+            label: root.node.label;
+            kind: root.node.link-kind;
+            url: root.node.detail;
+            region: root.region;
+            activated => {
+                root.used(-1, "");
+            }
+        }
+    }
+    if root.node.kind == ExtKind.badge: HorizontalLayout {
+        alignment: start;
+        Badge {
+            label: root.node.label;
+            tone: root.node.badge-tone;
+            region: root.region;
+        }
+    }
+    if root.node.kind == ExtKind.chip && !root.node.active: HorizontalLayout {
+        alignment: start;
+        Chip {
+            label: root.node.label;
+            kind: root.node.chip-kind;
+            count: root.node.detail;
+            region: root.region;
+        }
+    }
+    if root.node.kind == ExtKind.chip && root.node.active: HorizontalLayout {
+        alignment: start;
+        ChipButton {
+            label: root.node.label;
+            kind: root.node.chip-kind;
+            count: root.node.detail;
+            region: root.region;
+            activated => {
+                root.used(-1, "");
+            }
+        }
+    }
+}
+
+// One node that is not a container.
+component ExtLeaf inherits VerticalLayout {
+    in property <int> view;
+    in property <int> index;
+    in property <ExtNode> node;
+    in property <Region> region;
+
+    function used(item: int, text: string) {
+        KitExtensions.used(root.view, root.index, item, text);
+    }
+
+    if root.node.kind == ExtKind.button || root.node.kind == ExtKind.back-button || root.node.kind == ExtKind.link || root.node.kind == ExtKind.badge || root.node.kind == ExtKind.chip: ExtInline {
+        view: root.view;
+        index: root.index;
+        node: root.node;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.stat: StatTile {
+        label: root.node.label;
+        value: root.node.text;
+        hint: root.node.hint;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.heading: Heading {
+        text: root.node.label;
+        level: root.node.level;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.text: BodyText {
+        text: root.node.label;
+        style: root.node.text-style;
+        tone: root.node.text-tone;
+        max-lines: root.node.level;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.action-bar: ActionBar {
+        label: root.node.label;
+        actions: root.node.actions;
+        region: root.region;
+        activated(id) => {
+            root.used(id.to-float(), "");
+        }
+    }
+    if root.node.kind == ExtKind.notice: Notice {
+        text: root.node.label;
+        heading: root.node.detail;
+        kind: root.node.notice-kind;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.empty: EmptyState {
+        text: root.node.label;
+        kind: root.node.empty-kind;
+        action-label: root.node.detail;
+        region: root.region;
+        action => {
+            root.used(-1, "");
+        }
+    }
+    if root.node.kind == ExtKind.loading: LoadingRow {
+        text: root.node.label;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.separator: Separator {
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.progress: ProgressBar {
+        label: root.node.label;
+        value: root.node.number;
+        maximum: root.node.maximum;
+        text: root.node.text;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.chart: Chart {
+        label: root.node.label;
+        summary: root.node.detail;
+        kind: root.node.chart-kind;
+        points: root.node.points;
+        maximum: root.node.maximum;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.facts: DescriptionList {
+        label: root.node.label;
+        facts: root.node.facts;
+        inline: root.node.on;
+        region: root.region;
+    }
+    if root.node.kind == ExtKind.table: Table {
+        label: root.node.label;
+        columns: root.node.columns;
+        rows: root.node.cells;
+        row-links: root.node.active;
+        region: root.region;
+        row-activated(row) => {
+            if root.node.active {
+                root.used(row, "");
+            }
+        }
+    }
+    if root.node.kind == ExtKind.list: RowList {
+        label: root.node.label;
+        items: root.node.rows;
+        kind: root.node.active ? RowKind.button : RowKind.static;
+        empty-text: root.node.text;
+        region: root.region;
+        activated(index) => {
+            root.used(index, "");
+        }
+    }
+    if root.node.kind == ExtKind.tabs: Tabs {
+        label: root.node.label;
+        tabs: root.node.tabs;
+        selected: root.node.selected;
+        region: root.region;
+        changed(index) => {
+            root.used(index, "");
+        }
+    }
+    if root.node.kind == ExtKind.text-field: TextField {
+        label: root.node.label;
+        hint: root.node.hint;
+        placeholder: root.node.placeholder;
+        kind: root.node.text-kind;
+        unit: root.node.detail;
+        required: root.node.required;
+        enabled: root.node.enabled;
+        error: root.node.error;
+        show-problems: root.node.problems;
+        text: root.node.text;
+        region: root.region;
+        edited(text) => {
+            root.used(-1, text);
+        }
+    }
+    if root.node.kind == ExtKind.text-area: TextArea {
+        label: root.node.label;
+        hint: root.node.hint;
+        placeholder: root.node.placeholder;
+        required: root.node.required;
+        enabled: root.node.enabled;
+        error: root.node.error;
+        show-problems: root.node.problems;
+        mono: root.node.on;
+        text: root.node.text;
+        region: root.region;
+        edited(text) => {
+            root.used(-1, text);
+        }
+    }
+    if root.node.kind == ExtKind.checkbox: Checkbox {
+        label: root.node.label;
+        hint: root.node.hint;
+        error: root.node.error;
+        enabled: root.node.enabled;
+        checked: root.node.on;
+        region: root.region;
+        toggled(checked) => {
+            root.used(-1, checked ? "true" : "false");
+        }
+    }
+    if root.node.kind == ExtKind.switch: Switch {
+        label: root.node.label;
+        hint: root.node.hint;
+        error: root.node.error;
+        enabled: root.node.enabled;
+        checked: root.node.on;
+        region: root.region;
+        toggled(checked) => {
+            root.used(-1, checked ? "true" : "false");
+        }
+    }
+    if root.node.kind == ExtKind.select: Select {
+        label: root.node.label;
+        hint: root.node.hint;
+        options: root.node.options;
+        allow-none: !root.node.required;
+        required: root.node.required;
+        enabled: root.node.enabled;
+        error: root.node.error;
+        show-problems: root.node.problems;
+        selected: root.node.selected;
+        region: root.region;
+        changed(index) => {
+            root.used(index, "");
+        }
+    }
+    if root.node.kind == ExtKind.segmented: SegmentedControl {
+        label: root.node.label;
+        options: root.node.segments;
+        enabled: root.node.enabled;
+        selected: root.node.selected;
+        region: root.region;
+        changed(index) => {
+            root.used(index, "");
+        }
+    }
+    if root.node.kind == ExtKind.checklist: CheckboxGroup {
+        label: root.node.label;
+        options: root.node.checks;
+        error: root.node.error;
+        enabled: root.node.enabled;
+        region: root.region;
+        toggled(index, checked) => {
+            root.used(index, checked ? "true" : "false");
+        }
+    }
+    if root.node.kind == ExtKind.date-field: DateField {
+        label: root.node.label;
+        hint: root.node.hint;
+        required: root.node.required;
+        enabled: root.node.enabled;
+        error: root.node.error;
+        show-problems: root.node.problems;
+        has-value: root.node.year != 0;
+        date: { year: root.node.year, month: root.node.month, day: root.node.day };
+        region: root.region;
+        changed => {
+            root.used(-1, self.has-value ? "\{self.date.year}-\{self.date.month}-\{self.date.day}" : "");
+        }
+    }
+}
+
+// The deepest level: leaves only.
+component ExtBlock1 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+
+    ExtLeaf {
+        view: root.view;
+        index: root.index;
+        node: root.nodes[root.index];
+        region: root.region;
+    }
+}
+
+// ExtBlock2 to ExtBlock6 are the same apart from the level they show their
+// children with.
+component ExtBlock2 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+    property <ExtNode> node: root.nodes[root.index];
+    property <bool> container: root.node.kind == ExtKind.stack || root.node.kind == ExtKind.row || root.node.kind == ExtKind.columns || root.node.kind == ExtKind.card || root.node.kind == ExtKind.section || root.node.kind == ExtKind.form;
+
+    if root.node.kind == ExtKind.stack: Stack {
+        for child in root.node.children: ExtBlock1 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.row: Row {
+        wraps: root.node.on;
+        for child in root.node.children: ExtInline { view: root.view; index: child; node: root.nodes[child]; region: root.region; }
+    }
+    if root.node.kind == ExtKind.columns: HorizontalLayout {
+        spacing: Theme.space;
+        for child in root.node.children: ExtBlock1 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.card: Card {
+        title: root.node.label;
+        soft: root.node.on;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock1 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.section: Section {
+        title: root.node.label;
+        count: root.node.detail;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock1 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.form: form := Form {
+        label: root.node.label;
+        error: root.node.error;
+        region: root.region;
+        submitted => {
+            KitExtensions.used(root.view, root.index, 0, "");
+        }
+        Stack {
+            for child in root.node.children: ExtBlock1 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+        FormActions {
+            save-label: root.node.submit;
+            cancel-label: root.node.cancel;
+            show-cancel: root.node.cancel != "";
+            region: root.region;
+            save => {
+                form.submit();
+            }
+            cancel => {
+                KitExtensions.used(root.view, root.index, 1, "");
+            }
+        }
+    }
+    if !root.container: ExtLeaf { view: root.view; index: root.index; node: root.node; region: root.region; }
+}
+
+component ExtBlock3 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+    property <ExtNode> node: root.nodes[root.index];
+    property <bool> container: root.node.kind == ExtKind.stack || root.node.kind == ExtKind.row || root.node.kind == ExtKind.columns || root.node.kind == ExtKind.card || root.node.kind == ExtKind.section || root.node.kind == ExtKind.form;
+
+    if root.node.kind == ExtKind.stack: Stack {
+        for child in root.node.children: ExtBlock2 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.row: Row {
+        wraps: root.node.on;
+        for child in root.node.children: ExtInline { view: root.view; index: child; node: root.nodes[child]; region: root.region; }
+    }
+    if root.node.kind == ExtKind.columns: HorizontalLayout {
+        spacing: Theme.space;
+        for child in root.node.children: ExtBlock2 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.card: Card {
+        title: root.node.label;
+        soft: root.node.on;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock2 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.section: Section {
+        title: root.node.label;
+        count: root.node.detail;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock2 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.form: form := Form {
+        label: root.node.label;
+        error: root.node.error;
+        region: root.region;
+        submitted => {
+            KitExtensions.used(root.view, root.index, 0, "");
+        }
+        Stack {
+            for child in root.node.children: ExtBlock2 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+        FormActions {
+            save-label: root.node.submit;
+            cancel-label: root.node.cancel;
+            show-cancel: root.node.cancel != "";
+            region: root.region;
+            save => {
+                form.submit();
+            }
+            cancel => {
+                KitExtensions.used(root.view, root.index, 1, "");
+            }
+        }
+    }
+    if !root.container: ExtLeaf { view: root.view; index: root.index; node: root.node; region: root.region; }
+}
+
+component ExtBlock4 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+    property <ExtNode> node: root.nodes[root.index];
+    property <bool> container: root.node.kind == ExtKind.stack || root.node.kind == ExtKind.row || root.node.kind == ExtKind.columns || root.node.kind == ExtKind.card || root.node.kind == ExtKind.section || root.node.kind == ExtKind.form;
+
+    if root.node.kind == ExtKind.stack: Stack {
+        for child in root.node.children: ExtBlock3 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.row: Row {
+        wraps: root.node.on;
+        for child in root.node.children: ExtInline { view: root.view; index: child; node: root.nodes[child]; region: root.region; }
+    }
+    if root.node.kind == ExtKind.columns: HorizontalLayout {
+        spacing: Theme.space;
+        for child in root.node.children: ExtBlock3 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.card: Card {
+        title: root.node.label;
+        soft: root.node.on;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock3 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.section: Section {
+        title: root.node.label;
+        count: root.node.detail;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock3 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.form: form := Form {
+        label: root.node.label;
+        error: root.node.error;
+        region: root.region;
+        submitted => {
+            KitExtensions.used(root.view, root.index, 0, "");
+        }
+        Stack {
+            for child in root.node.children: ExtBlock3 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+        FormActions {
+            save-label: root.node.submit;
+            cancel-label: root.node.cancel;
+            show-cancel: root.node.cancel != "";
+            region: root.region;
+            save => {
+                form.submit();
+            }
+            cancel => {
+                KitExtensions.used(root.view, root.index, 1, "");
+            }
+        }
+    }
+    if !root.container: ExtLeaf { view: root.view; index: root.index; node: root.node; region: root.region; }
+}
+
+component ExtBlock5 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+    property <ExtNode> node: root.nodes[root.index];
+    property <bool> container: root.node.kind == ExtKind.stack || root.node.kind == ExtKind.row || root.node.kind == ExtKind.columns || root.node.kind == ExtKind.card || root.node.kind == ExtKind.section || root.node.kind == ExtKind.form;
+
+    if root.node.kind == ExtKind.stack: Stack {
+        for child in root.node.children: ExtBlock4 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.row: Row {
+        wraps: root.node.on;
+        for child in root.node.children: ExtInline { view: root.view; index: child; node: root.nodes[child]; region: root.region; }
+    }
+    if root.node.kind == ExtKind.columns: HorizontalLayout {
+        spacing: Theme.space;
+        for child in root.node.children: ExtBlock4 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.card: Card {
+        title: root.node.label;
+        soft: root.node.on;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock4 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.section: Section {
+        title: root.node.label;
+        count: root.node.detail;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock4 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.form: form := Form {
+        label: root.node.label;
+        error: root.node.error;
+        region: root.region;
+        submitted => {
+            KitExtensions.used(root.view, root.index, 0, "");
+        }
+        Stack {
+            for child in root.node.children: ExtBlock4 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+        FormActions {
+            save-label: root.node.submit;
+            cancel-label: root.node.cancel;
+            show-cancel: root.node.cancel != "";
+            region: root.region;
+            save => {
+                form.submit();
+            }
+            cancel => {
+                KitExtensions.used(root.view, root.index, 1, "");
+            }
+        }
+    }
+    if !root.container: ExtLeaf { view: root.view; index: root.index; node: root.node; region: root.region; }
+}
+
+// The root's level.
+component ExtBlock6 inherits VerticalLayout {
+    in property <int> view;
+    in property <[ExtNode]> nodes;
+    in property <int> index;
+    in property <Region> region;
+    property <ExtNode> node: root.nodes[root.index];
+    property <bool> container: root.node.kind == ExtKind.stack || root.node.kind == ExtKind.row || root.node.kind == ExtKind.columns || root.node.kind == ExtKind.card || root.node.kind == ExtKind.section || root.node.kind == ExtKind.form;
+
+    if root.node.kind == ExtKind.stack: Stack {
+        for child in root.node.children: ExtBlock5 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.row: Row {
+        wraps: root.node.on;
+        for child in root.node.children: ExtInline { view: root.view; index: child; node: root.nodes[child]; region: root.region; }
+    }
+    if root.node.kind == ExtKind.columns: HorizontalLayout {
+        spacing: Theme.space;
+        for child in root.node.children: ExtBlock5 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+    }
+    if root.node.kind == ExtKind.card: Card {
+        title: root.node.label;
+        soft: root.node.on;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock5 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.section: Section {
+        title: root.node.label;
+        count: root.node.detail;
+        region: root.region;
+        Stack {
+            for child in root.node.children: ExtBlock5 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+    }
+    if root.node.kind == ExtKind.form: form := Form {
+        label: root.node.label;
+        error: root.node.error;
+        region: root.region;
+        submitted => {
+            KitExtensions.used(root.view, root.index, 0, "");
+        }
+        Stack {
+            for child in root.node.children: ExtBlock5 { view: root.view; nodes: root.nodes; index: child; region: root.region; }
+        }
+        FormActions {
+            save-label: root.node.submit;
+            cancel-label: root.node.cancel;
+            show-cancel: root.node.cancel != "";
+            region: root.region;
+            save => {
+                form.submit();
+            }
+            cancel => {
+                KitExtensions.used(root.view, root.index, 1, "");
+            }
+        }
+    }
+    if !root.container: ExtLeaf { view: root.view; index: root.index; node: root.node; region: root.region; }
+}
+
+// An extension's view: row `view` of `KitExtensions.views`, which
+// aquamarine_kit::extension::ExtensionHost sets. `label` names the view for
+// screen readers, such as the extension's name.
+export component ExtensionView {
+    in property <int> view;
+    in property <string> label;
+    in property <Region> region: Region.main;
+
+    property <[ExtNode]> nodes: KitExtensions.views[root.view].nodes;
+
+    accessible-role: groupbox;
+    accessible-label: root.label;
+
+    VerticalLayout {
+        if root.nodes.length > 0: ExtBlock6 {
+            view: root.view;
+            nodes: root.nodes;
+            index: 0;
+            region: root.region;
+        }
+    }
+}

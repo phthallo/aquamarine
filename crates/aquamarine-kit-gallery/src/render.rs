@@ -308,6 +308,12 @@ catalog! {
     "notice" => NoticeStage, 120.0;
     "note-editor" => NoteEditorStage with fill_editors, 0.0;
     "note-editor-source" => NoteEditorStage with fill_source_editors, 0.0;
+    "extension" => ExtensionStage with fill_extension, 0.0;
+}
+
+fn fill_extension(stage: &crate::ExtensionStage) {
+    // The host lives on in the KitExtensions callback.
+    crate::extension_stage::fill(stage);
 }
 
 fn fill_editors(stage: &crate::NoteEditorStage) {

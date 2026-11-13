@@ -154,6 +154,7 @@ dependencies = [
  "i-slint-compiler",
  "i-slint-core",
  "image",
+ "serde_json",
  "slint",
  "slint-build",
 ]

@@ -448,8 +448,9 @@ wasm now and for iOS once a Mac is available.
 - [x] Components from the kit spec, wrapping std-widgets where possible.
       Each passes the UI/UX checks in the gallery before any screen uses it.
       Result: every kit-spec component from 1.1 to 1.6 is in `crates/aquamarine-kit/ui/kit/`, with a gallery stage at phone, desktop and tile sizes, behaviour tests in `crates/aquamarine-kit-gallery/tests/behaviour.rs` and references in `crates/aquamarine-kit-gallery/tests/reference/`.
-- [ ] Extension renderer: JSON tree to kit components, slot registration,
+- [x] Extension renderer: JSON tree to kit components, slot registration,
       and validation that rejects unknown nodes and props.
+      Result: `aquamarine_kit::extension` (vocabulary 1.0.0, 33 nodes, at most 6 deep and 500 nodes) and `ui/kit/extension.slint`, with slots that bind shortcuts through the shortcut registry and the sample tree at `crates/aquamarine-kit/tests/fixtures/extension-sample.json`.
 - [ ] Kit reference docs for the SDK.
 
 ## Phase 4: Slint client against the Rails backend
