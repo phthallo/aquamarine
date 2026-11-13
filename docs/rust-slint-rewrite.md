@@ -451,7 +451,12 @@ wasm now and for iOS once a Mac is available.
 - [x] Extension renderer: JSON tree to kit components, slot registration,
       and validation that rejects unknown nodes and props.
       Result: `aquamarine_kit::extension` (vocabulary 1.0.0, 33 nodes, at most 6 deep and 500 nodes) and `ui/kit/extension.slint`, with slots that bind shortcuts through the shortcut registry and the sample tree at `crates/aquamarine-kit/tests/fixtures/extension-sample.json`.
-- [ ] Kit reference docs for the SDK.
+- [x] Kit reference docs for the SDK.
+      Result: `docs/extensions/kit-reference.md` documents tree format and limits, all 33 node kinds with props and events, the 7 slots with shortcut rules, validation errors and theming, written from `crates/aquamarine-kit/src/extension/`.
+      - Follow-up before porting `community/people` and `community/recipes`
+        in Phase 4: the vocabulary has no image input, choices picker,
+        record picker or mentions, which those extensions use. Trees also
+        carry no vocabulary version for an extension to require.
 
 ## Phase 4: Slint client against the Rails backend
 
