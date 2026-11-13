@@ -1,4 +1,5 @@
 pub mod api;
+pub mod approval;
 pub mod crypto;
 mod error;
 pub mod keys;

@@ -1,0 +1,84 @@
+// The "Passkeys" group of the Account tab
+// (docs/behaviour/settings/passkeys-and-devices.md): each passkey with a name
+// field that saves on Enter or when focus leaves, and Remove. Adding one is
+// not available in this app yet. `aquamarine_app::screens::settings::passkeys`
+// fills PasskeysState.
+
+import {
+    Heading, SettingsRow, TileSize, Button, ButtonVariant, ControlSize, TextField, EmptyState,
+    EmptyKind,
+} from "@kit/kit.slint";
+
+export struct PasskeyRow {
+    // The name the server last answered, for the label.
+    saved: string,
+    // The name field's text.
+    name: string,
+    // "added 3 d ago".
+    added: string,
+}
+
+export global PasskeysState {
+    in property <bool> loading;
+    // The list could not be read; shown in its place.
+    in property <string> problem;
+    in-out property <[PasskeyRow]> rows;
+
+    callback renamed(index: int);
+    callback remove(index: int);
+}
+
+export component PasskeysGroup inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 8px;
+
+    Heading {
+        text: "Passkeys";
+        level: 2;
+    }
+
+    if PasskeysState.problem != "": EmptyState {
+        text: PasskeysState.problem;
+        kind: EmptyKind.error;
+    }
+
+    if !PasskeysState.loading && PasskeysState.problem == "" && PasskeysState.rows.length == 0: SettingsRow {
+        label: "No passkeys";
+        hint: "Sign-in uses email codes until you add one.";
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+    }
+
+    for row[index] in PasskeysState.rows: SettingsRow {
+        label: row.saved;
+        hint: row.added;
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        TextField {
+            label: "Passkey name";
+            hide-label: true;
+            text <=> row.name;
+            accepted => {
+                PasskeysState.renamed(index);
+            }
+            changed has-focus => {
+                if !self.has-focus {
+                    PasskeysState.renamed(index);
+                }
+            }
+        }
+        Button {
+            label: "Remove";
+            description: row.saved;
+            size: ControlSize.small;
+            variant: ButtonVariant.danger;
+            clicked => {
+                PasskeysState.remove(index);
+            }
+        }
+    }
+
+    SettingsRow {
+        label: "Add a passkey";
+        hint: "Not available in this app yet";
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+    }
+}

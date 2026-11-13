@@ -14,6 +14,9 @@ import { SettingsNote } from "../settings/note.slint";
 import { Tags } from "../settings/tags.slint";
 import { Connections } from "../settings/connections.slint";
 import { Webhooks } from "../settings/webhooks.slint";
+import { MembersGroup } from "../settings/members.slint";
+import { PasskeysGroup } from "../settings/passkeys.slint";
+import { DevicesGroup } from "../settings/devices.slint";
 
 // One preference with its control's choices and current value.
 export struct PreferenceRow {
@@ -41,6 +44,10 @@ export global SettingsState {
     in property <bool> tags;
     // The Integrations tab's connections and webhooks.
     in property <bool> integrations;
+    // The Workspace tab's members and invitations.
+    in property <bool> members;
+    // The Account tab's passkeys and devices.
+    in property <bool> account;
     // The tab's own pages are not built yet.
     in property <bool> unbuilt;
 
@@ -148,7 +155,16 @@ export component Screen {
                     if SettingsState.rows.length > 0: PreferenceRows {
                         narrow: root.narrow;
                     }
+                    if SettingsState.members: MembersGroup {
+                        narrow: root.narrow;
+                    }
                     if SettingsState.domains: Domains { }
+                    if SettingsState.account: PasskeysGroup {
+                        narrow: root.narrow;
+                    }
+                    if SettingsState.account: DevicesGroup {
+                        narrow: root.narrow;
+                    }
                     if SettingsState.tags: Tags {
                         narrow: root.narrow;
                     }

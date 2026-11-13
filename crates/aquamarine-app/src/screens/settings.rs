@@ -23,6 +23,9 @@ use crate::{PreferenceKind, PreferenceRow, SettingsState};
 use crate::{AppWindow, SettingsNote, ToastKind};
 
 mod connections;
+mod devices;
+mod members;
+mod passkeys;
 mod tags;
 mod webhooks;
 
@@ -41,7 +44,7 @@ pub(crate) const TABS: [&str; 12] = [
     "Data",
 ];
 
-const UNBUILT: [&str; 3] = ["AI", "Account", "Data"];
+const UNBUILT: [&str; 2] = ["AI", "Data"];
 
 thread_local! {
     // The tab stays chosen while the app runs.
@@ -162,6 +165,14 @@ impl Settings {
         if workspace {
             domains::fill(&window, self.cx.store.clone(), self.cx.changed.clone());
         }
+        if workspace {
+            members::fill(&window, self.cx.store.clone());
+        }
+        let account = *name == "Account";
+        if account {
+            passkeys::fill(&window, self.cx.store.clone());
+            devices::fill(&window, self.cx.store.clone());
+        }
         let tags = *name == "Tags";
         if tags {
             tags::fill(&window, self.cx.store.clone());
@@ -176,6 +187,8 @@ impl Settings {
         g.set_domains(workspace);
         g.set_tags(tags);
         g.set_integrations(integrations);
+        g.set_members(workspace);
+        g.set_account(account);
         g.set_unbuilt(UNBUILT.contains(name));
     }
 

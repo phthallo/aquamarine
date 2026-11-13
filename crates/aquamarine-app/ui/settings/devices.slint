@@ -1,0 +1,152 @@
+// The "Devices" group of the Account tab
+// (docs/behaviour/settings/passkeys-and-devices.md): this device's pairing
+// code while it waits for approval
+// (docs/behaviour/encryption/approve-a-device.md), a new token shown once,
+// each device token with Sign out, the "New device token" form, and the
+// browser sessions.
+// `aquamarine_app::screens::settings::devices` fills DevicesState.
+
+import {
+    Heading, SettingsRow, TileSize, Button, ButtonVariant, ControlSize, SecretDisplay, BodyText,
+    TextStyle, TextTone, Form, TextField, EmptyState, EmptyKind,
+} from "@kit/kit.slint";
+
+export struct DeviceRow {
+    // Where the session is in the list the screen holds.
+    index: int,
+    label: string,
+    hint: string,
+    // The session in use; it cannot be signed out here.
+    current: bool,
+}
+
+export global DevicesState {
+    // The list could not be read; shown in its place.
+    in property <string> problem;
+    in property <[DeviceRow]> devices;
+    in property <[DeviceRow]> browsers;
+    // The token just made; empty once the tab has been left.
+    in property <string> token;
+    in-out property <string> name;
+    in property <bool> creating;
+    // Set while this device waits for approval of the account key.
+    in property <string> pairing-code;
+
+    callback create();
+    callback sign-out(index: int);
+    callback check-again();
+}
+
+component SessionRows inherits VerticalLayout {
+    in property <[DeviceRow]> rows;
+    in property <bool> narrow;
+
+    for row in root.rows: SettingsRow {
+        label: row.label;
+        hint: row.hint;
+        tile: root.narrow ? TileSize.compact : TileSize.full;
+        if !row.current: Button {
+            label: "Sign out";
+            description: row.label;
+            size: ControlSize.small;
+            variant: ButtonVariant.danger;
+            clicked => {
+                DevicesState.sign-out(row.index);
+            }
+        }
+    }
+}
+
+export component DevicesGroup inherits VerticalLayout {
+    in property <bool> narrow;
+    spacing: 8px;
+
+    Heading {
+        text: "Devices";
+        level: 2;
+    }
+
+    if DevicesState.problem != "": EmptyState {
+        text: DevicesState.problem;
+        kind: EmptyKind.error;
+    }
+
+    if DevicesState.pairing-code != "": VerticalLayout {
+        padding-bottom: 8px;
+        spacing: 4px;
+        SettingsRow {
+            label: "Approve this device";
+            hint: "Open Settings on a desktop that holds your account key and approve this device. Check that it shows the same code.";
+            tile: root.narrow ? TileSize.compact : TileSize.full;
+            Button {
+                label: "Check again";
+                size: ControlSize.small;
+                clicked => {
+                    DevicesState.check-again();
+                }
+            }
+        }
+        SecretDisplay {
+            label: "Pairing code";
+            value: DevicesState.pairing-code;
+            large: true;
+        }
+    }
+
+    if DevicesState.token != "": VerticalLayout {
+        padding-bottom: 8px;
+        spacing: 4px;
+        SecretDisplay {
+            label: "New token";
+            value: DevicesState.token;
+        }
+        BodyText {
+            text: "Paste it into the app or MCP client. It is shown once.";
+            style: TextStyle.hint;
+            tone: TextTone.muted;
+        }
+    }
+
+    SessionRows {
+        rows: DevicesState.devices;
+        narrow: root.narrow;
+    }
+
+    form := Form {
+        label: "New device token";
+        saving: DevicesState.creating;
+        submitted => {
+            DevicesState.create();
+        }
+
+        TextField {
+            label: "New device token";
+            hint: "For another desktop, a phone or the browser extension.";
+            placeholder: "Device name";
+            text <=> DevicesState.name;
+            accepted => {
+                form.submit();
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                label: "Create";
+                size: ControlSize.small;
+                loading: DevicesState.creating;
+                clicked => {
+                    form.submit();
+                }
+            }
+        }
+    }
+
+    if DevicesState.browsers.length > 0: Heading {
+        text: "Browsers";
+        level: 3;
+    }
+    SessionRows {
+        rows: DevicesState.browsers;
+        narrow: root.narrow;
+    }
+}

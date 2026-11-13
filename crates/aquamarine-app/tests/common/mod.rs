@@ -233,6 +233,18 @@ impl FakeServer {
             | "/focus_sessions"
             | "/notifications" => reply(200, "[]"),
             "/pages?archived=1" => reply(200, &pages.to_string()),
+            "/settings/members" => reply(
+                200,
+                &json!({
+                    "members": [{
+                        "id": "m1", "role": "owner", "user_id": "u1", "name": "Ada",
+                        "email_address": "ada@example.com", "you": true,
+                        "created_at": "2026-11-01T09:00:00Z",
+                    }],
+                    "invitations": [],
+                })
+                .to_string(),
+            ),
             "/today" => match &self.today {
                 Some(day) => reply(200, &day.to_string()),
                 None => reply(200, &today()),
