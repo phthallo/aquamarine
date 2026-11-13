@@ -12,6 +12,7 @@ pub mod fields;
 mod gate;
 pub mod keychain;
 mod keys;
+mod look;
 pub mod models;
 mod notifications;
 mod palette;
@@ -113,10 +114,15 @@ impl App {
             keys: AppKeys::default(),
             store: RefCell::new(None),
             preferences: RefCell::new(Preferences::default()),
+            saved_look: RefCell::default(),
             gate: RefCell::new(gate::Gate::default()),
             shell: shell::Shell::new(config.os),
         });
-        apply_theme(&window, &state.preferences.borrow());
+        apply_theme(
+            &window,
+            &state.preferences.borrow(),
+            &state.saved_look.borrow(),
+        );
         let weak = Rc::downgrade(&state);
         window.on_system_dark_changed(move |_| {
             if let Some(state) = weak.upgrade() {
@@ -147,6 +153,8 @@ pub(crate) struct AppState {
     keys: AppKeys,
     store: RefCell<Option<Rc<AppStore>>>,
     preferences: RefCell<Preferences>,
+    /// The saved preferences, for the theme overrides and style.
+    saved_look: RefCell<Map<String, Value>>,
     gate: RefCell<gate::Gate>,
     shell: shell::Shell,
 }
@@ -192,13 +200,18 @@ impl AppState {
     /// Applies the workspace's look preferences, read from `GET /me`.
     fn apply_preferences(&self, saved: &Map<String, Value>) {
         *self.preferences.borrow_mut() = preferences(saved);
+        *self.saved_look.borrow_mut() = saved.clone();
         self.reapply_theme();
     }
 
     /// Resolves the theme again, after the system switched light or dark.
     fn reapply_theme(&self) {
         if let Some(window) = self.window.upgrade() {
-            apply_theme(&window, &self.preferences.borrow());
+            apply_theme(
+                &window,
+                &self.preferences.borrow(),
+                &self.saved_look.borrow(),
+            );
         }
     }
 
@@ -209,17 +222,15 @@ impl AppState {
     }
 }
 
-fn apply_theme(window: &AppWindow, preferences: &Preferences) {
+fn apply_theme(window: &AppWindow, preferences: &Preferences, saved: &Map<String, Value>) {
     let dark = window.get_system_dark();
-    theme::apply(
-        window,
-        &theme::resolve(&theme::default_theme(), preferences, dark),
-    );
+    let file = look::theme_file(saved, preferences.active_scheme(dark));
+    theme::apply(window, &theme::resolve(&file, preferences, dark));
 }
 
 /// The kit's preferences from the server's (`theme`, `accent`, `font`,
 /// `density`, `panels`); a value the kit does not know keeps the default.
-fn preferences(saved: &Map<String, Value>) -> Preferences {
+pub(crate) fn preferences(saved: &Map<String, Value>) -> Preferences {
     fn read<T: serde::de::DeserializeOwned>(saved: &Map<String, Value>, key: &str) -> Option<T> {
         serde_json::from_value(saved.get(key)?.clone()).ok()
     }

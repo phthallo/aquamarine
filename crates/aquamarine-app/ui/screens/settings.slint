@@ -19,6 +19,7 @@ import { PasskeysGroup } from "../settings/passkeys.slint";
 import { DevicesGroup } from "../settings/devices.slint";
 import { AiSettings, AiSettingsState } from "../settings/ai.slint";
 import { AskKey, AskKeyState } from "../settings/ask_key.slint";
+import { ThemeEditor, SavedThemes } from "../settings/theme.slint";
 
 // One preference with its control's choices and current value.
 export struct PreferenceRow {
@@ -50,6 +51,8 @@ export global SettingsState {
     in property <bool> members;
     // The Account tab's passkeys and devices.
     in property <bool> account;
+    // The Theme tab's editor and saved themes.
+    in property <bool> theme;
     // The tab's own pages are not built yet.
     in property <bool> unbuilt;
 
@@ -154,7 +157,13 @@ export component Screen {
                     spacing: 24px;
                     alignment: start;
 
+                    if SettingsState.theme: ThemeEditor {
+                        narrow: root.narrow;
+                    }
                     if SettingsState.rows.length > 0: PreferenceRows {
+                        narrow: root.narrow;
+                    }
+                    if SettingsState.theme: SavedThemes {
                         narrow: root.narrow;
                     }
                     if SettingsState.members: MembersGroup {

@@ -30,6 +30,7 @@ mod devices;
 mod members;
 mod passkeys;
 mod tags;
+mod theme;
 mod webhooks;
 
 pub(crate) const TABS: [&str; 12] = [
@@ -66,6 +67,7 @@ pub fn open(cx: &Context, route: &Route) -> Box<dyn Shown> {
         fields: RefCell::default(),
         drawn: RefCell::default(),
         rows: Rc::new(VecModel::default()),
+        theme: RefCell::default(),
     });
     if let Some(window) = cx.window.upgrade() {
         let g = window.global::<SettingsState>();
@@ -124,6 +126,9 @@ impl Shown for SettingsScreen {
             .any(|e| matches!(e, Event::ProfileChanged | Event::Reloaded))
         {
             self.0.redraw();
+            if let Some(editor) = self.0.theme.borrow().as_ref() {
+                editor.redraw();
+            }
         }
     }
 }
@@ -135,6 +140,8 @@ struct Settings {
     /// The saved value each row was last drawn from.
     drawn: RefCell<Vec<Value>>,
     rows: Rc<VecModel<PreferenceRow>>,
+    /// The Theme tab's editor while that tab is shown.
+    theme: RefCell<Option<Rc<theme::Editor>>>,
 }
 
 impl Settings {
@@ -187,6 +194,8 @@ impl Settings {
         }
         ai::show(&window, &self.cx, *name == "AI");
         ask_key::show(&window, &self.cx, *name == "Ask");
+        let theme = *name == "Theme";
+        *self.theme.borrow_mut() = theme.then(|| theme::fill(&window, &self.cx));
         let g = window.global::<SettingsState>();
         g.set_tab(index as i32);
         g.set_domains(workspace);
@@ -194,6 +203,7 @@ impl Settings {
         g.set_integrations(integrations);
         g.set_members(workspace);
         g.set_account(account);
+        g.set_theme(theme);
         g.set_unbuilt(UNBUILT.contains(name));
     }
 
