@@ -72,6 +72,7 @@ export component Field {
     // around the one children row instead.
     VerticalLayout {
         spacing: 4px;
+        alignment: start;
 
         if !root.inline: FieldCaption {
             text: root.label;
@@ -162,8 +163,11 @@ export component Form {
             reject
         }
 
+        // A form taller than its fields keeps them `spacing` apart and
+        // leaves the rest below the actions.
         VerticalLayout {
             spacing: 16px;
+            alignment: start;
 
             if root.error != "": Rectangle {
                 border-radius: 6px;

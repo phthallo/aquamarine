@@ -31,8 +31,10 @@ export component FieldFrame {
     // The control inside carries the role, name and description.
     accessible-role: none;
 
+    // Extra height stays below the hint so the label keeps to its control.
     VerticalLayout {
         spacing: 4px;
+        alignment: start;
 
         if !root.hide-label: HorizontalLayout {
             spacing: 2px;
