@@ -38,7 +38,7 @@ use crate::api::calendar::Calendar;
 use crate::api::focus::FocusSession;
 use crate::api::notifications::Notification;
 use crate::api::projects::Project;
-use crate::api::routines::Routine;
+use crate::api::routines::{Routine, RoutineInput, Step};
 use crate::api::tasks::Task;
 use crate::api::workspace::Me;
 use records::{Queued, Records, Saved};
@@ -784,7 +784,8 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                     "archived_at": null, "updated_at": now, "finish_by": null,
                     "predicted_seconds": 0, "steps": [],
                 });
-                if let Some(routine) = records::built::<Routine>(defaults, input) {
+                if let Some(mut routine) = records::built::<Routine>(defaults, input) {
+                    sent_steps(&mut routine, input);
                     self.state
                         .borrow_mut()
                         .records
@@ -801,6 +802,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
                     |routine| {
                         if let Some(next) = records::merged(routine, input) {
                             *routine = next;
+                            sent_steps(routine, input);
                         }
                     },
                 );
@@ -1135,6 +1137,54 @@ fn task_defaults(id: &str, now: &str) -> Value {
         "paused_at": null, "position": 1_000_000_000, "created_at": now, "updated_at": now,
         "tags": [], "scheduled_end": null,
     })
+}
+
+/// The steps a routine write sends, shown until the server answers: kept
+/// in the order sent, a known step keeps its learned prediction while its
+/// estimate is unchanged, and a new step gets a local id.
+fn sent_steps(routine: &mut Routine, input: &RoutineInput) {
+    let Some(sent) = &input.steps_attributes else {
+        return;
+    };
+    let steps: Vec<Step> = sent
+        .iter()
+        .filter(|s| s.destroy != Some(true))
+        .enumerate()
+        .map(|(position, s)| {
+            let was =
+                s.id.as_ref()
+                    .and_then(|id| routine.steps.iter().find(|k| &k.id == id));
+            let estimated = s
+                .estimated_seconds
+                .or(was.map(|w| w.estimated_seconds))
+                .unwrap_or(300);
+            Step {
+                id: s.id.clone().unwrap_or_else(text::local_id),
+                name: s
+                    .name
+                    .clone()
+                    .or_else(|| was.map(|w| w.name.clone()))
+                    .unwrap_or_default(),
+                icon: match &s.icon {
+                    Some(icon) => icon.clone(),
+                    None => was.and_then(|w| w.icon.clone()),
+                },
+                estimated_seconds: estimated,
+                optional: s.optional.or(was.map(|w| w.optional)).unwrap_or(false),
+                position: position as i64,
+                page_id: match &s.page_id {
+                    Some(page) => page.clone(),
+                    None => was.and_then(|w| w.page_id.clone()),
+                },
+                predicted_seconds: match was {
+                    Some(w) if w.estimated_seconds == estimated => w.predicted_seconds,
+                    _ => estimated,
+                },
+            }
+        })
+        .collect();
+    routine.predicted_seconds = steps.iter().map(|s| s.predicted_seconds).sum();
+    routine.steps = steps;
 }
 
 fn split_tags(names: &str) -> Vec<String> {

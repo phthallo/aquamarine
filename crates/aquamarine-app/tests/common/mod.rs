@@ -62,6 +62,12 @@ pub struct FakeServer {
     /// `GET /settings/tags`. With it `PATCH /settings/tags/<id>` answers
     /// the listed tag with the sent fields.
     pub tags: Option<Value>,
+    /// Routines as `GET /routines` lists them; one with a `running_run_id`
+    /// has a run in progress. With them the server accepts routine writes;
+    /// a created routine gets the id "created-routine".
+    pub routines: Option<Vec<Value>>,
+    /// The answer to every run call.
+    pub run: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
     /// Status and body for a method and path, ahead of everything else.
@@ -129,6 +135,11 @@ impl FakeServer {
         }
         if let Some(events) = &self.events
             && let Some(answer) = calendar_call(events, self.tasks.as_deref(), request)
+        {
+            return answer;
+        }
+        if let Some(routines) = &self.routines
+            && let Some(answer) = routine_call(routines, self.run.as_ref(), request)
         {
             return answer;
         }
@@ -422,6 +433,74 @@ fn calendar_call(
         (Method::Delete, ["calendar_events", _]) => Some(reply(204, "")),
         _ => None,
     }
+}
+
+/// The answer to a routine or run call, or `None` for any other path.
+/// Writes answer with the routine as the body would leave it.
+fn routine_call(
+    routines: &[Value],
+    run: Option<&Value>,
+    request: &Request,
+) -> Option<Result<Response, Unreachable>> {
+    let body: Value = request
+        .body
+        .as_deref()
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_else(|| json!({}));
+    let find = |id: &str| routines.iter().find(|r| r["id"] == id).cloned();
+    let edited = |mut routine: Value| {
+        for (key, value) in body.as_object().into_iter().flatten() {
+            if key != "steps_attributes" {
+                routine[key] = value.clone();
+            }
+        }
+        if let Some(sent) = body["steps_attributes"].as_array() {
+            let kept = sent.iter().filter(|s| s["_destroy"] != json!(true));
+            let steps: Vec<Value> = kept
+                .enumerate()
+                .map(|(i, s)| {
+                    json!({
+                        "id": s.get("id").cloned().unwrap_or_else(|| json!(format!("step-{i}"))),
+                        "name": s["name"], "icon": s["icon"], "optional": s["optional"],
+                        "estimated_seconds": s["estimated_seconds"], "position": i,
+                        "page_id": s["page_id"], "predicted_seconds": s["estimated_seconds"],
+                    })
+                })
+                .collect();
+            routine["steps"] = json!(steps);
+        }
+        routine
+    };
+    let segments: Vec<&str> = request.path.trim_start_matches('/').split('/').collect();
+    let answer = match (request.method, segments.as_slice()) {
+        (Method::Get, ["routines?archived=1"]) => reply(200, &json!(routines).to_string()),
+        (Method::Post, ["routines"]) => {
+            let mut routine = edited(routines.first()?.clone());
+            routine["id"] = json!("created-routine");
+            reply(201, &routine.to_string())
+        }
+        (Method::Patch, ["routines", id]) => reply(200, &edited(find(id)?).to_string()),
+        (Method::Post, ["routines", id, shelf @ ("archive" | "restore")]) => {
+            let mut routine = find(id)?;
+            routine["archived_at"] = match *shelf {
+                "archive" => json!("2026-11-12T10:00:00Z"),
+                _ => Value::Null,
+            };
+            reply(200, &routine.to_string())
+        }
+        (Method::Delete, ["routines", _]) => reply(204, ""),
+        (Method::Get, ["routines", id]) => {
+            let mut routine = find(id)?;
+            if routine.get("running_run_id").is_none() {
+                routine["running_run_id"] = Value::Null;
+            }
+            reply(200, &routine.to_string())
+        }
+        (Method::Post, ["routines", _, "runs"]) => reply(201, &run?.to_string()),
+        (_, ["routines", _, "runs", ..]) => reply(200, &run?.to_string()),
+        _ => return None,
+    };
+    Some(answer)
 }
 
 /// The recorded `GET /tasks/:id`: "Plant tomatoes", with one subtask.

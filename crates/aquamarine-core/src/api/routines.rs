@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Empty, NO_BODY, nullable};
-use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport};
+use crate::store::{ApiError, Clock, Keys, Method, Storage, Store, Transport, is_local};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Routine {
@@ -127,6 +127,22 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
     pub async fn routine_detail(&self, id: &str) -> Result<RoutineDetail, ApiError> {
         let path = format!("/routines/{}", self.server_id(id));
         self.request(Method::Get, &path, &[], NO_BODY).await
+    }
+
+    /// The routine's run in progress, on any device, or else a new run
+    /// with its first step started (routine-runs.md "Starting"). A
+    /// routine the server has not taken yet cannot run.
+    pub async fn open_run(&self, routine_id: &str) -> Result<RoutineRun, ApiError> {
+        if is_local(&self.server_id(routine_id)) {
+            return Err(ApiError {
+                status: 0,
+                message: "This routine has not reached the server yet.".into(),
+            });
+        }
+        match self.routine_detail(routine_id).await?.running_run_id {
+            Some(run_id) => self.routine_run(routine_id, &run_id).await,
+            None => self.start_run(routine_id, &StartRun::default()).await,
+        }
     }
 
     pub async fn start_run(

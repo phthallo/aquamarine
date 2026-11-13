@@ -1379,3 +1379,118 @@ fn a_sealed_note_is_published_with_its_opened_text_and_a_locked_one_is_refused()
     assert_eq!(refused.status, 403);
     assert!(world.server.sent_to(&publish).is_empty());
 }
+
+const MORNING: &str = "e23dff87-a26d-46e0-8c34-d88169d079b4";
+
+#[test]
+fn a_routine_saved_offline_lists_its_steps_in_the_order_sent() {
+    let world = World::new();
+    world.serve_workspace();
+    let store = world.signed_in();
+    block_on(store.refresh());
+    world.server.offline.set(true);
+
+    let local = store
+        .write(Write::CreateRoutine {
+            id: String::new(),
+            input: serde_json::from_value(json!({
+                "name": "Evening",
+                "steps_attributes": [
+                    { "name": "Dishes", "estimated_seconds": 600, "position": 0 },
+                    { "name": "Read", "estimated_seconds": 900, "optional": true, "position": 1 },
+                ],
+            }))
+            .unwrap(),
+        })
+        .unwrap();
+    let evening = store
+        .routines()
+        .into_iter()
+        .find(|r| r.id == local)
+        .unwrap();
+    let names: Vec<&str> = evening.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Dishes", "Read"]);
+    assert_eq!(evening.predicted_seconds, 1500);
+    assert!(evening.steps[1].optional);
+
+    // Tea moves first and Journal goes; Stretch well gets a new estimate.
+    let morning = store
+        .routines()
+        .into_iter()
+        .find(|r| r.id == MORNING)
+        .unwrap();
+    let [stretch, journal, tea] = &morning.steps[..] else {
+        panic!("Morning has three steps");
+    };
+    store.write(Write::UpdateRoutine {
+        id: MORNING.into(),
+        input: serde_json::from_value(json!({
+            "steps_attributes": [
+                { "id": tea.id, "position": 0 },
+                { "id": stretch.id, "estimated_seconds": 240, "position": 1 },
+                { "id": journal.id, "_destroy": true },
+            ],
+        }))
+        .unwrap(),
+    });
+    let morning = store
+        .routines()
+        .into_iter()
+        .find(|r| r.id == MORNING)
+        .unwrap();
+    let steps: Vec<(&str, i64, i64)> = morning
+        .steps
+        .iter()
+        .map(|s| (s.name.as_str(), s.position, s.predicted_seconds))
+        .collect();
+    assert_eq!(steps, [("Tea", 0, 120), ("Stretch well", 1, 240)]);
+    assert_eq!(morning.predicted_seconds, 360);
+    assert_eq!(store.unsent(), Unsent { count: 2 });
+}
+
+#[test]
+fn opening_a_run_resumes_the_one_in_progress_or_starts_one() {
+    let world = World::new();
+    world.serve_workspace();
+    let store = world.signed_in();
+    block_on(store.refresh());
+    let server = &world.server;
+    server.fixture("routines_show");
+    let mut idle = fixture("routines_show")["response"].clone();
+    idle["running_run_id"] = json!(null);
+    server.answer(&format!("GET /routines/{MORNING}"), 200, idle);
+    server.fixture("routine_runs_show");
+    server.fixture("routine_runs_create");
+    server.forget_log();
+
+    let resumed = block_on(store.open_run(MORNING)).unwrap();
+    let started = block_on(store.open_run(MORNING)).unwrap();
+
+    let run = format!("/routines/{MORNING}/runs/{}", resumed.id);
+    assert_eq!(
+        server.sent(),
+        [
+            format!("GET /routines/{MORNING}"),
+            format!("GET {run}"),
+            format!("GET /routines/{MORNING}"),
+            format!("POST /routines/{MORNING}/runs"),
+        ]
+    );
+    assert_eq!(started.status, "running");
+
+    server.offline.set(true);
+    let offline = block_on(store.open_run(MORNING)).unwrap_err();
+    assert_eq!(offline.status, 0);
+    assert_eq!(store.unsent(), Unsent { count: 0 });
+
+    // A routine the server has not taken yet is not asked about.
+    let local = store
+        .write(Write::CreateRoutine {
+            id: String::new(),
+            input: serde_json::from_value(json!({ "name": "Evening" })).unwrap(),
+        })
+        .unwrap();
+    server.forget_log();
+    assert!(block_on(store.open_run(&local)).is_err());
+    assert!(server.sent().is_empty());
+}
