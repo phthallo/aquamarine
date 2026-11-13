@@ -16,6 +16,7 @@ mod screens;
 mod shell;
 mod sidebar;
 pub mod storage;
+mod tag_menu;
 mod task_editor;
 mod task_line;
 mod task_views;
@@ -117,6 +118,7 @@ impl App {
         shell::connect(&state, &window);
         task_editor::connect(&state, &window);
         capture::connect(&state, &window);
+        tag_menu::connect(&state, &window);
         window.show()?;
         gate::start(&state);
         Ok(App {

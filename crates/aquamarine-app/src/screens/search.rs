@@ -185,8 +185,7 @@ impl SearchScreen {
             .projects
             .iter()
             .map(|p| FoundRow {
-                // There is no task list filtered to one project yet.
-                path: "tasks/list".into(),
+                path: Route::Project(p.id.clone()).path().into(),
                 item: row(&p.name, None, IconName::Folder),
             })
             .collect();

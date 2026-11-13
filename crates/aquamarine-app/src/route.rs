@@ -12,6 +12,9 @@ pub enum Route {
         inbox: bool,
     },
     Calendar,
+    Projects,
+    /// `project/<id>`: one project's tasks.
+    Project(String),
     /// `routines`, or `routines/<id>` to run one.
     Routines(Option<String>),
     Pages,
@@ -54,9 +57,14 @@ impl Route {
         let decoded = || id.map(decode);
         match head {
             "today" | "report" | "notifications" => Route::Today,
-            "tasks" | "projects" => Route::Tasks {
-                view: (head == "tasks").then(|| id.map(str::to_string)).flatten(),
+            "tasks" => Route::Tasks {
+                view: id.map(str::to_string),
                 inbox: false,
+            },
+            "projects" => Route::Projects,
+            "project" => match id {
+                Some(id) => Route::Project(id.to_string()),
+                None => Route::Projects,
             },
             "inbox" => Route::Tasks {
                 view: Some("list".into()),
@@ -93,6 +101,8 @@ impl Route {
             Route::Today => "today".into(),
             Route::Tasks { view, .. } => with("tasks", view),
             Route::Calendar => "calendar".into(),
+            Route::Projects => "projects".into(),
+            Route::Project(id) => format!("project/{id}"),
             Route::Routines(id) => with("routines", id),
             Route::Pages => "pages".into(),
             Route::Page(id) => format!("page/{id}"),
@@ -111,6 +121,7 @@ impl Route {
             Route::Today => "today",
             Route::Tasks { .. } => "tasks",
             Route::Calendar => "calendar",
+            Route::Projects | Route::Project(_) => "projects",
             Route::Routines(_) => "routines",
             Route::Pages => "pages",
             Route::Page(_) => "page",
@@ -126,7 +137,7 @@ impl Route {
     pub fn nav(&self) -> Option<&'static str> {
         match self {
             Route::Today => Some("today"),
-            Route::Tasks { .. } => Some("tasks"),
+            Route::Tasks { .. } | Route::Projects | Route::Project(_) => Some("tasks"),
             Route::Calendar => Some("calendar"),
             Route::Routines(_) => Some("routines"),
             Route::Pages | Route::Page(_) => Some("pages"),
@@ -142,6 +153,8 @@ impl Route {
             Route::Tasks { inbox: true, .. } => "Inbox".into(),
             Route::Tasks { .. } => "Tasks".into(),
             Route::Calendar => "Calendar".into(),
+            Route::Projects => "Projects".into(),
+            Route::Project(_) => "Project".into(),
             Route::Routines(None) => "Routines".into(),
             Route::Routines(Some(_)) => "Routine".into(),
             Route::Pages => "Pages".into(),

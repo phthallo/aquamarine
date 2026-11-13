@@ -384,6 +384,15 @@ fn search(state: &AppState, text: &str) {
         },
     ));
     all.push((
+        Command::Go(Route::Projects),
+        OptionItem {
+            label: "Projects".into(),
+            detail: SharedString::new(),
+            icon: IconName::Folder,
+            disabled: false,
+        },
+    ));
+    all.push((
         Command::Go(Route::Settings(None)),
         OptionItem {
             label: "Settings".into(),

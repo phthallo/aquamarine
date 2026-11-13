@@ -1,0 +1,74 @@
+// The tag menu: "Open #name" and the tag's colour, opened at a point in
+// the window by `TagMenuState.open`. `aquamarine_app::tag_menu` reads the
+// tag from the server and saves the colour.
+
+import { Popover, Button, ButtonVariant, BodyText, TextTone, LoadingRow, Swatch } from "@kit/kit.slint";
+import { ColorChoice } from "fields/values.slint";
+
+export global TagMenuState {
+    in-out property <string> name;
+    in-out property <length> at-x;
+    in-out property <length> at-y;
+    // Each change opens the menu.
+    in-out property <int> requests;
+    in property <bool> loading;
+    // The server has the tag, so it can be coloured.
+    in property <bool> found;
+    in property <[Swatch]> swatches;
+    in-out property <int> color: -1;
+
+    // Raised by `open`; Rust reads the tag.
+    callback opened(name: string);
+    callback open-tag(name: string);
+    callback recolored(index: int);
+
+    public function open(name: string, x: length, y: length) {
+        root.name = name;
+        root.at-x = x;
+        root.at-y = y;
+        root.requests += 1;
+        root.opened(name);
+    }
+}
+
+export component TagMenuHost {
+    property <int> requests: TagMenuState.requests;
+
+    changed requests => {
+        menu.show();
+    }
+
+    anchor := Rectangle {
+        x: TagMenuState.at-x;
+        y: TagMenuState.at-y;
+        width: 1px;
+        height: 1px;
+
+        menu := Popover {
+            label: "#" + TagMenuState.name;
+            panel-width: 240px;
+
+            Button {
+                label: "Open #" + TagMenuState.name;
+                variant: ButtonVariant.quiet;
+                clicked => {
+                    menu.close();
+                    TagMenuState.open-tag(TagMenuState.name);
+                }
+            }
+            if TagMenuState.loading: LoadingRow { }
+            if !TagMenuState.loading && !TagMenuState.found: BodyText {
+                text: "Save something with this tag to colour it.";
+                tone: TextTone.muted;
+            }
+            if TagMenuState.found: ColorChoice {
+                label: "Colour of #" + TagMenuState.name;
+                swatches: TagMenuState.swatches;
+                selected <=> TagMenuState.color;
+                changed(index) => {
+                    TagMenuState.recolored(index);
+                }
+            }
+        }
+    }
+}

@@ -59,6 +59,9 @@ pub struct FakeServer {
     pub ask: Option<(u16, Value)>,
     /// `GET /extensions`; without it the workspace encrypts nothing.
     pub extensions: Option<Value>,
+    /// `GET /settings/tags`. With it `PATCH /settings/tags/<id>` answers
+    /// the listed tag with the sent fields.
+    pub tags: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -141,6 +144,28 @@ impl FakeServer {
             && request.path == "/ask"
         {
             return reply(*status, &answer.to_string());
+        }
+        if let Some(tags) = &self.tags
+            && request.path.starts_with("/settings/tags")
+        {
+            let id = request.path.strip_prefix("/settings/tags/");
+            return match (request.method, id) {
+                (Method::Get, None) => reply(200, &tags.to_string()),
+                (Method::Patch, Some(id)) => {
+                    let mut tag = tags
+                        .as_array()
+                        .and_then(|all| all.iter().find(|t| t["id"] == id))
+                        .ok_or(Unreachable)?
+                        .clone();
+                    let body: Value = serde_json::from_str(request.body.as_deref().unwrap_or("{}"))
+                        .unwrap_or_default();
+                    for (key, value) in body.as_object().into_iter().flatten() {
+                        tag[key] = value.clone();
+                    }
+                    reply(200, &tag.to_string())
+                }
+                _ => Err(Unreachable),
+            };
         }
         if request.method != Method::Get {
             return Err(Unreachable);
