@@ -5,15 +5,15 @@ mod common;
 
 use std::rc::Rc;
 
-use aquamarine_app::{App, AppWindow, ShellState};
+use aquamarine_app::{App, AppWindow, PageTreeState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
 use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
 use i_slint_backend_testing::ElementHandle;
 use serde_json::{Value, json};
-use slint::ComponentHandle;
 use slint::LogicalPosition;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, Model};
 
 use common::{
     FakeServer, TempDir, element, key, match_references, page, press, signed_in_with, wait_until,
@@ -62,8 +62,14 @@ fn opened(name: &str) -> (TempDir, Rc<FakeServer>, Live<App>) {
     (dir, server, app)
 }
 
+/// Whether the tree shows a row titled `label`; the open note also shows
+/// its title.
 fn shown(window: &AppWindow, label: &str) -> bool {
-    ElementHandle::find_by_accessible_label(window, label).any(|e| e.size().height > 0.0)
+    window
+        .global::<PageTreeState>()
+        .get_items()
+        .iter()
+        .any(|row| row.label == label)
 }
 
 /// Clicks the row, which opens a note and leaves keyboard focus on it.

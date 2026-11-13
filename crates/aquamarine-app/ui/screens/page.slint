@@ -1,0 +1,362 @@
+// The note screen (docs/behaviour/notes/page-editor.md): the title, the
+// read, edit and source modes, properties, "Linked from", conflict copies
+// and locked notes. `aquamarine_app::screens::page` fills PageState.
+
+import { ControlSize, NoticeKind, EmptyKind, TextStyle, TextTone, OptionItem, SegmentOption, Fact, KitEditor } from "@aquamarine_kit";
+import {
+    ShortcutScope, Heading, TextField, SegmentedControl, DropdownMenu, MenuEntry, Notice, Button,
+    EmptyState, LoadingRow, DescriptionList, BacklinkList, Backlink, BodyText, Toast, ToastKind, NoteEditor,
+    ChipItem, Separator,
+} from "@kit/kit.slint";
+import { TagsInput, ValueInput } from "../fields/values.slint";
+import { DateInput } from "../fields/date.slint";
+
+export enum PageView { note, loading, locked, deleted, failed }
+
+export global PageState {
+    // The screen's shortcut scope.
+    in property <int> scope;
+    // One row per opened note, holding its editor number (-1 for none);
+    // a new model recreates the view, so each note starts fresh.
+    in property <[int]> opened;
+    in property <PageView> view;
+    // Why the note could not be loaded.
+    in property <string> problem;
+    in-out property <string> title;
+    // 0 read, 1 edit, 2 source; the mode control sets it before
+    // `mode-chosen`.
+    in-out property <int> mode;
+    // A new note focuses its title field when it opens.
+    in property <bool> new-note;
+    // Raised by Rust to focus the text.
+    in property <int> focus-requests;
+    in property <[Fact]> properties;
+    in property <[ChipItem]> tags;
+    in property <[OptionItem]> tag-suggestions;
+    in property <bool> tags-searching;
+    in-out property <string> category;
+    in property <[OptionItem]> category-suggestions;
+    in property <bool> categories-searching;
+    in-out property <string> date;
+    in property <[Backlink]> backlinks;
+    // The newest conflict copy's title, or "".
+    in property <string> conflict;
+    // "Editing", "Saved", "Not saved" or "".
+    in property <string> save-state;
+    in property <string> counts;
+    in property <[MenuEntry]> actions;
+    in property <string> note;
+    in property <ToastKind> note-kind;
+    in property <int> note-requests;
+
+    callback title-edited(text: string);
+    callback mode-chosen(mode: int);
+    // A click on the text in read mode, in the editor's coordinates.
+    callback read-clicked(x: length, y: length);
+    callback action-chosen(id: string);
+    callback tag-query(text: string);
+    callback tag-picked(index: int);
+    callback tag-added(text: string);
+    callback tag-removed(index: int);
+    callback category-query(text: string);
+    callback category-edited(text: string);
+    callback date-edited(text: string);
+    callback backlink-opened(index: int);
+    callback conflict-opened();
+}
+
+component TitleField inherits VerticalLayout {
+    in property <bool> editable;
+
+    if !root.editable: Heading {
+        text: PageState.title == "" ? "Untitled" : PageState.title;
+    }
+    if root.editable: TextField {
+        label: "Title";
+        hide-label: true;
+        placeholder: "Untitled";
+        text <=> PageState.title;
+        init => {
+            if PageState.new-note {
+                self.focus();
+            }
+        }
+        edited(text) => {
+            PageState.title-edited(text);
+        }
+    }
+}
+
+// The editor, with a cover in read mode that takes clicks on links and
+// passes scrolling through.
+component PageText {
+    in property <int> editor;
+    in property <string> label;
+    in property <int> mode;
+    in property <int> focus-requests;
+
+    changed focus-requests => {
+        text.focus-editor();
+    }
+
+    text := NoteEditor {
+        width: 100%;
+        height: 100%;
+        editor: root.editor;
+        label: root.label;
+    }
+
+    if root.mode == 0: TouchArea {
+        clicked => {
+            PageState.read-clicked(self.mouse-x, self.mouse-y);
+        }
+        scroll-event(e) => {
+            KitEditor.scrolled(root.editor, -e.delta-y);
+            accept
+        }
+    }
+}
+
+component PageToolbar inherits HorizontalLayout {
+    spacing: 8px;
+
+    SegmentedControl {
+        label: "Mode";
+        size: ControlSize.small;
+        options: [{ label: "Read" }, { label: "Edit" }, { label: "Source" }];
+        selected <=> PageState.mode;
+        changed(index) => {
+            PageState.mode-chosen(index);
+        }
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+
+    DropdownMenu {
+        label: "Page actions";
+        size: ControlSize.small;
+        items: PageState.actions;
+        scope: PageState.scope;
+        chosen(id) => {
+            PageState.action-chosen(id);
+        }
+    }
+}
+
+component Fields inherits VerticalLayout {
+    in property <bool> narrow;
+
+    if !root.narrow: HorizontalLayout {
+        spacing: 12px;
+        TagsInput {
+            horizontal-stretch: 2;
+            chips: PageState.tags;
+            suggestions: PageState.tag-suggestions;
+            searching: PageState.tags-searching;
+            query(t) => {
+                PageState.tag-query(t);
+            }
+            picked(i) => {
+                PageState.tag-picked(i);
+            }
+            added(t) => {
+                PageState.tag-added(t);
+            }
+            removed(i) => {
+                PageState.tag-removed(i);
+            }
+        }
+        ValueInput {
+            label: "Category";
+            suggestions: PageState.category-suggestions;
+            searching: PageState.categories-searching;
+            value <=> PageState.category;
+            query(t) => {
+                PageState.category-query(t);
+            }
+            changed value => {
+                PageState.category-edited(self.value);
+            }
+        }
+        DateInput {
+            value <=> PageState.date;
+            changed(v) => {
+                PageState.date-edited(v);
+            }
+        }
+    }
+    if root.narrow: VerticalLayout {
+        spacing: 8px;
+        TagsInput {
+            chips: PageState.tags;
+            suggestions: PageState.tag-suggestions;
+            searching: PageState.tags-searching;
+            query(t) => {
+                PageState.tag-query(t);
+            }
+            picked(i) => {
+                PageState.tag-picked(i);
+            }
+            added(t) => {
+                PageState.tag-added(t);
+            }
+            removed(i) => {
+                PageState.tag-removed(i);
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            ValueInput {
+                label: "Category";
+                suggestions: PageState.category-suggestions;
+                searching: PageState.categories-searching;
+                value <=> PageState.category;
+                query(t) => {
+                    PageState.category-query(t);
+                }
+                changed value => {
+                    PageState.category-edited(self.value);
+                }
+            }
+            DateInput {
+                value <=> PageState.date;
+                changed(v) => {
+                    PageState.date-edited(v);
+                }
+            }
+        }
+    }
+}
+
+component NoteView {
+    in property <int> editor;
+    in property <bool> narrow;
+
+    VerticalLayout {
+        padding-left: root.narrow ? 16px : 32px;
+        padding-right: root.narrow ? 16px : 32px;
+        padding-top: root.narrow ? 12px : 24px;
+        padding-bottom: 8px;
+        spacing: 12px;
+
+        TitleField {
+            editable: PageState.view == PageView.note && PageState.mode != 0;
+        }
+
+        if PageState.view == PageView.note: PageToolbar { }
+
+        if PageState.conflict != "": VerticalLayout {
+            spacing: 6px;
+            Notice {
+                kind: NoticeKind.warning;
+                heading: "Conflict copy";
+                text: "Another device changed this note at the same time. Its version was kept as “" + PageState.conflict + "”.";
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    label: "Open conflict copy";
+                    size: ControlSize.small;
+                    clicked => {
+                        PageState.conflict-opened();
+                    }
+                }
+            }
+        }
+
+        if PageState.view == PageView.locked: Notice {
+            kind: NoticeKind.warning;
+            text: "This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.";
+        }
+        if PageState.view == PageView.loading: LoadingRow { }
+        if PageState.view == PageView.deleted: EmptyState {
+            kind: EmptyKind.deleted;
+            text: "This page was deleted.";
+        }
+        if PageState.view == PageView.failed: EmptyState {
+            kind: EmptyKind.error;
+            text: PageState.problem;
+        }
+
+        if PageState.view == PageView.note && PageState.mode == 0 && PageState.properties.length > 0: DescriptionList {
+            label: "Properties";
+            facts: PageState.properties;
+            inline: true;
+        }
+        if PageState.view == PageView.note && PageState.mode == 1: Fields {
+            narrow: root.narrow;
+        }
+
+        if PageState.view == PageView.note: PageText {
+            vertical-stretch: 1;
+            min-height: 120px;
+            editor: root.editor;
+            label: PageState.title == "" ? "Untitled" : PageState.title;
+            mode: PageState.mode;
+            focus-requests: PageState.focus-requests;
+        }
+        if PageState.view != PageView.note: Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if PageState.view == PageView.note && PageState.mode == 0 && PageState.backlinks.length > 0: BacklinkList {
+            label: "Linked from";
+            items: PageState.backlinks;
+            activated(index) => {
+                PageState.backlink-opened(index);
+            }
+        }
+
+        if PageState.view == PageView.note: VerticalLayout {
+            spacing: 6px;
+            Separator { }
+            HorizontalLayout {
+                spacing: 12px;
+                BodyText {
+                    horizontal-stretch: 0;
+                    text: PageState.save-state;
+                    style: TextStyle.hint;
+                    tone: PageState.save-state == "Not saved" ? TextTone.danger : TextTone.muted;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                BodyText {
+                    horizontal-stretch: 0;
+                    text: PageState.counts;
+                    style: TextStyle.hint;
+                    tone: TextTone.muted;
+                }
+            }
+        }
+    }
+}
+
+export component Screen {
+    ShortcutScope {
+        width: 100%;
+        height: 100%;
+        scope: PageState.scope;
+
+        for editor in PageState.opened: NoteView {
+            width: parent.width;
+            height: parent.height;
+            editor: editor;
+            narrow: root.width < 600px;
+        }
+    }
+
+    toast := Toast {
+        width: 100%;
+        height: 100%;
+        message: PageState.note;
+        kind: PageState.note-kind;
+    }
+
+    property <int> note-requests: PageState.note-requests;
+    changed note-requests => {
+        toast.show();
+    }
+}

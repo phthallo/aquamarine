@@ -315,6 +315,7 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
     Some(Context {
         window: state.window.clone(),
         store,
+        registry: state.shell.registry.clone(),
         navigate: Rc::new(move |route| {
             if let Some(state) = weak.upgrade() {
                 navigate(&state, route);
@@ -345,6 +346,15 @@ fn search(state: &AppState, query: &str) {
             (Command::Go(route.clone()), item)
         })
         .collect();
+    all.push((
+        Command::Go(Route::Page("daily".into())),
+        OptionItem {
+            label: "Daily note".into(),
+            detail: SharedString::new(),
+            icon: IconName::File,
+            disabled: false,
+        },
+    ));
     all.push((
         Command::Go(Route::Settings(None)),
         OptionItem {

@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -32,6 +33,8 @@ pub struct FakeServer {
     /// Tasks as `GET /tasks/:id` gives them, each with its `subtasks`. With
     /// them the server lists them and accepts task writes.
     pub tasks: Option<Vec<Value>>,
+    /// Note id to body, for `GET /pages/<id>` of a listed page.
+    pub bodies: HashMap<String, String>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -56,6 +59,15 @@ fn me() -> String {
     me.to_string()
 }
 
+/// The recorded `GET /today`, dated 2026-11-12.
+fn today() -> String {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../aquamarine-core/tests/api/today_show.json"
+    ))
+    .unwrap();
+    recorded["response"].to_string()
+}
+
 impl FakeServer {
     fn sync(&self, request: &Request) -> Result<Response, Unreachable> {
         let Some(pages) = &self.pages else {
@@ -77,7 +89,18 @@ impl FakeServer {
             | "/focus_sessions"
             | "/notifications" => reply(200, "[]"),
             "/pages?archived=1" => reply(200, &pages.to_string()),
-            _ => Err(Unreachable),
+            "/today" => reply(200, &today()),
+            path => {
+                let id = path.strip_prefix("/pages/").ok_or(Unreachable)?;
+                let body = self.bodies.get(id).ok_or(Unreachable)?;
+                let mut page = pages
+                    .as_array()
+                    .and_then(|pages| pages.iter().find(|p| p["id"] == id))
+                    .ok_or(Unreachable)?
+                    .clone();
+                page["body"] = json!(body);
+                reply(200, &page.to_string())
+            }
         }
     }
 }

@@ -90,6 +90,14 @@ component Sidebar inherits KitRegion {
                     ShellState.go(entry.route);
                 }
             }
+            NavItem {
+                label: "Daily note";
+                icon: IconName.file;
+                activated => {
+                    root.picked();
+                    ShellState.go("page/daily");
+                }
+            }
         }
 
         PageTreePanel {
@@ -148,6 +156,8 @@ component Content inherits KitRegion {
             vertical-stretch: 1;
 
             host := ScreenHost {
+                width: 100%;
+                height: 100%;
                 screen: ShellState.screen;
             }
 

@@ -1,6 +1,6 @@
 // The app window: the gate until a workspace is open, then the shell.
 
-import { Theme, Device, KitText, KitDrag } from "@aquamarine_kit";
+import { Theme, Device, KitText, KitDrag, KitEditor } from "@aquamarine_kit";
 import { Palette } from "std-widgets.slint";
 import { KitWindow, KitShortcuts } from "@kit/kit.slint";
 import { Gate, GateState, GateStep } from "gate.slint";
@@ -10,7 +10,7 @@ import { FieldText } from "fields/date.slint";
 import { ConfirmHost, ConfirmState } from "fields/confirm.slint";
 import { TaskEditorHost, TaskEditorState, SubtaskItem } from "task_editor/task_editor.slint";
 
-export { Theme, Device, KitText, KitDrag, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
+export { Theme, Device, KitText, KitDrag, KitEditor, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
 // The shared fields' globals and the types `aquamarine_app::fields` fills.
 export { FieldText, ConfirmState }
 export { TaskEditorState, SubtaskItem }
