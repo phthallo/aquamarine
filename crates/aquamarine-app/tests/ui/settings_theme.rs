@@ -242,6 +242,64 @@ fn a_web_client_theme_file_imports_after_asking_and_exports_again() {
     );
 }
 
+#[test]
+fn custom_css_carries_over_once_and_the_tab_lists_what_did_not() {
+    let dir = TempDir::new("settings-theme-carry");
+    let server = Rc::new(FakeServer {
+        pages: Some(json!([])),
+        ..FakeServer::default()
+    });
+    let css = ":root { --accent: #e11d48; font-family: Georgia, serif; }\n\
+               [data-theme=dark] { --bg: #0b0b0b; }\n\
+               .sidebar { opacity: 0.9; }";
+    // Set on another device since: the automatic run only fills gaps.
+    *server.preferences.borrow_mut() = json!({
+        "theme": "light",
+        "font": "mono",
+        "theme_tokens": { "dark": { "bg": "#222222" } },
+        "custom_css": css,
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    let app = signed_in_with(&dir, Os::Linux, server.clone());
+    let window = &app.component.window;
+
+    let saved = wait_for_sent(
+        &server,
+        "theme_tokens",
+        json!({
+            "light": { "accent": "#e11d48" },
+            "dark": { "accent": "#e11d48", "bg": "#222222" },
+        }),
+    );
+    assert!(saved.get("font").is_none(), "the set font was overwritten");
+    assert!(saved.get("custom_css").is_none(), "the CSS was rewritten");
+    let shell = window.global::<ShellState>();
+    assert!(shell.get_css_skipped());
+    assert_eq!(
+        shell.get_css_carried(),
+        "2 rules of your custom CSS did not carry over. \
+         The colours, radius and font it set are now theme settings. \
+         Your CSS is kept as it was."
+    );
+
+    shell.invoke_go("settings/theme".into());
+    draw(&app);
+    assert_eq!(shell.get_css_carried(), "");
+    let state = window.global::<ThemeState>();
+    // "Use them" still offers to overwrite the dark background and font.
+    assert!(state.get_carry());
+    let skipped: Vec<String> = state.get_skipped().iter().map(|r| r.text.into()).collect();
+    assert_eq!(
+        skipped,
+        [
+            ":root { font-family: Georgia, serif }",
+            ".sidebar { opacity: 0.9; }",
+        ]
+    );
+}
+
 /// The tab with an override and a saved theme, at desktop and phone sizes.
 #[test]
 fn renders_match_the_references() {

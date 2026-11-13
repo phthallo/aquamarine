@@ -2,6 +2,7 @@ pub mod account_key;
 pub mod api;
 pub mod approval;
 pub mod crypto;
+pub mod custom_css;
 mod error;
 pub mod keys;
 pub mod links;

@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use aquamarine_core::custom_css;
 use aquamarine_kit::theme::color::{ColorExpr, Rgba};
 use aquamarine_kit::theme::schema::{ColorTokens, Px, SchemeChoice};
 use aquamarine_kit::theme::{self, Scheme, ThemeFile};
@@ -708,31 +709,76 @@ pub(crate) fn import(text: &str, saved: &Map<String, Value>) -> Result<Imported,
     })
 }
 
-/// The `--token: value` declarations in custom CSS that the editor's
-/// overrides can hold, and how many other declarations it has.
-pub(crate) fn css_tokens(css: &str) -> (Tokens, usize) {
-    let mut tokens = Tokens::new();
-    let mut other = 0;
-    let bodies = css
-        .split('}')
-        .filter_map(|block| block.rsplit_once('{').map(|(_, body)| body));
-    for declaration in bodies.flat_map(|body| body.split(';')) {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let (name, value) = (name.trim(), value.trim());
-        if name.is_empty() || value.is_empty() {
-            continue;
-        }
-        match name
-            .strip_prefix("--")
-            .map(|key| (key, writable(key, value)))
-        {
-            Some((key, Ok(value))) if TOKENS.iter().any(|t| t.key == key) => {
-                tokens.insert(key.to_string(), value);
+/// What custom CSS carries over to the theme preferences.
+pub(crate) struct CssCarry {
+    pub tokens: SchemeTokens,
+    pub font: Option<&'static str>,
+    pub skipped: Vec<custom_css::Skipped>,
+}
+
+/// The overrides and font `css` sets, with values this app cannot draw
+/// moved to the skipped rules.
+pub(crate) fn carry_css(css: &str) -> CssCarry {
+    let mapped = custom_css::map(css);
+    let mut tokens = SchemeTokens::default();
+    let mut skipped = mapped.skipped;
+    for o in mapped.overrides {
+        match writable(&o.key, &o.value) {
+            Ok(value) => {
+                for (on, scheme) in [
+                    (o.schemes.light, Scheme::Light),
+                    (o.schemes.dark, Scheme::Dark),
+                ] {
+                    if on {
+                        tokens.of_mut(scheme).insert(o.key.clone(), value.clone());
+                    }
+                }
             }
-            _ => other += 1,
+            Err(reason) => skipped.push(custom_css::Skipped {
+                text: o.text,
+                reason: reason.into(),
+            }),
         }
     }
-    (tokens, other)
+    CssCarry {
+        tokens,
+        font: mapped.font,
+        skipped,
+    }
+}
+
+/// The preferences that put `carry` in place over `saved`: its overrides
+/// laid over the saved ones, and its font. Empty when nothing changes.
+/// Custom CSS itself stays as it is.
+/// Without `overwrite` only gaps are filled: a token the scheme has no
+/// override for, and the font while it is unset.
+pub(crate) fn carried_prefs(
+    saved: &Map<String, Value>,
+    carry: &CssCarry,
+    overwrite: bool,
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    let before = clean_scheme_tokens(saved.get("theme_tokens"));
+    let mut tokens = before.clone();
+    for scheme in [Scheme::Light, Scheme::Dark] {
+        let own = tokens.of_mut(scheme);
+        for (key, value) in carry.tokens.of(scheme) {
+            if overwrite || !own.contains_key(key) {
+                own.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    if tokens != before {
+        out.insert("theme_tokens".into(), tokens.to_value());
+    }
+    let current = string(saved, "font");
+    let open = overwrite || current.is_empty();
+    let current = if current.is_empty() { "sans" } else { &current };
+    if let Some(font) = carry.font
+        && open
+        && current != font
+    {
+        out.insert("font".into(), json!(font));
+    }
+    out
 }

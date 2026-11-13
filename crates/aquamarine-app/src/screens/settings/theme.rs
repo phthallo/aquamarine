@@ -17,7 +17,10 @@ use super::{note, spawn};
 use crate::fields::{Ask, confirm};
 use crate::look::{self, Snapshot, TOKENS};
 use crate::screens::Context;
-use crate::{AppStore, AppWindow, SavedThemeRow, ThemeState, ThemeTokenRow, ToastKind};
+use crate::{
+    AppStore, AppWindow, CssRuleRow, SavedThemeRow, ShellState, ThemeState, ThemeTokenRow,
+    ToastKind,
+};
 
 /// Fills the tab and keeps it current until the next `fill`.
 pub(super) fn fill(window: &AppWindow, cx: &Context) -> Rc<Editor> {
@@ -32,6 +35,9 @@ pub(super) fn fill(window: &AppWindow, cx: &Context) -> Rc<Editor> {
     g.set_tokens(ModelRc::from(editor.tokens.clone()));
     g.set_name(SharedString::new());
     bind(&editor, &g);
+    window
+        .global::<ShellState>()
+        .set_css_carried(SharedString::new());
     editor.redraw();
     editor
 }
@@ -101,28 +107,40 @@ impl Editor {
         );
         self.draw_tokens(&saved, scheme);
 
-        let own = look::clean_scheme_tokens(saved.get("theme_tokens"));
-        let css = saved
-            .get("custom_css")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let (from_css, other) = look::css_tokens(css);
-        let new = from_css
-            .iter()
-            .any(|(k, v)| own.of(scheme).get(k) != Some(v));
-        g.set_carry(new);
-        if new {
-            let names: Vec<String> = from_css.keys().map(|k| format!("--{k}")).collect();
-            let mut hint = format!(
-                "This app does not run custom CSS. It sets {} that can be overrides for the {} scheme.",
-                names.join(", "),
-                look::scheme_name(scheme)
-            );
-            if other > 0 {
-                hint.push_str(" The rest of it applies in the web app only.");
+        let carry = look::carry_css(custom_css(&saved));
+        let changes = look::carried_prefs(&saved, &carry, true);
+        g.set_carry(!changes.is_empty());
+        if !changes.is_empty() {
+            let mut names: Vec<String> = carry
+                .tokens
+                .light
+                .keys()
+                .chain(carry.tokens.dark.keys())
+                .map(|k| format!("--{k}"))
+                .collect();
+            names.sort();
+            names.dedup();
+            if let Some(font) = carry.font {
+                names.push(format!("the {font} font"));
             }
-            g.set_carry_hint(hint.into());
+            g.set_carry_hint(
+                format!(
+                    "This app does not run custom CSS. It sets {} that can be theme settings.",
+                    names.join(", ")
+                )
+                .into(),
+            );
         }
+        g.set_skipped(ModelRc::new(VecModel::from(
+            carry
+                .skipped
+                .iter()
+                .map(|s| CssRuleRow {
+                    text: s.text.as_str().into(),
+                    reason: s.reason.as_str().into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
 
         g.set_saved(ModelRc::new(VecModel::from(
             look::saved_themes(&saved)
@@ -272,14 +290,10 @@ impl Editor {
 
     fn carry_over(&self) {
         let saved = self.saved();
-        let scheme = self.scheme(&saved);
-        let css = saved
-            .get("custom_css")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let mut tokens = look::clean_scheme_tokens(saved.get("theme_tokens"));
-        tokens.of_mut(scheme).extend(look::css_tokens(css).0);
-        self.save(Map::from_iter([("theme_tokens".into(), tokens.to_value())]));
+        let changes = look::carried_prefs(&saved, &look::carry_css(custom_css(&saved)), true);
+        if !changes.is_empty() {
+            self.save(changes);
+        }
     }
 
     fn save_current(&self) {
@@ -416,6 +430,13 @@ impl Editor {
             self.save(Map::from_iter([("themes".into(), look::themes_value(&themes))]));
         }
     }
+}
+
+fn custom_css(saved: &Map<String, Value>) -> &str {
+    saved
+        .get("custom_css")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 fn option(label: &str, detail: &str) -> OptionItem {

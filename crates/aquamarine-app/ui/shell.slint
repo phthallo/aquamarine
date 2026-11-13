@@ -40,6 +40,11 @@ export global ShellState {
     // The keychain refused to keep the session: this device signs in
     // again next time.
     in property <string> keychain-error;
+    // What the first open of this workspace carried over from its custom
+    // CSS; cleared when the Theme tab opens.
+    in property <string> css-carried;
+    // Some of the custom CSS did not carry over.
+    in property <bool> css-skipped;
     in-out property <length> sidebar-width: 220px;
     // Raised by Rust to close the drawer from a shortcut; the shell reacts
     // to each change.
@@ -172,6 +177,26 @@ component Content inherits KitRegion {
                 heading: "This device will ask you to sign in again";
                 text: ShellState.keychain-error;
                 kind: NoticeKind.warning;
+            }
+        }
+        if ShellState.css-carried != "": HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Notice {
+                heading: "This app does not run custom CSS";
+                text: ShellState.css-carried;
+                kind: ShellState.css-skipped ? NoticeKind.warning : NoticeKind.ok;
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: "Show";
+                    description: "Open the Theme settings";
+                    size: ControlSize.small;
+                    clicked => {
+                        ShellState.go("settings/theme");
+                    }
+                }
             }
         }
 

@@ -28,6 +28,12 @@ export struct SavedThemeRow {
     description: string,
 }
 
+// A rule of the custom CSS that did not carry over.
+export struct CssRuleRow {
+    text: string,
+    reason: string,
+}
+
 export global ThemeState {
     in property <[OptionItem]> families;
     in-out property <int> family;
@@ -36,9 +42,11 @@ export global ThemeState {
     // "Editing the light scheme. …"
     in property <string> scheme-hint;
     in-out property <[ThemeTokenRow]> tokens;
-    // Custom CSS sets overrides this app could use; the hint names them.
+    // Custom CSS sets overrides or a font this app could use; the hint
+    // names them.
     in property <bool> carry;
     in property <string> carry-hint;
+    in property <[CssRuleRow]> skipped;
     in-out property <string> name;
     in property <[SavedThemeRow]> saved;
 
@@ -115,7 +123,7 @@ export component ThemeEditor inherits VerticalLayout {
         }
     }
     if ThemeState.carry: SettingsRow {
-        label: "Colours from custom CSS";
+        label: "Settings from custom CSS";
         hint: ThemeState.carry-hint;
         tile: root.tile;
         Button {
@@ -124,6 +132,31 @@ export component ThemeEditor inherits VerticalLayout {
             clicked => {
                 ThemeState.carry-over();
             }
+        }
+    }
+    if ThemeState.skipped.length > 0: VerticalLayout {
+        padding-top: 8px;
+        spacing: 4px;
+        Heading {
+            text: "Not carried over from custom CSS";
+            level: 3;
+        }
+        BodyText {
+            text: "Your custom CSS is kept as it is, and the web app still applies it.";
+            style: TextStyle.hint;
+            tone: TextTone.muted;
+        }
+    }
+    for rule in ThemeState.skipped: VerticalLayout {
+        spacing: 2px;
+        BodyText {
+            text: rule.text;
+            style: TextStyle.mono;
+        }
+        BodyText {
+            text: rule.reason;
+            style: TextStyle.hint;
+            tone: TextTone.muted;
         }
     }
     for row[index] in ThemeState.tokens: SettingsRow {

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use aquamarine_core::store::{Clock, Event, SYNC_EVERY_MS, Status};
+use aquamarine_core::store::{Clock, Event, SYNC_EVERY_MS, Status, Write};
 use aquamarine_kit::IconName;
 use aquamarine_kit::shortcuts::{
     BindingHandle, KeyEvent, Os, Registry, ScopeHandle, ScopeId, ScopeKind, SlintModifiers,
@@ -23,11 +23,13 @@ use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
 use crate::{
     AiBarState, AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState,
-    SyncTone, SystemClock, capture, gate,
+    SyncTone, SystemClock, capture, gate, look,
 };
 
 /// Where the sidebar width is kept on this device.
 const LAYOUT_FILE: &str = "layout";
+/// Per workspace: its custom CSS was carried over on this device.
+const CSS_CARRIED_FILE: &str = "custom-css-carried";
 
 /// The kit shortcut action for each entry of `NAV`, in the same order.
 pub(crate) const GO_ACTIONS: [&str; 5] = [
@@ -357,11 +359,60 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
 }
 
 fn workspace_changed(state: &AppState) {
-    let Some(me) = state.store().and_then(|s| s.me()) else {
+    let Some(store) = state.store() else { return };
+    carry_custom_css(state, &store);
+    let Some(me) = store.me() else {
         return;
     };
     state.apply_preferences(&me.account.preferences);
     raise(state, |g| g.set_workspace(me.account.name.as_str().into()));
+}
+
+/// The first time this device opens a workspace, carries the custom CSS
+/// the web client ran over to theme preferences and says what did not
+/// carry over (docs/rust-slint-rewrite.md, Themes). The CSS is kept.
+fn carry_custom_css(state: &AppState, store: &AppStore) {
+    let (Some(account), Some(me)) = (store.account(), store.me()) else {
+        return;
+    };
+    let done = format!("{CSS_CARRIED_FILE}-{account}");
+    if state.files.get(&done).is_some() {
+        return;
+    }
+    // Written first: the preference write below changes the profile again.
+    if let Err(e) = state.files.set(&done, "true") {
+        eprintln!("aquamarine: {}", e.0);
+        return;
+    }
+    let saved = &me.account.preferences;
+    let Some(css) = saved.get("custom_css").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let carry = look::carry_css(css);
+    // Other devices may have edited the theme since; only gaps are filled.
+    let changes = look::carried_prefs(saved, &carry, false);
+    let changed = !changes.is_empty();
+    if changed {
+        store.write(Write::Preferences {
+            preferences: changes,
+        });
+    }
+    let mut text = match carry.skipped.len() {
+        0 => String::new(),
+        1 => "1 rule of your custom CSS did not carry over. ".to_string(),
+        n => format!("{n} rules of your custom CSS did not carry over. "),
+    };
+    if changed {
+        text.push_str("The colours, radius and font it set are now theme settings. ");
+    } else if text.is_empty() {
+        return;
+    }
+    text.push_str("Your CSS is kept as it was.");
+    let skipped = !carry.skipped.is_empty();
+    raise(state, |g| {
+        g.set_css_carried(text.into());
+        g.set_css_skipped(skipped);
+    });
 }
 
 fn start_sync(state: &Rc<AppState>) {
