@@ -10,6 +10,8 @@ export enum PreferenceKind { text, segment, select, accent, checks, time, number
 
 export component PreferenceControl {
     in property <string> label;
+    // Shown under a check's label; the other kinds leave it to their row.
+    in property <string> hint;
     in property <PreferenceKind> kind;
     // segment
     in property <[SegmentOption]> segments;
@@ -28,7 +30,9 @@ export component PreferenceControl {
     in-out property <string> text;
     // check
     in-out property <bool> checked;
-    // Any change but a toggle in `checks`.
+    // Any change but a toggle in `checks`. Text, number and css fields
+    // call it on Enter (single line) and when focus leaves them, changed or
+    // not.
     callback changed();
     callback toggled(index: int, checked: bool);
 
@@ -83,6 +87,7 @@ export component PreferenceControl {
         }
         if root.kind == PreferenceKind.check: Switch {
             label: root.label;
+            hint: root.hint;
             region: root.region;
             checked <=> root.checked;
             toggled => {
@@ -96,8 +101,10 @@ export component PreferenceControl {
             min-lines: 4;
             region: root.region;
             text <=> root.text;
-            edited => {
-                root.changed();
+            changed has-focus => {
+                if !self.has-focus {
+                    root.changed();
+                }
             }
         }
         if root.kind == PreferenceKind.number || root.kind == PreferenceKind.text: TextField {
@@ -109,6 +116,11 @@ export component PreferenceControl {
             text <=> root.text;
             accepted => {
                 root.changed();
+            }
+            changed has-focus => {
+                if !self.has-focus {
+                    root.changed();
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ pub mod links;
 pub mod markdown;
 pub mod messages;
 pub mod notes;
+pub mod preferences;
 pub mod recurrence;
 pub mod sealed;
 pub mod store;

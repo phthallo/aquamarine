@@ -2,6 +2,7 @@
 //! control needs from the field's description, and the JSON value each
 //! change saves.
 
+use aquamarine_core::preferences;
 use aquamarine_kit::{CheckOption, IconName, OptionItem, SegmentOption};
 use serde_json::{Number, Value};
 use slint::{Color, ModelRc, VecModel};
@@ -25,6 +26,29 @@ pub struct PreferenceField {
 }
 
 impl PreferenceField {
+    /// The core's description of a preference; a "timezone" lists the
+    /// zones with `value`, the saved one, among them.
+    pub fn of(field: &preferences::Field, value: &Value) -> PreferenceField {
+        let options = match field.kind {
+            "timezone" => preferences::timezone_options(value.as_str().unwrap_or_default()),
+            _ => field
+                .options
+                .iter()
+                .map(|(v, label)| (v.to_string(), label.to_string()))
+                .collect(),
+        };
+        PreferenceField {
+            key: field.key.into(),
+            label: field.label.into(),
+            kind: field.kind.into(),
+            hint: field.hint.map(String::from),
+            options,
+            min: field.min.map(|n| n as f64),
+            max: field.max.map(|n| n as f64),
+            unit: field.unit.map(String::from),
+        }
+    }
+
     pub fn control(&self) -> PreferenceKind {
         match self.kind.as_str() {
             "segment" => PreferenceKind::Segment,

@@ -14,6 +14,14 @@ use crate::{AppStore, AppWindow, DomainRow, DomainsState};
 
 /// Opens the domains dialog and reads the list.
 pub(crate) fn open(window: &AppWindow, store: Rc<AppStore>, changed: Rc<dyn Fn()>) {
+    fill(window, store, changed);
+    let g = window.global::<DomainsState>();
+    g.set_open_requests(g.get_open_requests().wrapping_add(1));
+}
+
+/// Clears the group and reads the list, for the dialog or the Workspace
+/// settings.
+pub(crate) fn fill(window: &AppWindow, store: Rc<AppStore>, changed: Rc<dyn Fn()>) {
     let domains = Rc::new(Domains {
         window: window.as_weak(),
         store,
@@ -28,7 +36,6 @@ pub(crate) fn open(window: &AppWindow, store: Rc<AppStore>, changed: Rc<dyn Fn()
     g.set_loading(true);
     domains.show();
     bind(&domains, &g);
-    g.set_open_requests(g.get_open_requests().wrapping_add(1));
     spawn(async move { domains.load().await });
 }
 
