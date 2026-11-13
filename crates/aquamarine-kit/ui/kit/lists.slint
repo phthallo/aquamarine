@@ -3,10 +3,11 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme, Device, Region, ColorPalette, TaskRowLook, CardLook, DividerStyle } from "../theme.slint";
-import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName, StaticText, PressArea, TileSize, Drag, Bevel } from "base.slint";
+import { ControlSize, Metrics, KitFocus, FocusRing, Icon, IconName, StaticText, PressArea, TileSize, Bevel } from "base.slint";
 import { Button, ButtonVariant } from "buttons.slint";
 import { CheckButton, CheckButtonStyle } from "toggles.slint";
 import { Avatar, Chip, ChipKind, LoadingRow, EmptyState, EmptyKind } from "display.slint";
+import { DragSource, DropZone, GapLine, KitDrag } from "drag.slint";
 
 // What activating a row does: `button` runs an action, `link` opens what
 // the row names, `static` rows only show something.
@@ -593,15 +594,30 @@ export component TaskRow {
 export struct SortItem {
     label: string,
     detail: string,
+    // The record, sent in `KitDrag.dropped` when the item leaves the list.
+    id: string,
 }
 
 // Items the user puts in order, by pointer drag or with Alt and the arrow
 // keys. While an item is dragged a line shows where it will land. One Tab
 // stop; the arrow keys move between items. Every item has the same size.
+//
+// With a `kind`, items can also be dragged out to a DropZone that accepts
+// that kind; with `accepts`, the list takes items from other containers.
+// Both arrive as `KitDrag.dropped` with the target's name and the gap.
+// Shift+F10 or the Menu key asks for the item's menu, where the screen
+// offers "Move to" so the keyboard can do what a drag does.
 export component SortableList {
     in property <string> label;
     in property <[SortItem]> items;
     in property <bool> horizontal;
+    // The list as a drop target: its name in `KitDrag.dropped`, the kinds
+    // it takes, and its depth among nested DropZones.
+    in property <string> name;
+    in property <string> accepts;
+    in property <int> depth: 1;
+    // The kind of its items for other DropZones; empty keeps them inside.
+    in property <string> kind;
     in property <Region> region: Region.main;
     in-out property <int> current: 0;
     // The item being dragged and the gap it would drop into (0 is before
@@ -610,14 +626,19 @@ export component SortableList {
     in-out property <int> drop: -1;
     // Move the item at `from` so it ends at `to`.
     callback moved(from: int, to: int);
+    callback menu-requested(index: int, x: length, y: length);
 
     property <TaskRowLook> look: Theme.at(root.region).task-row;
     property <ColorPalette> palette: Theme.at(root.region).palette;
     property <length> item-height: max(Theme.row + 4px, Metrics.target());
     property <length> item-width: root.horizontal ? root.width / max(1, root.items.length) : root.width;
     property <bool> back-key: root.horizontal && !Device.right-to-left;
+    // The pointer during a drag, relative to the list.
+    property <length> pointer-x;
+    property <length> pointer-y;
 
-    min-height: root.horizontal ? root.item-height : root.item-height * root.items.length;
+    // An empty list that takes drops keeps room for one item.
+    min-height: root.horizontal ? root.item-height : root.item-height * max(root.items.length, root.accepts != "" ? 1 : 0);
     preferred-height: self.min-height;
     vertical-stretch: 0;
     forward-focus: keys;
@@ -634,10 +655,15 @@ export component SortableList {
         return max(0, min(root.items.length, Math.round(at / (root.horizontal ? root.item-width : root.item-height))));
     }
 
+    function end-drag() {
+        root.dragging = -1;
+        root.drop = -1;
+    }
+
     keys := KitFocus {
         accessible-role: list;
         accessible-label: root.label;
-        accessible-description: @tr("Alt and the arrow keys move the selected item");
+        accessible-description: root.kind != "" ? @tr("Alt and the arrow keys move the selected item; its menu moves it to another place") : @tr("Alt and the arrow keys move the selected item");
         accessible-item-count: root.items.length;
         accessible-delegate-focus: root.current;
 
@@ -646,8 +672,15 @@ export component SortableList {
                 return reject;
             }
             if e.text == Key.Escape && root.dragging >= 0 {
-                root.dragging = -1;
-                root.drop = -1;
+                root.end-drag();
+                KitDrag.cancel();
+                return accept;
+            }
+            if e.text == Key.Menu || (e.text == Key.F10 && e.modifiers.shift) {
+                let along = (root.current + 0.5) * (root.horizontal ? root.item-width : root.item-height);
+                let x = root.horizontal ? (Device.right-to-left ? root.width - along : along) : root.item-width / 2;
+                let y = root.horizontal ? root.item-height / 2 : along;
+                root.menu-requested(root.current, root.absolute-position.x + x, root.absolute-position.y + y);
                 return accept;
             }
             let back = root.horizontal ? (Device.right-to-left ? Key.RightArrow : Key.LeftArrow) : Key.UpArrow;
@@ -674,9 +707,13 @@ export component SortableList {
 
         for item[i] in root.items: Rectangle {
             property <length> slot: root.horizontal ? (Device.right-to-left ? root.width - (i + 1) * root.item-width : i * root.item-width) : 0;
-            x: self.slot + (root.dragging == i ? drag.mouse-x - drag.pressed-x : 0);
-            y: root.horizontal ? 0 : i * root.item-height + (root.dragging == i ? drag.mouse-y - drag.pressed-y : 0);
+            property <bool> held: root.dragging == i && root.drop >= 0;
+            x: self.held ? root.pointer-x - drag.pressed-x : self.slot;
+            y: self.held ? root.pointer-y - drag.pressed-y : root.horizontal ? 0 : i * root.item-height;
             z: root.dragging == i ? 1 : 0;
+            // Out of the list it stays in place, and its label follows the
+            // pointer.
+            opacity: root.dragging == i && !self.held ? 0.5 : 1;
             width: root.item-width;
             height: root.item-height;
             accessible-role: list-item;
@@ -747,41 +784,64 @@ export component SortableList {
                 }
             }
 
-            drag := PressArea {
+            drag := DragSource {
+                item: { kind: root.kind, id: item.id, label: item.label };
                 pressed-down => {
                     keys.focus-by-pointer();
                     root.current = i;
                 }
-                pointer-moved => {
-                    if root.dragging != i && Drag.started(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y) {
-                        self.held = true;
-                        root.dragging = i;
-                    }
-                    if root.dragging == i {
-                        let along = root.horizontal ? (Device.right-to-left ? root.width - parent.slot - self.mouse-x : parent.slot + self.mouse-x) : i * root.item-height + self.mouse-y;
-                        root.drop = root.gap(along);
-                    }
+                menu-requested(x, y) => {
+                    root.menu-requested(i, self.absolute-position.x + x, self.absolute-position.y + y);
                 }
-                released => {
-                    if root.dragging == i && root.drop >= 0 && root.drop != i && root.drop != i + 1 {
-                        let to = root.drop > i ? root.drop - 1 : root.drop;
-                        root.moved(i, to);
-                        root.current = to;
+                dragged(x, y) => {
+                    root.dragging = i;
+                    root.pointer-x = self.absolute-position.x + x - root.absolute-position.x;
+                    root.pointer-y = self.absolute-position.y + y - root.absolute-position.y;
+                    // Items without a kind stay in the list wherever the
+                    // pointer goes.
+                    let inside = root.kind == "" || (root.pointer-x >= 0 && root.pointer-x < root.width && root.pointer-y >= 0 && root.pointer-y < root.height);
+                    let along = root.horizontal ? (Device.right-to-left ? root.width - root.pointer-x : root.pointer-x) : root.pointer-y;
+                    root.drop = inside ? root.gap(along) : -1;
+                    KitDrag.ghost = !inside;
+                }
+                drag-ended => {
+                    if root.drop >= 0 {
+                        if root.drop != i && root.drop != i + 1 {
+                            let to = root.drop > i ? root.drop - 1 : root.drop;
+                            root.moved(i, to);
+                            root.current = to;
+                        }
+                        // A drop inside the list is a move, not a drop on
+                        // a zone around it.
+                        KitDrag.cancel();
                     }
-                    root.dragging = -1;
-                    root.drop = -1;
+                    root.end-drag();
                 }
             }
         }
 
-        if root.drop >= 0: Rectangle {
-            property <length> along: root.drop * (root.horizontal ? root.item-width : root.item-height);
-            x: root.horizontal ? (Device.right-to-left ? root.width - self.along : self.along) - 1px : 4px;
-            y: root.horizontal ? 2px : self.along - 1px;
-            width: root.horizontal ? 2px : root.width - 8px;
-            height: root.horizontal ? root.item-height - 4px : 2px;
+        zone := DropZone {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            name: root.name;
+            accepts: root.accepts;
+            enabled: root.dragging < 0;
+            depth: root.depth;
+            item-size: root.horizontal ? root.item-width : root.item-height;
+            count: root.items.length;
+            horizontal: root.horizontal;
+            show-indicator: false;
+            region: root.region;
+        }
+
+        if root.drop >= 0 || zone.over: GapLine {
             z: 2;
-            background: root.palette.accent;
+            gap: root.drop >= 0 ? root.drop : zone.gap;
+            item-size: root.horizontal ? root.item-width : root.item-height;
+            horizontal: root.horizontal;
+            region: root.region;
         }
     }
 }

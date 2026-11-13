@@ -4,6 +4,7 @@ import { Theme, Device, Region, Edge, ColorPalette, NavItemLook, NavBarStyle, Ta
 import { ControlSize, Metrics, KitFocus, FocusRing, RovingGroup, Bevel, Icon, IconName, PressArea, Drag, StaticText } from "base.slint";
 import { Button, IconButton, ButtonVariant } from "buttons.slint";
 import { TextField } from "text.slint";
+import { DragSource, DropZone, KitDrag } from "drag.slint";
 
 // One tab. `count` is shown after the label, as link tabs do.
 export struct TabItem {
@@ -30,6 +31,9 @@ export struct TreeItem {
     count: string,
     disabled: bool,
     drop: DropSpot,
+    // The kind the row drags as, such as "page" or "folder"; empty rows do
+    // not drag.
+    kind: string,
 }
 
 // One button of a Toolbar. `toggle` buttons show `checked`; `group-start`
@@ -611,6 +615,9 @@ component TreeRow {
     in property <bool> renaming;
     in property <bool> tab-stop;
     in property <Region> region;
+    // What a folder row takes dropped into it, and its zone depth.
+    in property <string> accepts;
+    in property <int> depth;
     out property <bool> has-focus: focus.has-focus;
     callback chosen();
     callback toggle();
@@ -626,6 +633,7 @@ component TreeRow {
     property <bool> live: !root.item.disabled;
     property <bool> hot: root.live && press.has-hover;
     property <length> indent: 6px + root.item.depth * 14px;
+    property <bool> into: root.item.drop == DropSpot.into || folder.over;
 
     min-height: Device.touch ? 44px : 28px;
     vertical-stretch: 0;
@@ -653,6 +661,10 @@ component TreeRow {
         key-pressed(e) => {
             if root.renaming {
                 return reject;
+            }
+            if e.text == Key.Escape && press.dragging {
+                KitDrag.cancel();
+                return accept;
             }
             let ahead = Device.right-to-left ? Key.LeftArrow : Key.RightArrow;
             let back = Device.right-to-left ? Key.RightArrow : Key.LeftArrow;
@@ -692,11 +704,28 @@ component TreeRow {
             hot: root.hot;
             region: root.region;
             opacity: root.live ? 1 : 0.5;
-            background: root.item.drop == DropSpot.into ? root.palette.accent-soft : root.selected ? root.look.current-fill : root.hot ? root.look.hover-fill : transparent;
-            border-width: root.item.drop == DropSpot.into ? 2px : 0;
+            background: root.into ? root.palette.accent-soft : root.selected ? root.look.current-fill : root.hot ? root.look.hover-fill : transparent;
+            border-width: root.into ? 2px : 0;
             border-color: root.palette.accent;
 
-            press := PressArea {
+            // The middle half of a folder row; its edges belong to the
+            // Tree's zone, which puts the item before or after the row.
+            folder := DropZone {
+                x: 0;
+                width: parent.width;
+                y: parent.height / 4;
+                height: parent.height / 2;
+                name: root.item.id;
+                accepts: root.accepts;
+                enabled: root.item.expandable && root.live && KitDrag.item.id != root.item.id;
+                depth: root.depth;
+                show-indicator: false;
+                region: root.region;
+            }
+
+            press := DragSource {
+                item: { kind: root.item.kind, id: root.item.id, label: root.item.label };
+                draggable: root.item.kind != "";
                 enabled: root.live && !root.renaming;
                 pressed-down => {
                     focus.focus-by-pointer();
@@ -811,11 +840,17 @@ component TreeRow {
 // Rows for notes, folders and sections, one Tab stop. Up and Down move;
 // the forward arrow opens a folder or moves into it, the back arrow closes
 // it or moves to its parent; Enter opens a folder or the note, F2 renames.
-// The screen owns dragging rows and sets each row's `drop` while one is
-// dragged over it.
+// Rows with a `kind` drag to any DropZone that accepts it. With `accepts`,
+// the middle of a folder row takes an item into the folder (target: the
+// folder's id, index 0), and the gaps between rows take it in that place
+// (target: `name`, index: the gap among the visible rows). Both arrive as
+// `KitDrag.dropped`. A screen can still mark a row with `drop` itself.
 export component Tree {
     in property <string> label;
     in property <[TreeItem]> items;
+    in property <string> name;
+    in property <string> accepts;
+    in property <int> depth: 1;
     in property <Region> region: Region.sidebar;
     in-out property <int> selected: -1;
     // The row being renamed, or -1.
@@ -870,6 +905,8 @@ export component Tree {
                 renaming: root.renaming == i;
                 tab-stop: group.current == i;
                 region: root.region;
+                accepts: root.accepts;
+                depth: root.depth + 1;
                 changed called => {
                     if self.called {
                         group.landing = -1;
@@ -921,6 +958,20 @@ export component Tree {
                 }
             }
         }
+    }
+
+    // Rows are one height plus the 1 px spacing.
+    DropZone {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        name: root.name;
+        accepts: root.accepts;
+        depth: root.depth;
+        item-size: (Device.touch ? 44px : 28px) + 1px;
+        count: root.items.length;
+        region: root.region;
     }
 }
 

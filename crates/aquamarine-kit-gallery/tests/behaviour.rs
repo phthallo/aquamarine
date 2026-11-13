@@ -1,16 +1,18 @@
 //! Kit components driven through window events, as a platform delivers
 //! them, and read back through their accessibility properties.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use aquamarine_kit::shortcuts::{KeyEvent, Os, Registry, ScopeId, ScopeKind, SlintModifiers};
-use aquamarine_kit::{RowItem, theme};
+use aquamarine_kit::suggest::Suggestions;
+use aquamarine_kit::{OptionItem, RowItem, theme};
 use aquamarine_kit_gallery::render::{self, DESKTOP, Live, PHONE, SMALL_TILE, State};
 use aquamarine_kit_gallery::{
     ButtonStage, ChartStage, CheckboxGroupStage, CheckboxStage, DashboardStage, Device,
-    DialogStage, DropdownMenuStage, FormActionsStage, FormStage, Gallery, KitShortcuts, Menus,
-    ResizerStage, RowListStage, SegmentedStage, SwitchStage, TabsStage, TextFieldStage,
+    DialogStage, DragStage, DropdownMenuStage, FormActionsStage, FormStage, Gallery, KitDrag,
+    KitShortcuts, Menus, PickerAsyncStage, ResizerStage, RowListStage, SegmentedStage, SwitchStage,
+    TabsStage, TextFieldStage,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
@@ -699,4 +701,135 @@ fn form_actions_stack_full_width_with_save_first_when_labels_do_not_fit() {
     assert_eq!(cancel_size.width, save_size.width);
     assert_eq!(delete_size.width, save_size.width);
     assert!(save_size.width > PHONE.width as f32 / 2.0, "full width");
+}
+
+type Drops = Rc<RefCell<Vec<(String, String, i32)>>>;
+
+/// Records every `KitDrag.dropped` as (item id, target, index).
+fn record_drops(stage: &Live<DragStage>) -> Drops {
+    let drops = Drops::default();
+    let log = drops.clone();
+    stage
+        .component
+        .global::<KitDrag>()
+        .on_dropped(move |item, target, index| {
+            log.borrow_mut()
+                .push((item.id.into(), target.into(), index));
+        });
+    drops
+}
+
+/// Drags the element labelled `from` by the pointer and lets go at (x, y).
+fn drag_to(stage: &Live<DragStage>, from: &str, x: f32, y: f32) {
+    let window = stage.component.window();
+    let moved = |position| WindowEvent::PointerMoved { position };
+    let (fx, fy) = centre(&find(&stage.component, from));
+    pointer(window, moved, fx, fy);
+    let down = |position| WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    };
+    pointer(window, down, fx, fy);
+    for (px, py) in [(fx, fy + 10.0), (x, y - 4.0), (x, y)] {
+        pointer(window, moved, px, py);
+    }
+    let up = |position| WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    };
+    pointer(window, up, x, y);
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+}
+
+#[test]
+fn a_task_dropped_on_another_list_reports_the_list_and_the_gap() {
+    let stage = open!(DragStage);
+    let drops = record_drops(&stage);
+
+    // Below the middle of "Taxes", the second and last item of Later.
+    let (x, y) = centre(&find(&stage.component, "Taxes"));
+    drag_to(&stage, "Launch", x, y + 8.0);
+    assert_eq!(*drops.borrow(), [("t1".into(), "later".into(), 2)]);
+
+    let (x, y) = centre(&find(&stage.component, "Friday"));
+    drag_to(&stage, "Home", x, y);
+    assert_eq!(drops.borrow()[1], ("t2".into(), "friday".into(), 0));
+}
+
+#[test]
+fn a_zone_that_does_not_take_the_kind_refuses_the_drop() {
+    let stage = open!(DragStage);
+    let drops = record_drops(&stage);
+
+    let (x, y) = centre(&find(&stage.component, "Pages"));
+    drag_to(&stage, "Launch", x, y);
+    assert_eq!(*drops.borrow(), []);
+    assert!(
+        !stage.component.global::<KitDrag>().get_active(),
+        "the drag ended"
+    );
+}
+
+#[test]
+fn the_item_menu_moves_a_task_without_a_pointer() {
+    let stage = open!(DragStage);
+    let drops = record_drops(&stage);
+
+    press(&stage, Key::Tab);
+    press(&stage, Key::DownArrow);
+    press(&stage, Key::Menu);
+    press(&stage, Key::End);
+    press(&stage, "\n");
+    assert_eq!(*drops.borrow(), [("t2".into(), "friday".into(), 0)]);
+}
+
+#[test]
+fn a_late_answer_to_an_older_query_does_not_replace_the_newer_one() {
+    let stage = open!(PickerAsyncStage);
+    let weak = stage.component.as_weak();
+    let suggestions = Rc::new(Suggestions::new(move |on| weak.unwrap().set_searching(on)));
+    stage.component.set_found(suggestions.model());
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let source = suggestions.clone();
+    stage.component.on_query(move |text| {
+        log.borrow_mut().push((text.to_string(), source.ask()));
+    });
+    let names = |names: &[&str]| -> Vec<OptionItem> {
+        names
+            .iter()
+            .map(|name| OptionItem {
+                label: (*name).into(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    let query = |text: &str| {
+        asked
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == text)
+            .map(|(_, q)| *q)
+            .unwrap_or_else(|| panic!("no query for {text:?}"))
+    };
+
+    let window = stage.component.window();
+    press(&stage, Key::Tab);
+    type_text(window, "a");
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    type_text(window, "da");
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    // The stage's static cells show "Ada Lovelace" too.
+    let shown_before = count(&stage.component, "Ada Lovelace");
+
+    assert!(suggestions.answer(query("ada"), names(&["Ada Lovelace"])));
+    assert!(
+        !suggestions.answer(query("a"), names(&["Ada Lovelace", "Alan Turing"])),
+        "the answer to \"a\" came too late"
+    );
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    assert!(count(&stage.component, "Ada Lovelace") > shown_before);
+    assert_eq!(count(&stage.component, "Alan Turing"), 0);
+    assert!(!stage.component.get_searching());
 }

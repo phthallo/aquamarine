@@ -3,6 +3,7 @@
 
 import { Theme, Device, Region, Edge, OverlayLook, ColorPalette } from "../theme.slint";
 import { KitShortcuts } from "../shortcuts.slint";
+import { KitDrag } from "drag-state.slint";
 
 // Labels, headings, captions and other text the user does not edit. It
 // aligns to the interface direction, as `dir="rtl"` on a web page does;
@@ -62,6 +63,36 @@ export component KitWindow inherits Window {
     }
     changed height => {
         Layer.height = self.height;
+    }
+
+    @children
+
+    // The label of an item dragged between containers, by the pointer.
+    if KitDrag.active && KitDrag.ghost: Rectangle {
+        x: KitDrag.x + 12px;
+        y: KitDrag.y + 12px;
+        width: min(ghost-text.preferred-width + 20px, 280px);
+        height: ghost-text.preferred-height + 10px;
+        border-radius: Theme.main.overlay.radius;
+        background: Theme.main.overlay.fill;
+        border-width: 1px;
+        border-color: Theme.main.palette.accent;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000033;
+        accessible-role: none;
+
+        ghost-text := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: KitDrag.item.label;
+            font-family: Theme.font-family;
+            font-size: Theme.font-size - 1px;
+            color: Theme.main.palette.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
     }
 }
 

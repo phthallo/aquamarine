@@ -3,6 +3,8 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 
 use image::RgbImage;
 use slint::{ComponentHandle, LogicalPosition, PlatformError};
@@ -113,6 +115,7 @@ catalog! {
     "select" => SelectStage, 140.0;
     "date-field" => DateFieldStage, 140.0;
     "picker" => PickerStage, 140.0;
+    "picker-async" => PickerAsyncStage with fill_slow_picker, 240.0;
     "chip-input" => ChipInputStage, 160.0;
     "image-input" => ImageInputStage, 160.0;
     "field" => FieldStage, 200.0;
@@ -144,6 +147,7 @@ catalog! {
     "row-list" => RowListStage, 276.0;
     "task-row" => TaskRowStage, 120.0;
     "sortable-list" => SortableListStage, 176.0;
+    "drag" => DragStage, 176.0;
     "settings-row" => SettingsRowStage, 160.0;
     "secret-display" => SecretDisplayStage, 140.0;
     "table" => TableStage, 260.0;
@@ -170,6 +174,36 @@ catalog! {
     "note-editor" => NoteEditorStage with fill_editors, 0.0;
     "note-editor-source" => NoteEditorStage with fill_source_editors, 0.0;
     "extension" => ExtensionStage with fill_extension, 0.0;
+}
+
+/// Answers each query after 600 ms with the names that contain it.
+fn fill_slow_picker(stage: &crate::PickerAsyncStage) {
+    use aquamarine_kit::OptionItem;
+    use aquamarine_kit::suggest::Suggestions;
+
+    const NAMES: [&str; 4] = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Hedy Lamarr"];
+    let weak = stage.as_weak();
+    let suggestions = Rc::new(Suggestions::new(move |on| {
+        if let Some(stage) = weak.upgrade() {
+            stage.set_searching(on);
+        }
+    }));
+    stage.set_found(suggestions.model());
+    stage.on_query(move |text| {
+        let query = suggestions.ask();
+        let text = text.to_lowercase();
+        let suggestions = suggestions.clone();
+        slint::Timer::single_shot(Duration::from_millis(600), move || {
+            let found = NAMES
+                .iter()
+                .filter(|name| name.to_lowercase().contains(&text))
+                .map(|name| OptionItem {
+                    label: (*name).into(),
+                    ..Default::default()
+                });
+            suggestions.answer(query, found);
+        });
+    });
 }
 
 fn fill_extension(stage: &crate::ExtensionStage) {

@@ -391,7 +391,9 @@ component SuggestKeys {
 }
 
 // A text field with suggestions from a source such as notes. The screen
-// answers `query` by setting `suggestions`.
+// answers `query` by setting `suggestions`, at once or later, with
+// `searching` set until the answer arrives; `aquamarine_kit::suggest`
+// keeps a late answer to an older query from replacing a newer one.
 export component Picker {
     in property <string> label;
     in property <bool> hide-label;
@@ -616,6 +618,7 @@ component ChipView {
 // Chips with a text input for adding more: free text with suggestions
 // (tags), a fixed set of options (choices) or records with icons. Backspace
 // in the empty input marks the last chip, and a second Backspace removes it.
+// Suggestions arrive as for a Picker.
 export component ChipInput {
     in property <string> label;
     in property <bool> hide-label;

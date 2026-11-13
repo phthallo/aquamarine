@@ -3,7 +3,7 @@
 // state flags and the cell to focus), then renders hover, pressed and focus
 // one cell at a time.
 
-import { Theme, Device, Region, KitText, KitEditor, KitExtensions } from "@aquamarine_kit";
+import { Theme, Device, Region, KitText, KitEditor, KitExtensions, DragItem, KitDrag } from "@aquamarine_kit";
 import {
     StaticText, KitWindow, KitRegion, ControlSize, IconName, TileSize, TextKind, Collapse, Action, OptionItem, PressArea, KitShortcuts,
     MenuKind, MenuEntry, ToastKind, Dialog, ConfirmDialog, Drawer, LauncherList, Popover, DropdownMenu, ContextMenu, Toast,
@@ -20,8 +20,10 @@ import {
 } from "@kit/kit.slint";
 import { Icon, Layer } from "@kit/kit/base.slint";
 import { MenuBody } from "@kit/kit/overlays.slint";
+import { SuggestionList } from "@kit/kit/options.slint";
+import { DropZone } from "@kit/kit/drag.slint";
 
-export { Theme, Device, KitText, KitShortcuts, KitEditor, KitExtensions }
+export { Theme, Device, KitText, KitShortcuts, KitEditor, KitExtensions, KitDrag }
 
 export global Gallery {
     in property <length> cell-width: 360px;
@@ -692,6 +694,54 @@ export component PickerStage inherits Stage {
         fill: true;
         take-focus => { c2.focus(); }
         c2 := Picker { label: "Assignee"; required: true; show-problems: true; suggestions: root.people; enabled: Gallery.enabled; }
+    }
+}
+
+// A Picker whose suggestions arrive later from Rust, and the states of its
+// list while they do.
+export component PickerAsyncStage inherits Stage {
+    in property <[OptionItem]> found;
+    in property <bool> searching;
+    callback query(text: string);
+
+    property <[OptionItem]> people: [{ label: "Ada Lovelace", detail: "Team" }, { label: "Grace Hopper" }];
+
+    Cell {
+        index: 0;
+        caption: "slow source";
+        fill: true;
+        take-focus => {
+            c0.focus();
+            c0.open-suggestions();
+        }
+        c0 := Picker {
+            label: "Assignee";
+            placeholder: "Type a name";
+            suggestions: root.found;
+            searching: root.searching;
+            enabled: Gallery.enabled;
+            query(text) => {
+                root.query(text);
+            }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "searching, nothing yet";
+        fill: true;
+        SuggestionList { label: "Assignee"; searching: true; }
+    }
+    Cell {
+        index: 2;
+        caption: "searching, last results kept";
+        fill: true;
+        SuggestionList { label: "Assignee"; items: root.people; searching: true; }
+    }
+    Cell {
+        index: 3;
+        caption: "answered, nothing found";
+        fill: true;
+        SuggestionList { label: "Assignee"; }
     }
 }
 
@@ -1991,6 +2041,98 @@ export component SortableListStage inherits Stage {
             horizontal: true;
             drop: 1;
             items: [{ label: "To do" }, { label: "Doing" }, { label: "Done" }];
+        }
+    }
+}
+
+// A day or a folder: a DropZone with a caption.
+component DropBox inherits VerticalLayout {
+    in property <string> name;
+    in property <string> accepts;
+    in property <string> text;
+    DropZone {
+        name: root.name;
+        accepts: root.accepts;
+        Rectangle {
+            height: 96px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.main.palette.line;
+            StaticText {
+                text: root.text;
+                color: Theme.main.palette.ink-2;
+            }
+        }
+    }
+}
+
+// Tasks dragged between two lists and a day; the pages zone refuses them.
+// The item menu moves the selected task without a pointer.
+export component DragStage inherits Stage {
+    property <DragItem> moving;
+
+    Cell {
+        index: 0;
+        caption: "now: kind task, takes task";
+        fill: true;
+        take-focus => { now.focus(); }
+        now := SortableList {
+            label: "Now";
+            name: "now";
+            kind: "task";
+            accepts: "task";
+            items: [{ id: "t1", label: "Launch" }, { id: "t2", label: "Home" }, { id: "t3", label: Words.german }];
+            menu-requested(i, x, y) => {
+                root.moving = { kind: "task", id: now.items[i].id, label: now.items[i].label };
+                menu.show-at(x, y);
+            }
+        }
+    }
+    Cell {
+        index: 1;
+        caption: "later: takes task, gap line";
+        fill: true;
+        take-focus => { later.focus(); }
+        later := SortableList {
+            label: "Later";
+            name: "later";
+            kind: "task";
+            accepts: "task";
+            items: [{ id: "t4", label: "Garden" }, { id: "t5", label: "Taxes" }];
+        }
+    }
+    Cell {
+        index: 2;
+        caption: "day: takes task";
+        fill: true;
+        DropBox { name: "friday"; accepts: "task"; text: "Friday"; }
+    }
+    Cell {
+        index: 3;
+        caption: "folder: takes page only";
+        fill: true;
+        DropBox { name: "pages"; accepts: "page"; text: "Pages"; }
+    }
+
+    menu := ContextMenu {
+        label: "Task";
+        items: [
+            { id: "later", label: "Move to Later" },
+            { id: "friday", label: "Move to Friday" },
+        ];
+        chosen(id) => {
+            KitDrag.move-to(root.moving, id, 0);
+        }
+    }
+
+    // The render shows "Launch" mid-drag over the second gap of Later.
+    Timer {
+        interval: 1ms;
+        running: Gallery.auto-open;
+        triggered => {
+            self.running = false;
+            now.dragging = 0;
+            KitDrag.start({ kind: "task", id: "t1", label: "Launch" }, later.absolute-position.x + 60px, later.absolute-position.y + later.height - 8px);
         }
     }
 }

@@ -533,7 +533,8 @@ export component Select {
 
 // Suggestions under a Picker or ChipInput. Drawn in the page, not in a
 // popup window: a popup would take keyboard focus from the text the person
-// is typing.
+// is typing. While `searching`, the last results stay, with dots above
+// them, until the new ones arrive.
 export component SuggestionList {
     in property <string> label;
     in property <[OptionItem]> items;
@@ -550,6 +551,7 @@ export component SuggestionList {
 
     accessible-role: list;
     accessible-label: root.label;
+    accessible-description: root.searching ? @tr("Searching") : "";
 
     OverlaySurface {
         region: root.region;
@@ -558,6 +560,15 @@ export component SuggestionList {
         VerticalLayout {
             padding-top: 4px;
             padding-bottom: 4px;
+
+            if root.searching && root.items.length > 0: Rectangle {
+                height: 16px;
+                LoadingDots {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    color: root.palette.ink-3;
+                }
+            }
 
             for item[i] in root.items: OptionRow {
                 height: root.row-height;
