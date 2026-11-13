@@ -35,6 +35,7 @@ pub(crate) enum Action {
     OpenTask(String),
     /// Starts a focus session, or stops the running one.
     Focus,
+    AskAi,
 }
 
 #[derive(Clone)]
@@ -131,6 +132,7 @@ fn run(state: &Rc<AppState>, action: Action) {
         Action::Sync => shell::sync(state),
         Action::Capture => shell::open_capture(state),
         Action::Notifications => notifications::open(state),
+        Action::AskAi => shell::ask_ai(state, false),
         Action::Focus => {
             let Some(cx) = shell::context(state) else {
                 return;
@@ -220,6 +222,17 @@ fn commands(state: &Rc<AppState>) -> Vec<Row> {
         ),
         Row::new("Sync now", "Do", IconName::ArrowRight, Action::Sync).keys("sync.now"),
     ]);
+    let ai = state
+        .store()
+        .and_then(|store| store.me())
+        .is_some_and(|me| me.user.ai_enabled);
+    if ai {
+        rows.push(
+            Row::new("Ask AI", "Do", IconName::Search, Action::AskAi)
+                .keys("ai.ask")
+                .aliases(&["assistant"]),
+        );
+    }
     rows
 }
 

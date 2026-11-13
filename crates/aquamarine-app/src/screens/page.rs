@@ -127,6 +127,14 @@ impl Shown for Opened {
     fn changed(&self, events: &[Event]) {
         self.0.store_changed(events);
     }
+
+    fn selection(&self) -> String {
+        let page = &self.0;
+        page.editor
+            .get()
+            .and_then(|editor| page.host.update(editor, |e| e.selected_text()))
+            .unwrap_or_default()
+    }
 }
 
 impl Drop for Opened {

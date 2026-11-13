@@ -21,8 +21,8 @@ use crate::route::{NAV, Route};
 use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
 use crate::{
-    AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState, SyncTone,
-    SystemClock, capture, gate,
+    AiBarState, AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState,
+    SyncTone, SystemClock, capture, gate,
 };
 
 /// Where the sidebar width is kept on this device.
@@ -157,6 +157,12 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
     ));
     handles.push(bind(ScopeId::GLOBAL, "sync.now", on(sync)));
     handles.push(bind(ScopeId::GLOBAL, "capture.open", on(open_capture)));
+    handles.push(bind(ScopeId::GLOBAL, "ai.ask", on(|s| ask_ai(s, false))));
+    handles.push(bind(
+        ScopeId::GLOBAL,
+        "ai.ask-selection",
+        on(|s| ask_ai(s, true)),
+    ));
     for ((route, _), action) in NAV.iter().zip(GO_ACTIONS) {
         let weak = Rc::downgrade(state);
         let route = route.clone();
@@ -218,6 +224,21 @@ fn bind_shortcuts(state: &Rc<AppState>, window: &AppWindow) {
 pub(crate) fn open_capture(state: &Rc<AppState>) {
     if let Some(cx) = context(state) {
         capture::open(&cx);
+    }
+}
+
+/// Opens the AI bar on the current route, with the screen's selected text
+/// when `with_selection`.
+pub(crate) fn ask_ai(state: &AppState, with_selection: bool) {
+    let selection = with_selection
+        .then(|| state.shell.shown.borrow().as_ref().map(|s| s.selection()))
+        .flatten()
+        .unwrap_or_default();
+    let route = state.shell.route.borrow().path();
+    if let Some(window) = state.window.upgrade() {
+        window
+            .global::<AiBarState>()
+            .invoke_open(route.into(), selection.into());
     }
 }
 

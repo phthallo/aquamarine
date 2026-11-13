@@ -13,6 +13,7 @@ import { CaptureHost, CaptureState } from "capture/capture.slint";
 import { TagMenuHost, TagMenuState } from "tag_menu.slint";
 import { PublishHost, PublishState, CheckLine } from "publish/publish.slint";
 import { DomainsHost, DomainsState, DomainRow } from "publish/domains.slint";
+import { AiBarHost, AiBarState, AiRunRow, AiActionRow } from "ai_bar/ai_bar.slint";
 
 export { Theme, Device, KitText, KitDrag, KitEditor, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
 // The shared fields' globals and the types `aquamarine_app::fields` fills.
@@ -23,6 +24,7 @@ export { PaletteState, PaletteRow } from "palette.slint";
 export { NotificationsState } from "notifications.slint";
 export { TagMenuState }
 export { PublishState, CheckLine, DomainsState, DomainRow }
+export { AiBarState, AiRunRow, AiActionRow }
 export { TaskViewsState } from "task_views/views.slint";
 export { Date, Time, ChipItem, Swatch } from "@kit/kit.slint";
 export { PreferenceKind } from "fields/preference.slint";
@@ -68,5 +70,8 @@ export component AppWindow inherits KitWindow {
     }
     PublishHost { }
     DomainsHost { }
+    AiBarHost {
+        window-height: root.height;
+    }
     ConfirmHost { }
 }

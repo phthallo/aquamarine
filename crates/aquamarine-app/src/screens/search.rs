@@ -330,7 +330,7 @@ fn task_row(task: &Task, projects: &[Project], today: Day) -> FoundTask {
 
 /// The answer's Markdown as headings and paragraphs of plain text, list
 /// items as "• " lines. Markup is dropped, never drawn as HTML.
-fn blocks(markdown: &str) -> Vec<AnswerBlock> {
+pub(crate) fn blocks(markdown: &str) -> Vec<AnswerBlock> {
     let mut blocks = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
     let flush = |paragraph: &mut Vec<&str>, blocks: &mut Vec<AnswerBlock>| {

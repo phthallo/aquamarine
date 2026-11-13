@@ -3,6 +3,7 @@
 
 slint::include_modules!();
 
+mod ai_bar;
 pub mod api;
 mod capture;
 mod drops;
@@ -122,6 +123,7 @@ impl App {
         task_editor::connect(&state, &window);
         capture::connect(&state, &window);
         tag_menu::connect(&state, &window);
+        ai_bar::connect(&state, &window);
         window.show()?;
         gate::start(&state);
         Ok(App {

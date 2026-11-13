@@ -379,7 +379,7 @@ fn start_github(state: &Rc<AppState>) {
     });
 }
 
-async fn sleep(duration: Duration) {
+pub(crate) async fn sleep(duration: Duration) {
     let (tx, rx) = futures_channel::oneshot::channel::<()>();
     Timer::single_shot(duration, move || {
         let _ = tx.send(());

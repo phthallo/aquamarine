@@ -34,6 +34,7 @@ pub(crate) use settings::TABS as SETTINGS_TABS;
 pub(crate) use focus::{
     is_running as focus_running, start as start_focus, start_now as focus_now, stop as stop_focus,
 };
+pub(crate) use search::blocks as markdown_blocks;
 
 /// What a screen gets when its route opens.
 #[derive(Clone)]
@@ -56,6 +57,11 @@ pub struct Context {
 pub trait Shown {
     /// The store's events since the last call, after a sync or a write.
     fn changed(&self, _events: &[Event]) {}
+
+    /// The text selected on the screen, for the AI bar's context.
+    fn selection(&self) -> String {
+        String::new()
+    }
 }
 
 pub type Open = fn(&Context, &Route) -> Box<dyn Shown>;

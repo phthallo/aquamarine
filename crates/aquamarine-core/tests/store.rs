@@ -7,7 +7,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use aquamarine_core::api::ai::Action;
+use aquamarine_core::api::ai::{Action, NewRun, RunContext};
 use aquamarine_core::api::calendar::{CalendarDay, EventContent, EventInput};
 use aquamarine_core::api::pages::{FoundTitle, PublicationInput};
 use aquamarine_core::api::tasks::TaskInput;
@@ -1061,6 +1061,71 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
     assert_eq!(location.as_deref(), Some("High Street"));
     assert_eq!(meeting_url, None);
     assert_eq!(record_refs, ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"]);
+}
+
+#[test]
+fn an_ai_run_sends_its_prompt_conversation_and_context_and_a_refusal_keeps_the_servers_message() {
+    let world = World::new();
+    let store = world.signed_in();
+    let mut running = fixture("ai_runs_show")["response"].clone();
+    running["status"] = json!("running");
+    running["reply"] = Value::Null;
+    world.server.answer("POST /ai/runs", 202, running);
+    world.server.answer(
+        "POST /ai/runs",
+        422,
+        json!({ "error": "Add an AI provider in Settings > AI first." }),
+    );
+    let run = NewRun {
+        prompt: "Add watering".into(),
+        conversation_id: Some("5aab2e3f-1407-4a20-8056-94e7f5d21b5b".into()),
+        context: Some(RunContext {
+            selection: Some("Water the beds".into()),
+            page_id: Some(IDEAS.into()),
+            screen: Some("page".into()),
+            ..RunContext::default()
+        }),
+    };
+
+    let started = block_on(store.start_ai_run(&run)).unwrap();
+    let refused = block_on(store.start_ai_run(&run)).unwrap_err();
+
+    assert_eq!(started.status, "running");
+    assert_eq!(
+        body(&world.server.sent_to("POST /ai/runs")[0]),
+        json!({
+            "prompt": "Add watering",
+            "conversation_id": "5aab2e3f-1407-4a20-8056-94e7f5d21b5b",
+            "context": { "selection": "Water the beds", "page_id": IDEAS, "screen": "page" },
+        })
+    );
+    assert_eq!(refused.status, 422);
+    assert_eq!(
+        refused.message,
+        "Add an AI provider in Settings > AI first."
+    );
+}
+
+#[test]
+fn skipping_an_action_already_decided_answers_the_action_as_it_is_now() {
+    let world = World::new();
+    let store = world.signed_in();
+    let mut applied: Action =
+        serde_json::from_value(fixture("ai_actions_apply")["response"].clone()).unwrap();
+    applied.status = "applied".into();
+    let path = format!("POST /ai/actions/{}/reject", applied.id);
+    world.server.answer(
+        &path,
+        409,
+        json!({ "error": "This change was already applied.", "action": applied }),
+    );
+
+    let conflict = block_on(store.reject_ai_action(&applied.id))
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(conflict.error, "This change was already applied.");
+    assert_eq!(conflict.action.status, "applied");
 }
 
 fn new_event(title: &str, starts_at: &str, ends_at: &str) -> Write {
