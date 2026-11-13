@@ -3,6 +3,7 @@
 //! Nothing here needs a Slint window; `view` connects it to one.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -46,6 +47,29 @@ pub struct ItemView {
     /// A pill label's top inside the pill, and its style.
     pub text_y: f32,
     pub text_style: TextStyle,
+}
+
+/// Where an image the note shows is, as the app reported it with
+/// [`NoteEditor::set_image_status`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageStatus {
+    Loading,
+    /// Loaded, with its size in pixels.
+    Ready {
+        width: f32,
+        height: f32,
+    },
+    Failed,
+}
+
+/// An image line drawn as its image, or as a placeholder with its alt text
+/// while the image is loading or failed to load.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageView {
+    pub rect: Rect,
+    pub src: String,
+    pub alt: String,
+    pub status: ImageStatus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +139,9 @@ pub struct NoteEditor {
     drag: Option<Drag>,
     pending: Option<hidden::Pending>,
     link_listener: Option<LinkListener>,
+    images: HashMap<String, ImageStatus>,
+    /// Image sources shown but not yet asked of the app.
+    image_requests: Vec<String>,
 }
 
 impl NoteEditor {
@@ -161,6 +188,8 @@ impl NoteEditor {
             drag: None,
             pending: None,
             link_listener: None,
+            images: HashMap::new(),
+            image_requests: Vec::new(),
         };
         let first = editor.doc.paras[0].first_stop();
         editor.anchor = first;
@@ -322,6 +351,7 @@ impl NoteEditor {
         self.upstream = false;
         self.goal_x = None;
         self.history.borrow_mut().seal();
+        self.reveal_images();
     }
 
     pub fn select_all(&mut self) {
@@ -329,6 +359,7 @@ impl NoteEditor {
         self.set_selection(0, end);
         // All of it, hidden syntax at either end included.
         (self.anchor, self.focus) = (0, end);
+        self.reveal_images();
     }
 
     // ---- layout ----
@@ -345,6 +376,29 @@ impl NoteEditor {
         self.stamp += 1;
         let width = self.text_width();
         let p = &self.doc.paras[i];
+        if let Some(image) = &p.image
+            && i != self.doc.para_of(self.focus)
+        {
+            let requests = &mut self.image_requests;
+            let status = *self.images.entry(image.src.clone()).or_insert_with(|| {
+                requests.push(image.src.clone());
+                ImageStatus::Loading
+            });
+            let (w, h) = match status {
+                ImageStatus::Ready {
+                    width: iw,
+                    height: ih,
+                } if iw > 0.0 && ih > 0.0 => {
+                    let w = iw.min(width);
+                    (w, (w * ih / iw).round())
+                }
+                _ => (
+                    width,
+                    (self.fonts.line_height(Block::Body) * layout::IMAGE_PLACEHOLDER_LINES).round(),
+                ),
+            };
+            return self.shaper.image_block(w, h, self.stamp);
+        }
         let has_preedit = !self.preedit.is_empty() && i == self.doc.para_of(self.focus);
         let preedit = has_preedit.then(|| {
             let (d, after) = p.to_disp(self.focus - p.start);
@@ -373,6 +427,64 @@ impl NoteEditor {
         for l in &mut self.layouts[from..] {
             l.y = y;
             y += l.h;
+        }
+    }
+
+    /// Lays out the image line under the caret as its Markdown, and every
+    /// other image line as its image.
+    fn reveal_images(&mut self) {
+        let f = self.doc.para_of(self.focus);
+        let stale: Vec<usize> = (0..self.layouts.len())
+            .filter(|&i| {
+                self.doc.paras[i].image.is_some() && self.layouts[i].image.is_some() == (i == f)
+            })
+            .collect();
+        for &i in &stale {
+            self.layouts[i] = self.build(i);
+        }
+        if let Some(&first) = stale.first() {
+            self.restack(first);
+        }
+    }
+
+    /// Image sources the note shows that the app has not been asked for;
+    /// each is returned once. The app loads them, from the workspace or
+    /// the network and decrypting as needed, and answers with
+    /// [`Self::set_image_status`]. The editor never reads them itself.
+    pub fn take_image_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.image_requests)
+    }
+
+    /// Sets the state of the image at `src`; a loaded image's height comes
+    /// from its aspect ratio at up to its own width.
+    pub fn set_image_status(&mut self, src: &str, status: ImageStatus) {
+        if self.images.get(src) == Some(&status) {
+            return;
+        }
+        self.images.insert(src.to_string(), status);
+        let shown: Vec<usize> = (0..self.layouts.len())
+            .filter(|&i| {
+                self.layouts[i].image.is_some()
+                    && self.doc.paras[i]
+                        .image
+                        .as_ref()
+                        .is_some_and(|m| m.src == src)
+            })
+            .collect();
+        for &i in &shown {
+            self.layouts[i] = self.build(i);
+        }
+        if let Some(&first) = shown.first() {
+            self.restack(first);
+        }
+    }
+
+    /// Where an image of width `w` starts, from the text's start edge.
+    fn image_x(&self, w: f32) -> f32 {
+        if self.right_to_left {
+            self.text_width() - w
+        } else {
+            0.0
         }
     }
 
@@ -439,6 +551,7 @@ impl NoteEditor {
         }
         self.upstream = false;
         self.goal_x = None;
+        self.reveal_images();
     }
 
     /// Applies an edit made elsewhere, such as by the app, as one undo step.
@@ -1081,6 +1194,10 @@ impl NoteEditor {
         let p = &self.doc.paras[i];
         let l = &self.layouts[i];
         let rel = self.focus - p.start;
+        if let Some((w, _)) = l.image {
+            let x = self.image_x(w);
+            return (if rel > 0 { x + w } else { x }, 0);
+        }
         let (mut d, after) = p.to_disp(rel);
         if let Some(r) = &l.preedit {
             d = r.end;
@@ -1118,6 +1235,10 @@ impl NoteEditor {
     fn hit_para(&self, i: usize, x: f32, y: f32) -> (usize, bool) {
         let p = &self.doc.paras[i];
         let l = &self.layouts[i];
+        if let Some((w, _)) = l.image {
+            let after = x > self.image_x(w) + w / 2.0;
+            return (p.start + if after { p.len } else { 0 }, false);
+        }
         let line = l.line_at(y);
         for pl in l.placed.iter().filter(|pl| pl.line == line) {
             if x >= pl.x
@@ -1262,6 +1383,7 @@ impl NoteEditor {
                 self.drag = Some(Drag::Paragraphs(r));
             }
         }
+        self.reveal_images();
     }
 
     /// The pointer moved with the button held. Outside the viewport it
@@ -1289,6 +1411,7 @@ impl NoteEditor {
                 self.upstream = up;
             }
         }
+        self.reveal_images();
     }
 
     pub fn pointer_up(&mut self) {
@@ -1308,6 +1431,7 @@ impl NoteEditor {
 
     /// Scrolls so the caret is in view.
     pub fn reveal_caret(&mut self) {
+        self.reveal_images();
         let c = self.caret();
         let margin = (self.height / 8.0).min(c.h * 2.0);
         if c.y - margin < self.scroll {
@@ -1407,6 +1531,17 @@ impl NoteEditor {
             let p = &self.doc.paras[i];
             let l = &self.layouts[i];
             let oy = l.y + l.top;
+            if let Some((w, h)) = l.image {
+                if r.start < p.end() && r.end > p.start {
+                    out.push(Rect {
+                        x: pad + self.image_x(w),
+                        y: oy + layout::IMAGE_GAP,
+                        w,
+                        h,
+                    });
+                }
+                continue;
+            }
             let a = if i == i0 {
                 p.to_disp(r.start - p.start).0
             } else {
@@ -1580,6 +1715,36 @@ impl NoteEditor {
                     text_style,
                 });
             }
+        }
+        out
+    }
+
+    /// The image lines near the viewport drawn as their images.
+    pub fn images(&self) -> Vec<ImageView> {
+        let pad = self.padding();
+        let mut out = Vec::new();
+        for (i, l) in self.layouts.iter().enumerate() {
+            let (Some((w, h)), Some(image)) = (l.image, &self.doc.paras[i].image) else {
+                continue;
+            };
+            if !self.near_viewport(i) {
+                continue;
+            }
+            out.push(ImageView {
+                rect: Rect {
+                    x: pad + self.image_x(w),
+                    y: l.y + l.top + layout::IMAGE_GAP,
+                    w,
+                    h,
+                },
+                src: image.src.clone(),
+                alt: image.alt.clone(),
+                status: self
+                    .images
+                    .get(&image.src)
+                    .copied()
+                    .unwrap_or(ImageStatus::Loading),
+            });
         }
         out
     }

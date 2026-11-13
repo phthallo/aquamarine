@@ -78,6 +78,13 @@ pub(crate) enum Seg {
     },
 }
 
+/// A line that holds only a Markdown image, `![alt](src)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ImageLine {
+    pub alt: String,
+    pub src: String,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Para {
     pub start: usize,
@@ -85,8 +92,12 @@ pub(crate) struct Para {
     pub fence_in: Fence,
     pub fence_out: Fence,
     pub block: Block,
-    /// Shown as raw Markdown, in source mode.
+    /// Shown as raw Markdown: every line in source mode, and an image line
+    /// while it is not drawn as its image.
     pub source: bool,
+    /// In normal mode, the image the line is drawn as when the caret is on
+    /// another line.
+    pub image: Option<ImageLine>,
     pub disp: String,
     pub segs: Vec<Seg>,
     /// Inline style flags for each display byte.
@@ -102,13 +113,17 @@ pub(crate) struct Para {
 impl Para {
     fn parse(line: &str, start: usize, index: usize, fence_in: Fence, source: bool) -> Para {
         let (block, fence_out) = classify(line, index, fence_in);
+        let image = (!source && block == Block::Body)
+            .then(|| image_line(line))
+            .flatten();
         let mut para = Para {
             start,
             len: line.len(),
             fence_in,
             fence_out,
             block,
-            source,
+            source: source || image.is_some(),
+            image,
             disp: String::new(),
             segs: Vec::new(),
             flags: Vec::new(),
@@ -116,7 +131,7 @@ impl Para {
             links: Vec::new(),
             lead: 0,
         };
-        if source || matches!(block, Block::Code | Block::Frontmatter) {
+        if para.source || matches!(block, Block::Code | Block::Frontmatter) {
             para.segs.push(Seg::Text {
                 src: 0..line.len(),
                 disp: 0,
@@ -483,6 +498,26 @@ fn task_marker(line: &str) -> Option<(usize, bool)> {
     let mark = matches!(b[3], b' ' | b'x' | b'X');
     (bullet && b[1] == b' ' && b[2] == b'[' && mark && b[4] == b']' && b[5] == b' ')
         .then_some((at, b[3] != b' '))
+}
+
+fn image_line(line: &str) -> Option<ImageLine> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("![") || !trimmed.ends_with(')') {
+        return None;
+    }
+    let doc = markdown::parse(line);
+    let [link] = doc.markdown_links() else {
+        return None;
+    };
+    let start = line.len() - line.trim_start().len();
+    if !link.image || link.url.is_empty() || link.range != (start..start + trimmed.len()) {
+        return None;
+    }
+    let close = trimmed.rfind("](")?;
+    Some(ImageLine {
+        alt: trimmed.get(2..close)?.to_string(),
+        src: link.url.clone(),
+    })
 }
 
 type Items = Vec<(Range<usize>, ItemKind, String)>;

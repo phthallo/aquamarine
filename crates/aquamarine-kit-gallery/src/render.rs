@@ -117,7 +117,7 @@ catalog! {
     "picker" => PickerStage, 140.0;
     "picker-async" => PickerAsyncStage with fill_slow_picker, 240.0;
     "chip-input" => ChipInputStage, 160.0;
-    "image-input" => ImageInputStage, 160.0;
+    "image-input" => ImageInputStage with crate::editor_stage::fill_image_input, 160.0;
     "field" => FieldStage, 200.0;
     "form" => FormStage, 360.0;
     "form-actions" => FormActionsStage, 120.0;
@@ -173,6 +173,7 @@ catalog! {
     "notice" => NoticeStage, 120.0;
     "note-editor" => NoteEditorStage with fill_editors, 0.0;
     "note-editor-source" => NoteEditorStage with fill_source_editors, 0.0;
+    "note-editor-images" => NoteImagesStage with fill_image_editor, 0.0;
     "extension" => ExtensionStage with fill_extension, 0.0;
 }
 
@@ -214,6 +215,10 @@ fn fill_extension(stage: &crate::ExtensionStage) {
 fn fill_editors(stage: &crate::NoteEditorStage) {
     // The host lives on in the KitEditor callbacks.
     crate::editor_stage::fill(stage);
+}
+
+fn fill_image_editor(stage: &crate::NoteImagesStage) {
+    crate::editor_stage::fill_images(stage);
 }
 
 fn fill_source_editors(stage: &crate::NoteEditorStage) {

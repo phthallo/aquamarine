@@ -205,6 +205,55 @@ export component NoteEditor {
                     }
                 }
 
+                // Under the selection, so a selected image shows it.
+                for im in root.view.images: Rectangle {
+                    x: im.x;
+                    y: im.y;
+                    width: im.w;
+                    height: im.h;
+                    border-radius: 6px;
+                    border-width: im.state == 1 ? 0 : 1px;
+                    border-color: root.palette.line;
+                    background: im.state == 1 ? transparent : root.palette.surface;
+                    clip: true;
+                    accessible-role: image;
+                    accessible-label: im.alt;
+
+                    if im.state == 1: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: im.source;
+                        image-fit: fill;
+                        accessible-role: none;
+                    }
+                    if im.state != 1: VerticalLayout {
+                        alignment: center;
+                        padding: 12px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon {
+                                name: IconName.image;
+                                color: root.palette.ink-3;
+                                size: 24px;
+                            }
+                        }
+                        if im.alt != "": Text {
+                            text: im.alt;
+                            color: root.palette.ink-2;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                            accessible-role: none;
+                        }
+                        if im.state == 2: Text {
+                            text: @tr("Image not available");
+                            color: root.palette.ink-3;
+                            horizontal-alignment: center;
+                            accessible-role: none;
+                        }
+                    }
+                }
+
                 for m in root.view.marks: Rectangle {
                     x: m.x;
                     y: m.y;

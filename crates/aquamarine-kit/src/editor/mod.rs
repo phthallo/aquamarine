@@ -8,6 +8,11 @@
 //!
 //! The Slint `NoteEditor` component in `ui/kit/editor.slint` draws the
 //! runs the layout produced; [`EditorHost`] connects the two.
+//!
+//! A line that holds only `![alt](src)` is drawn as the image while the
+//! caret is on another line. The editor never loads images: it asks the app
+//! for each `src` ([`EditorHost::on_image_request`]), and the app answers
+//! with the decoded image ([`EditorHost::set_image`]).
 
 mod doc;
 mod history;
@@ -19,6 +24,8 @@ mod view;
 pub use doc::ItemKind;
 pub use history::{Edit, EditKind, History, Step};
 pub use layout::Run;
-pub use note::{ItemView, KeyOutcome, Motion, NoteEditor, Rect, SharedHistory};
+pub use note::{
+    ImageStatus, ImageView, ItemView, KeyOutcome, Motion, NoteEditor, Rect, SharedHistory,
+};
 pub use style::{EditorFonts, TextStyle, Tone};
 pub use view::EditorHost;

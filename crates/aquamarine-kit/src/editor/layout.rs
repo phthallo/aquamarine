@@ -65,7 +65,15 @@ pub(crate) struct ParaLayout {
     pub h: f32,
     /// Changes whenever the layout is rebuilt; the Slint models compare it.
     pub stamp: u64,
+    /// For an image line drawn as its image, the image's width and height;
+    /// the layout then has no text.
+    pub image: Option<(f32, f32)>,
 }
+
+/// Space above and below an image.
+pub(crate) const IMAGE_GAP: f32 = 8.0;
+/// The height of an image that has not loaded, in body lines.
+pub(crate) const IMAGE_PLACEHOLDER_LINES: f32 = 4.0;
 
 /// Label size and padding of a reference pill, relative to the body size.
 pub(crate) const PILL_TEXT: f32 = 0.85;
@@ -239,6 +247,33 @@ impl Shaper {
             top,
             h: top + height,
             stamp,
+            image: None,
+        }
+    }
+
+    /// An image line drawn as a `w` by `h` image, with a gap above and below.
+    pub fn image_block(&mut self, w: f32, h: f32, stamp: u64) -> ParaLayout {
+        let b = self.lcx.ranged_builder(&mut self.fcx, "", 1.0, false);
+        let mut layout = b.build("");
+        layout.break_all_lines(None);
+        let total = h + 2.0 * IMAGE_GAP;
+        ParaLayout {
+            layout,
+            text: String::new(),
+            preedit: None,
+            lines: vec![LineBox {
+                top: 0.0,
+                bottom: total,
+                baseline: IMAGE_GAP + h,
+                ascent: h,
+                descent: 0.0,
+            }],
+            placed: Vec::new(),
+            y: 0.0,
+            top: 0.0,
+            h: total,
+            stamp,
+            image: Some((w, h)),
         }
     }
 }

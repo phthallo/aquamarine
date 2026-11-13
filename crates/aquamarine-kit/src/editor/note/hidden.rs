@@ -565,6 +565,22 @@ impl NoteEditor {
                 len: 0,
                 text: true,
             });
+            if let (Some(image), Some(_)) = (&p.image, self.layouts[i].image) {
+                // Read by its alt text, or else its file name.
+                let name = if image.alt.trim().is_empty() {
+                    image.src.rsplit('/').next().unwrap_or_default()
+                } else {
+                    image.alt.as_str()
+                };
+                pieces.push(Piece {
+                    src: p.start..p.end(),
+                    at: text.len(),
+                    len: name.len(),
+                    text: false,
+                });
+                text.push_str(name);
+                continue;
+            }
             for seg in &p.segs {
                 let (src, words, is_text) = match seg {
                     Seg::Text { src, .. } => (

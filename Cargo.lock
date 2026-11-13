@@ -185,6 +185,7 @@ dependencies = [
  "comrak",
  "i-slint-compiler",
  "i-slint-core",
+ "image",
  "parley",
  "serde",
  "serde_json",

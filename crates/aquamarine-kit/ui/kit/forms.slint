@@ -805,8 +805,8 @@ export component ChipInput {
 }
 
 // An image chooser with a preview. `pick` asks the screen to open a file
-// chooser; the screen shrinks the file (`aquamarine_kit::image_input`) and
-// sets `preview`.
+// chooser; the screen shrinks the file (`aquamarine_kit::image_input::shrink`)
+// and sets `preview`. `remove` asks it to clear the image.
 export component ImageInput {
     in property <string> label;
     in property <string> hint;

@@ -31,6 +31,9 @@ parley = "=0.11.1"
 # Markdown parser, and reads its syntax tree.
 aquamarine-core = { path = "../aquamarine-core" }
 comrak = { version = "=0.59.0", default-features = false }
+# ImageInput shrinks picked images to JPEG; Slint's image decoders already
+# build this crate with these features.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [build-dependencies]
 slint-build = { version = "=1.18.1", features = ["experimental-module-builds"] }

@@ -775,12 +775,21 @@ export component ChipInputStage inherits Stage {
 }
 
 export component ImageInputStage inherits Stage {
+    // Set from Rust (src/editor_stage.rs).
+    in property <image> picture;
     Cell {
         index: 0;
         caption: "empty";
         fill: true;
         take-focus => { c0.focus(); }
         c0 := ImageInput { label: "Cover"; hint: "PNG or JPEG"; loading: Gallery.loading; enabled: Gallery.enabled; error: Gallery.error ? "That file is not an image" : ""; }
+    }
+    Cell {
+        index: 1;
+        caption: "picked";
+        fill: true;
+        take-focus => { c1.focus(); }
+        c1 := ImageInput { label: "Photo"; preview: root.picture; loading: Gallery.loading; enabled: Gallery.enabled; error: Gallery.error ? "That photo could not be read" : ""; }
     }
 }
 
@@ -2774,6 +2783,18 @@ export component NoteEditorStage inherits KitWindow {
             background: Theme.main.palette.line;
         }
         NoteEditor { editor: 1; label: "Draft"; }
+    }
+}
+
+// A note with three image lines filled from Rust (src/editor_stage.rs): one
+// loaded, one still loading and one that failed to load.
+export component NoteImagesStage inherits KitWindow {
+    background: Theme.main.palette.bg;
+    default-font-family: Theme.font-family;
+
+    HorizontalLayout {
+        padding: 12px;
+        NoteEditor { editor: 0; label: "Lake trip"; }
     }
 }
 

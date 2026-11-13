@@ -1,15 +1,19 @@
 //! The note editor driven through window events, as a platform delivers
 //! them, and read back from its Rust model.
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 
-use aquamarine_kit::editor::{EditorHost, ItemKind};
+use aquamarine_kit::editor::{
+    EditorFonts, EditorHost, History, ImageStatus, ImageView, ItemKind, NoteEditor,
+};
 use aquamarine_kit::shortcuts::Os;
 use aquamarine_kit::theme;
-use aquamarine_kit_gallery::NoteEditorStage;
 use aquamarine_kit_gallery::compare::{self, Tolerance};
-use aquamarine_kit_gallery::editor_stage::{self, DRAFT, TRIP};
+use aquamarine_kit_gallery::editor_stage::{self, DRAFT, LAKE, TRIP};
 use aquamarine_kit_gallery::render::{self, DESKTOP, LARGE_TILE, Live, State};
+use aquamarine_kit_gallery::{NoteEditorStage, NoteImagesStage};
 use i_slint_backend_testing::ElementHandle;
 use i_slint_core::input::{InternalKeyEvent, KeyEventType};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -40,7 +44,7 @@ fn frame() {
     slint::platform::update_timers_and_animations();
 }
 
-fn editor_origin(stage: &NoteEditorStage, label: &str) -> LogicalPosition {
+fn editor_origin(stage: &impl ComponentHandle, label: &str) -> LogicalPosition {
     let element = ElementHandle::find_by_accessible_label(stage, label)
         .next()
         .unwrap_or_else(|| panic!("no element labelled {label:?}"));
@@ -408,6 +412,134 @@ fn clicking_a_checkbox_toggles_its_task() {
     );
     with(stage.component.window(), Key::Control, "z");
     assert_eq!(source(&host, TRIP_EDITOR), TRIP);
+}
+
+/// The [`LAKE`] note, with a resolver that records each `src` it is asked
+/// for and answers `lake.png` with a 1600 by 800 picture.
+fn open_images() -> (Live<NoteImagesStage>, EditorHost, Rc<RefCell<Vec<String>>>) {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let mut host = None;
+    let seen = asked.clone();
+    let stage = render::live(|| {
+        let stage = NoteImagesStage::new()?;
+        theme::apply(&stage, &render::default_look());
+        aquamarine_kit::text::install(&stage);
+        let h = EditorHost::install(&stage);
+        h.set_os(Os::Linux);
+        let answers = h.clone();
+        h.on_image_request(move |id, src| {
+            seen.borrow_mut().push(src.to_string());
+            if src == "lake.png" {
+                answers.set_image(id, src, Some(editor_stage::picture(1600, 800)));
+            }
+        });
+        let history = Rc::new(RefCell::new(History::new()));
+        h.add(NoteEditor::new(LAKE, EditorFonts::default(), history));
+        h.apply_theme(&stage);
+        host = Some(h);
+        stage.show()?;
+        Ok(stage)
+    })
+    .unwrap();
+    stage.render(State::Default, DESKTOP, 1.0).unwrap();
+    (stage, host.unwrap(), asked)
+}
+
+fn images(host: &EditorHost) -> Vec<ImageView> {
+    host.update(0, |e| e.images()).unwrap()
+}
+
+#[test]
+fn an_image_line_is_a_block_as_tall_as_its_aspect_ratio() {
+    let (stage, host, _) = open_images();
+    let lake = images(&host)
+        .into_iter()
+        .find(|i| i.src == "lake.png")
+        .unwrap();
+    assert_eq!(
+        lake.status,
+        ImageStatus::Ready {
+            width: 1600.0,
+            height: 800.0
+        }
+    );
+    assert_eq!(lake.alt, "The lake at dawn");
+    // Wider than the column, so it takes the column's width at 2:1.
+    assert!(lake.rect.w > 300.0 && lake.rect.w < 1600.0);
+    assert_eq!(lake.rect.h, (lake.rect.w / 2.0).round());
+    // The next line starts below the image.
+    let next = LAKE.find("We walked").unwrap();
+    let below = host
+        .update(0, |e| {
+            e.set_selection(next, next);
+            e.caret().y
+        })
+        .unwrap();
+    assert!(below >= lake.rect.y + lake.rect.h);
+    let picture = ElementHandle::find_by_accessible_label(&stage.component, "The lake at dawn")
+        .next()
+        .unwrap();
+    assert_eq!(picture.size().height, lake.rect.h);
+}
+
+#[test]
+fn the_caret_on_an_image_line_shows_its_markdown() {
+    let (stage, host, _) = open_images();
+    let lake = images(&host)
+        .into_iter()
+        .find(|i| i.src == "lake.png")
+        .unwrap();
+    let origin = editor_origin(&stage.component, "Lake trip");
+    let scroll = host.update(0, |e| e.scroll()).unwrap();
+    click_at(
+        stage.component.window(),
+        LogicalPosition::new(
+            origin.x + lake.rect.x + 10.0,
+            origin.y + lake.rect.y + lake.rect.h / 2.0 - scroll,
+        ),
+    );
+    let line = LAKE.find("![The lake").unwrap();
+    assert_eq!(host.update(0, |e| e.focus()).unwrap(), line);
+    assert!(images(&host).iter().all(|i| i.src != "lake.png"));
+    let shown: String = host
+        .update(0, |e| {
+            let p = (0..e.paragraph_count())
+                .find(|&p| e.runs(p).iter().any(|r| r.text.contains("lake")))
+                .unwrap();
+            e.runs(p).iter().map(|r| r.text.clone()).collect()
+        })
+        .unwrap();
+    assert_eq!(shown, "![The lake at dawn](lake.png)");
+
+    key(stage.component.window(), Key::DownArrow);
+    assert!(images(&host).iter().any(|i| i.src == "lake.png"));
+}
+
+#[test]
+fn images_come_from_the_resolver_and_wait_for_its_answer() {
+    let (stage, host, asked) = open_images();
+    assert_eq!(
+        *asked.borrow(),
+        ["lake.png", "https://example.invalid/map.png", "missing.png"]
+    );
+    let status = |src: &str| {
+        images(&host)
+            .into_iter()
+            .find(|i| i.src == src)
+            .unwrap()
+            .status
+    };
+    // Unanswered sources stay placeholders: the editor loads nothing itself.
+    assert_eq!(
+        status("https://example.invalid/map.png"),
+        ImageStatus::Loading
+    );
+    host.set_image(0, "missing.png", None);
+    assert_eq!(status("missing.png"), ImageStatus::Failed);
+    // Edits and caret moves do not ask again.
+    host.update(0, |e| e.insert("x"));
+    key(stage.component.window(), Key::DownArrow);
+    assert_eq!(asked.borrow().len(), 3);
 }
 
 #[test]

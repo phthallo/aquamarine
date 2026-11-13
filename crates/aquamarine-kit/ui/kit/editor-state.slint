@@ -53,10 +53,23 @@ export struct EditorItem {
     family: string,
 }
 
+// An image line drawn as its image, in content coordinates.
+export struct EditorImage {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    source: image,
+    alt: string,
+    // 0 loading, 1 loaded, 2 failed to load
+    state: int,
+}
+
 export struct EditorView {
     paras: [EditorPara],
     marks: [EditorMark],
     items: [EditorItem],
+    images: [EditorImage],
     caret: EditorMark,
     scroll: length,
     content-height: length,
