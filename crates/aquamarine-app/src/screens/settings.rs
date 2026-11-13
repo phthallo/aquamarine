@@ -22,6 +22,7 @@ use crate::screens::{Context, Shown};
 use crate::{PreferenceKind, PreferenceRow, SettingsState};
 use crate::{AppWindow, SettingsNote, ToastKind};
 
+mod account_key;
 mod ai;
 mod ai_history;
 mod ask_key;
@@ -192,6 +193,9 @@ impl Settings {
             connections::fill(&window, self.cx.store.clone(), self.cx.browser.clone());
             webhooks::fill(&window, self.cx.store.clone());
         }
+        if account {
+            account_key::fill(&window, self.cx.store.clone(), self.cx.changed.clone());
+        }
         ai::show(&window, &self.cx, *name == "AI");
         ask_key::show(&window, &self.cx, *name == "Ask");
         let theme = *name == "Theme";
@@ -203,6 +207,7 @@ impl Settings {
         g.set_integrations(integrations);
         g.set_members(workspace);
         g.set_account(account);
+        g.set_account_key(account);
         g.set_theme(theme);
         g.set_unbuilt(UNBUILT.contains(name));
     }

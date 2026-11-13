@@ -367,6 +367,7 @@ fn start_sync(state: &Rc<AppState>) {
     state.clone().spawn(async move {
         if let Some(account) = store.account() {
             state.keys.load(&api, &token, &account).await;
+            state.keys.open(&store).await;
             store.unlock();
         }
         store.start().await;

@@ -259,6 +259,10 @@ pub struct HeldKey {
 pub struct CollectionRef {
     pub extension_id: String,
     pub collection: String,
+    /// "sealed_fields" when the collection seals more fields than its
+    /// records were sealed with; absent when a member left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A new account key's public halves and signatures. The server sets its

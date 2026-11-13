@@ -281,6 +281,11 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         &self.transport
     }
 
+    /// The keys the store seals and opens text with.
+    pub fn keys(&self) -> &K {
+        &self.keys
+    }
+
     pub fn signed_in(&self) -> bool {
         self.state.borrow().token.is_some()
     }

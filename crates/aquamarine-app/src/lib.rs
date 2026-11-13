@@ -187,6 +187,7 @@ impl AppState {
                 });
             },
         );
+        self.keys.use_keychain(self.keychain.borrow().clone());
         let store = Rc::new(Store::new(
             storage,
             self.api(server),

@@ -512,6 +512,7 @@ pub(crate) fn sign_out(state: &Rc<AppState>) {
         });
     }
     state.gate.borrow_mut().token.clear();
+    state.keys.forget();
     sign_in_step(state);
 }
 

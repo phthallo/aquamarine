@@ -1,23 +1,32 @@
 // The "Devices" group of the Account tab
-// (docs/behaviour/settings/passkeys-and-devices.md): this device's pairing
-// code while it waits for approval
-// (docs/behaviour/encryption/approve-a-device.md), a new token shown once,
+// (docs/behaviour/settings/passkeys-and-devices.md): a new token shown once,
 // each device token with Sign out, the "New device token" form, and the
-// browser sessions.
-// `aquamarine_app::screens::settings::devices` fills DevicesState.
+// browser sessions. On a device that holds the whole account key, each
+// other device also gets Approve or Revoke
+// (docs/behaviour/encryption/approve-a-device.md, account-key.md); this
+// device's own pairing code is in the Account key group.
+// `aquamarine_app::screens::settings::devices` fills DevicesState;
+// `account_key` handles the key buttons.
 
 import {
     Heading, SettingsRow, TileSize, Button, ButtonVariant, ControlSize, SecretDisplay, BodyText,
     TextStyle, TextTone, Form, TextField, EmptyState, EmptyKind,
 } from "@kit/kit.slint";
+import { AccountKeyState } from "account_key.slint";
 
 export struct DeviceRow {
     // Where the session is in the list the screen holds.
     index: int,
+    id: string,
     label: string,
     hint: string,
     // The session in use; it cannot be signed out here.
     current: bool,
+    // Registered for the account key.
+    enrolled: bool,
+    approved: bool,
+    // A desktop device, which can hold the whole key.
+    desktop: bool,
 }
 
 export global DevicesState {
@@ -29,12 +38,11 @@ export global DevicesState {
     in property <string> token;
     in-out property <string> name;
     in property <bool> creating;
-    // Set while this device waits for approval of the account key.
-    in property <string> pairing-code;
 
     callback create();
     callback sign-out(index: int);
-    callback check-again();
+    // Reads the sessions and the account key's devices again.
+    callback reload();
 }
 
 component SessionRows inherits VerticalLayout {
@@ -45,6 +53,34 @@ component SessionRows inherits VerticalLayout {
         label: row.label;
         hint: row.hint;
         tile: root.narrow ? TileSize.compact : TileSize.full;
+        if AccountKeyState.full && row.enrolled && !row.current && !row.approved && row.desktop: Button {
+            label: "Approve";
+            description: row.label;
+            size: ControlSize.small;
+            enabled: !AccountKeyState.busy;
+            clicked => {
+                AccountKeyState.approve(row.id, true);
+            }
+        }
+        if AccountKeyState.full && row.enrolled && !row.current && !row.approved: Button {
+            label: "Approve to read and write";
+            description: row.label;
+            size: ControlSize.small;
+            enabled: !AccountKeyState.busy;
+            clicked => {
+                AccountKeyState.approve(row.id, false);
+            }
+        }
+        if AccountKeyState.full && !row.current && row.approved: Button {
+            label: "Revoke";
+            description: row.label;
+            size: ControlSize.small;
+            variant: ButtonVariant.danger;
+            enabled: !AccountKeyState.busy;
+            clicked => {
+                AccountKeyState.revoke(row.id);
+            }
+        }
         if !row.current: Button {
             label: "Sign out";
             description: row.label;
@@ -69,28 +105,6 @@ export component DevicesGroup inherits VerticalLayout {
     if DevicesState.problem != "": EmptyState {
         text: DevicesState.problem;
         kind: EmptyKind.error;
-    }
-
-    if DevicesState.pairing-code != "": VerticalLayout {
-        padding-bottom: 8px;
-        spacing: 4px;
-        SettingsRow {
-            label: "Approve this device";
-            hint: "Open Settings on a desktop that holds your account key and approve this device. Check that it shows the same code.";
-            tile: root.narrow ? TileSize.compact : TileSize.full;
-            Button {
-                label: "Check again";
-                size: ControlSize.small;
-                clicked => {
-                    DevicesState.check-again();
-                }
-            }
-        }
-        SecretDisplay {
-            label: "Pairing code";
-            value: DevicesState.pairing-code;
-            large: true;
-        }
     }
 
     if DevicesState.token != "": VerticalLayout {

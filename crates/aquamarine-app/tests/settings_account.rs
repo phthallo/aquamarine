@@ -62,6 +62,7 @@ fn settle_times(value: &mut Value) {
 fn server(answers: Vec<(Method, &str, u16, Value)>) -> FakeServer {
     FakeServer {
         pages: Some(json!([page("n1", "page", "Garden plan", None, 0)])),
+        extensions: Some(json!([])),
         answers: answers
             .into_iter()
             .map(|(m, p, s, b)| (m, p.to_string(), s, b))
@@ -308,8 +309,9 @@ fn passkeys_rename_and_remove_and_devices_get_tokens_and_sign_out() {
     });
 }
 
-/// The Workspace tab's members and the Account tab with this device waiting
-/// for approval, at desktop and phone sizes.
+/// The Workspace tab's members and the Account tab with this device not
+/// approved for the account key and no device key yet, at desktop and phone
+/// sizes.
 #[test]
 fn renders_match_the_references() {
     let mut shots = Vec::new();
@@ -345,13 +347,7 @@ fn renders_match_the_references() {
         "settings/account",
     );
     shown(&app, "Blue key", AccessibleRole::Groupbox);
-    wait_until("the pairing code", || {
-        app.component
-            .window
-            .global::<DevicesState>()
-            .get_pairing_code()
-            != ""
-    });
+    shown(&app, "Start", AccessibleRole::Button);
     shots.push((
         "settings-account-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),

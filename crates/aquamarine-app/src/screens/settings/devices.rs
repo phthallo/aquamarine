@@ -2,15 +2,15 @@
 //! (docs/behaviour/settings/passkeys-and-devices.md), in
 //! ui/settings/devices.slint: device tokens and browser sessions with Sign
 //! out, a new token shown once, and how far each device is approved for the
-//! account key (docs/behaviour/encryption/approve-a-device.md), with this
-//! device's pairing code while it waits. Nothing is queued.
+//! account key (docs/behaviour/encryption/approve-a-device.md). Its Approve
+//! and Revoke buttons go to [`super::account_key`], which holds the key.
+//! Nothing is queued.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use aquamarine_core::api::keys::IdentityIndex;
 use aquamarine_core::api::settings::{Session, SessionInput};
-use aquamarine_core::approval;
 use chrono::{DateTime, Local};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -35,7 +35,6 @@ pub(super) fn fill(window: &AppWindow, store: Rc<AppStore>) {
     g.set_token(SharedString::new());
     g.set_name(SharedString::new());
     g.set_creating(false);
-    g.set_pairing_code(SharedString::new());
     devices.show();
     bind(&devices, &g);
     spawn(async move { devices.load().await });
@@ -87,18 +86,26 @@ impl Devices {
             list.iter()
                 .enumerate()
                 .filter(|(_, s)| s.kind == kind)
-                .map(|(i, s)| DeviceRow {
-                    index: i as i32,
-                    label: label(s).into(),
-                    hint: hint(s, identity.as_ref()).into(),
-                    current: s.current,
+                .map(|(i, s)| {
+                    let enrolled = identity
+                        .as_ref()
+                        .and_then(|x| x.devices.iter().find(|d| d.id == s.id));
+                    DeviceRow {
+                        index: i as i32,
+                        id: s.id.clone().into(),
+                        label: label(s).into(),
+                        hint: hint(s, identity.as_ref()).into(),
+                        current: s.current,
+                        enrolled: enrolled.is_some(),
+                        approved: enrolled.is_some_and(|d| d.approved),
+                        desktop: s.kind == "device",
+                    }
                 })
                 .collect()
         };
         let g = window.global::<DevicesState>();
         g.set_devices(ModelRc::new(VecModel::from(rows("device"))));
         g.set_browsers(ModelRc::new(VecModel::from(rows("browser"))));
-        g.set_pairing_code(waiting_code(identity.as_ref()).unwrap_or_default().into());
     }
 
     async fn create(&self) {
@@ -148,7 +155,7 @@ impl Devices {
             .as_ref()
             .is_some_and(|x| x.devices.iter().any(|d| d.id == session.id && d.approved));
         let body = if holds_key {
-            "This device was approved for the account key and may still hold it. To cut it off from encrypted data, revoke it under Account key instead."
+            "This device was approved for the account key and may still hold it. To cut it off from encrypted data, choose Revoke instead."
         } else {
             ""
         };
@@ -222,15 +229,6 @@ fn hint(session: &Session, identity: Option<&IdentityIndex>) -> String {
     parts.join(", ")
 }
 
-/// This device's pairing code while it is registered for the account key
-/// and not approved.
-fn waiting_code(identity: Option<&IdentityIndex>) -> Option<String> {
-    let identity = identity?;
-    let key = identity.current()?;
-    let this = identity.devices.iter().find(|d| d.current && !d.approved)?;
-    Some(approval::pairing_code(key, this))
-}
-
 fn date(at: &str) -> Option<String> {
     let at = DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Local);
     Some(at.format("%-d %b %Y").to_string())
@@ -248,8 +246,8 @@ fn bind(devices: &Rc<Devices>, g: &DevicesState) {
         spawn(async move { d.sign_out(i).await });
     });
     let d = devices.clone();
-    g.on_check_again(move || {
+    g.on_reload(move || {
         let d = d.clone();
-        spawn(async move { d.load_identity().await });
+        spawn(async move { d.load().await });
     });
 }

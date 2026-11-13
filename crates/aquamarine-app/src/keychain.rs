@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
+use aquamarine_core::crypto;
+use zeroize::Zeroizing;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeychainError {
     /// Locked, or access refused: the person can unlock it and try again.
@@ -27,7 +30,23 @@ pub trait Keychain: Send + Sync {
     fn get(&self, slot: &str) -> Result<Option<String>, KeychainError>;
     fn set(&self, slot: &str, value: &str) -> Result<(), KeychainError>;
     fn delete(&self, slot: &str) -> Result<(), KeychainError>;
+
+    /// Bytes, such as the device key; base64 in a text slot unless the
+    /// keychain stores bytes itself.
+    fn get_secret(&self, slot: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
+        let Some(text) = self.get(slot)?.map(Zeroizing::new) else {
+            return Ok(None);
+        };
+        let bytes = crypto::decode(&text).map_err(|_| KeychainError::Failed(UNREADABLE.into()))?;
+        Ok(Some(Zeroizing::new(bytes)))
+    }
+
+    fn set_secret(&self, slot: &str, bytes: &[u8]) -> Result<(), KeychainError> {
+        self.set(slot, &Zeroizing::new(crypto::encode(bytes)))
+    }
 }
+
+const UNREADABLE: &str = "A key in the system keychain could not be read.";
 
 const SERVICE: &str = "app.aquamarine.desktop";
 
@@ -118,6 +137,24 @@ impl Keychain for SystemKeychain {
                 other => other,
             }
         })
+    }
+
+    // Raw bytes, as the Tauri app writes the device key and pins, so either
+    // app reads what the other wrote.
+    fn get_secret(&self, slot: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
+        let user = account(slot);
+        within_deadline(move || {
+            match retried(|| keyring::Entry::new(SERVICE, &user)?.get_secret()) {
+                Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(e),
+            }
+        })
+    }
+
+    fn set_secret(&self, slot: &str, bytes: &[u8]) -> Result<(), KeychainError> {
+        let (user, bytes) = (account(slot), Zeroizing::new(bytes.to_vec()));
+        within_deadline(move || retried(|| keyring::Entry::new(SERVICE, &user)?.set_secret(&bytes)))
     }
 }
 
