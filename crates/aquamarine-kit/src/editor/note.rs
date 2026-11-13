@@ -1339,6 +1339,34 @@ impl NoteEditor {
         l.y + l.h >= self.scroll - self.height && l.y <= self.scroll + 2.0 * self.height
     }
 
+    /// The lines of paragraph `i` near enough to the viewport to draw, by
+    /// the same measure as [`Self::near_viewport`].
+    pub fn lines_near_viewport(&self, i: usize) -> Range<usize> {
+        let l = &self.layouts[i];
+        let (lo, hi) = (self.scroll - self.height, self.scroll + 2.0 * self.height);
+        let top = l.y + l.top;
+        let first = l.lines.partition_point(|b| top + b.bottom < lo);
+        let end = l.lines.partition_point(|b| top + b.top <= hi);
+        first..end.max(first)
+    }
+
+    /// The runs of paragraph `i` on [`Self::lines_near_viewport`], so a
+    /// paragraph many screens long does not send Slint all of its text.
+    pub fn runs_near_viewport(&self, i: usize) -> Vec<Run> {
+        let lines = self.lines_near_viewport(i);
+        let l = &self.layouts[i];
+        let (Some(first), Some(last)) = (
+            l.lines.get(lines.start),
+            lines.end.checked_sub(1).and_then(|e| l.lines.get(e)),
+        ) else {
+            return Vec::new();
+        };
+        let (top, bottom) = (l.top + first.top, l.top + last.bottom);
+        let mut runs = self.runs(i);
+        runs.retain(|r| (top..=bottom).contains(&(r.y + r.h / 2.0)));
+        runs
+    }
+
     /// Paragraph `i`'s text runs, relative to the paragraph's top and the
     /// editor's left edge.
     pub fn runs(&self, i: usize) -> Vec<Run> {

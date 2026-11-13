@@ -435,8 +435,14 @@ wasm now and for iOS once a Mac is available.
         `editor.open-link` opens it; the URL is edited in source mode.
       - Owner checks: Orca reads the text, caret and selection in a
         windowed session; the input method's candidate window opens at the
-        caret; typing latency on a long note with the full text mirrored
-        into the hidden input.
+        caret.
+      - Fixes: italic uses a bundled Inter Italic face, `==highlight==`
+        draws a `warn-bg` fill, and the hidden input holds only about 2,000
+        bytes around the caret. Keystroke p95 on the 2,089-word note is
+        0.9 to 3.0 ms (`examples/editor-latency.rs` in the gallery crate).
+      - Follow-up: one 13 KB paragraph with no line breaks costs 10.8 ms
+        p95, because parley shapes the whole paragraph on every edit. Lay
+        out long paragraphs in separately shaped pieces.
 - [x] Keyboard shortcut registry, with conflict detection.
       Result: `aquamarine_kit::shortcuts` and `ui/shortcuts.slint`, with the inventory and 8 conflicts found today in `docs/rewrite/shortcuts.md`.
 - [x] Components from the kit spec, wrapping std-widgets where possible.

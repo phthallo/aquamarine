@@ -232,6 +232,110 @@ fn screen_readers_read_the_shown_text_and_the_selection() {
     assert_eq!((anchor, focus), (range.start, range.end));
 }
 
+/// 200 lines of plain text, far more than the hidden input holds.
+fn long_note() -> String {
+    (1..=200)
+        .map(|i| format!("Line {i} of a note long enough to need a window."))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Puts `note` in the trip editor, focused, with the caret at `at`.
+fn open_long(note: &str, at: usize) -> (Live<NoteEditorStage>, EditorHost) {
+    let (stage, host) = open();
+    host.update(TRIP_EDITOR, |e| {
+        e.replace(0..e.source().len(), note);
+        e.set_selection(at, at);
+        e.reveal_caret();
+    });
+    click_offset(&stage.component, &host, "Trip plans", TRIP_EDITOR, at);
+    frame();
+    (stage, host)
+}
+
+#[test]
+fn screen_readers_read_the_lines_around_the_caret_in_a_long_note() {
+    let note = long_note();
+    let at = note.find("Line 150 ").unwrap();
+    let (stage, host) = open_long(&note, at);
+    let (text, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert!(text.len() < 2000, "{} bytes", text.len());
+    assert!(!text.contains("Line 1 "), "{text:?}");
+    assert!(
+        text.contains("Line 140 ") && text.contains("Line 160 "),
+        "{text:?}"
+    );
+    assert_eq!(anchor, focus);
+    assert!(text[focus..].starts_with("Line 150 "), "{text:?}");
+
+    // A line down stays inside the window, which keeps its text.
+    key(stage.component.window(), Key::DownArrow);
+    frame();
+    let (moved, _, focus) = exposed_input(&stage.component, "Trip plans");
+    assert_eq!(moved, text);
+    assert!(text[focus..].starts_with("Line 151 "), "{text:?}");
+
+    // Far down, the window follows the caret.
+    for _ in 0..30 {
+        key(stage.component.window(), Key::DownArrow);
+    }
+    frame();
+    let (text, _, focus) = exposed_input(&stage.component, "Trip plans");
+    assert!(text[focus..].starts_with("Line 181 "), "{text:?}");
+    assert!(!text.contains("Line 150 "), "{text:?}");
+
+    // A screen reader's selection lands on the same bytes of the note.
+    let surface = ElementHandle::find_by_accessible_label(&stage.component, "Trip plans")
+        .next()
+        .unwrap();
+    surface.set_accessible_selection_offsets(focus as i32, (focus + 8) as i32);
+    frame();
+    let selected = host.update(TRIP_EDITOR, |e| e.selected_text()).unwrap();
+    assert_eq!(selected, "Line 181");
+}
+
+#[test]
+fn select_all_clips_to_the_window_and_copy_takes_the_whole_note() {
+    let note = long_note();
+    let (stage, host) = open_long(&note, 0);
+    let window = stage.component.window();
+    with(window, Key::Control, "a");
+    frame();
+    let (text, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert!(text.len() < 2000, "{} bytes", text.len());
+    assert!(note.ends_with(&text), "{text:?}");
+    assert_eq!((anchor, focus), (0, text.len()));
+
+    with(window, Key::Control, "c");
+    frame();
+    click_offset(&stage.component, &host, "Draft", DRAFT_EDITOR, DRAFT.len());
+    with(window, Key::Control, "v");
+    frame();
+    assert_eq!(source(&host, DRAFT_EDITOR), format!("{DRAFT}{note}"));
+}
+
+#[test]
+fn typing_in_a_very_long_paragraph_keeps_the_input_short() {
+    // One 13 KB line, with combining marks so a cut could split a grapheme.
+    let note = "café naïve cre\u{301}me word ".repeat(500);
+    let at = note[..note.len() / 2].rfind(' ').unwrap() + 1;
+    let (stage, host) = open_long(&note, at);
+    for c in ["a", "b", "c"] {
+        key(stage.component.window(), c);
+        frame();
+    }
+    let typed = format!("{}abc{}", &note[..at], &note[at..]);
+    assert_eq!(source(&host, TRIP_EDITOR), typed);
+    let (text, anchor, focus) = exposed_input(&stage.component, "Trip plans");
+    assert!(text.len() <= 2000, "{} bytes", text.len());
+    assert_eq!(anchor, focus);
+    let start = typed
+        .find(&text)
+        .expect("the input holds a slice of the note");
+    assert_eq!(start + focus, at + 3);
+    assert!(typed[..start].ends_with(' '), "the cut starts at a word");
+}
+
 #[test]
 fn the_input_method_composes_commits_and_cancels() {
     let (stage, host) = open();

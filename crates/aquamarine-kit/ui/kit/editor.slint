@@ -3,7 +3,8 @@
 // `KitEditor.views` with positioned runs, selection, caret and inline items;
 // this file only draws them. A hidden TextInput on the caret takes typing,
 // input method composition and the clipboard. It holds the text a screen
-// reader reads, with the editor's selection, so the surface reports both.
+// reader reads around the caret, with the editor's selection, so the
+// surface reports both.
 
 import { Theme, Region, ColorPalette } from "../theme.slint";
 import { Icon, IconName } from "base.slint";
@@ -58,9 +59,6 @@ export component NoteEditor {
         }
         if t == 2 {
             return root.palette.link;
-        }
-        if t == 3 {
-            return root.palette.accent;
         }
         return root.palette.ink;
     }
@@ -191,6 +189,21 @@ export component NoteEditor {
                 y: -root.view.scroll;
                 width: parent.width;
                 height: max(root.view.content-height, parent.height);
+
+                // Highlight fills, under the selection. The web client's
+                // `mark` uses warn-bg too.
+                for p in root.view.paras: Rectangle {
+                    y: p.y;
+                    height: p.h;
+                    for r in p.runs: Rectangle {
+                        x: r.x - 2px;
+                        y: r.y;
+                        width: r.w + 4px;
+                        height: r.h;
+                        border-radius: 2px;
+                        background: r.highlight ? root.palette.warn-bg : transparent;
+                    }
+                }
 
                 for m in root.view.marks: Rectangle {
                     x: m.x;

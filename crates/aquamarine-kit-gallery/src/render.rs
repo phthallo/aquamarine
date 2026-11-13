@@ -2,8 +2,9 @@
 //! Slint's software renderer. No window, compositor or OS input is involved.
 //!
 //! Output is deterministic for a given font set:
-//! - Text uses Inter from `fonts/` in aquamarine-kit (the same file Slint embeds
-//!   on wasm), then Noto Color Emoji from a fixed system path. Both replace
+//! - Text uses Inter and Inter Italic from `fonts/` in aquamarine-kit (the
+//!   upright file is the one Slint embeds on wasm), then Noto Color Emoji from
+//!   a fixed system path. Both replace
 //!   the system's sans-serif and system-ui families, so fontconfig settings do
 //!   not change the result. Characters neither font covers still fall back to
 //!   the system's per-script fonts.
@@ -29,6 +30,9 @@ use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, Rgb8P
 use aquamarine_kit::theme::{self, Preferences, ResolvedTheme};
 
 const INTER: &[u8] = include_bytes!("../../aquamarine-kit/fonts/Inter-VariableFont.ttf");
+// The software renderer ignores fontique's synthesised slant, so italic
+// text needs a real italic face.
+const INTER_ITALIC: &[u8] = include_bytes!("../../aquamarine-kit/fonts/Inter-Italic.ttf");
 
 /// Where Noto Color Emoji is installed: Fedora, then Debian and Ubuntu.
 pub const EMOJI_FONT_PATHS: [&str; 2] = [
@@ -373,6 +377,7 @@ impl From<image::ImageError> for Error {
 struct HeadlessPlatform {
     window: Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>,
     clock: Rc<Cell<Duration>>,
+    clipboard: RefCell<Option<String>>,
 }
 
 impl Platform for HeadlessPlatform {
@@ -384,6 +389,18 @@ impl Platform for HeadlessPlatform {
 
     fn duration_since_start(&self) -> Duration {
         self.clock.get()
+    }
+
+    fn set_clipboard_text(&self, text: &str, clipboard: slint::platform::Clipboard) {
+        if clipboard == slint::platform::Clipboard::DefaultClipboard {
+            *self.clipboard.borrow_mut() = Some(text.to_string());
+        }
+    }
+
+    fn clipboard_text(&self, clipboard: slint::platform::Clipboard) -> Option<String> {
+        (clipboard == slint::platform::Clipboard::DefaultClipboard)
+            .then(|| self.clipboard.borrow().clone())
+            .flatten()
     }
 }
 
@@ -409,19 +426,19 @@ impl Harness {
         slint::platform::set_platform(Box::new(HeadlessPlatform {
             window: window.clone(),
             clock: clock.clone(),
+            clipboard: RefCell::new(None),
         }))
         .map_err(|e| Error::Platform(PlatformError::Other(e.to_string())))?;
 
         let mut collection = slint::fontique_011::shared_collection();
         let mut families = Vec::new();
-        for data in [INTER.to_vec(), emoji] {
+        for data in [INTER.to_vec(), INTER_ITALIC.to_vec(), emoji] {
             let blob = fontique::Blob::new(Arc::new(data));
-            families.extend(
-                collection
-                    .register_fonts(blob, None)
-                    .into_iter()
-                    .map(|(id, _)| id),
-            );
+            for (id, _) in collection.register_fonts(blob, None) {
+                if !families.contains(&id) {
+                    families.push(id);
+                }
+            }
         }
         for generic in [
             fontique::GenericFamily::SansSerif,

@@ -20,6 +20,9 @@ pub(crate) struct Shaper {
 pub struct Run {
     pub x: f32,
     pub y: f32,
+    /// The advance and the font's ascent plus descent.
+    pub w: f32,
+    pub h: f32,
     pub text: String,
     pub style: TextStyle,
 }
@@ -289,9 +292,12 @@ impl ParaLayout {
                 if text.trim().is_empty() {
                     continue;
                 }
+                let metrics = run.metrics();
                 runs.push(Run {
                     x: gr.offset(),
-                    y: self.top + gr.baseline() - run.metrics().ascent,
+                    y: self.top + gr.baseline() - metrics.ascent,
+                    w: gr.advance(),
+                    h: metrics.ascent + metrics.descent,
                     text: text.to_string(),
                     style: fonts.resolve(gr.style().brush),
                 });

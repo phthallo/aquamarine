@@ -64,7 +64,6 @@ pub enum Tone {
     Ink = 0,
     Muted = 1,
     Link = 2,
-    Accent = 3,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +74,8 @@ pub struct TextStyle {
     pub weight: u16,
     pub italic: bool,
     pub tone: Tone,
+    /// Drawn on a highlight fill, like a marker pen.
+    pub highlight: bool,
 }
 
 /// The fonts and sizes the editor draws a note with, taken from the
@@ -114,6 +115,7 @@ impl EditorFonts {
                 weight: 400,
                 italic: false,
                 tone: Tone::Ink,
+                highlight: false,
             },
             Block::Heading(level) => TextStyle {
                 family: self.heading.clone(),
@@ -121,6 +123,7 @@ impl EditorFonts {
                 weight: 700,
                 italic: false,
                 tone: Tone::Ink,
+                highlight: false,
             },
             Block::Code | Block::Source => TextStyle {
                 family: self.mono.clone(),
@@ -128,6 +131,7 @@ impl EditorFonts {
                 weight: 400,
                 italic: false,
                 tone: Tone::Ink,
+                highlight: false,
             },
             Block::Frontmatter => TextStyle {
                 family: self.mono.clone(),
@@ -135,6 +139,7 @@ impl EditorFonts {
                 weight: 400,
                 italic: false,
                 tone: Tone::Muted,
+                highlight: false,
             },
         };
         if flags & flag::STRONG != 0 {
@@ -151,7 +156,7 @@ impl EditorFonts {
             style.tone = Tone::Link;
         }
         if flags & flag::HIGHLIGHT != 0 {
-            style.tone = Tone::Accent;
+            style.highlight = true;
         }
         if flags & flag::STRIKE != 0 {
             style.tone = Tone::Muted;

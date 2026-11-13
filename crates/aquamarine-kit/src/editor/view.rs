@@ -1,6 +1,7 @@
 //! Connects `NoteEditor`s to the `KitEditor` global of one window.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -18,17 +19,44 @@ use crate::{
 const CLICK_TIME_MS: u64 = 400;
 const CLICK_DISTANCE: f32 = 4.0;
 
+/// The hidden input holds only the text around the caret, since changing
+/// its text lays all of it out again: up to this many lines either side,
+/// while it stays under `WINDOW_BYTES`. A longer line is cut around the
+/// caret.
+const WINDOW_LINES: usize = 10;
+const WINDOW_BYTES: usize = 2000;
+/// The window moves once the caret comes this many lines, or bytes inside
+/// a cut line, from its edge, so most caret moves leave the input's text
+/// alone.
+const WINDOW_MARGIN: usize = 3;
+const WINDOW_MARGIN_BYTES: usize = 300;
+/// How far a cut looks for a space to end on.
+const WORD_SEARCH: usize = 100;
+
+/// The part of the accessible text the hidden input holds.
+#[derive(Clone)]
+struct Window {
+    lines: Range<usize>,
+    /// Within a single line longer than `WINDOW_BYTES`, the bytes kept,
+    /// from the line's start.
+    cut: Option<Range<usize>>,
+}
+
 struct Slot {
     editor: NoteEditor,
     paras: Rc<VecModel<EditorPara>>,
     /// The runs model of each row of `paras`.
     runs: Vec<Rc<VecModel<EditorRun>>>,
-    /// Per paragraph: layout stamp, top, and whether runs were sent.
-    sent: Vec<(u64, f32, bool)>,
+    /// Per paragraph: layout stamp, top, and the lines whose runs were sent.
+    sent: Vec<(u64, f32, (usize, usize))>,
     marks: Rc<VecModel<EditorMark>>,
     items: Rc<VecModel<EditorItem>>,
     shortcuts: Option<(Registry, ScopeId)>,
     last_click: Option<(u64, f32, f32, u32)>,
+    /// The part of the accessible text sent as the view's `text`, and the
+    /// byte offset where it starts.
+    window: Option<Window>,
+    window_at: usize,
 }
 
 struct Host {
@@ -87,7 +115,10 @@ impl EditorHost {
             let (Ok(anchor), Ok(focus)) = (usize::try_from(anchor), usize::try_from(focus)) else {
                 return;
             };
-            h.update(id, |e| e.select_accessible(anchor, focus));
+            let Some(at) = h.with(id, |slot| slot.window_at) else {
+                return;
+            };
+            h.update(id, |e| e.select_accessible(at + anchor, at + focus));
         });
         let h = host.clone();
         global.on_set_source_mode(move |id, on| {
@@ -133,6 +164,8 @@ impl EditorHost {
             items: Rc::new(VecModel::default()),
             shortcuts: None,
             last_click: None,
+            window: None,
+            window_at: 0,
         };
         let id = match host.slots.iter().position(Option::is_none) {
             Some(free) => free,
@@ -287,10 +320,16 @@ impl EditorHost {
         let ed = &slot.editor;
 
         let n = ed.paragraph_count();
-        let want: Vec<(u64, f32, bool)> = (0..n)
+        let want: Vec<(u64, f32, (usize, usize))> = (0..n)
             .map(|p| {
                 let (y, _, stamp) = ed.paragraph_box(p);
-                (stamp, y, ed.near_viewport(p))
+                let lines = if ed.near_viewport(p) {
+                    let l = ed.lines_near_viewport(p);
+                    (l.start, l.end)
+                } else {
+                    (0, 0)
+                };
+                (stamp, y, lines)
             })
             .collect();
         // A Slint `for` keeps its elements when a row is replaced by one
@@ -299,11 +338,22 @@ impl EditorHost {
         // in place.
         let fill = |p: usize, runs: &VecModel<EditorRun>| {
             let list: Vec<EditorRun> = if ed.near_viewport(p) {
-                ed.runs(p).iter().map(run).collect()
+                ed.runs_near_viewport(p).iter().map(run).collect()
             } else {
                 Vec::new()
             };
-            runs.set_vec(list);
+            // Only the rows that changed, so Slint keeps the shaped text of
+            // the rest of a long paragraph.
+            for (k, r) in list.iter().enumerate() {
+                match runs.row_data(k) {
+                    Some(old) if old == *r => {}
+                    Some(_) => runs.set_row_data(k, r.clone()),
+                    None => runs.push(r.clone()),
+                }
+            }
+            for k in (list.len()..runs.row_count()).rev() {
+                runs.remove(k);
+            }
         };
         let row = |p: usize, runs: &Rc<VecModel<EditorRun>>| {
             let (y, h, _) = ed.paragraph_box(p);
@@ -386,6 +436,12 @@ impl EditorHost {
             slot.items.set_vec(items);
         }
         let (text, anchor, focus) = ed.accessible_text();
+        let (kept, bytes) = window(&text, focus, slot.window.take());
+        slot.window = Some(kept);
+        slot.window_at = bytes.start;
+        // The selection may reach past the window; a copy or cut stages all
+        // of it in the input instead.
+        let anchor = anchor.clamp(bytes.start, bytes.end);
         let view = EditorView {
             paras: ModelRc::from(slot.paras.clone()),
             marks: ModelRc::from(slot.marks.clone()),
@@ -393,9 +449,9 @@ impl EditorHost {
             caret: mark(ed.caret(), 0),
             scroll: ed.scroll(),
             content_height: ed.content_height(),
-            text: text.into(),
-            anchor: anchor as i32,
-            focus: focus as i32,
+            text: text[bytes.clone()].into(),
+            anchor: (anchor - bytes.start) as i32,
+            focus: (focus - bytes.start) as i32,
             source_mode: ed.source_mode(),
         };
         drop(host);
@@ -410,10 +466,14 @@ fn run(r: &super::layout::Run) -> EditorRun {
         weight,
         italic,
         tone,
+        highlight,
     } = &r.style;
     EditorRun {
         x: r.x,
         y: r.y,
+        w: r.w,
+        h: r.h,
+        highlight: *highlight,
         text: r.text.as_str().into(),
         family: family.as_str().into(),
         size: *size,
@@ -421,6 +481,135 @@ fn run(r: &super::layout::Run) -> EditorRun {
         italic: *italic,
         tone: *tone as i32,
     }
+}
+
+/// The part of `text` the hidden input holds around the caret at `focus`,
+/// and its bytes. `prev`, the part it held before, is kept while the caret
+/// stays in its middle.
+fn window(text: &str, focus: usize, prev: Option<Window>) -> (Window, Range<usize>) {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let n = starts.len();
+    let bytes = |l: &Range<usize>| starts[l.start]..starts.get(l.end).map_or(text.len(), |s| s - 1);
+    let caret = starts.partition_point(|&s| s <= focus) - 1;
+    let line = bytes(&(caret..caret + 1));
+
+    if line.len() > WINDOW_BYTES {
+        let at = focus - line.start;
+        let kept = prev
+            .and_then(|p| p.cut.filter(|_| p.lines == (caret..caret + 1)))
+            .filter(|c| {
+                let top = if c.start == 0 {
+                    0
+                } else {
+                    c.start + WINDOW_MARGIN_BYTES
+                };
+                let bottom = if c.end == line.len() {
+                    line.len()
+                } else {
+                    c.end.saturating_sub(WINDOW_MARGIN_BYTES)
+                };
+                c.end <= line.len()
+                    && (top..=bottom).contains(&at)
+                    && grapheme_boundary(text, line.start + c.start)
+                    && grapheme_boundary(text, line.start + c.end)
+            })
+            .unwrap_or_else(|| {
+                let half = WINDOW_BYTES / 2;
+                let start = if at <= half {
+                    line.start
+                } else {
+                    cut_start(text, focus - half).min(focus)
+                };
+                let end = if line.len() - at <= half {
+                    line.end
+                } else {
+                    cut_end(text, focus + half).max(focus)
+                };
+                start - line.start..end - line.start
+            });
+        let b = line.start + kept.start..line.start + kept.end;
+        let w = Window {
+            lines: caret..caret + 1,
+            cut: Some(kept),
+        };
+        return (w, b);
+    }
+
+    if let Some(p) = prev.filter(|p| p.cut.is_none() && p.lines.end <= n) {
+        let p = p.lines;
+        let top = if p.start == 0 {
+            0
+        } else {
+            p.start + WINDOW_MARGIN
+        };
+        let bottom = if p.end == n {
+            n
+        } else {
+            p.end.saturating_sub(WINDOW_MARGIN)
+        };
+        if (top..bottom).contains(&caret) && bytes(&p).len() <= WINDOW_BYTES {
+            let b = bytes(&p);
+            return (
+                Window {
+                    lines: p,
+                    cut: None,
+                },
+                b,
+            );
+        }
+    }
+    let mut w = caret..caret + 1;
+    for _ in 0..WINDOW_LINES {
+        if w.start > 0 && bytes(&(w.start - 1..w.end)).len() <= WINDOW_BYTES {
+            w.start -= 1;
+        }
+        if w.end < n && bytes(&(w.start..w.end + 1)).len() <= WINDOW_BYTES {
+            w.end += 1;
+        }
+    }
+    let b = bytes(&w);
+    (
+        Window {
+            lines: w,
+            cut: None,
+        },
+        b,
+    )
+}
+
+fn grapheme_boundary(text: &str, at: usize) -> bool {
+    text.is_char_boundary(at)
+        && unicode_segmentation::GraphemeCursor::new(at, text.len(), true)
+            .is_boundary(text, 0)
+            .unwrap_or(false)
+}
+
+/// The start of a word just after `at`, or else a grapheme boundary there.
+fn cut_start(text: &str, at: usize) -> usize {
+    let at = crate::text::step(text, at, true);
+    text[at..]
+        .char_indices()
+        .take_while(|(i, _)| *i < WORD_SEARCH)
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(i, c)| at + i + c.len_utf8())
+        .filter(|&p| grapheme_boundary(text, p))
+        .unwrap_or(at)
+}
+
+/// The end of a word just before `at`, or else a grapheme boundary there.
+fn cut_end(text: &str, at: usize) -> usize {
+    let at = crate::text::step(text, at, false);
+    let from = at.saturating_sub(WORD_SEARCH);
+    text[..at]
+        .char_indices()
+        .rev()
+        .take_while(|(i, _)| *i >= from)
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(i, _)| i)
+        .filter(|&p| grapheme_boundary(text, p))
+        .unwrap_or(at)
 }
 
 fn mark(r: Rect, kind: i32) -> EditorMark {

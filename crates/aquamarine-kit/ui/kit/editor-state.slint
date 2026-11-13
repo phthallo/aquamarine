@@ -7,13 +7,18 @@
 export struct EditorRun {
     x: length,
     y: length,
+    // The advance, and the font's ascent plus descent.
+    w: length,
+    h: length,
     text: string,
     family: string,
     size: length,
     weight: int,
     italic: bool,
-    // 0 ink, 1 muted, 2 link, 3 accent
+    // 0 ink, 1 muted, 2 link
     tone: int,
+    // Drawn on the highlight fill.
+    highlight: bool,
 }
 
 // One paragraph. Paragraphs far from the viewport have no runs.
@@ -56,7 +61,8 @@ export struct EditorView {
     scroll: length,
     content-height: length,
     // What a screen reader reads: the shown text in normal mode, the
-    // Markdown in source mode. The selection is in byte offsets into it.
+    // Markdown in source mode, cut to about 2,000 bytes around the caret.
+    // The selection is in byte offsets into it, clipped to its ends.
     text: string,
     anchor: int,
     focus: int,
@@ -82,7 +88,8 @@ export global KitEditor {
     // from `from` to `to`.
     callback typed(editor: int, text: string, from: int, to: int);
     callback preedit(editor: int, text: string);
-    // A screen reader set the selection, in byte offsets into `text`.
+    // A screen reader set the selection, in byte offsets into the view's
+    // `text`.
     callback select(editor: int, anchor: int, focus: int);
     callback set-source-mode(editor: int, on: bool);
     // kind 0 press, 1 move with the button held, 2 release. Coordinates are
