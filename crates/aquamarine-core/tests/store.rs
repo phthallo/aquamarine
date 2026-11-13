@@ -9,7 +9,7 @@ use std::task::{Context, Poll, Waker};
 
 use aquamarine_core::api::ai::Action;
 use aquamarine_core::api::calendar::{CalendarDay, EventContent, EventInput};
-use aquamarine_core::api::pages::FoundTitle;
+use aquamarine_core::api::pages::{FoundTitle, PublicationInput};
 use aquamarine_core::api::tasks::TaskInput;
 use aquamarine_core::crypto;
 use aquamarine_core::links::LinkIndex;
@@ -1285,4 +1285,97 @@ fn a_sealed_note_links_back_by_its_opened_title() {
             title: "Trip".into()
         }]
     );
+}
+
+#[test]
+fn publishing_sends_the_notes_queued_edits_first_and_nothing_while_they_wait() {
+    let world = World::new();
+    let (store, _, base) = editing_ideas(&world, 1);
+    world.server.fixture("publication_publish");
+    store.write(Write::UpdatePage {
+        id: IDEAS.into(),
+        edit: PageEdit {
+            body: Some("Grow beans and carrots".into()),
+            base: Some(base),
+            ..PageEdit::default()
+        },
+    });
+    let publish = format!("PUT /pages/{IDEAS}/publication");
+
+    let refused = block_on(store.publish_note(IDEAS, PublicationInput::default())).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "Not published: this page has edits that haven't synced yet."
+    );
+    assert!(world.server.sent_to(&publish).is_empty());
+
+    world.server.forget_log();
+    let published = block_on(store.publish_note(IDEAS, PublicationInput::default()))
+        .unwrap()
+        .unwrap();
+    let patch = format!("PATCH /pages/{IDEAS}");
+    let writes: Vec<String> = world
+        .server
+        .sent()
+        .into_iter()
+        .filter(|call| !call.starts_with("GET "))
+        .collect();
+    assert_eq!(writes, [patch, publish]);
+    let kept = store.page(IDEAS).unwrap().fields.publication.unwrap();
+    assert_eq!(kept, published.summary);
+    assert!(kept.live);
+}
+
+#[test]
+fn a_sealed_note_is_published_with_its_opened_text_and_a_locked_one_is_refused() {
+    let world = World::new();
+    world.keys.add(1);
+    let store = world.signed_in();
+    echo_page_create(&world.server);
+    let packing = store
+        .write(Write::CreatePage {
+            id: String::new(),
+            page_kind: "page".into(),
+            parent_id: None,
+            title: "Packing list".into(),
+            body: String::new(),
+        })
+        .unwrap();
+
+    let trip = "f4962dc3-5b98-4a38-9308-68784cd8493e";
+    let key = (&world.keys).pages_at(1).unwrap();
+    let text = PageText {
+        title: Some("Trip".into()),
+        body: "Bring the [[packing list]] and [[Maps]]".into(),
+    };
+    let sealed = serde_json::to_value(SealedPage::seal(&key, trip, &text).unwrap()).unwrap();
+    let mut row = fixture("pages_show_sealed")["response"].clone();
+    row["ciphertext"] = sealed["ciphertext"].clone();
+    row["key_version"] = sealed["key_version"].clone();
+    world.server.answer(&format!("GET /pages/{trip}"), 200, row);
+    let publish = format!("PUT /pages/{trip}/publication");
+    world.server.answer(
+        &publish,
+        200,
+        fixture("publication_publish")["response"].clone(),
+    );
+
+    block_on(store.publish_note(trip, PublicationInput::default()))
+        .unwrap()
+        .unwrap();
+    let sent = body(&world.server.sent_to(&publish)[0]);
+    assert_eq!(sent["title"], "Trip");
+    assert_eq!(sent["body"], "Bring the [[packing list]] and [[Maps]]");
+    assert_eq!(
+        sent["link_targets"],
+        json!({ "packing list": store.server_id(&packing) })
+    );
+    drop(store);
+
+    world.server.forget_log();
+    let no_key = TestKeys::without_key();
+    let locked = Store::new(&world.disk, &world.server, &no_key, &world.clock);
+    let refused = block_on(locked.publish_note(trip, PublicationInput::default())).unwrap_err();
+    assert_eq!(refused.status, 403);
+    assert!(world.server.sent_to(&publish).is_empty());
 }

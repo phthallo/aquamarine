@@ -622,6 +622,10 @@ impl Page {
         ];
         if page.fields.archived_at.is_some() {
             actions.push(entry("restore", "Restore page"));
+        } else if page.is_note() {
+            let live = page.fields.publication.as_ref().is_some_and(|p| p.live);
+            let label = if live { "Publish settings" } else { "Publish page" };
+            actions.push(entry("publish", label));
         }
         self.state(|s| s.set_actions(ModelRc::new(VecModel::from(actions))));
     }
@@ -641,6 +645,13 @@ impl Page {
             }
             "duplicate" => self.duplicate(),
             "daily" => self.go(Route::Page("daily".into())),
+            "publish" => {
+                self.save_now();
+                let (Some(id), Some(window)) = (self.id(), self.window.upgrade()) else {
+                    return;
+                };
+                crate::publish::open(&window, self.store.clone(), self.changed.clone(), id);
+            }
             _ => {}
         }
     }

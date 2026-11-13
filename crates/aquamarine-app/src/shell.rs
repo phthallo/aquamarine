@@ -563,7 +563,7 @@ fn sync_line(status: &Status, failed: bool, now_ms: i64) -> (String, SyncTone) {
     }
 }
 
-fn relative(ago_ms: i64) -> String {
+pub(crate) fn relative(ago_ms: i64) -> String {
     let minutes = (ago_ms as f64 / 60_000.0).round() as i64;
     if minutes < 1 {
         return "just now".into();

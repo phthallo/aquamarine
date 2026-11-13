@@ -11,6 +11,7 @@
 mod calendars;
 mod event;
 mod platform;
+mod publishing;
 mod records;
 mod request;
 mod sync;
@@ -27,6 +28,7 @@ pub use platform::{
     Clock, Encryption, Keys, Method, Request, Response, Storage, StorageError, Transport,
     Unreachable,
 };
+pub use publishing::{UNSYNCED, public_url};
 pub use records::NotePage;
 pub(crate) use sync::PAGE_LOCKED;
 pub use text::is_local;
@@ -273,6 +275,11 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
     }
 
     // Session and workspace -------------------------------------------------
+
+    /// How the store reaches the server, such as to read its address.
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
 
     pub fn signed_in(&self) -> bool {
         self.state.borrow().token.is_some()

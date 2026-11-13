@@ -64,6 +64,9 @@ pub struct FakeServer {
     pub tags: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
+    /// Status and body for a method and path, ahead of everything else.
+    /// Several for one call answer in turn; the last repeats.
+    pub answers: RefCell<Vec<(Method, String, u16, Value)>>,
 }
 
 fn reply(status: u16, body: &str) -> Result<Response, Unreachable> {
@@ -99,10 +102,26 @@ fn today() -> String {
 }
 
 impl FakeServer {
+    fn answer(&self, request: &Request) -> Option<Result<Response, Unreachable>> {
+        let mut answers = self.answers.borrow_mut();
+        let matches =
+            |a: &(Method, String, u16, Value)| a.0 == request.method && a.1 == request.path;
+        let first = answers.iter().position(matches)?;
+        let (_, _, status, body) = if answers.iter().filter(|a| matches(a)).count() > 1 {
+            answers.remove(first)
+        } else {
+            answers[first].clone()
+        };
+        Some(reply(status, &body.to_string()))
+    }
+
     fn sync(&self, request: &Request) -> Result<Response, Unreachable> {
         let Some(pages) = &self.pages else {
             return Err(Unreachable);
         };
+        if let Some(answer) = self.answer(request) {
+            return answer;
+        }
         if let Some(tasks) = &self.tasks
             && let Some(answer) = task_call(tasks, request)
         {

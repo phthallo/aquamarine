@@ -11,6 +11,8 @@ import { ConfirmHost, ConfirmState } from "fields/confirm.slint";
 import { TaskEditorHost, TaskEditorState, SubtaskItem } from "task_editor/task_editor.slint";
 import { CaptureHost, CaptureState } from "capture/capture.slint";
 import { TagMenuHost, TagMenuState } from "tag_menu.slint";
+import { PublishHost, PublishState, CheckLine } from "publish/publish.slint";
+import { DomainsHost, DomainsState, DomainRow } from "publish/domains.slint";
 
 export { Theme, Device, KitText, KitDrag, KitEditor, KitShortcuts, GateState, GateStep, ShellState, NavEntry, SyncTone, PageTreeState }
 // The shared fields' globals and the types `aquamarine_app::fields` fills.
@@ -18,6 +20,7 @@ export { FieldText, ConfirmState }
 export { TaskEditorState, SubtaskItem }
 export { CaptureState }
 export { TagMenuState }
+export { PublishState, CheckLine, DomainsState, DomainRow }
 export { TaskViewsState } from "task_views/views.slint";
 export { Date, Time, ChipItem, Swatch } from "@kit/kit.slint";
 export { PreferenceKind } from "fields/preference.slint";
@@ -61,5 +64,7 @@ export component AppWindow inherits KitWindow {
         width: root.width;
         height: root.height;
     }
+    PublishHost { }
+    DomainsHost { }
     ConfirmHost { }
 }

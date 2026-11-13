@@ -1,0 +1,198 @@
+// Custom domains for published notes (docs/behaviour/notes/custom-domains.md).
+// `Domains` is the settings group; until the settings screens exist the
+// window hosts it in a dialog opened from the Publish panel.
+// `aquamarine_app::publish::domains` fills DomainsState.
+
+import { TextStyle, TextTone, NoticeKind, ButtonVariant, ControlSize } from "@aquamarine_kit";
+import {
+    Dialog, DotKind, StatusDot, BodyText, Notice, TextField, Button, Heading, Separator, LoadingRow,
+} from "@kit/kit.slint";
+
+export struct DomainRow {
+    host: string,
+    // "pending", "verified" or "failed".
+    status: string,
+    // "Waiting for DNS", "Verified" or "Failed".
+    status-label: string,
+    hint: string,
+    checking: bool,
+    // Type, name and value of each DNS record to add.
+    records: [[string]],
+}
+
+export global DomainsState {
+    in property <int> open-requests;
+    in property <bool> loading;
+    in property <[DomainRow]> rows;
+    in-out property <string> host;
+    in property <bool> adding;
+    in property <string> message;
+    in property <bool> message-failed;
+
+    callback add();
+    callback check(index: int);
+    callback remove(index: int);
+}
+
+component DomainItem inherits VerticalLayout {
+    in property <DomainRow> domain;
+    callback check();
+    callback remove();
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            BodyText {
+                text: root.domain.host;
+                style: TextStyle.lede;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    StatusDot {
+                        label: root.domain.status-label;
+                        kind: root.domain.status == "verified" ? DotKind.published : root.domain.status == "failed" ? DotKind.failed : DotKind.stale;
+                    }
+                }
+                BodyText {
+                    text: root.domain.status-label;
+                    style: TextStyle.hint;
+                }
+            }
+            if root.domain.hint != "": BodyText {
+                text: root.domain.hint;
+                style: TextStyle.hint;
+                tone: TextTone.muted;
+            }
+        }
+        if root.domain.status != "verified": VerticalLayout {
+            alignment: start;
+            Button {
+                label: root.domain.checking ? "Checking" : "Check now";
+                size: ControlSize.small;
+                enabled: !root.domain.checking;
+                clicked => {
+                    root.check();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Button {
+                label: "Remove";
+                size: ControlSize.small;
+                variant: ButtonVariant.danger;
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+
+    // Not a Table: its cells elide, and the token must be read in full.
+    if root.domain.status != "verified": VerticalLayout {
+        spacing: 8px;
+        BodyText {
+            text: "Add these DNS records";
+        }
+        for record in root.domain.records: HorizontalLayout {
+            spacing: 12px;
+            BodyText {
+                width: 56px;
+                text: record[0];
+                style: TextStyle.mono;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                BodyText {
+                    text: record[1];
+                    style: TextStyle.mono;
+                }
+                BodyText {
+                    text: record[2];
+                    style: TextStyle.mono;
+                    tone: TextTone.muted;
+                }
+            }
+        }
+    }
+}
+
+// The "Custom domains" group of the Workspace settings.
+export component Domains inherits VerticalLayout {
+    // Off where a dialog title already names the group.
+    in property <bool> show-heading: true;
+    spacing: 16px;
+
+    if root.show-heading: Heading {
+        text: "Custom domains";
+        level: 2;
+    }
+
+    if DomainsState.message != "": Notice {
+        kind: DomainsState.message-failed ? NoticeKind.error : NoticeKind.ok;
+        text: DomainsState.message;
+    }
+
+    if DomainsState.loading: LoadingRow { }
+
+    for row[index] in DomainsState.rows: VerticalLayout {
+        spacing: 12px;
+        DomainItem {
+            domain: row;
+            check => {
+                DomainsState.check(index);
+            }
+            remove => {
+                DomainsState.remove(index);
+            }
+        }
+        Separator { }
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+        TextField {
+            label: "Add a domain";
+            hint: "Published pages can then be moved to it from their Publish panel.";
+            placeholder: "notes.example.com";
+            text <=> DomainsState.host;
+            accepted => {
+                DomainsState.add();
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                label: "Add domain";
+                loading: DomainsState.adding;
+                clicked => {
+                    DomainsState.add();
+                }
+            }
+        }
+    }
+}
+
+export component DomainsHost {
+    property <int> open-requests: DomainsState.open-requests;
+
+    changed open-requests => {
+        dialog.show();
+    }
+
+    dialog := Dialog {
+        label: "Custom domains";
+        panel-max-width: 640px;
+
+        Domains {
+            show-heading: false;
+        }
+    }
+}
