@@ -32,13 +32,20 @@ fn workspace() -> Value {
     ])
 }
 
+/// The footer shows the body's character count, so the picture's path is
+/// padded with extra slashes to one length whatever the target directory is.
+const PICTURE_PATH_LEN: usize = 200;
+
 fn bodies(dir: &TempDir) -> HashMap<String, String> {
-    let picture = dir.0.join("bed.png");
+    let dir = dir.0.display().to_string();
+    let pad = PICTURE_PATH_LEN
+        .checked_sub(dir.len() + "/bed.png".len())
+        .expect("the temp dir fits in the padded picture path");
+    let picture = format!("{dir}{}/bed.png", "/".repeat(pad));
     let plan = format!(
         "---\ntags: [garden, spring]\ncategory: outdoor\ndate: 2026-11-12\n---\n\
          Beds go along the south fence. Order from [[Seeds]] before March.\n\n\
-         ![Bed layout]({})\n\n- [ ] Dig the beds\n- [x] Measure the fence\n",
-        picture.display()
+         ![Bed layout]({picture})\n\n- [ ] Dig the beds\n- [x] Measure the fence\n"
     );
     HashMap::from([
         ("n-plan".to_string(), plan),
