@@ -1,0 +1,219 @@
+// The Search screen (docs/behaviour/search/search.md) and Ask (ask.md):
+// results grouped by kind as the user types, or, after Enter, an answer
+// from the notes with the pages it used. `aquamarine_app::screens::search`
+// fills SearchState.
+
+import {
+    Theme, PageHeader, Section, SearchField, ListRow, RowItem, TaskRow, EmptyState, Notice,
+    NoticeKind, LoadingRow, Button, Heading, BodyText,
+} from "@kit/kit.slint";
+import { TaskEditorState } from "../task_editor/task_editor.slint";
+
+// A page, project, routine or Ask source, and the route it opens.
+export struct FoundRow {
+    path: string,
+    item: RowItem,
+}
+
+export struct FoundTask {
+    id: string,
+    title: string,
+    // The due day, length, repeat, place and tags.
+    meta: string,
+    project: string,
+    project-color: color,
+    done: bool,
+    overdue: bool,
+}
+
+// A paragraph, heading or list item of the answer.
+export struct AnswerBlock {
+    heading: bool,
+    text: string,
+}
+
+export global SearchState {
+    in-out property <string> query;
+    in property <bool> searching;
+    // The query the results are for; empty while there are none.
+    in property <string> results-for;
+    in property <[FoundRow]> pages;
+    in property <[FoundTask]> tasks;
+    in property <[FoundRow]> projects;
+    in property <[FoundRow]> routines;
+    in property <string> problem;
+    // The workspace encrypts its notes and this device has no key.
+    in property <bool> locked-notes;
+    in property <bool> offline;
+    in property <bool> asking;
+    in property <bool> answered;
+    in property <[AnswerBlock]> answer;
+    in property <[FoundRow]> sources;
+    in property <bool> not-set-up;
+
+    callback search(text: string);
+    callback ask(text: string);
+    callback opened(path: string);
+    callback toggled(id: string, done: bool);
+}
+
+component FoundRows inherits VerticalLayout {
+    in property <[FoundRow]> rows;
+
+    for row[i] in root.rows: ListRow {
+        item: row.item;
+        index: i;
+        count: root.rows.length;
+        activated => {
+            SearchState.opened(row.path);
+        }
+    }
+}
+
+component Results inherits VerticalLayout {
+    property <int> total: SearchState.pages.length + SearchState.tasks.length + SearchState.projects.length + SearchState.routines.length;
+
+    spacing: 16px;
+
+    if root.total == 0 && !SearchState.searching: EmptyState {
+        text: "Nothing matches “" + SearchState.results-for + "”";
+    }
+    if SearchState.pages.length > 0: Section {
+        title: "Pages";
+        count: "\{SearchState.pages.length}";
+        FoundRows {
+            rows: SearchState.pages;
+        }
+    }
+    if SearchState.tasks.length > 0: Section {
+        title: "Tasks";
+        count: "\{SearchState.tasks.length}";
+        for task[i] in SearchState.tasks: TaskRow {
+            title: task.title;
+            meta: task.meta;
+            project: task.project;
+            project-color: task.project-color;
+            done: task.done;
+            overdue: task.overdue;
+            index: i;
+            count: SearchState.tasks.length;
+            toggled(done) => {
+                SearchState.toggled(task.id, done);
+            }
+            activated => {
+                TaskEditorState.open-task(task.id);
+            }
+        }
+    }
+    if SearchState.projects.length > 0: Section {
+        title: "Projects";
+        FoundRows {
+            rows: SearchState.projects;
+        }
+    }
+    if SearchState.routines.length > 0: Section {
+        title: "Routines";
+        FoundRows {
+            rows: SearchState.routines;
+        }
+    }
+}
+
+component AnswerView inherits VerticalLayout {
+    spacing: 12px;
+
+    for block in SearchState.answer: VerticalLayout {
+        if block.heading: Heading {
+            text: block.text;
+            level: 3;
+        }
+        if !block.heading: BodyText {
+            text: block.text;
+        }
+    }
+    if SearchState.sources.length > 0: Section {
+        title: "From";
+        FoundRows {
+            rows: SearchState.sources;
+        }
+    }
+}
+
+export component Screen {
+    property <bool> narrow: root.width < 640px;
+    property <length> gutter: root.narrow ? 16px : 24px;
+
+    VerticalLayout {
+        padding-top: root.narrow ? 12px : 24px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            padding-left: root.gutter;
+            padding-right: root.gutter;
+            PageHeader {
+                title: "Search";
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: root.gutter;
+            padding-right: root.gutter;
+            spacing: 8px;
+
+            SearchField {
+                label: "Search";
+                placeholder: "Search, or ask a question";
+                text <=> SearchState.query;
+                searching: SearchState.searching;
+                debounce: 250ms;
+                autofocus: true;
+                search(text) => {
+                    SearchState.search(text);
+                }
+                accepted(text) => {
+                    SearchState.ask(text);
+                }
+            }
+
+            if !SearchState.not-set-up: Button {
+                horizontal-stretch: 0;
+                label: SearchState.asking ? "Asking" : "Ask";
+                enabled: !SearchState.asking && !SearchState.offline && SearchState.query != "";
+                clicked => {
+                    SearchState.ask(SearchState.query);
+                }
+            }
+        }
+
+        flick := Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+
+            list := VerticalLayout {
+                width: flick.width;
+                padding-left: root.gutter;
+                padding-right: root.gutter;
+                padding-bottom: 24px;
+                spacing: 16px;
+                alignment: start;
+
+                if SearchState.locked-notes: Notice {
+                    kind: NoticeKind.warning;
+                    text: "Notes are end-to-end encrypted and this device has no key for them, so their text is not searched.";
+                }
+                if SearchState.not-set-up: Notice {
+                    kind: NoticeKind.warning;
+                    text: "Ask is not set up for this workspace. Add a model key under Settings, Ask.";
+                }
+                if SearchState.problem != "": Notice {
+                    text: SearchState.problem;
+                }
+                if SearchState.asking: LoadingRow {
+                    text: "Asking";
+                }
+                if SearchState.answered: AnswerView { }
+                if !SearchState.answered && SearchState.results-for != "": Results { }
+            }
+        }
+    }
+}

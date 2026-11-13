@@ -348,8 +348,9 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
     })
 }
 
-fn search(state: &AppState, query: &str) {
-    let query = query.trim().to_lowercase();
+fn search(state: &AppState, text: &str) {
+    let text = text.trim();
+    let query = text.to_lowercase();
     let registry = &state.shell.registry;
     let mut all: Vec<(Command, OptionItem)> = NAV
         .iter()
@@ -370,6 +371,15 @@ fn search(state: &AppState, query: &str) {
             label: "Daily note".into(),
             detail: SharedString::new(),
             icon: IconName::File,
+            disabled: false,
+        },
+    ));
+    all.push((
+        Command::Go(Route::Search(None)),
+        OptionItem {
+            label: "Search".into(),
+            detail: SharedString::new(),
+            icon: IconName::Search,
             disabled: false,
         },
     ));
@@ -409,10 +419,19 @@ fn search(state: &AppState, query: &str) {
             disabled: false,
         },
     ));
-    let (commands, items): (Vec<Command>, Vec<OptionItem>) = all
+    let (mut commands, mut items): (Vec<Command>, Vec<OptionItem>) = all
         .into_iter()
         .filter(|(_, item)| item.label.to_lowercase().contains(&query))
         .unzip();
+    if !text.is_empty() {
+        commands.push(Command::Go(Route::Search(Some(text.to_string()))));
+        items.push(OptionItem {
+            label: format!("Search everything for “{text}”").into(),
+            detail: SharedString::new(),
+            icon: IconName::Search,
+            disabled: false,
+        });
+    }
     *state.shell.commands.borrow_mut() = commands;
     raise(state, |g| {
         g.set_palette_items(ModelRc::new(VecModel::from(items)))

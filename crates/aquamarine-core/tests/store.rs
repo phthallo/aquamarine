@@ -9,6 +9,7 @@ use std::task::{Context, Poll, Waker};
 
 use aquamarine_core::api::ai::Action;
 use aquamarine_core::api::calendar::EventContent;
+use aquamarine_core::api::pages::FoundTitle;
 use aquamarine_core::api::tasks::TaskInput;
 use aquamarine_core::crypto;
 use aquamarine_core::links::LinkIndex;
@@ -952,6 +953,30 @@ fn a_request_sends_its_query_encoded_with_the_session_and_reads_the_answer() {
     assert_eq!(sent.token, "token");
     assert_eq!(sent.account.as_deref(), Some(ACCOUNT));
     assert_eq!(sent.body, None);
+}
+
+#[test]
+fn search_in_an_encrypted_workspace_adds_the_notes_this_device_opened() {
+    let world = World::new();
+    world.keys.add(1);
+    let store = world.signed_in();
+    world.server.offline.set(true);
+    store.write(diary()).unwrap();
+    world.server.offline.set(false);
+    world.server.fixture("search_show");
+
+    let found = block_on(store.search("ALLOTMENT")).unwrap();
+
+    let titles: Vec<String> = found
+        .pages
+        .iter()
+        .map(|p| match &p.title {
+            FoundTitle::Plain(title) => title.clone(),
+            FoundTitle::Sealed { .. } => "sealed".into(),
+        })
+        .collect();
+    assert_eq!(titles, ["Diary"]);
+    assert_eq!(found.projects[0].name, "Garden");
 }
 
 #[test]

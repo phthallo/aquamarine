@@ -48,6 +48,12 @@ pub struct FakeServer {
     /// Laid over the recorded account preferences of `GET /me`; `PATCH /me`
     /// adds to it.
     pub preferences: RefCell<Map<String, Value>>,
+    /// `GET /search` for any query; without it search is unreachable.
+    pub search: Option<Value>,
+    /// The status and body of `POST /ask`.
+    pub ask: Option<(u16, Value)>,
+    /// `GET /extensions`; without it the workspace encrypts nothing.
+    pub extensions: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
 }
@@ -120,8 +126,22 @@ impl FakeServer {
             }
             return reply(200, &me(&self.preferences.borrow()));
         }
+        if let Some((status, answer)) = &self.ask
+            && request.method == Method::Post
+            && request.path == "/ask"
+        {
+            return reply(*status, &answer.to_string());
+        }
         if request.method != Method::Get {
             return Err(Unreachable);
+        }
+        if request.path.starts_with("/search?") {
+            let found = self.search.as_ref().ok_or(Unreachable)?;
+            return reply(200, &found.to_string());
+        }
+        if request.path == "/extensions" {
+            let installs = self.extensions.as_ref().ok_or(Unreachable)?;
+            return reply(200, &installs.to_string());
         }
         if request.path.starts_with("/report") {
             let report = self.report.as_ref().ok_or(Unreachable)?;

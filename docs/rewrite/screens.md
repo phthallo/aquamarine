@@ -47,7 +47,7 @@ Unit ids are used in sections 2 to 4. "Sources" gives `file (lines)`.
 | C1 | Calendar (day, week, events, connected calendars) | `calendar/calendar-views.md`, `calendar/calendar-events.md`, `tasks/drag-tasks.md` | `screens/calendar.tsx` (629), `calendar.ts` (139) | MonthGrid (week grid), Stepper, SegmentedControl, Dialog, Form, DateTimeField, Select, ColorSwatches, ChipInput | C8 (events not in the store; types in `api/calendar.rs`), K1 (drag a task onto a day) | L |
 | R1 | Routines and runs | `routines/routines.md`, `routines/routine-runs.md` | `screens/routines.tsx` (362) | RowList, SortableList, Form, Checkbox, TextField, Select, ProgressBar, ActionBar, ConfirmDialog | none (routines in store; run calls need C9) | M |
 | FO1 | Focus sessions | `focus/focus-sessions.md` | `screens/focus.tsx` (413) | CheckButton, Chip, Switch, ProgressBar, TextField, DropdownMenu, Kbd, TaskRow | K5 (timer tick and bare-key shortcuts: check shortcut registry bare-key rule), C10 (focus calls; store holds sessions) | M |
-| SE1 | Search and Ask | `search/search.md`, `search/ask.md` | `screens/search.tsx` (165) | SearchField, LauncherList or RowList, EmptyState, Notice, Spinner | C11 (search and ask calls; types `Search`, `AskRequest`, `Answer`) | S |
+| SE1 | Search and Ask | `search/search.md`, `search/ask.md` | `screens/search.tsx` (165) | SearchField, LauncherList or RowList, EmptyState, Notice, Spinner | C11 (search and ask calls; types `Search`, `AskRequest`, `Answer`). **Done:** `ui/screens/search.slint` and `screens/search.rs`: debounced search grouped by kind (this device's records while unreachable), Enter or Ask for an answer with its "From" pages, the not-set-up and no-key notices; the palette has a Search row and a last "Search everything for “…”" row | S |
 | PA1 | Command palette | `shell/command-palette.md` | `screens/palette.tsx` (176) | LauncherList, Dialog (launcher), Kbd | needs the shortcut registry's command list from the shell | S |
 | NT1 | Notifications | `shell/notifications.md` | `screens/notifications.tsx` (50) | Popover, RowList, Badge, StatusDot, EmptyState | none (store has notifications) | S |
 | AI1 | AI bar and proposed actions | `ai/ai-bar.md`, `ai/proposed-actions.md` | `screens/ai_bar.tsx` (203) | TextArea, Notice, Spinner, Button, RowList | C12 (AI run calls, streaming; types in `api/ai.rs`) | M |
@@ -147,7 +147,7 @@ Each is a candidate for a small task. "Before" is the batch that needs it.
 | C8 | Calendar events: store collection or direct calls, with sealed text handling | `api/calendar.rs`, `Keys::events` | 5 |
 | C9 | Routine run calls (start, advance) | `api/routines.rs` `StartRun`, `Advance` | 6 |
 | C10 | Focus start, update, finish writes (types exist; check `Write` has them) | `api/focus.rs`, `store/write.rs` | 7 |
-| C11 | Search and Ask calls | `api/workspace.rs` `Search`, `api/ai.rs` `AskRequest` | 4 |
+| C11 | Search and Ask calls. **Done:** `Store::search` and `Store::ask` were already in the core; added `Store::search_here` (this device's records, for offline) and made `search` add the opened notes that match while the workspace encrypts its notes | `api/workspace.rs` `Search`, `api/ai.rs` `AskRequest` | 4 |
 | C12 | AI run, providers, MCP servers, settings calls; streamed run results | `api/ai.rs` | 8 |
 | C13 | Preference option lists in core (kit-spec 4.7) | `docs/rewrite/kit-spec.md` 4.7 | 8 |
 | C14 | Platform WebAuthn bridge for passkey registration | `api/settings.rs` `PasskeyOptions` | 10 |
