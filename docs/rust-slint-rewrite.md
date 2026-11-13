@@ -478,15 +478,9 @@ wasm now and for iOS once a Mac is available.
 - [x] Theme editor and importable theme file, plus the upgrade importer for
       custom CSS (see Themes).
       Result: the settings Theme tab, JSON theme files, and `aquamarine_core::custom_css`. On a workspace's first open on a device, its custom CSS fills theme tokens and the font where none are saved. The CSS is kept, and the rules that were not carried over are listed on the Theme tab.
-- [ ] Carry over local data from existing installs. Keep the app identifier
-      `app.aquamarine.desktop` and the same keyring slot names as
-      `clients/app/src-tauri/src/keys/mod.rs` (device keys, identity pin), so
-      enrolled devices keep working without the recovery code. On first
-      launch, import the Tauri app's WebKit `localStorage`: installed
-      extensions, extension settings and per-device extension tokens. The
-      offline snapshot is not imported; it re-syncs from `GET /changes`. The
-      import never deletes the old data. Tested against a copy of a real
-      Tauri profile.
+- Dropped (owner, 2026-11-13): carrying local data over from Tauri installs.
+  The app has no users yet, so no migration or compatibility work is done
+  for existing installs or data.
 - [ ] Extensions: an `rquickjs` sandbox with memory and time limits.
       `aquamarine.ui` builders emit JSON for the kit renderer rather than
       HTML. Port the three community extensions (`community/word-count`,
