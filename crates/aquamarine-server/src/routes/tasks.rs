@@ -54,19 +54,19 @@ const DONE_COLUMN: i64 = 3;
 const MAX_DAYS: u64 = 31;
 const REF_LIMIT: usize = 20;
 
-const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
+pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs";
 
 /// The workspace a request writes in, with what the task model reads from it.
-struct Ws {
-    account_id: Uuid,
-    zone: Tz,
-    default_minutes: i64,
+pub(crate) struct Ws {
+    pub(crate) account_id: Uuid,
+    pub(crate) zone: Tz,
+    pub(crate) default_minutes: i64,
 }
 
 impl Ws {
-    fn of(ctx: &Ctx<TasksController>) -> Self {
+    pub(crate) fn of<C>(ctx: &Ctx<C>) -> Self {
         Self {
             account_id: ctx.account.id,
             zone: ctx.zone,
@@ -80,26 +80,26 @@ impl Ws {
 /// The columns a write can change. Fields a request may leave invalid are
 /// options, so validation (or the database) can refuse them.
 #[derive(Clone, PartialEq)]
-struct Fields {
-    project_id: Option<Uuid>,
-    parent_id: Option<Uuid>,
-    page_id: Option<Uuid>,
-    title: Option<String>,
-    notes: Option<String>,
-    status: String,
-    priority: Option<i64>,
-    duration_minutes: Option<i64>,
-    due_on: Option<NaiveDate>,
-    scheduled_at: Option<NaiveDateTime>,
-    recurrence: Option<String>,
-    position: i64,
-    board_column: Option<i64>,
-    completed_at: Option<NaiveDateTime>,
-    paused_at: Option<NaiveDateTime>,
-    location: Option<String>,
-    category: Option<String>,
-    duration_before_focus: Option<i32>,
-    record_refs: Vec<String>,
+pub(crate) struct Fields {
+    pub(crate) project_id: Option<Uuid>,
+    pub(crate) parent_id: Option<Uuid>,
+    pub(crate) page_id: Option<Uuid>,
+    pub(crate) title: Option<String>,
+    pub(crate) notes: Option<String>,
+    pub(crate) status: String,
+    pub(crate) priority: Option<i64>,
+    pub(crate) duration_minutes: Option<i64>,
+    pub(crate) due_on: Option<NaiveDate>,
+    pub(crate) scheduled_at: Option<NaiveDateTime>,
+    pub(crate) recurrence: Option<String>,
+    pub(crate) position: i64,
+    pub(crate) board_column: Option<i64>,
+    pub(crate) completed_at: Option<NaiveDateTime>,
+    pub(crate) paused_at: Option<NaiveDateTime>,
+    pub(crate) location: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) duration_before_focus: Option<i32>,
+    pub(crate) record_refs: Vec<String>,
 }
 
 impl Default for Fields {
@@ -130,17 +130,17 @@ impl Default for Fields {
 }
 
 #[derive(Clone)]
-struct Stored {
-    id: Uuid,
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
     created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
-    f: Fields,
+    pub(crate) f: Fields,
     /// `duration_minutes` as the request sent it, which numericality reads.
     duration_input: Option<Value>,
 }
 
 impl Stored {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
         let int = |name: &str| -> Result<Option<i64>, sqlx::Error> {
             Ok(row.try_get::<Option<i32>, _>(name)?.map(i64::from))
         };
@@ -173,7 +173,7 @@ impl Stored {
         })
     }
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             id: Uuid::nil(),
             created_at: NaiveDateTime::MIN,
@@ -187,7 +187,7 @@ impl Stored {
         self.f.status == "done"
     }
 
-    fn effective_duration(&self, ws: &Ws) -> i64 {
+    pub(crate) fn effective_duration(&self, ws: &Ws) -> i64 {
         self.f.duration_minutes.unwrap_or(ws.default_minutes)
     }
 
@@ -443,7 +443,7 @@ fn int4(value: Option<i64>) -> Option<i32> {
 
 /// `create!`: tags named in the request are made first, as assigning
 /// `tag_names` does, and attached once the task is valid.
-async fn insert(
+pub(crate) async fn insert(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,
@@ -705,7 +705,7 @@ fn destroy_task<'a>(
 }
 
 /// The tasks as the API answers them, each with its tags.
-async fn serialize(
+pub(crate) async fn serialize(
     conn: &mut PgConnection,
     ws: &Ws,
     tasks: &[Stored],
@@ -756,7 +756,7 @@ pub(crate) async fn webhook_record(
 
 /// The local day `date` in `zone`, as `scheduled_on` bounds it: midnight to
 /// the last microsecond.
-fn day_range(date: NaiveDate, zone: Tz) -> (NaiveDateTime, NaiveDateTime) {
+pub(crate) fn day_range(date: NaiveDate, zone: Tz) -> (NaiveDateTime, NaiveDateTime) {
     let start = time::local(zone, date.and_time(chrono::NaiveTime::MIN));
     let end = time::local(
         zone,
@@ -766,7 +766,7 @@ fn day_range(date: NaiveDate, zone: Tz) -> (NaiveDateTime, NaiveDateTime) {
     (start, end)
 }
 
-fn rows(rows: &[PgRow]) -> Result<Vec<Stored>, sqlx::Error> {
+pub(crate) fn rows(rows: &[PgRow]) -> Result<Vec<Stored>, sqlx::Error> {
     rows.iter().map(Stored::from).collect()
 }
 
@@ -1235,7 +1235,7 @@ async fn open_day(
 }
 
 /// `advance(years:)` in `zone`: Feb 29 falls back to Feb 28.
-fn advance_years(at: NaiveDateTime, years: i32, zone: Tz) -> NaiveDateTime {
+pub(crate) fn advance_years(at: NaiveDateTime, years: i32, zone: Tz) -> NaiveDateTime {
     let local = zone.from_utc_datetime(&at).naive_local();
     let shifted = if years >= 0 {
         local.checked_add_months(Months::new(years.unsigned_abs() * 12))

@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("tasks/refuse-other-workspaces", other_workspace),
     case("tasks/change-feed", change_feed),
     case("tasks/captures-create", capture),
+    case("tasks/captures-bullets", capture_bullets),
     case("tasks/parse", parse),
 ];
 
@@ -298,6 +299,24 @@ fn capture(env: &Env) -> Outcome {
         "/tasks/0/scheduled_at",
         json!(format!("{tomorrow}T15:00:00.000Z")),
     )
+}
+
+/// A paste makes one task per bullet, its heading line dropped; blank text
+/// is a missing parameter. Only the status is checked: Rails' test
+/// environment renders that error as an HTML debug page.
+fn capture_bullets(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/captures",
+        json!({ "text": "Shopping\n- milk\n- eggs 10m\n* bread #home", "source": "android" }),
+    )?;
+    resp.status(201)?;
+    if resp.pluck("/tasks", "title") != vec![json!("milk"), json!("eggs"), json!("bread")] {
+        return Err(format!("titles: {:?}", resp.pluck("/tasks", "title")));
+    }
+    resp.same("/tasks/1/duration_minutes", json!(10))?;
+    resp.same("/tasks/2/tags", json!(["home"]))?;
+    ws.post("/captures", json!({ "text": "  " }))?.status(400)
 }
 
 fn parse(env: &Env) -> Outcome {

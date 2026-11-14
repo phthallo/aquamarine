@@ -56,11 +56,11 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
   and times are not compared. Each case also makes explicit value assertions.
 
-Current results: Rails passes 122 of 122. Rust passes 66 of 122: the
-`auth` cases that need only `GET /me`, `/projects` and `/tasks`,
-`workspace/me-show`, `workspace/me-tag-colors-need-read-tags`, every
-`projects/` and `routines/` case, every `tasks/` case except
-`tasks/captures-create` and `tasks/parse` (unit 6), every `pages/` case
+Current results are recounted at each full run, not per unit; each unit's
+section lists its own cases. At the last count Rust passed the `auth` cases
+that need only `GET /me`, `/projects` and `/tasks`, `workspace/me-show`,
+`workspace/me-tag-colors-need-read-tags`, every `projects/`, `routines/`
+and `tasks/` case, the unit 6 `workspace/` cases, every `pages/` case
 except the publication ones (unit 8), and the unit 11 `settings/` cases.
 
 ## Side effects to port with the routes
@@ -201,18 +201,46 @@ Side effects not yet ported:
 
 ### Unit 6: Capture, parse and read-only views
 
-Cases: `tasks/captures-create`, `tasks/parse`, `workspace/changes-index`,
-`workspace/today-show`, `workspace/search-show`, `workspace/report-show`.
-`POST /captures` creates a task, so the task side effects from unit 5 apply.
-`POST /parse` writes nothing. The sealed variant of the change feed is in unit
-20.
+Cases: `tasks/captures-create`, `tasks/captures-bullets`, `tasks/parse`,
+`workspace/changes-index`, `workspace/changes-scoped-and-deleted`,
+`workspace/today-show`, `workspace/search-show`,
+`workspace/search-trims-to-scopes`, `workspace/report-show`,
+`workspace/report-counts-week`. `POST /captures` creates tasks, so the task
+side effects from unit 5 apply. `POST /parse` writes nothing. The sealed
+variant of the change feed is in unit 20.
 
-- [ ] GET /api/v1/changes
-- [ ] GET /api/v1/today
-- [ ] GET /api/v1/search
-- [ ] GET /api/v1/report
-- [ ] POST /api/v1/captures
-- [ ] POST /api/v1/parse
+- [x] GET /api/v1/changes
+- [x] GET /api/v1/today
+- [x] GET /api/v1/search
+- [x] GET /api/v1/report
+- [x] POST /api/v1/captures
+- [x] POST /api/v1/parse
+
+Each task a capture makes sends `task.created` through `webhooks.rs`.
+
+Side effects not yet ported:
+
+- `Integrations::PushJob` (`Synced`) for each task a capture makes, when
+  the workspace has a connected provider.
+
+Known differences from Rails:
+
+- A plain extension record in the change feed answers `data: null`. Rails
+  decrypts the Active Record encrypted column; that waits for unit 13.
+- `Date.parse` reads many forms (`20261112`, `tuesday`, `Nov 12`). `today`,
+  `report` and an ISO date in a capture accept only `YYYY-M-D`, so the other
+  forms answer 500 on `today` and 400 on `report`, where Rails answers a
+  date.
+- Ruby counts `\p{No}` characters such as `²` as word characters for `\b`
+  in the capture patterns; Rust does not.
+- Rails' `sort_by` is not stable, so events starting together on `today`
+  and projects with equal minutes in the report may come back in another
+  order. Rust keeps the database order.
+- An array or hash in `text` or `q` is read as Ruby's `inspect` string in
+  Rails; Rust reads it as JSON text.
+- A routine's `finish_by` is read as a UTC time on 2000-01-01 and shown in
+  the workspace zone, as Rails 8.1 reads `time` columns. Unit 9 should share
+  that reading.
 
 ### Unit 7: Pages
 

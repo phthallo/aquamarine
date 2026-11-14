@@ -10,13 +10,16 @@ use sqlx::Row;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::{ApiError, AppState, preferences};
 
+pub mod captures;
 pub mod pages;
 pub mod projects;
+mod records;
 pub mod routines;
 pub mod settings_ask;
 pub mod settings_tags;
 pub mod settings_webhooks;
 pub mod tasks;
+pub mod views;
 
 /// Rails' `/up`: the process answers.
 pub async fn health() -> StatusCode {

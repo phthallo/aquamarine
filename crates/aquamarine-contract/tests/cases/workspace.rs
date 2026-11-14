@@ -14,6 +14,9 @@ pub const CASES: &[Case] = &[
     case("workspace/search-show", search_show),
     case("workspace/report-show", report_show),
     case("workspace/changes-index", changes_index),
+    case("workspace/search-trims-to-scopes", search_scoped),
+    case("workspace/report-counts-week", report_counts),
+    case("workspace/changes-scoped-and-deleted", changes_scoped),
 ];
 
 /// Preferences whose shape the clients own.
@@ -170,6 +173,76 @@ fn report_show(env: &Env) -> Outcome {
         return Err(format!("by_day has {days:?} days"));
     }
     Ok(())
+}
+
+/// A blank query answers empty sections; a token that cannot read a family
+/// gets that section empty.
+fn search_scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    ws.create("/tasks", json!({ "title": "Water the garden" }))?;
+    ws.get("/search?q=%20")?.same(
+        "",
+        json!({ "query": "", "pages": [], "tasks": [], "projects": [], "routines": [] }),
+    )?;
+    let token = ws.scoped(&["read:tasks"])?;
+    let resp = env.call(
+        "GET",
+        "/search?q=garden",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    resp.same("/projects", json!([]))?;
+    if resp.pluck("/tasks", "title") != vec![json!("Water the garden")] {
+        return Err(format!("tasks found: {:?}", resp.pluck("/tasks", "title")));
+    }
+    Ok(())
+}
+
+/// A task completed today counts in this week's report; a date that is
+/// not YYYY-MM-DD is refused.
+fn report_counts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Prune", "duration_minutes": 20 }),
+    )?;
+    ws.made("POST", &format!("/tasks/{task}/complete"), json!({}))?;
+    let resp = ws.get(&format!("/report?date={}", today()))?;
+    resp.same("/tasks_done", json!(1))?;
+    resp.same("/empty", json!(false))?;
+    resp.same(
+        "/by_project",
+        json!([{ "name": "No project", "minutes": 20, "tasks": 1 }]),
+    )?;
+    ws.get("/report?date=last%20week")?
+        .refused(400, "date must be YYYY-MM-DD")
+}
+
+/// A scoped token sees only the families it reads, with the same cursor;
+/// a deleted record comes back null.
+fn changes_scoped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let task = ws.create("/tasks", json!({ "title": "Weed" }))?;
+    ws.delete(&format!("/tasks/{task}"))?.ok()?;
+    let full = ws.get("/changes")?;
+    let token = ws.scoped(&["read:tasks"])?;
+    let resp = env.call(
+        "GET",
+        "/changes",
+        Some(&token),
+        Some(&ws.account()),
+        Body::None,
+    )?;
+    resp.same("/cursor", full.at("/cursor").clone())?;
+    if resp.pluck("/changes", "type") != vec![json!("Task"), json!("Task")] {
+        return Err(format!("types: {:?}", resp.pluck("/changes", "type")));
+    }
+    resp.same("/changes/1/action", json!("deleted"))?;
+    resp.same("/changes/0/record", json!(null))?;
+    resp.same("/changes/1/record", json!(null))
 }
 
 fn changes_index(env: &Env) -> Outcome {

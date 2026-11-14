@@ -46,8 +46,9 @@ impl FromRequest<AppState> for Params {
 }
 
 /// What a malformed body answers (`ActionDispatch::Http::Parameters::ParseError`
-/// as production renders it).
-fn bad_request() -> ApiError {
+/// as production renders it). `ActionController::ParameterMissing` renders
+/// the same.
+pub(crate) fn bad_request() -> ApiError {
     ApiError::with(
         StatusCode::BAD_REQUEST,
         json!({ "status": 400, "error": "Bad Request" }),

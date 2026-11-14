@@ -41,12 +41,13 @@ pub fn router() -> Router<AppState> {
 /// `Project::COLORS` (`Tag::COLORS`).
 pub(crate) const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
-const COLUMNS: &str = "id, name, color, keyword, page_id, position, archived_at, updated_at";
+pub(crate) const COLUMNS: &str =
+    "id, name, color, keyword, page_id, position, archived_at, updated_at";
 
 /// A project as stored, or as a request left it before validation.
 #[derive(Clone)]
-struct Stored {
-    id: Uuid,
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
     name: Option<String>,
     color: Option<String>,
     keyword: Option<String>,
@@ -57,7 +58,7 @@ struct Stored {
 }
 
 impl Stored {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
             name: row.try_get("name")?,
@@ -88,7 +89,7 @@ impl Stored {
         )
     }
 
-    fn json(&self, zone: Tz) -> Project {
+    pub(crate) fn json(&self, zone: Tz) -> Project {
         Project {
             id: self.id.to_string(),
             name: self.name.clone().unwrap_or_default(),
