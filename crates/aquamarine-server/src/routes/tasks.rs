@@ -19,7 +19,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::projects::{id_list, page_of};
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, preferences, tags, time};
@@ -51,8 +51,9 @@ pub fn router() -> Router<AppState> {
 const RECURRENCES: &[&str] = &["daily", "weekdays", "weekly", "monthly"];
 const DONE_COLUMN: i64 = 3;
 /// `Api::V1::CalendarController::MAX_DAYS`.
-const MAX_DAYS: u64 = 31;
-const REF_LIMIT: usize = 20;
+pub(crate) const MAX_DAYS: u64 = 31;
+/// `RecordRefs::LIMIT`.
+pub(crate) const REF_LIMIT: usize = 20;
 
 pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, notes, status, priority, \
     duration_minutes, due_on, scheduled_at, recurrence, position, board_column, completed_at, \
@@ -67,10 +68,14 @@ pub(crate) struct Ws {
 
 impl Ws {
     pub(crate) fn of<C>(ctx: &Ctx<C>) -> Self {
+        Self::new(&ctx.account, ctx.zone)
+    }
+
+    pub(crate) fn new(account: &Account, zone: Tz) -> Self {
         Self {
-            account_id: ctx.account.id,
-            zone: ctx.zone,
-            default_minutes: preferences::get(&ctx.account.preferences, "default_task_minutes")
+            account_id: account.id,
+            zone,
+            default_minutes: preferences::get(&account.preferences, "default_task_minutes")
                 .as_i64()
                 .unwrap_or(30),
         }
@@ -137,6 +142,8 @@ pub(crate) struct Stored {
     pub(crate) f: Fields,
     /// `duration_minutes` as the request sent it, which numericality reads.
     duration_input: Option<Value>,
+    /// `Task#resize_for_focus!`: the new length keeps `duration_before_focus`.
+    pub(crate) resizing_for_focus: bool,
 }
 
 impl Stored {
@@ -170,6 +177,7 @@ impl Stored {
                 record_refs: row.try_get("record_refs")?,
             },
             duration_input: None,
+            resizing_for_focus: false,
         })
     }
 
@@ -180,15 +188,22 @@ impl Stored {
             updated_at: NaiveDateTime::MIN,
             f: Fields::default(),
             duration_input: None,
+            resizing_for_focus: false,
         }
     }
 
-    fn done(&self) -> bool {
+    pub(crate) fn done(&self) -> bool {
         self.f.status == "done"
     }
 
     pub(crate) fn effective_duration(&self, ws: &Ws) -> i64 {
         self.f.duration_minutes.unwrap_or(ws.default_minutes)
+    }
+
+    pub(crate) fn scheduled_end(&self, ws: &Ws) -> Option<NaiveDateTime> {
+        self.f
+            .scheduled_at
+            .map(|s| s + TimeDelta::minutes(self.effective_duration(ws)))
     }
 
     fn json(&self, ws: &Ws, tags: Vec<String>) -> Task {
@@ -218,9 +233,7 @@ impl Stored {
             created_at: time::json(self.created_at, ws.zone),
             updated_at: time::json(self.updated_at, ws.zone),
             tags,
-            scheduled_end: at(f
-                .scheduled_at
-                .map(|s| s + TimeDelta::minutes(self.effective_duration(ws)))),
+            scheduled_end: at(self.scheduled_end(ws)),
         }
     }
 
@@ -300,7 +313,7 @@ impl Stored {
         let resized = before.map_or(self.f.duration_minutes.is_some(), |b| {
             b.duration_minutes != self.f.duration_minutes
         });
-        if resized {
+        if resized && !self.resizing_for_focus {
             self.f.duration_before_focus = None;
         }
     }
@@ -392,18 +405,26 @@ impl Stored {
 }
 
 /// `RecordRefs::FORMAT`: `<extension>/<record id>`.
-fn valid_ref(text: &str) -> bool {
-    let Some((extension, id)) = text.split_once('/') else {
-        return false;
-    };
-    let ext = extension.as_bytes();
+/// `RecordRefs::FORMAT`: "<extension>/<record id>".
+pub(crate) fn valid_ref(text: &str) -> bool {
+    text.split_once('/')
+        .is_some_and(|(extension, id)| valid_extension_id(extension) && valid_record_id(id))
+}
+
+/// `/\A[a-z0-9][a-z0-9-]{1,63}\z/`.
+pub(crate) fn valid_extension_id(text: &str) -> bool {
+    let ext = text.as_bytes();
     (2..=64).contains(&ext.len())
         && (ext[0].is_ascii_lowercase() || ext[0].is_ascii_digit())
         && ext[1..]
             .iter()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-        && (1..=64).contains(&id.len())
-        && id
+}
+
+/// `/\A[\w-]{1,64}\z/`.
+pub(crate) fn valid_record_id(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -424,7 +445,7 @@ async fn project_of(conn: &mut PgConnection, ws: &Ws, value: &Value) -> Result<U
 }
 
 /// `account.tasks.find(id)`.
-async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
+pub(crate) async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND id = $2"
@@ -501,7 +522,7 @@ pub(crate) async fn insert(
 /// `update!`: new tags replace the old ones before the task is checked;
 /// `updated_at` moves only when a column changed, and the update is
 /// logged either way.
-async fn save(
+pub(crate) async fn save(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,
@@ -562,7 +583,7 @@ async fn save(
 }
 
 /// `Task#complete!`: a recurring task leaves its next occurrence behind.
-async fn complete_task(
+pub(crate) async fn complete_task(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,

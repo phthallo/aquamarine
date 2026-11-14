@@ -104,9 +104,17 @@ pub struct Session {
     created_at: NaiveDateTime,
     last_used_at: Option<NaiveDateTime>,
     last_used_ip: Option<String>,
+    extension_id: Option<String>,
 }
 
 impl Session {
+    /// The extension an extension's own token acts as.
+    pub fn extension_id(&self) -> Option<&str> {
+        (self.kind == "extension")
+            .then_some(self.extension_id.as_deref())
+            .flatten()
+    }
+
     fn key_token(&self) -> bool {
         self.secret_digest.as_deref().is_some_and(|d| !d.is_empty())
     }
@@ -244,7 +252,7 @@ async fn authenticate(
 }
 
 const SESSION_COLUMNS: &str = "id, identity_id, kind, scopes, account_id, secret_digest, expires_at, \
-                               created_at, last_used_at, last_used_ip FROM sessions";
+                               created_at, last_used_at, last_used_ip, extension_id FROM sessions";
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
     Ok(Session {
@@ -258,6 +266,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
+        extension_id: row.try_get("extension_id")?,
     })
 }
 

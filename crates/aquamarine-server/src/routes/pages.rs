@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params, boolean};
+use crate::params::{self, Params};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, tags, time};
 
@@ -388,7 +388,7 @@ impl Save {
             ("favorite", &mut page.favorite),
         ] {
             if let Some(value) = params.scalar(key) {
-                match boolean(value) {
+                match params::boolean(value) {
                     Some(flag) => *field = flag,
                     None => unstorable = true,
                 }
@@ -414,7 +414,7 @@ impl Save {
             Some(before) => before.title != self.page.title || before.body != self.page.body,
             None => !self.page.title.is_empty() || !self.page.body.is_empty(),
         };
-        if sealed_field_changed && (self.page.sealed() || sealing(conn, account).await?) {
+        if sealed_field_changed && (self.page.sealed() || sealing(conn, account, "pages").await?) {
             return Err(locked(
                 "pages are end-to-end encrypted, and this request does not carry their key",
             ));
@@ -500,20 +500,27 @@ fn unique(ids: Vec<Uuid>) -> Vec<Uuid> {
     out
 }
 
-fn locked(message: &str) -> ApiError {
+/// `ExtensionRecord::Locked` as the API renders it.
+pub(crate) fn locked(message: &str) -> ApiError {
     ApiError::with(
         StatusCode::FORBIDDEN,
         json!({ "error": message, "locked": true }),
     )
 }
 
-/// Whether the workspace keeps new and changed pages sealed.
-async fn sealing(conn: &mut PgConnection, account: Uuid) -> Result<bool, ApiError> {
+/// Whether the workspace keeps new and changed rows of a built-in
+/// collection (`pages`, `calendar_events`) sealed.
+pub(crate) async fn sealing(
+    conn: &mut PgConnection,
+    account: Uuid,
+    collection: &str,
+) -> Result<bool, ApiError> {
     let version: Option<Value> = sqlx::query_scalar(
-        "SELECT encrypted_collections -> 'pages' FROM extension_installs \
+        "SELECT encrypted_collections -> $2::text FROM extension_installs \
          WHERE account_id = $1 AND extension_id = 'aquamarine'",
     )
     .bind(account)
+    .bind(collection)
     .fetch_optional(&mut *conn)
     .await?
     .flatten();
@@ -789,7 +796,7 @@ async fn index(
 }
 
 /// `sanitize_sql_like`.
-fn like_escape(s: &str) -> String {
+pub(crate) fn like_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\\' | '%' | '_') {
@@ -1061,7 +1068,7 @@ async fn archive(
     let publication = publication_of(&mut tx, page.id).await?;
     let confirmed = params
         .get("confirm_takedown")
-        .and_then(boolean)
+        .and_then(params::boolean)
         .unwrap_or(false);
     if let Some(publication) = &publication
         && live(publication.taken_down_at, publication.expires_at)

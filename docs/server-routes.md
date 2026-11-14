@@ -324,32 +324,43 @@ Cases: `calendar/show`, `calendar/events-index-by-extension`,
 `calendar/events-index-by-reference`, `calendar/events-index-by-tag`,
 `calendar/events-index-needs-a-filter`, `calendar/events-create`,
 `calendar/events-update-and-show`, `calendar/events-destroy`,
-`focus/show-and-index`, `focus/create-update-finish`, `focus/notifications`.
+`calendar/events-refused-writes`, `calendar/events-extension-token`,
+`calendar/show-range`, `focus/show-and-index`, `focus/create-update-finish`,
+`focus/one-running-and-clamped`, `focus/block-under-way`,
+`focus/offline-times`, `focus/notifications`.
 Calendar event writes record changes and enqueue `Integrations::PushJob`
 (Google Calendar) when connected. Focus sessions and notifications record
-changes only.
+changes only. Sealed calendar events are read as a request without their
+key sees them; writing a ciphertext answers 501 until unit 20.
 
-Rails never sends `focus_session.finished` (FocusSession is not in
-`ChangeBroadcaster::STREAMED`). The Rust port fixes this: when a save sets
-`ended_at`, call `changes.finished("FocusSession", id)` instead of
-`changes.updated`, then send the events `Changes::save` returns after commit.
-`webhooks::event_name` already maps it; `webhooks.rs` needs a record
-serializer for FocusSession (the payload's `record` is `null` until then).
+- [x] GET /api/v1/calendar
+- [x] GET /api/v1/calendar_events
+- [x] GET /api/v1/calendar_events/:id
+- [x] POST /api/v1/calendar_events
+- [x] PATCH /api/v1/calendar_events/:id
+- [x] DELETE /api/v1/calendar_events/:id
+- [x] GET /api/v1/focus_sessions
+- [x] GET /api/v1/focus_sessions/:id
+- [x] POST /api/v1/focus_sessions
+- [x] PATCH /api/v1/focus_sessions/:id
+- [x] POST /api/v1/focus_sessions/:id/finish
+- [x] GET /api/v1/notifications
+- [x] PATCH /api/v1/notifications/:id
+- [x] POST /api/v1/notifications/read_all
 
-- [ ] GET /api/v1/calendar
-- [ ] GET /api/v1/calendar_events
-- [ ] GET /api/v1/calendar_events/:id
-- [ ] POST /api/v1/calendar_events
-- [ ] PATCH /api/v1/calendar_events/:id
-- [ ] DELETE /api/v1/calendar_events/:id
-- [ ] GET /api/v1/focus_sessions
-- [ ] GET /api/v1/focus_sessions/:id
-- [ ] POST /api/v1/focus_sessions
-- [ ] PATCH /api/v1/focus_sessions/:id
-- [ ] POST /api/v1/focus_sessions/:id/finish
-- [ ] GET /api/v1/notifications
-- [ ] PATCH /api/v1/notifications/:id
-- [ ] POST /api/v1/notifications/read_all
+Side effects not yet ported:
+
+- `Integrations::PushJob` (`Synced`) after each calendar event create,
+  update and destroy when the workspace has a connected provider, and the
+  Google Calendar pull that brings provider events in.
+- The task side effects listed under unit 5 (`task.updated` and
+  `task.completed` webhooks, task `PushJob`) for the task writes focus
+  sessions make: resuming a paused task on start, resizing its block on
+  `delta` and `then: "done_now"`, and completing or pausing it on finish.
+- `focus_session.finished` webhook. Rails names it in
+  `WebhookDispatcher.event_name` but never sends it, because
+  `FocusSession` is missing from `ChangeBroadcaster::STREAMED`. The Rust
+  port must send it when a finish sets `ended_at`.
 
 ### Unit 11: Tags, webhooks and Ask settings
 

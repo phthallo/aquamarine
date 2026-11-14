@@ -8,8 +8,146 @@ use super::{Case, case, today};
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
     case("focus/show-and-index", focus_show_index),
+    case("focus/one-running-and-clamped", focus_running),
+    case("focus/block-under-way", focus_block),
+    case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
 ];
+
+fn between(from: &serde_json::Value, to: &serde_json::Value) -> Result<chrono::TimeDelta, String> {
+    let at = |v: &serde_json::Value| {
+        v.as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .ok_or_else(|| format!("not a time: {v}"))
+    };
+    Ok(at(to)? - at(from)?)
+}
+
+fn focus_running(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Write", "duration_minutes": 30 }),
+    )?;
+    let first = ws.post("/focus_sessions", json!({ "task_id": task }))?;
+    first.status(201)?;
+    first.same("/planned_minutes", json!(30))?;
+    first.same("/task_title", json!("Write"))?;
+    let id = aquamarine_contract::id_of(&first.body)?;
+    let again = ws.post("/focus_sessions", json!({ "planned_minutes": 10 }))?;
+    again.status(200)?;
+    again.same("/id", json!(id))?;
+
+    let path = format!("/focus_sessions/{id}");
+    ws.put(&path, json!({ "delta": 5 }))?
+        .same("/planned_minutes", json!(35))?;
+    ws.patch(&path, json!({ "delta": -300 }))?
+        .same("/planned_minutes", json!(1))?;
+    ws.post(
+        &format!("{path}/finish"),
+        json!({ "outcome": "finished", "then": "done" }),
+    )?
+    .same("/outcome", json!("finished"))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/status", json!("done"))?;
+
+    let second = ws.post("/focus_sessions", json!({ "planned_minutes": 500 }))?;
+    second.status(201)?;
+    second.same("/planned_minutes", json!(240))?;
+    second.same("/task_id", json!(null))?;
+    let second = aquamarine_contract::id_of(&second.body)?;
+    let index = ws.get("/focus_sessions")?;
+    if index.pluck("", "id") != vec![json!(second), json!(id)] {
+        return Err(format!("sessions: {:?}", index.pluck("", "id")));
+    }
+    Ok(())
+}
+
+fn focus_block(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let started = (chrono::Utc::now() - chrono::TimeDelta::minutes(20))
+        .format("%Y-%m-%dT%H:%M:00Z")
+        .to_string();
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Draft", "scheduled_at": started, "duration_minutes": 60 }),
+    )?;
+    let near = |value: &serde_json::Value, target: i64| {
+        value.as_i64().is_some_and(|v| (v - target).abs() <= 1)
+    };
+    let created = ws.post("/focus_sessions", json!({ "task_id": task }))?;
+    if !near(created.at("/planned_minutes"), 40) {
+        return Err(format!(
+            "the session should end with the block: {}",
+            created.at("/planned_minutes")
+        ));
+    }
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let stretched = ws.patch(
+        &format!("/focus_sessions/{id}"),
+        json!({ "delta": 15, "auto_extend": true }),
+    )?;
+    stretched.same("/auto_extend", json!(true))?;
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/duration_minutes", json!(75))?;
+
+    ws.post(
+        &format!("/focus_sessions/{id}/finish"),
+        json!({ "outcome": "finished", "then": "done_now" }),
+    )?
+    .ok()?;
+    let done = ws.get(&format!("/tasks/{task}"))?;
+    done.same("/status", json!("done"))?;
+    if !near(done.at("/duration_minutes"), 20) {
+        return Err(format!(
+            "the block should end at completion: {}",
+            done.at("/duration_minutes")
+        ));
+    }
+    Ok(())
+}
+
+fn focus_offline(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let started = (chrono::Utc::now() - chrono::TimeDelta::hours(2))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let created = ws.post(
+        "/focus_sessions",
+        json!({ "planned_minutes": 25, "started_at": started }),
+    )?;
+    created.status(201)?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let ended = (chrono::DateTime::parse_from_rfc3339(&started).map_err(|e| e.to_string())?
+        + chrono::TimeDelta::minutes(25))
+    .to_rfc3339();
+    let finished = ws.post(
+        &format!("/focus_sessions/{id}/finish"),
+        json!({ "outcome": "finished", "ended_at": ended }),
+    )?;
+    if between(created.at("/started_at"), finished.at("/ended_at"))?
+        != chrono::TimeDelta::minutes(25)
+        || between(&json!(started), created.at("/started_at"))? != chrono::TimeDelta::zero()
+    {
+        return Err(format!(
+            "times: {} to {}",
+            created.at("/started_at"),
+            finished.at("/ended_at")
+        ));
+    }
+
+    let future = (chrono::Utc::now() + chrono::TimeDelta::days(1)).to_rfc3339();
+    let next = ws.post("/focus_sessions", json!({ "started_at": future }))?;
+    next.status(201)?;
+    if between(
+        next.at("/started_at"),
+        &json!(chrono::Utc::now().to_rfc3339()),
+    )? < chrono::TimeDelta::zero()
+    {
+        return Err(format!("started in the future: {}", next.at("/started_at")));
+    }
+    Ok(())
+}
 
 fn task(ws: &Workspace) -> Result<String, String> {
     ws.create(
@@ -85,6 +223,16 @@ fn notifications(env: &Env) -> Outcome {
     if read.at("/read_at").is_null() {
         return Err("marking read left read_at empty".into());
     }
+    // Unread first, even when the read one is newer.
+    ws.get("/notifications")?
+        .same("/0/title", json!("Plant tomatoes is due"))?;
+    ws.put(
+        &format!("/notifications/{report}"),
+        json!({ "read": false }),
+    )?
+    .same("/read_at", json!(null))?;
+    ws.patch(&format!("/notifications/{report}"), json!({}))?
+        .ok()?;
     let all = ws.post("/notifications/read_all", json!({}))?;
     env.expect(&all, "notifications_read_all")?;
     if all.pluck("", "read_at").iter().any(|v| v.is_null()) {

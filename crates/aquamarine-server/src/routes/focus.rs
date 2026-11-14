@@ -1,0 +1,423 @@
+//! `/focus_sessions` (`Api::V1::FocusSessionsController` and the
+//! `FocusSession` model). Writes log changes; the task pushes and webhooks
+//! Rails sends when a session changes its task are not ported yet (see
+//! docs/server-routes.md).
+use aquamarine_core::api::focus::FocusSession;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{NaiveDateTime, TimeDelta};
+use serde_json::Value;
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::tasks::{self, Stored, Ws};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, time};
+
+pub struct FocusSessionsController;
+
+impl Controller for FocusSessionsController {
+    const PATH: &'static str = "focus_sessions";
+    const READ: Rule = Rule::All(&["read:focus"]);
+    const WRITE: Rule = Rule::All(&["write:focus"]);
+}
+
+type FocusCtx = Ctx<FocusSessionsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/focus_sessions", get(index).post(create))
+        .route("/focus_sessions/{id}", get(show).patch(update).put(update))
+        .route("/focus_sessions/{id}/finish", post(finish))
+}
+
+const OUTCOMES: &[&str] = &["finished", "stopped"];
+const MAX_PLANNED: i64 = 240;
+const MAX_BLOCK: i64 = 1440;
+
+const COLUMNS: &str = "f.id, f.task_id, f.started_at, f.ended_at, f.planned_minutes, f.outcome, \
+                       f.auto_extend, t.title AS task_title, t.scheduled_at AS task_scheduled_at";
+
+#[derive(Clone, PartialEq)]
+struct Focus {
+    id: Uuid,
+    task_id: Option<Uuid>,
+    started_at: NaiveDateTime,
+    ended_at: Option<NaiveDateTime>,
+    planned_minutes: i64,
+    outcome: Option<String>,
+    auto_extend: bool,
+}
+
+impl Focus {
+    fn running(&self) -> bool {
+        self.ended_at.is_none()
+    }
+}
+
+fn from_row(row: &PgRow) -> Result<(Focus, Option<String>, Option<NaiveDateTime>), sqlx::Error> {
+    Ok((
+        Focus {
+            id: row.try_get("id")?,
+            task_id: row.try_get("task_id")?,
+            started_at: row.try_get("started_at")?,
+            ended_at: row.try_get("ended_at")?,
+            planned_minutes: row.try_get::<i32, _>("planned_minutes")?.into(),
+            outcome: row.try_get("outcome")?,
+            auto_extend: row.try_get("auto_extend")?,
+        },
+        row.try_get("task_title")?,
+        row.try_get("task_scheduled_at")?,
+    ))
+}
+
+fn json(row: &PgRow, ws: &Ws) -> Result<FocusSession, sqlx::Error> {
+    let (f, task_title, task_scheduled_at) = from_row(row)?;
+    let at = |t: NaiveDateTime| time::json(t, ws.zone);
+    Ok(FocusSession {
+        id: f.id.to_string(),
+        task_id: f.task_id.map(|id| id.to_string()),
+        started_at: at(f.started_at),
+        ended_at: f.ended_at.map(at),
+        planned_minutes: f.planned_minutes,
+        outcome: f.outcome,
+        auto_extend: f.auto_extend,
+        task_title,
+        task_scheduled_at: task_scheduled_at.map(at),
+    })
+}
+
+fn select(filter: &str) -> String {
+    format!(
+        "SELECT {COLUMNS} FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id \
+         WHERE f.account_id = $1 {filter}"
+    )
+}
+
+/// `account.focus_sessions.find(id)`, with its task's title and time.
+async fn find_row(conn: &mut PgConnection, ws: &Ws, id: Uuid) -> Result<PgRow, ApiError> {
+    sqlx::query(&select("AND f.id = $2"))
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Focus, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    Ok(from_row(&find_row(conn, ws, id).await?)?.0)
+}
+
+async fn serialize(conn: &mut PgConnection, ws: &Ws, id: Uuid) -> Result<FocusSession, ApiError> {
+    Ok(json(&find_row(conn, ws, id).await?, ws)?)
+}
+
+/// `update!`: logged even when nothing changed.
+async fn save(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    before: &Focus,
+    focus: &Focus,
+) -> Result<(), sqlx::Error> {
+    changes.updated("FocusSession", focus.id);
+    if focus == before {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE focus_sessions SET ended_at = $2, planned_minutes = $3, outcome = $4, \
+         auto_extend = $5, updated_at = $6 WHERE id = $1",
+    )
+    .bind(focus.id)
+    .bind(focus.ended_at)
+    .bind(focus.planned_minutes as i32)
+    .bind(&focus.outcome)
+    .bind(focus.auto_extend)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Ruby's `(seconds / 60).ceil`.
+fn ceil_minutes(delta: TimeDelta) -> i64 {
+    let micros = delta.num_microseconds().unwrap_or(i64::MAX);
+    micros.div_euclid(60_000_000) + i64::from(micros.rem_euclid(60_000_000) != 0)
+}
+
+/// `client_time`: a time the client sends, never in the future; now when it
+/// sends none.
+fn client_time(params: &Params, key: &str, ws: &Ws) -> NaiveDateTime {
+    let now = time::now();
+    params
+        .present(key)
+        .then(|| time::parse_time(&params.text(key), ws.zone))
+        .flatten()
+        .map_or(now, |at| at.min(now))
+}
+
+/// `block_started?`: the task's block has started and had not ended when
+/// the session began.
+fn block_started(focus: &Focus, task: Option<&Stored>, ws: &Ws) -> bool {
+    let Some(task) = task else { return false };
+    let now = time::now();
+    !task.done()
+        && task.f.scheduled_at.is_some_and(|at| at <= now)
+        && task
+            .scheduled_end(ws)
+            .is_some_and(|end| end >= focus.started_at)
+}
+
+/// `Task#resize_for_focus!`: the block's length before the first resize is
+/// kept, so it can be put back.
+async fn resize_for_focus(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    ws: &Ws,
+    before: &Stored,
+    minutes: i64,
+) -> Result<Stored, ApiError> {
+    let mut task = before.clone();
+    if task.f.duration_before_focus.is_none() {
+        task.f.duration_before_focus = Some(task.f.duration_minutes.unwrap_or(0) as i32);
+    }
+    task.f.duration_minutes = Some(minutes);
+    task.resizing_for_focus = true;
+    tasks::save(conn, changes, ws, before, task, None).await
+}
+
+async fn task_of(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    focus: &Focus,
+) -> Result<Option<Stored>, ApiError> {
+    match focus.task_id {
+        Some(id) => Ok(Some(tasks::find(conn, ws, &id.to_string()).await?)),
+        None => Ok(None),
+    }
+}
+
+fn internal() -> ApiError {
+    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+/// Ruby's `to_i` on a present param; `true`, lists and objects have none.
+fn to_i(value: Option<&Value>) -> Result<i64, ApiError> {
+    match value {
+        Some(v @ (Value::Number(_) | Value::String(_))) => Ok(preferences::integer(v)),
+        _ => Err(internal()),
+    }
+}
+
+async fn index(
+    ctx: FocusCtx,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<FocusSession>>, ApiError> {
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let rows = sqlx::query(&select("ORDER BY f.started_at DESC LIMIT 50"))
+        .bind(ws.account_id)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(Json(
+        rows.iter()
+            .map(|row| json(row, &ws))
+            .collect::<Result<_, _>>()?,
+    ))
+}
+
+async fn show(
+    ctx: FocusCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<FocusSession>, ApiError> {
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let mut conn = state.pool.acquire().await?;
+    let focus = find(&mut conn, &ws, &id).await?;
+    Ok(Json(serialize(&mut conn, &ws, focus.id).await?))
+}
+
+/// `POST /focus_sessions`: one session runs at a time, so starting while
+/// one runs answers the running one. A client that ran the session offline
+/// sends its own `started_at`.
+async fn create(
+    ctx: FocusCtx,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<FocusSession>), ApiError> {
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let mut tx = state.pool.begin().await?;
+    let running: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM focus_sessions WHERE account_id = $1 AND ended_at IS NULL ORDER BY id LIMIT 1",
+    )
+    .bind(ws.account_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = running {
+        return Ok((StatusCode::OK, Json(serialize(&mut tx, &ws, id).await?)));
+    }
+    let task = if params.present("task_id") {
+        Some(tasks::find(&mut tx, &ws, &params.text("task_id")).await?)
+    } else {
+        None
+    };
+    let now = time::now();
+    let asked = match params.get("planned_minutes").filter(|v| params::present(v)) {
+        Some(value) => Some(to_i(Some(value))?),
+        None => None,
+    };
+    let block_left = task.as_ref().and_then(|t| {
+        let (start, end) = (t.f.scheduled_at?, t.scheduled_end(&ws)?);
+        (start <= now && end > now).then(|| ceil_minutes(end - now))
+    });
+    let minutes = asked
+        .or(block_left)
+        .or_else(|| task.as_ref().map(|t| t.effective_duration(&ws)))
+        .unwrap_or_else(|| {
+            preferences::integer(&preferences::get(&ctx.account.preferences, "focus_minutes"))
+        })
+        .clamp(1, MAX_PLANNED);
+    let started_at = client_time(&params, "started_at", &ws);
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO focus_sessions (account_id, task_id, started_at, planned_minutes, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $5) RETURNING id",
+    )
+    .bind(ws.account_id)
+    .bind(task.as_ref().map(|t| t.id))
+    .bind(started_at)
+    .bind(minutes as i32)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(ws.account_id);
+    changes.created("FocusSession", id);
+    if let Some(task) = task.filter(|t| t.f.paused_at.is_some()) {
+        let mut resumed = task.clone();
+        resumed.f.paused_at = None;
+        tasks::save(&mut tx, &mut changes, &ws, &task, resumed, None).await?;
+    }
+    let body = serialize(&mut tx, &ws, id).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+/// `PATCH` and `PUT /focus_sessions/:id`: extend or shorten the session by
+/// `delta` minutes, and turn auto-extend on or off.
+async fn update(
+    ctx: FocusCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<FocusSession>, ApiError> {
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let mut tx = state.pool.begin().await?;
+    let mut focus = find(&mut tx, &ws, &id).await?;
+    let mut changes = Changes::new(ws.account_id);
+    if params.present("delta") {
+        // `FocusSession#stretch!`: the task's started block keeps the
+        // session's end.
+        let delta = to_i(params.get("delta"))?;
+        let before = focus.clone();
+        focus.planned_minutes = (focus.planned_minutes + delta).clamp(1, MAX_PLANNED);
+        save(&mut tx, &mut changes, &before, &focus).await?;
+        let applied = focus.planned_minutes - before.planned_minutes;
+        let task = task_of(&mut tx, &ws, &focus).await?;
+        if applied != 0 && block_started(&focus, task.as_ref(), &ws) {
+            let task = task.expect("a started block has a task");
+            let minutes = (task.effective_duration(&ws) + applied).clamp(1, MAX_BLOCK);
+            resize_for_focus(&mut tx, &mut changes, &ws, &task, minutes).await?;
+        }
+    }
+    if params.has("auto_extend") {
+        let before = focus.clone();
+        // A null or blank value reaches the column's NOT NULL in Rails.
+        focus.auto_extend = params
+            .get("auto_extend")
+            .and_then(params::boolean)
+            .ok_or_else(internal)?;
+        save(&mut tx, &mut changes, &before, &focus).await?;
+    }
+    let body = serialize(&mut tx, &ws, focus.id).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+/// `POST /focus_sessions/:id/finish`. `then`: "done" completes the task,
+/// "done_now" also ends its calendar block at the session's end, "pause"
+/// pauses it.
+async fn finish(
+    ctx: FocusCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<FocusSession>, ApiError> {
+    let ws = Ws::new(&ctx.account, ctx.zone);
+    let mut tx = state.pool.begin().await?;
+    let mut focus = find(&mut tx, &ws, &id).await?;
+    let mut changes = Changes::new(ws.account_id);
+    if focus.running() {
+        let before = focus.clone();
+        let asked = params.text("outcome");
+        let outcome = if params.present("outcome") && OUTCOMES.contains(&asked.as_str()) {
+            asked
+        } else {
+            "stopped".to_string()
+        };
+        focus.ended_at = Some(client_time(&params, "ended_at", &ws).max(focus.started_at));
+        focus.outcome = Some(outcome);
+        save(&mut tx, &mut changes, &before, &focus).await?;
+    }
+    let then = params.get("then").and_then(Value::as_str).unwrap_or("");
+    if let Some(task) = task_of(&mut tx, &ws, &focus).await? {
+        match then {
+            "done" => {
+                tasks::complete_task(&mut tx, &mut changes, &ws, &task).await?;
+            }
+            "done_now" => {
+                // `FocusSession#trim_block!`: the block ends when the
+                // session did.
+                let mut task = task;
+                if let (Some(ended), Some(scheduled)) = (focus.ended_at, task.f.scheduled_at)
+                    && block_started(&focus, Some(&task), &ws)
+                    && ended > scheduled
+                {
+                    let minutes = ceil_minutes(ended - scheduled).clamp(1, MAX_BLOCK);
+                    task = resize_for_focus(&mut tx, &mut changes, &ws, &task, minutes).await?;
+                }
+                tasks::complete_task(&mut tx, &mut changes, &ws, &task).await?;
+            }
+            "pause" => {
+                let mut paused = task.clone();
+                paused.f.paused_at = Some(time::now());
+                tasks::save(&mut tx, &mut changes, &ws, &task, paused, None).await?;
+            }
+            _ => {}
+        }
+    }
+    let body = serialize(&mut tx, &ws, focus.id).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minutes_round_up_like_ruby_ceil() {
+        assert_eq!(ceil_minutes(TimeDelta::seconds(60)), 1);
+        assert_eq!(ceil_minutes(TimeDelta::seconds(61)), 2);
+        assert_eq!(ceil_minutes(TimeDelta::microseconds(1)), 1);
+        assert_eq!(ceil_minutes(TimeDelta::zero()), 0);
+    }
+}

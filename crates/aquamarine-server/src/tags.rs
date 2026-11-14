@@ -22,7 +22,7 @@ pub fn split(text: &str) -> Vec<String> {
 }
 
 /// `Tag`'s `normalizes :name`.
-fn normalize(name: &str) -> String {
+pub fn normalize(name: &str) -> String {
     params::strip(name).to_lowercase().replace(' ', "-")
 }
 
