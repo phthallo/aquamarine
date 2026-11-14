@@ -17,6 +17,7 @@ use base64::Engine;
 use base64::alphabet::URL_SAFE;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use chrono::NaiveDateTime;
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
@@ -45,11 +46,11 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/extensions/{extension_id}/records/{collection}",
-            get(index).post(create),
+            get(index).post(create_record),
         )
         .route(
             "/extensions/{extension_id}/records/{collection}/{id}",
-            get(show).patch(update).delete(destroy),
+            get(show).patch(update).delete(destroy_record),
         )
 }
 
@@ -65,30 +66,51 @@ const MAX_STAMPS: i64 = 20_000;
 const COLUMNS: &str =
     "id, extension_id, collection, data, ciphertext, key_version, created_at, updated_at";
 
-/// The request after `set_install` and `require_collection_key`: who asks,
-/// for which extension's collection, and the record id when there is one.
-struct Access {
-    ctx: Ctx<ExtensionRecordsController>,
-    install: Install,
-    collection: String,
-    id: Option<String>,
+/// One collection of an install as a request or an MCP tool reaches it:
+/// `install.records(collection)` with the request's key ring.
+pub(crate) struct Records {
+    pub(crate) account_id: Uuid,
+    pub(crate) zone: Tz,
+    pub(crate) install: Install,
+    pub(crate) collection: String,
     /// The collection's keys an aqm_ token carries.
-    keys: Option<Keys>,
+    pub(crate) keys: Option<Keys>,
+    pub(crate) at_rest: at_rest::Key,
 }
 
-impl Access {
-    /// The current key version when the request can seal data under it.
-    fn sealing_version(&self) -> Option<i32> {
-        let current = self
-            .install
+impl Records {
+    /// The collection's current key version.
+    pub(crate) fn current_version(&self) -> Option<i32> {
+        self.install
             .key_version(&self.collection)
             .and_then(Value::as_i64)
-            .and_then(|v| i32::try_from(v).ok());
+            .and_then(|v| i32::try_from(v).ok())
+    }
+
+    /// The current key version when the request can seal data under it.
+    fn sealing_version(&self) -> Option<i32> {
+        let current = self.current_version();
         self.keys
             .as_ref()
             .filter(|keys| keys.holds(current))
             .and(current)
     }
+
+    /// A query on the collection, `$1` to `$3` bound to its account,
+    /// extension and name.
+    fn scoped<'q>(&'q self, sql: &'q str) -> Query<'q, Postgres, PgArguments> {
+        sqlx::query(sql)
+            .bind(self.account_id)
+            .bind(&self.install.extension_id)
+            .bind(&self.collection)
+    }
+}
+
+/// The request after `set_install` and `require_collection_key`: the
+/// collection, and the record id when there is one.
+struct Access {
+    records: Records,
+    id: Option<String>,
 }
 
 impl FromRequestParts<AppState> for Access {
@@ -122,24 +144,29 @@ impl FromRequestParts<AppState> for Access {
             &collection,
         )
         .await?;
-        let access = Self {
-            ctx,
+        let records = Records {
+            account_id: ctx.account.id,
+            zone: ctx.zone,
             install,
             collection,
-            id: segments.remove("id"),
             keys,
+            at_rest: state.at_rest.clone(),
         };
         // A token that carries keys reaches only the collections it has
         // the current key for.
-        if access.keys.is_some()
-            && !(access.install.encrypted(&access.collection) && access.sealing_version().is_some())
+        if records.keys.is_some()
+            && !(records.install.encrypted(&records.collection)
+                && records.sealing_version().is_some())
         {
             return Err(ApiError::forbidden(format!(
                 "this token does not carry the key for {extension_id}'s {}",
-                access.collection
+                records.collection
             )));
         }
-        Ok(access)
+        Ok(Self {
+            records,
+            id: segments.remove("id"),
+        })
     }
 }
 
@@ -176,10 +203,10 @@ pub(crate) fn require_extension_data_scope<C>(
 }
 
 /// `ExtensionRecord::Locked`.
-fn locked(access: &Access) -> ApiError {
+fn locked(records: &Records) -> ApiError {
     ApiError::forbidden(format!(
         "{}'s {} are end-to-end encrypted, and this token does not carry their key",
-        access.install.extension_id, access.collection
+        records.install.extension_id, records.collection
     ))
 }
 
@@ -205,19 +232,19 @@ fn to_i(value: &Value) -> i64 {
     }
 }
 
-struct Record {
-    id: Uuid,
-    extension_id: String,
-    collection: String,
+pub(crate) struct Record {
+    pub(crate) id: Uuid,
+    pub(crate) extension_id: String,
+    pub(crate) collection: String,
     data: Option<String>,
     ciphertext: Option<String>,
     key_version: Option<i32>,
     created_at: NaiveDateTime,
-    updated_at: NaiveDateTime,
+    pub(crate) updated_at: NaiveDateTime,
 }
 
 impl Record {
-    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+    pub(crate) fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
             id: row.try_get("id")?,
             extension_id: row.try_get("extension_id")?,
@@ -230,29 +257,29 @@ impl Record {
         })
     }
 
-    fn sealed(&self) -> bool {
+    pub(crate) fn sealed(&self) -> bool {
         self.ciphertext.as_deref().is_some_and(|c| !c.is_empty())
     }
 
     /// Whether the request can read the record's data: a plain record, or
     /// one sealed under a key the request's token carries.
-    fn readable(&self, access: &Access) -> bool {
+    pub(crate) fn readable(&self, records: &Records) -> bool {
         !self.sealed()
-            || access
+            || records
                 .keys
                 .as_ref()
                 .is_some_and(|keys| keys.holds(self.key_version))
     }
 
     /// `payload`: the data, decrypted at rest or opened with the token's key.
-    fn payload(&self, access: &Access, key: &at_rest::Key) -> Result<Value, ApiError> {
+    pub(crate) fn payload(&self, records: &Records) -> Result<Value, ApiError> {
         if self.sealed() {
-            let clear = match (&access.keys, &self.ciphertext) {
+            let clear = match (&records.keys, &self.ciphertext) {
                 (Some(keys), Some(ciphertext)) => keys.open(self.id, self.key_version, ciphertext),
                 _ => None,
             };
             let Some(clear) = clear else {
-                return Err(locked(access));
+                return Err(locked(records));
             };
             return serde_json::from_str(&clear)
                 .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"));
@@ -260,7 +287,7 @@ impl Record {
         let Some(stored) = self.data.as_deref().filter(|d| !d.is_empty()) else {
             return Ok(Value::Object(Map::new()));
         };
-        let clear = key.decrypt(stored).map_err(|_| {
+        let clear = records.at_rest.decrypt(stored).map_err(|_| {
             tracing::error!(record = %self.id, "extension record data does not decrypt");
             ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
         })?;
@@ -270,50 +297,112 @@ impl Record {
         })
     }
 
-    fn json(&self, access: &Access, key: &at_rest::Key) -> Result<Value, ApiError> {
-        let zone = access.ctx.zone;
-        let mut json = json!({
-            "id": self.id.to_string(),
-            "extension_id": self.extension_id,
-            "collection": self.collection,
-            "created_at": time::json(self.created_at, zone),
-            "updated_at": time::json(self.updated_at, zone),
-        });
-        if self.readable(access) {
-            json["data"] = self.payload(access, key)?;
+    /// `Api::V1::Serializer.serialize(record)`.
+    pub(crate) fn json(&self, records: &Records) -> Result<Value, ApiError> {
+        let mut json = self.base_json(records.zone);
+        if self.readable(records) {
+            json["data"] = self.payload(records)?;
         } else {
             json["ciphertext"] = json!(self.ciphertext);
             json["key_version"] = json!(self.key_version);
         }
         Ok(json)
     }
+
+    fn base_json(&self, zone: Tz) -> Value {
+        json!({
+            "id": self.id.to_string(),
+            "extension_id": self.extension_id,
+            "collection": self.collection,
+            "created_at": time::json(self.created_at, zone),
+            "updated_at": time::json(self.updated_at, zone),
+        })
+    }
 }
 
-fn many(rows: &[PgRow], access: &Access, key: &at_rest::Key) -> Result<Vec<Value>, ApiError> {
+fn many(rows: &[PgRow], records: &Records) -> Result<Vec<Value>, ApiError> {
     rows.iter()
-        .map(|row| Record::from(row)?.json(access, key))
+        .map(|row| Record::from(row)?.json(records))
         .collect()
 }
 
-/// `records.find(params[:id])`.
-async fn find(conn: &mut PgConnection, access: &Access) -> Result<Record, ApiError> {
-    let id = access
-        .id
-        .as_deref()
+const SCOPE: &str =
+    "FROM extension_records WHERE account_id = $1 AND extension_id = $2 AND collection = $3";
+
+/// `records.find(id)`.
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    records: &Records,
+    id: Option<&str>,
+) -> Result<Record, ApiError> {
+    let id = id
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(ApiError::not_found)?;
-    let row = sqlx::query(&format!(
-        "SELECT {COLUMNS} FROM extension_records \
-         WHERE account_id = $1 AND extension_id = $2 AND collection = $3 AND id = $4"
-    ))
-    .bind(access.ctx.account.id)
-    .bind(&access.install.extension_id)
-    .bind(&access.collection)
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(ApiError::not_found)?;
+    let row = records
+        .scoped(&format!("SELECT {COLUMNS} {SCOPE} AND id = $4"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     Ok(Record::from(&row)?)
+}
+
+/// `ExtensionRecord.search`: the newest first, narrowed by `needle` (text
+/// any field contains, lowercased) and `filter`.
+pub(crate) async fn search(
+    conn: &mut PgConnection,
+    records: &Records,
+    needle: Option<String>,
+    filter: Option<Value>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Value>, ApiError> {
+    let offset = offset.clamp(0, MAX_PER_COLLECTION);
+    let limit = limit.clamp(1, LIST_LIMIT);
+    let order = "ORDER BY updated_at DESC, id DESC";
+    if needle.is_none() && filter.is_none() {
+        let rows = records
+            .scoped(&format!("SELECT {COLUMNS} {SCOPE} {order} OFFSET $4 LIMIT $5"))
+            .bind(offset)
+            .bind(limit.min(MAX_PER_COLLECTION - offset))
+            .fetch_all(&mut *conn)
+            .await?;
+        return many(&rows, records);
+    }
+
+    let rows = records
+        .scoped(&format!(
+            "SELECT {COLUMNS} {SCOPE} {order} LIMIT {MAX_PER_COLLECTION}"
+        ))
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut found = Vec::new();
+    let mut skipped = 0;
+    for row in &rows {
+        let record = Record::from(row)?;
+        let payload = record.payload(records)?;
+        if filter.as_ref().is_some_and(|w| !contains(&payload, w)) {
+            continue;
+        }
+        if let Some(needle) = &needle {
+            let mut texts = Vec::new();
+            strings(&payload, &mut texts);
+            if !texts.iter().any(|t| t.to_lowercase().contains(needle)) {
+                continue;
+            }
+        }
+        if skipped < offset {
+            skipped += 1;
+            continue;
+        }
+        let mut json = record.base_json(records.zone);
+        json["data"] = payload;
+        found.push(json);
+        if found.len() as i64 == limit {
+            break;
+        }
+    }
+    Ok(found)
 }
 
 /// `GET .../records/:collection`: `stamps` lists every encrypted record's
@@ -324,18 +413,15 @@ async fn index(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
-    let scope =
-        "FROM extension_records WHERE account_id = $1 AND extension_id = $2 AND collection = $3";
+    let records = &access.records;
     if params.present("stamps") {
-        let rows = scoped(
-            &access,
-            &format!(
-                "SELECT id, updated_at {scope} AND ciphertext IS NOT NULL AND ciphertext <> '' \
-             ORDER BY id LIMIT {MAX_STAMPS}"
-            ),
-        )
-        .fetch_all(&state.pool)
-        .await?;
+        let rows = records
+            .scoped(&format!(
+                "SELECT id, updated_at {SCOPE} AND ciphertext IS NOT NULL AND ciphertext <> '' \
+                 ORDER BY id LIMIT {MAX_STAMPS}"
+            ))
+            .fetch_all(&state.pool)
+            .await?;
         let stamps = rows
             .iter()
             .map(|row| {
@@ -356,14 +442,12 @@ async fn index(
             .take(BATCH)
             .filter_map(|id| Uuid::parse_str(id).ok())
             .collect();
-        let rows = scoped(
-            &access,
-            &format!("SELECT {COLUMNS} {scope} AND id = ANY($4)"),
-        )
-        .bind(&ids)
-        .fetch_all(&state.pool)
-        .await?;
-        return Ok(Json(Value::Array(many(&rows, &access, &state.at_rest)?)));
+        let rows = records
+            .scoped(&format!("SELECT {COLUMNS} {SCOPE} AND id = ANY($4)"))
+            .bind(&ids)
+            .fetch_all(&state.pool)
+            .await?;
+        return Ok(Json(Value::Array(many(&rows, records)?)));
     }
 
     let filter = if params.present("filter") {
@@ -381,7 +465,7 @@ async fn index(
         None
     };
     let query = params.get("query").filter(|q| params::present(q));
-    let ciphertext_only = access.install.encrypted(&access.collection) && access.keys.is_none();
+    let ciphertext_only = records.install.encrypted(&records.collection) && records.keys.is_none();
     if ciphertext_only && (filter.is_some() || query.is_some()) {
         return Err(unprocessable(
             "an end-to-end encrypted collection is searched on the device",
@@ -391,78 +475,15 @@ async fn index(
     let needle = query
         .map(|q| params::strip(&ruby_to_s(q)).to_lowercase())
         .filter(|n| !n.is_empty());
-    let offset = params
-        .get("offset")
-        .map_or(0, to_i)
-        .clamp(0, MAX_PER_COLLECTION);
+    let offset = params.get("offset").map_or(0, to_i);
     let limit = match params.get("limit") {
         None | Some(Value::Null | Value::Bool(false)) => LIST_LIMIT,
         Some(value) => to_i(value),
-    }
-    .clamp(1, LIST_LIMIT);
-    let filter = filter.filter(|f| !f.is_empty());
-    let order = "ORDER BY updated_at DESC, id DESC";
-    if needle.is_none() && filter.is_none() {
-        let rows = scoped(
-            &access,
-            &format!("SELECT {COLUMNS} {scope} {order} OFFSET $4 LIMIT $5"),
-        )
-        .bind(offset)
-        .bind(limit.min(MAX_PER_COLLECTION - offset))
-        .fetch_all(&state.pool)
-        .await?;
-        return Ok(Json(Value::Array(many(&rows, &access, &state.at_rest)?)));
-    }
-
-    let rows = scoped(
-        &access,
-        &format!("SELECT {COLUMNS} {scope} {order} LIMIT {MAX_PER_COLLECTION}"),
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    let wanted = filter.map(Value::Object);
-    let mut found = Vec::new();
-    let mut skipped = 0;
-    for row in &rows {
-        let record = Record::from(row)?;
-        let payload = record.payload(&access, &state.at_rest)?;
-        if wanted.as_ref().is_some_and(|w| !contains(&payload, w)) {
-            continue;
-        }
-        if let Some(needle) = &needle {
-            let mut texts = Vec::new();
-            strings(&payload, &mut texts);
-            if !texts.iter().any(|t| t.to_lowercase().contains(needle)) {
-                continue;
-            }
-        }
-        if skipped < offset {
-            skipped += 1;
-            continue;
-        }
-        let mut json = json!({
-            "id": record.id.to_string(),
-            "extension_id": record.extension_id,
-            "collection": record.collection,
-            "created_at": time::json(record.created_at, access.ctx.zone),
-            "updated_at": time::json(record.updated_at, access.ctx.zone),
-        });
-        json["data"] = payload;
-        found.push(json);
-        if found.len() as i64 == limit {
-            break;
-        }
-    }
+    };
+    let filter = filter.filter(|f| !f.is_empty()).map(Value::Object);
+    let mut conn = state.pool.acquire().await?;
+    let found = search(&mut conn, records, needle, filter, limit, offset).await?;
     Ok(Json(Value::Array(found)))
-}
-
-/// A query on the collection, `$1` to `$3` bound to its account,
-/// extension and name.
-fn scoped<'q>(access: &'q Access, sql: &'q str) -> Query<'q, Postgres, PgArguments> {
-    sqlx::query(sql)
-        .bind(access.ctx.account.id)
-        .bind(&access.install.extension_id)
-        .bind(&access.collection)
 }
 
 /// `ExtensionRecord.values`: every string in the data.
@@ -477,7 +498,7 @@ fn strings<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
 
 /// `ExtensionRecord.contains?`: Postgres's `@>`, where a list matches when
 /// it holds every wanted item.
-fn contains(value: &Value, wanted: &Value) -> bool {
+pub(crate) fn contains(value: &Value, wanted: &Value) -> bool {
     match wanted {
         Value::Object(wanted) => value.as_object().is_some_and(|value| {
             wanted
@@ -493,8 +514,8 @@ fn contains(value: &Value, wanted: &Value) -> bool {
 
 async fn show(access: Access, State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let record = find(&mut conn, &access).await?;
-    Ok(Json(record.json(&access, &state.at_rest)?))
+    let record = find(&mut conn, &access.records, access.id.as_deref()).await?;
+    Ok(Json(record.json(&access.records)?))
 }
 
 /// The controller's `data`: the `data` parameter, which must be an object.
@@ -506,9 +527,9 @@ fn data(params: &Params) -> Result<Map<String, Value>, ApiError> {
 }
 
 /// `ciphertext_is_acceptable`, as full messages.
-fn ciphertext_problems(access: &Access, ciphertext: &str, key_version: i64) -> Option<String> {
-    let install = &access.install;
-    let collection = &access.collection;
+fn ciphertext_problems(records: &Records, ciphertext: &str, key_version: i64) -> Option<String> {
+    let install = &records.install;
+    let collection = &records.collection;
     if !install.encrypted(collection) {
         return Some("Ciphertext is only for an end-to-end encrypted collection".into());
     }
@@ -554,14 +575,14 @@ pub(crate) fn well_formed(value: &str) -> bool {
 }
 
 /// `data_matches_schema` for data being saved, as full messages.
-fn data_problems(access: &Access, payload: &Map<String, Value>) -> Vec<String> {
+fn data_problems(records: &Records, payload: &Map<String, Value>) -> Vec<String> {
     let payload = Value::Object(payload.clone());
     if payload.to_string().len() > MAX_BYTES {
         return vec!["Data is larger than 256 KB".into()];
     }
-    let schema = access
+    let schema = records
         .install
-        .schema_for(&access.collection)
+        .schema_for(&records.collection)
         .unwrap_or(&Value::Null);
     json_schema::problems(schema, &payload)
         .into_iter()
@@ -573,17 +594,14 @@ fn data_problems(access: &Access, payload: &Map<String, Value>) -> Vec<String> {
 /// `collection_has_room`.
 async fn room_problem(
     conn: &mut PgConnection,
-    access: &Access,
+    records: &Records,
 ) -> Result<Option<String>, ApiError> {
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM extension_records \
-         WHERE account_id = $1 AND extension_id = $2 AND collection = $3",
-    )
-    .bind(access.ctx.account.id)
-    .bind(&access.install.extension_id)
-    .bind(&access.collection)
-    .fetch_one(&mut *conn)
-    .await?;
+    let count: i64 = sqlx::query_scalar(&format!("SELECT count(*) {SCOPE}"))
+        .bind(records.account_id)
+        .bind(&records.install.extension_id)
+        .bind(&records.collection)
+        .fetch_one(&mut *conn)
+        .await?;
     Ok((count >= MAX_PER_COLLECTION)
         .then(|| format!("Collection holds {MAX_PER_COLLECTION} records already")))
 }
@@ -593,16 +611,16 @@ async fn room_problem(
 /// storing plain text or ciphertext under a dropped key.
 async fn match_current_key(
     conn: &mut PgConnection,
-    access: &Access,
+    records: &Records,
     key_version: Option<i64>,
 ) -> Result<(), ApiError> {
     let current: Option<Option<Value>> = sqlx::query_scalar(
         "SELECT encrypted_collections -> $3 FROM extension_installs \
          WHERE account_id = $1 AND extension_id = $2 FOR SHARE",
     )
-    .bind(access.ctx.account.id)
-    .bind(&access.install.extension_id)
-    .bind(&access.collection)
+    .bind(records.account_id)
+    .bind(&records.install.extension_id)
+    .bind(&records.collection)
     .fetch_optional(&mut *conn)
     .await?;
     let current = current.flatten().filter(|v| !v.is_null());
@@ -616,7 +634,7 @@ async fn match_current_key(
     }
     Err(ApiError::forbidden(format!(
         "{}'s {} moved to a new key while this was saved; read them again and retry",
-        access.install.extension_id, access.collection
+        records.install.extension_id, records.collection
     )))
 }
 
@@ -630,19 +648,19 @@ fn sealed(params: &Params) -> (String, i64) {
 /// `require_key_for_payload`: data for an end-to-end encrypted collection
 /// is sealed under its current key, which the request must carry. Answers
 /// that key version, or `None` for a plain collection.
-fn sealing(access: &Access) -> Result<Option<i32>, ApiError> {
-    if !access.install.encrypted(&access.collection) {
+fn sealing(records: &Records) -> Result<Option<i32>, ApiError> {
+    if !records.install.encrypted(&records.collection) {
         return Ok(None);
     }
-    access
+    records
         .sealing_version()
         .map(Some)
-        .ok_or_else(|| locked(access))
+        .ok_or_else(|| locked(records))
 }
 
 /// `encrypt_payload`.
-fn seal(access: &Access, id: Uuid, version: i32, payload: &str) -> Result<String, ApiError> {
-    let keys = access.keys.as_ref().ok_or_else(|| locked(access))?;
+fn seal(records: &Records, id: Uuid, version: i32, payload: &str) -> Result<String, ApiError> {
+    let keys = records.keys.as_ref().ok_or_else(|| locked(records))?;
     keys.seal(id, version, payload)
 }
 
@@ -651,39 +669,160 @@ fn key_version_column(version: i64) -> Result<i32, ApiError> {
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
 }
 
+/// `records.create!(payload:)`, under `id` when one is given: the data
+/// checked against the collection's schema, then sealed under the
+/// collection's key or encrypted at rest.
+pub(crate) async fn create(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    payload: Map<String, Value>,
+    id: Option<Uuid>,
+) -> Result<Record, ApiError> {
+    let sealing = sealing(records)?;
+    let mut errors = data_problems(records, &payload);
+    errors.extend(room_problem(conn, records).await?);
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let id = id.unwrap_or_else(Uuid::new_v4);
+    let payload = Value::Object(payload).to_string();
+    let (data, ciphertext, key_version) = match sealing {
+        Some(version) => (
+            None,
+            Some(seal(records, id, version, &payload)?),
+            Some(version),
+        ),
+        None => (Some(records.at_rest.encrypt(&payload)), None, None),
+    };
+    match_current_key(conn, records, key_version.map(i64::from)).await?;
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO extension_records (id, account_id, extension_id, collection, data, \
+         ciphertext, key_version, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(records.account_id)
+    .bind(&records.install.extension_id)
+    .bind(&records.collection)
+    .bind(data)
+    .bind(ciphertext)
+    .bind(key_version)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    let record = Record::from(&row)?;
+    changes.created(RECORD, record.id);
+    Ok(record)
+}
+
+/// `record.update!(payload:)`: replaces the data of `record`, whose data
+/// was `before`.
+pub(crate) async fn save(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    record: Record,
+    before: &Value,
+    payload: Map<String, Value>,
+) -> Result<Record, ApiError> {
+    let sealing = sealing(records)?;
+    let errors = data_problems(records, &payload);
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let payload = Value::Object(payload);
+    let now = time::now();
+    let row = if let Some(version) = sealing {
+        // Sealed data is saved again under a fresh IV, changed or not.
+        let ciphertext = seal(records, record.id, version, &payload.to_string())?;
+        match_current_key(conn, records, Some(i64::from(version))).await?;
+        Some(
+            sqlx::query(&format!(
+                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+                 updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+            ))
+            .bind(record.id)
+            .bind(ciphertext)
+            .bind(version)
+            .bind(now)
+            .fetch_one(&mut *conn)
+            .await?,
+        )
+    } else if payload == *before {
+        None
+    } else {
+        match_current_key(conn, records, None).await?;
+        Some(
+            sqlx::query(&format!(
+                "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
+                 RETURNING {COLUMNS}"
+            ))
+            .bind(record.id)
+            .bind(records.at_rest.encrypt(&payload.to_string()))
+            .bind(now)
+            .fetch_one(&mut *conn)
+            .await?,
+        )
+    };
+    let record = match row {
+        Some(row) => Record::from(&row)?,
+        None => record,
+    };
+    changes.updated(RECORD, record.id);
+    Ok(record)
+}
+
+/// `record.destroy!`.
+pub(crate) async fn destroy(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM extension_records WHERE id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    changes.deleted(RECORD, id);
+    Ok(())
+}
+
 /// `POST .../records/:collection`: `data`, or `ciphertext` and
 /// `key_version` with the record's `id`.
-async fn create(
+async fn create_record(
     access: Access,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let records = &access.records;
     let mut tx = state.pool.begin().await?;
-    let row = if params.has("ciphertext") {
+    let mut changes = Changes::new(records.account_id);
+    let record = if params.has("ciphertext") {
         let id = params.get("id").map(ruby_to_s).unwrap_or_default();
         if !uuid_text(&id) {
             return Err(params::bad_request());
         }
         let id = Uuid::parse_str(&id).map_err(|_| params::bad_request())?;
         let (ciphertext, key_version) = sealed(&params);
-        let mut errors: Vec<String> = ciphertext_problems(&access, &ciphertext, key_version)
+        let mut errors: Vec<String> = ciphertext_problems(records, &ciphertext, key_version)
             .into_iter()
             .collect();
-        errors.extend(room_problem(&mut tx, &access).await?);
+        errors.extend(room_problem(&mut tx, records).await?);
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
-        match_current_key(&mut tx, &access, Some(key_version)).await?;
+        match_current_key(&mut tx, records, Some(key_version)).await?;
         let now = time::now();
-        sqlx::query(&format!(
+        let row = sqlx::query(&format!(
             "INSERT INTO extension_records (id, account_id, extension_id, collection, ciphertext, \
              key_version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
              ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
         ))
         .bind(id)
-        .bind(access.ctx.account.id)
-        .bind(&access.install.extension_id)
-        .bind(&access.collection)
+        .bind(records.account_id)
+        .bind(&records.install.extension_id)
+        .bind(&records.collection)
         .bind(&ciphertext)
         .bind(key_version_column(key_version)?)
         .bind(now)
@@ -691,53 +830,18 @@ async fn create(
         .await?
         .ok_or_else(|| {
             ApiError::new(StatusCode::CONFLICT, "a record with that id already exists")
-        })?
+        })?;
+        let record = Record::from(&row)?;
+        changes.created(RECORD, record.id);
+        record
     } else {
         let payload = data(&params)?;
-        let sealing = sealing(&access)?;
-        let mut errors = data_problems(&access, &payload);
-        errors.extend(room_problem(&mut tx, &access).await?);
-        if !errors.is_empty() {
-            return Err(params::invalid(&errors));
-        }
-        let id = Uuid::new_v4();
-        let payload = Value::Object(payload).to_string();
-        let (data, ciphertext, key_version) = match sealing {
-            Some(version) => (
-                None,
-                Some(seal(&access, id, version, &payload)?),
-                Some(version),
-            ),
-            None => (Some(state.at_rest.encrypt(&payload)), None, None),
-        };
-        match_current_key(&mut tx, &access, key_version.map(i64::from)).await?;
-        let now = time::now();
-        sqlx::query(&format!(
-            "INSERT INTO extension_records (id, account_id, extension_id, collection, data, \
-             ciphertext, key_version, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING {COLUMNS}"
-        ))
-        .bind(id)
-        .bind(access.ctx.account.id)
-        .bind(&access.install.extension_id)
-        .bind(&access.collection)
-        .bind(data)
-        .bind(ciphertext)
-        .bind(key_version)
-        .bind(now)
-        .fetch_one(&mut *tx)
-        .await?
+        create(&mut tx, records, &mut changes, payload, None).await?
     };
-    let record = Record::from(&row)?;
-    let mut changes = Changes::new(access.ctx.account.id);
-    changes.created(RECORD, record.id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok((
-        StatusCode::CREATED,
-        Json(record.json(&access, &state.at_rest)?),
-    ))
+    Ok((StatusCode::CREATED, Json(record.json(records)?)))
 }
 
 /// `PATCH .../records/:collection/:id`: merges the given fields into the
@@ -748,102 +852,61 @@ async fn update(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    let records = &access.records;
     let mut tx = state.pool.begin().await?;
-    let record = find(&mut tx, &access).await?;
-    let now = time::now();
-    let row = if params.has("ciphertext") {
+    let record = find(&mut tx, records, access.id.as_deref()).await?;
+    let mut changes = Changes::new(records.account_id);
+    let record = if params.has("ciphertext") {
         let (ciphertext, key_version) = sealed(&params);
-        if let Some(error) = ciphertext_problems(&access, &ciphertext, key_version) {
+        if let Some(error) = ciphertext_problems(records, &ciphertext, key_version) {
             return Err(params::invalid(&[error]));
         }
         let same = record.data.is_none()
             && record.ciphertext.as_deref() == Some(ciphertext.as_str())
             && record.key_version.map(i64::from) == Some(key_version);
-        if same {
-            None
+        let record = if same {
+            record
         } else {
-            match_current_key(&mut tx, &access, Some(key_version)).await?;
-            Some(
-                sqlx::query(&format!(
-                    "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-                     updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
-                ))
-                .bind(record.id)
-                .bind(&ciphertext)
-                .bind(key_version_column(key_version)?)
-                .bind(now)
-                .fetch_one(&mut *tx)
-                .await?,
-            )
-        }
+            match_current_key(&mut tx, records, Some(key_version)).await?;
+            let row = sqlx::query(&format!(
+                "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+                 updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+            ))
+            .bind(record.id)
+            .bind(&ciphertext)
+            .bind(key_version_column(key_version)?)
+            .bind(time::now())
+            .fetch_one(&mut *tx)
+            .await?;
+            Record::from(&row)?
+        };
+        changes.updated(RECORD, record.id);
+        record
     } else {
-        let before = record.payload(&access, &state.at_rest)?;
+        let before = record.payload(records)?;
         let mut payload = match &before {
             Value::Object(map) => map.clone(),
             _ => Map::new(),
         };
         payload.extend(data(&params)?);
         payload.retain(|_, v| !v.is_null());
-        let sealing = sealing(&access)?;
-        let errors = data_problems(&access, &payload);
-        if !errors.is_empty() {
-            return Err(params::invalid(&errors));
-        }
-        let payload = Value::Object(payload);
-        if let Some(version) = sealing {
-            // Sealed data is saved again under a fresh IV, changed or not.
-            let ciphertext = seal(&access, record.id, version, &payload.to_string())?;
-            match_current_key(&mut tx, &access, Some(i64::from(version))).await?;
-            Some(
-                sqlx::query(&format!(
-                    "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
-                     updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
-                ))
-                .bind(record.id)
-                .bind(ciphertext)
-                .bind(version)
-                .bind(now)
-                .fetch_one(&mut *tx)
-                .await?,
-            )
-        } else if payload == before {
-            None
-        } else {
-            match_current_key(&mut tx, &access, None).await?;
-            Some(
-                sqlx::query(&format!(
-                    "UPDATE extension_records SET data = $2, updated_at = $3 WHERE id = $1 \
-                     RETURNING {COLUMNS}"
-                ))
-                .bind(record.id)
-                .bind(state.at_rest.encrypt(&payload.to_string()))
-                .bind(now)
-                .fetch_one(&mut *tx)
-                .await?,
-            )
-        }
+        save(&mut tx, records, &mut changes, record, &before, payload).await?
     };
-    let record = match row {
-        Some(row) => Record::from(&row)?,
-        None => record,
-    };
-    let mut changes = Changes::new(access.ctx.account.id);
-    changes.updated(RECORD, record.id);
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
-    Ok(Json(record.json(&access, &state.at_rest)?))
+    Ok(Json(record.json(records)?))
 }
 
-async fn destroy(access: Access, State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+async fn destroy_record(
+    access: Access,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    let records = &access.records;
     let mut tx = state.pool.begin().await?;
-    let record = find(&mut tx, &access).await?;
-    sqlx::query("DELETE FROM extension_records WHERE id = $1")
-        .bind(record.id)
-        .execute(&mut *tx)
-        .await?;
-    let mut changes = Changes::new(access.ctx.account.id);
-    changes.deleted(RECORD, record.id);
+    let record = find(&mut tx, records, access.id.as_deref()).await?;
+    let mut changes = Changes::new(records.account_id);
+    destroy(&mut tx, &mut changes, record.id).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
