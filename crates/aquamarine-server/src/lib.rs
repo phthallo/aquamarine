@@ -80,6 +80,8 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .route("/up", get(routes::health))
         .merge(routes::integrations::router())
         .merge(routes::sign_in::router())
+        .merge(routes::docs::router())
+        .merge(routes::home::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)
         // Method and path only: a query string can carry a token.

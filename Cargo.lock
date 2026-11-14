@@ -314,6 +314,7 @@ dependencies = [
  "bcrypt",
  "chrono",
  "chrono-tz",
+ "comrak",
  "flate2",
  "form_urlencoded",
  "getrandom 0.2.17",

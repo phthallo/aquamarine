@@ -467,7 +467,7 @@ impl Browser {
   <body>
     <main class="public">
       <div class="card" style="max-width:{width}">
-        <span class="wordmark">{LOGO}Aquamarine</span>
+        <span class="wordmark">{logo}Aquamarine</span>
         {flashes}
         {body}
       </div>
@@ -477,6 +477,7 @@ impl Browser {
 "#,
             title = esc(title),
             width = width.unwrap_or("400px"),
+            logo = logo(22),
         )
     }
 
@@ -531,7 +532,7 @@ fn unmask(token: &str) -> Option<Vec<u8>> {
     Some(pad.iter().zip(sealed).map(|(p, s)| p ^ s).collect())
 }
 
-fn random(len: usize) -> Vec<u8> {
+pub(crate) fn random(len: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; len];
     getrandom::getrandom(&mut bytes).expect("the system random source failed");
     bytes
@@ -574,8 +575,12 @@ pub fn esc(text: &str) -> String {
     out
 }
 
-/// `logo_tag(size: 22)`.
-const LOGO: &str = r#"<svg class="logo" viewBox="0 0 512 512" width="22" height="22" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"></rect><path class="logo-wave" d="M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path><path class="logo-wave back" d="M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path></svg>"#;
+/// `logo_tag(size:)`.
+pub(crate) fn logo(size: u32) -> String {
+    format!(
+        r#"<svg class="logo" viewBox="0 0 512 512" width="{size}" height="{size}" aria-hidden="true"><rect class="logo-tile" width="512" height="512" rx="112"></rect><path class="logo-wave" d="M96 300c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path><path class="logo-wave back" d="M96 196c40 0 40-36 80-36s40 36 80 36 40-36 80-36 40 36 80 36"></path></svg>"#
+    )
+}
 
 /// What public/422.html says.
 const REJECTED: &str = r#"<!doctype html>

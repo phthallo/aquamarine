@@ -14,6 +14,7 @@ mod routines;
 mod sealed;
 mod settings;
 mod signin;
+mod site;
 mod tasks;
 mod workspace;
 
@@ -57,6 +58,7 @@ pub fn all() -> Vec<Case> {
         settings::CASES,
         integrations::CASES,
         signin::CASES,
+        site::CASES,
         ai::CASES,
         keys::CASES,
         sealed::CASES,

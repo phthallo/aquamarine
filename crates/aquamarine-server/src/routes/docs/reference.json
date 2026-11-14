@@ -1,0 +1,2467 @@
+{
+  "scopes": [
+    {
+      "family": "notes",
+      "covers": "pages, their bodies, tags and links"
+    },
+    {
+      "family": "tasks",
+      "covers": "tasks, subtasks, captures and the parser"
+    },
+    {
+      "family": "projects",
+      "covers": "projects"
+    },
+    {
+      "family": "routines",
+      "covers": "routines, their steps and runs"
+    },
+    {
+      "family": "tags",
+      "covers": "the workspace's tags"
+    },
+    {
+      "family": "calendar",
+      "covers": "calendar events"
+    },
+    {
+      "family": "focus",
+      "covers": "focus sessions"
+    },
+    {
+      "family": "notifications",
+      "covers": "notifications"
+    },
+    {
+      "family": "workspace",
+      "covers": "the workspace's name, members' names, preferences, today, the week report and the change feed"
+    },
+    {
+      "family": "settings",
+      "covers": "preferences, devices, passkeys, webhooks, members, invitations and connections"
+    },
+    {
+      "family": "extensions",
+      "covers": "the records every extension stores, such as recipes and people"
+    }
+  ],
+  "extra_scopes": [
+    {
+      "scope": "publish:notes",
+      "covers": "Publish and unpublish pages"
+    }
+  ],
+  "api": [
+    {
+      "title": "Server",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/server",
+          "scope": "full",
+          "description": "Which sign-in methods this server offers (`github`, `email`) and its origin. No sign-in needed."
+        }
+      ]
+    },
+    {
+      "title": "Sign-in",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/code",
+          "scope": "none",
+          "description": "Emails a sign-in code to `email_address`. Answers 202. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/github/device",
+          "scope": "none",
+          "description": "Starts GitHub's device flow and answers GitHub's device code and verification URL. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/github/token",
+          "scope": "none",
+          "description": "Polls the device flow with `device_code`. Answers 202 until the person approves on GitHub, then the device token. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/github/web",
+          "scope": "none",
+          "description": "Starts GitHub sign-in in the system browser. Answers a `code` and the `url` to open. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session/github/web/token",
+          "scope": "none",
+          "description": "Polls a browser sign-in with `code`. Answers 202 until the browser finishes, then the device token, once. No sign-in needed."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/session",
+          "scope": "none",
+          "description": "Signs out the token making the request."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/session",
+          "scope": "none",
+          "description": "Exchanges an emailed `code` for a device token. Takes an optional `device_name`. Answers the token, the user and their workspaces. No sign-in needed."
+        }
+      ]
+    },
+    {
+      "title": "Onboarding",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/onboarding",
+          "scope": [
+            "read:workspace"
+          ],
+          "description": "Onboarding state: whether it is done, the current step, the workday and look preferences, and project names."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/onboarding",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Saves one onboarding step. `step` is `workday`, `look` or `first`; `first` takes `projects` (up to five names) and `starter`, and marks the workspace onboarded. `at` records the step the person is on."
+        }
+      ]
+    },
+    {
+      "title": "Profile",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/profile",
+          "scope": "full",
+          "description": "Sets up a new identity's profile from `name` and `timezone`, which also makes their personal workspace. Answers 409 when the profile exists."
+        }
+      ]
+    },
+    {
+      "title": "Workspaces",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/accounts",
+          "scope": [
+            "write:workspace"
+          ],
+          "description": "Creates a workspace named `name` with the caller as owner."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/accounts/:id",
+          "scope": [
+            "write:workspace"
+          ],
+          "description": "Deletes a workspace. Owner only. Answers 409 with its live publications unless `confirm_takedown` is true."
+        }
+      ]
+    },
+    {
+      "title": "Me",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/me",
+          "scope": [
+            "read:workspace"
+          ],
+          "description": "The signed-in user, the current workspace with every preference, the user's workspaces, the change feed cursor and tag colours."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/me",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Writes any of the workspace preferences under `preferences` and answers the same shape as `GET /me`."
+        }
+      ]
+    },
+    {
+      "title": "Change feed",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/changes",
+          "scope": "any_read",
+          "description": "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits."
+        }
+      ]
+    },
+    {
+      "title": "Tasks",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/complete",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Marks a task done."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/reopen",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Reopens a done task."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/pause",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Pauses a task."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/resume",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Resumes a paused task."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/:id/unschedule",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Removes a task's scheduled time."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/reorder",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Saves the order of `ids`, optionally with a `board_column`. Moving into column 3 completes a task; moving out of it reopens one."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks/autoplan",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits, and answers how many were placed. `date` is accepted in place of `from`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/tasks",
+          "scope": [
+            "read:tasks"
+          ],
+          "description": "Top-level tasks, up to 500. Filter with `status` (inbox, planned, done) or `date` (YYYY-MM-DD, tasks scheduled that day). With `reference` (`<extension>/<record id>`), every task linking that record instead, subtasks included, up to 200."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/tasks",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Creates a task. Fields include `title`, `notes`, `project_id`, `parent_id`, `page_id`, `priority`, `duration_minutes`, `due_on`, `scheduled_at`, `recurrence`, `board_column`, `location`, `tags` and `record_refs` (up to 20 `<extension>/<record id>` links)."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/tasks/:id",
+          "scope": [
+            "read:tasks"
+          ],
+          "description": "A task with its subtasks."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/tasks/:id",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Changes a task's fields. Takes the same fields as create."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/tasks/:id",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Deletes a task."
+        }
+      ]
+    },
+    {
+      "title": "Projects",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/projects/:id/archive",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Archives a project."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/projects/:id/restore",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Restores an archived project."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/projects/reorder",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Saves the order of `ids`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/projects",
+          "scope": [
+            "read:projects"
+          ],
+          "description": "Active projects. `archived=1` includes archived ones."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/projects",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Creates a project from `name`, `color` and `keyword`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/projects/:id",
+          "scope": [
+            "read:projects"
+          ],
+          "description": "A project."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/projects/:id",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Changes a project's `name`, `color` or `keyword`."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/projects/:id",
+          "scope": [
+            "write:projects"
+          ],
+          "description": "Deletes a project. Its tasks stay, without a project."
+        }
+      ]
+    },
+    {
+      "title": "Pages",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/daily",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "Today's daily note, made from the Daily note template when there is none yet. Answers 201 with `created` true when it was just made."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/archive",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Moves a page to the trash. Answers 409 when the page is published unless `confirm_takedown` is true."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/restore",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Brings a page back from the trash."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/favorite",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Toggles a page's favourite flag."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:id/duplicate",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Copies a page with its template placeholders filled in."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "Active pages without bodies, newest first, with every folder and section. `q` searches titles and bodies; `archived=1` includes archived pages."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Creates a page from `title`, `body`, `icon`, `parent_id`, `position`, `template`, `favorite` and `tag_names`. `kind` (page, folder or section) is fixed at creation."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:id",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "A page with its body."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/pages/:id",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Changes a page. Takes the same fields as create, except `kind`."
+        }
+      ]
+    },
+    {
+      "title": "Publishing",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:page_id/publication/check",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "The pre-publish check: links, embeds and properties that will not work or will show for visitors."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/pages/:page_id/publication/check",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "The same check for an end-to-end encrypted page, given the decrypted `body` the device would publish."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/pages/:page_id/publication",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "The page's publication, including taken-down ones. 404 when the page was never published."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/pages/:page_id/publication",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Changes `display`, `password`, `expires_at`, `slug` or `domain_id` without taking a new snapshot. The old address redirects to the new one. 422 when the slug is taken."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/pages/:page_id/publication",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Publishes or republishes the page as it is now. Takes `display` toggles, `password`, `expires_at`, `slug` and `domain_id`. Answers 409 with the check's items when links would go grey, unless `confirm` is true."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/pages/:page_id/publication",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Unpublishes the page. Answers 409 when other published pages link to it, unless `confirm_takedown` is true."
+        }
+      ]
+    },
+    {
+      "title": "Custom domains",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/publishing_domains/:id/check",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Looks the TXT record up now and answers with the domain's status."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/publishing_domains",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "The workspace's custom domains, with their status and the DNS records to add."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/publishing_domains",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Adds `host`. It is checked straight away, every 10 minutes for a day, then hourly for a week."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/publishing_domains/:id",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "One custom domain."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/publishing_domains/:id",
+          "scope": [
+            "publish:notes"
+          ],
+          "description": "Removes the domain. Its pages move to the main address under the same slug, or a new one if it is taken there. Answers 409 while any of them is live, unless `confirm` is true."
+        }
+      ]
+    },
+    {
+      "title": "Capture",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/captures",
+          "scope": [
+            "write:tasks"
+          ],
+          "description": "Turns `text` into tasks the way quick capture does, reading durations, priority, tags, projects and dates from the text."
+        }
+      ]
+    },
+    {
+      "title": "Parse",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/parse",
+          "scope": [
+            "read:tasks"
+          ],
+          "description": "Parses one line of `text` like capture does, without creating anything."
+        }
+      ]
+    },
+    {
+      "title": "Routines",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:id/archive",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Archives a routine."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:id/restore",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Restores an archived routine."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/routines",
+          "scope": [
+            "read:routines"
+          ],
+          "description": "Active routines with their steps. `archived=1` includes archived ones."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Creates a routine from `name`, `icon`, `color`, `finish_by`, `halfway_cue`, `sound`, `days` and `steps_attributes`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/routines/:id",
+          "scope": [
+            "read:routines"
+          ],
+          "description": "A routine with its steps and the id of its running run, if any."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/routines/:id",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Changes a routine. In `steps_attributes` a step with an `id` is updated, `_destroy` removes it, and one without an `id` is added."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/routines/:id",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Deletes a routine and its runs."
+        }
+      ]
+    },
+    {
+      "title": "Routine runs",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:routine_id/runs/:id/advance",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Completes the current step with `outcome` (default done) and moves to the next."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:routine_id/runs/:id/defer",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Moves the current step to the end of the run."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:routine_id/runs/:id/abandon",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Stops a running run."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/routines/:routine_id/runs",
+          "scope": [
+            "write:routines"
+          ],
+          "description": "Starts a run, or answers the one already running. Takes an optional `finish_by` time."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/routines/:routine_id/runs/:id",
+          "scope": [
+            "read:routines"
+          ],
+          "description": "A run with its step runs."
+        }
+      ]
+    },
+    {
+      "title": "Today",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/today",
+          "scope": [
+            "read:workspace",
+            "read:tasks",
+            "read:calendar",
+            "read:routines"
+          ],
+          "description": "The day's scheduled, due and overdue tasks, events, routines, inbox count and next task. `date` defaults to today."
+        }
+      ]
+    },
+    {
+      "title": "Calendar",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/calendar",
+          "scope": [
+            "read:tasks",
+            "read:calendar"
+          ],
+          "description": "Events and tasks per day from `from` to `to` (YYYY-MM-DD, at most 31 days; default the current week), with the work hours."
+        }
+      ]
+    },
+    {
+      "title": "Calendar events",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/calendar_events",
+          "scope": [
+            "read:calendar"
+          ],
+          "description": "Events carrying `tag`, or an extension's events (`extension_id`, optionally narrowed to `record_id`), newest first, up to 200. With `reference` (`<extension>/<record id>`), the plain events linking that record; the app finds end-to-end encrypted ones on the device. An extension's own token gets its own events."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/calendar_events",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Creates an event from `title`, `starts_at`, `ends_at`, `all_day`, `location`, `meeting_url`, `tags`, `record_refs` (up to 20 `<extension>/<record id>` links) and `recurrence` (`yearly` or empty). `extension_id` and `record_id` link it to an extension's record; an extension's own token always makes its own events."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/calendar_events/:id",
+          "scope": [
+            "read:calendar"
+          ],
+          "description": "An event. An extension's own token reads only its own events."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/calendar_events/:id",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Changes an event. Takes the same fields as create, except `extension_id`. An extension's own token changes only its own events."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/calendar_events/:id",
+          "scope": [
+            "write:calendar"
+          ],
+          "description": "Deletes an event. An extension's own token deletes only its own events."
+        }
+      ]
+    },
+    {
+      "title": "Focus sessions",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/focus_sessions/:id/finish",
+          "scope": [
+            "write:focus"
+          ],
+          "description": "Ends a session with `outcome`. `then` set to `done` completes its task, `pause` pauses it."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/focus_sessions",
+          "scope": [
+            "read:focus"
+          ],
+          "description": "The last 50 focus sessions, newest first."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/focus_sessions",
+          "scope": [
+            "write:focus"
+          ],
+          "description": "Starts a focus session, optionally for `task_id` and with `planned_minutes`. Answers the running one if a session is already going. A client that ran it offline sends `started_at`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/focus_sessions/:id",
+          "scope": [
+            "read:focus"
+          ],
+          "description": "A focus session."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/focus_sessions/:id",
+          "scope": [
+            "write:focus"
+          ],
+          "description": "Extends or shortens the session by `delta` minutes."
+        }
+      ]
+    },
+    {
+      "title": "Notifications",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/notifications/read_all",
+          "scope": [
+            "write:notifications"
+          ],
+          "description": "Marks every notification read and answers the list."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/notifications",
+          "scope": [
+            "read:notifications"
+          ],
+          "description": "The 50 latest notifications, unread first."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/notifications/:id",
+          "scope": [
+            "write:notifications"
+          ],
+          "description": "Marks a notification read, or unread with `read` false."
+        }
+      ]
+    },
+    {
+      "title": "Collection keys",
+      "endpoints": [
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/collection_keys/device",
+          "scope": "full",
+          "description": "Registers this session's P-256 `public_key` once, so other devices can wrap keys for it."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/collection_keys/countersign",
+          "scope": "full",
+          "description": "Re-signs keys another member wrapped to the signed-in person's account key with that key: each entry has `id` and `signature`. A desktop device that holds the whole account key only."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/collection_keys",
+          "scope": "full",
+          "description": "The wrapped collection keys this session can open, its `public_key`, its approved `identity_key_id`, the members' account keys (`people`) and the tokens that carry keys (`holders`, with `token_certificate` and `token_signer_id`), each with the key versions it holds. A session that holds the whole account key also gets other members' tokens (`member_tokens`: `public_key`, `certificate`, `signer_id`). `collections_to_rekey` lists the collections (`extension_id`, `collection`) a member who left held keys for; a re-key of each removes it. The app's own sessions only."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/collection_keys",
+          "scope": "full",
+          "description": "Adds wrapped keys from `grants`, each with `identity_key_id` (a member's account key) or `session_id` (a token that carries keys), `extension_id`, `collection`, `key_version`, `ephemeral_public_key` and `wrapped_key`. The app's own sessions only."
+        }
+      ]
+    },
+    {
+      "title": "Identity keys",
+      "endpoints": [
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/identity_key/rotate",
+          "scope": "full",
+          "description": "Replaces the account key with a version signed by the current one, from `key`, device `grants`, `recovery_grant`, `collection_keys` covering every key the old version held, `signatures` and `revoke_session_ids`."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/identity_key/grants",
+          "scope": "full",
+          "description": "Approves devices: each grant carries the key's private halves wrapped to the device and a certificate signed by the account key."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/identity_key/signatures",
+          "scope": "full",
+          "description": "Signs other members' account keys after comparing safety numbers: each entry has `subject_id` and `signature`."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/identity_key",
+          "scope": "full",
+          "description": "The signed-in person's account key: every version, this device's grant, the recovery grant, their devices with approval state, the workspace's other members' keys with the signatures made on them, and the collection keys wrapped to the current key. The app's own sessions only."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/identity_key",
+          "scope": "full",
+          "description": "Resets the account key: retires it and drops every grant and collection key wrapped to it."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/identity_key",
+          "scope": "full",
+          "description": "Creates the account key from `key`, `grant` (this device's, with its certificate), `recovery_grant` and optional `collection_keys` moved from this device. Refused while a current key exists."
+        }
+      ]
+    },
+    {
+      "title": "Search",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/search",
+          "scope": "any_read",
+          "description": "Searches pages, tasks, projects and routines for `q`. A family the token cannot read comes back empty."
+        }
+      ]
+    },
+    {
+      "title": "Week report",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/report",
+          "scope": [
+            "read:workspace",
+            "read:tasks",
+            "read:focus",
+            "read:routines"
+          ],
+          "description": "The week's figures for the week holding `date` (default today): focus minutes, tasks done, routine runs, by day and by project."
+        }
+      ]
+    },
+    {
+      "title": "Ask",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ask",
+          "scope": [
+            "read:notes"
+          ],
+          "description": "Answers `question` from the workspace's pages with the sources used. Needs Ask set up in settings."
+        }
+      ]
+    },
+    {
+      "title": "Extensions",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/extensions",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "The extensions registered in the workspace, with the collections and tools each declares."
+        },
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/extensions/:extension_id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Registers an extension from `name`, `version`, `collections` and `tools`, or replaces its registration. The app sends this when the extension is enabled."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/extensions/:extension_id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Removes an extension's registration. Its records are kept, so registering it again brings them back."
+        }
+      ]
+    },
+    {
+      "title": "Extension encryptions",
+      "endpoints": [
+        {
+          "verbs": [
+            "PUT"
+          ],
+          "path": "/extensions/:extension_id/encryption/:collection",
+          "scope": "full",
+          "description": "Moves a collection to a new key: end-to-end encryption the first time, a re-key after that. Takes `key_version`, every record as `id`, `updated_at` and `ciphertext`, the new key wrapped for every key holder in `grants`, and `revoke_session_ids` to sign out. Answers 409 when a record changed since it was read. The app's own sessions only."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/extensions/aquamarine/encryption/:collection/records",
+          "scope": "full",
+          "description": "Pages or the workspace's own calendar events, 500 at a time from `offset`, as `id`, `updated_at` and either their text fields as `data` or `ciphertext` and `key_version`. What a device reads before it moves them to a new key. With `stamps=1`, the `id` and `updated_at` of every encrypted one instead; with `ids` (comma-separated, up to 100), those rows. The app's own sessions only."
+        }
+      ]
+    },
+    {
+      "title": "Extension records",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/extensions/:extension_id/records/:collection",
+          "scope": [
+            "read:extensions"
+          ],
+          "description": "Records in one of the extension's collections. Search with `query`, match fields with `filter` (a JSON object) and cap with `limit`. With `stamps=1`, the `id` and `updated_at` of every encrypted record instead; with `ids` (comma-separated, up to 100), those records. Needs `read:extensions`, unless the token is the extension's own."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/extensions/:extension_id/records/:collection",
+          "scope": [
+            "write:extensions"
+          ],
+          "description": "Creates a record from the `data` object and answers 201. Needs `write:extensions`, unless the token is the extension's own."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/extensions/:extension_id/records/:collection/:id",
+          "scope": [
+            "read:extensions"
+          ],
+          "description": "One record."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/extensions/:extension_id/records/:collection/:id",
+          "scope": [
+            "write:extensions"
+          ],
+          "description": "Merges the fields in `data` into the record. A field sent as null is removed."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/extensions/:extension_id/records/:collection/:id",
+          "scope": [
+            "write:extensions"
+          ],
+          "description": "Deletes a record."
+        }
+      ]
+    },
+    {
+      "title": "Extension files",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/extensions/:extension_id/files",
+          "scope": "full",
+          "description": "Stores a file the device encrypted, from `id` (a UUID the ciphertext is bound to) and `ciphertext`, at most 1 MB before encryption. Answers 201. Needs `write:extensions`, unless the token is the extension's own."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/extensions/:extension_id/files/:id",
+          "scope": "full",
+          "description": "One file's `ciphertext`."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/extensions/:extension_id/files/:id",
+          "scope": "full",
+          "description": "Deletes a file."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Settings",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/settings",
+          "scope": "full",
+          "description": "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/ai/settings",
+          "scope": "full",
+          "description": "Turns AI on or off with `ai_enabled` and answers the same shape as `GET /ai/settings`."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Providers",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/providers/:id/test",
+          "scope": "full",
+          "description": "Sends one short request with the saved settings. Answers `ok` and the reply, or 422 with the provider's error."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/providers",
+          "scope": "full",
+          "description": "The signed-in user's AI providers. Keys are never returned, only whether one is set."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/providers",
+          "scope": "full",
+          "description": "Adds a provider from `name`, `kind`, `base_url`, `model` and `api_key`. The first provider is selected. Answers 201."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/ai/providers/:id",
+          "scope": "full",
+          "description": "Changes a provider. A blank `api_key` keeps the saved key; `clear_key` removes it. `selected` makes it the one used."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/ai/providers/:id",
+          "scope": "full",
+          "description": "Removes a provider. When it was selected, the next one is selected."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Web searches",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/web_search/test",
+          "scope": "full",
+          "description": "Runs one search with the saved service. Answers `ok` and `count`, 422 with the service's error, or 404 when none is saved."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/ai/web_search",
+          "scope": "full",
+          "description": "Saves the signed-in user's web search service from `kind`, `base_url` and `api_key`, replacing any saved one. A blank `api_key` keeps the saved key unless `kind` changes."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/ai/web_search",
+          "scope": "full",
+          "description": "Removes the signed-in user's web search service."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Servers",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/servers/:id/refresh",
+          "scope": "full",
+          "description": "Fetches the server's tool list again. Answers 422 with the error when the server can't be reached."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/servers/:id/sign_in",
+          "scope": "full",
+          "description": "The browser `url` that starts the server's OAuth sign-in. Answers 422 for a server that doesn't use OAuth."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/servers",
+          "scope": "full",
+          "description": "The signed-in user's MCP servers. Secrets are never returned, only whether they are set."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/servers",
+          "scope": "full",
+          "description": "Adds an MCP server from `name`, `url`, `enabled`, `auth_kind`, header or OAuth client settings and `allowed_tools`. Answers 201."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/ai/servers/:id",
+          "scope": "full",
+          "description": "Changes an MCP server. A blank secret keeps the saved one."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/ai/servers/:id",
+          "scope": "full",
+          "description": "Removes an MCP server."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Runs",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/runs/:id/conversation",
+          "scope": "full",
+          "description": "Every run of the conversation this run belongs to, oldest first."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/runs",
+          "scope": "full",
+          "description": "The 50 latest AI conversations the signed-in user started in this workspace, each as its first run with `runs`, the number of runs in it."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/runs",
+          "scope": "full",
+          "description": "Asks the AI `prompt`, with optional `context` (`selection`, `page_id`, `screen`, `extension_id`, `task_ids`, `event_ids`, `page_ids`). With `conversation_id` it replies in that conversation, keeping its context and answering any `question`; 409 while its last run is still running. Runs in the background and answers 202 with the run."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/runs/:id",
+          "scope": "full",
+          "description": "One AI request, its proposed actions, and `question` when the model asked one."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/ai/runs/:id",
+          "scope": "full",
+          "description": "Deletes the conversation this run belongs to. Changes already applied stay."
+        }
+      ]
+    },
+    {
+      "title": "Ai: Actions",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/actions/:id/apply",
+          "scope": "full",
+          "description": "Applies a proposed action. Answers 409 when it can no longer be applied."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/actions/:id/reject",
+          "scope": "full",
+          "description": "Rejects a proposed action. Answers 409 when it was already applied or rejected."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/actions/:id/undo",
+          "scope": "full",
+          "description": "Undoes an applied action. Answers 409 when the record has changed since."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/actions",
+          "scope": "full",
+          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. Works with AI turned off."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Passkeys",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/passkeys/options",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "WebAuthn creation options plus a signed `challenge_token`, valid for five minutes."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/passkeys",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "The signed-in identity's passkeys."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/passkeys",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Registers a passkey from the browser's `credential` and the `challenge_token`. Takes an optional `name`."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/settings/passkeys/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Renames a passkey."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/passkeys/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Removes a passkey."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Devices",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/devices",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "Every session of the signed-in identity: devices, extensions and browsers."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/devices",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Makes a token from `name`, `scopes`, `kind` (device or extension) and `extension_id`. The token is in this response only. A scoped token cannot grant scopes it lacks. With `key_token` (`secret_digest`, `public_key`, `encrypted_private_key`, `expires_at`, `grants`, and `certificate`, a signature of `key-token|<workspace id>|<public_key>` by the current account key `signer_id`) it makes a token that carries collection keys; the device builds that token as `aqm_<id>.<secret>` and the response has no token."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/devices/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Signs a session out. The session making the request uses `DELETE /session` instead."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Webhooks",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/webhooks",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "The workspace's webhooks."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/webhooks",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Creates a webhook from `url`, `enabled` and `events`. The signing secret is in this response only."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/settings/webhooks/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Changes a webhook's `url`, `enabled` or `events`."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/webhooks/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Deletes a webhook."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Members",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/members",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "Members and pending invitations."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/members/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Removes a member. Admins only; the owner cannot be removed."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Invitations",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/invitations",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Invites `email_address`. Someone with a profile joins at once; anyone else gets an email. Admins only."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/invitations/:id",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Withdraws a pending invitation. Admins only."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Exports",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/export",
+          "scope": [
+            "read:notes",
+            "read:tasks",
+            "read:projects",
+            "read:routines",
+            "read:tags",
+            "read:calendar",
+            "read:focus",
+            "read:notifications",
+            "read:workspace",
+            "read:settings",
+            "read:extensions"
+          ],
+          "description": "The whole workspace as JSON, or with `format=zip` the pages as a folder of Markdown files."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Imports",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/import",
+          "scope": [
+            "write:notes"
+          ],
+          "description": "Imports Markdown, as a multipart `vault` zip or `notes[]` files."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Asks",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/ask",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "Whether Ask is on, the model and the last four characters of the API key."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/settings/ask",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Changes `ai_enabled`, `ai_model` or `ai_api_key`. A blank key keeps the saved one; `clear_key` removes it."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Tags",
+      "endpoints": [
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/tags",
+          "scope": [
+            "read:tags"
+          ],
+          "description": "Every tag with how many records use it."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/settings/tags/:id",
+          "scope": [
+            "write:tags"
+          ],
+          "description": "Renames or recolours a tag."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/tags/:id",
+          "scope": [
+            "write:tags"
+          ],
+          "description": "Deletes a tag."
+        }
+      ]
+    },
+    {
+      "title": "Settings: Connections",
+      "endpoints": [
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/connections/:provider/sync",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Queues a sync of the connection. Answers 202."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/settings/connections",
+          "scope": [
+            "read:settings"
+          ],
+          "description": "Each integration provider, whether the server has it set up, and the workspace's connection and settings."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/settings/connections",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Answers the `url` to open in a browser to connect `provider` with OAuth."
+        },
+        {
+          "verbs": [
+            "PUT",
+            "PATCH"
+          ],
+          "path": "/settings/connections/:provider",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Changes a connection's `settings`."
+        },
+        {
+          "verbs": [
+            "DELETE"
+          ],
+          "path": "/settings/connections/:provider",
+          "scope": [
+            "write:settings"
+          ],
+          "description": "Disconnects a provider and revokes its token."
+        }
+      ]
+    }
+  ],
+  "mcp_tools": [
+    {
+      "name": "notes_list",
+      "scope": "read:notes",
+      "description": "List active notes, newest first, without bodies. `query` searches titles and bodies.",
+      "arguments": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "limit",
+          "type": "integer 1–200",
+          "required": false,
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "notes_get",
+      "scope": "read:notes",
+      "description": "A note with its body, tags and links.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "notes_create",
+      "scope": "write:notes",
+      "description": "Create a note.",
+      "arguments": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Markdown; Obsidian frontmatter is kept"
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        }
+      ]
+    },
+    {
+      "name": "notes_update",
+      "scope": "write:notes",
+      "description": "Change a note's title, body, parent or tags.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Markdown; Obsidian frontmatter is kept"
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        }
+      ]
+    },
+    {
+      "name": "notes_publication_get",
+      "scope": "read:notes",
+      "description": "A note's publication, or null, and the links that would not work for visitors if it were published now.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "notes_publish",
+      "scope": "publish:notes",
+      "description": "Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "display",
+          "type": "object",
+          "required": false,
+          "description": "What the public page shows; each key is true or false"
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "required": false,
+          "description": "4 to 72 characters; an empty string removes it"
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time; an empty string clears it"
+        },
+        {
+          "name": "slug",
+          "type": "string",
+          "required": false,
+          "description": "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here"
+        },
+        {
+          "name": "domain_id",
+          "type": "string",
+          "required": false,
+          "description": "A verified custom domain's id; an empty string is the main address"
+        }
+      ]
+    },
+    {
+      "name": "notes_unpublish",
+      "scope": "publish:notes",
+      "description": "Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "confirm_takedown",
+          "type": "boolean",
+          "required": false,
+          "description": null
+        }
+      ]
+    },
+    {
+      "name": "tasks_list",
+      "scope": "read:tasks",
+      "description": "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
+      "arguments": [
+        {
+          "name": "status",
+          "type": "one of inbox, planned, done",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "required": false,
+          "description": "YYYY-MM-DD"
+        }
+      ]
+    },
+    {
+      "name": "tasks_get",
+      "scope": "read:tasks",
+      "description": "A task with its subtasks.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "tasks_create",
+      "scope": "write:tasks",
+      "description": "Create a task.",
+      "arguments": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "required": false,
+          "description": "Markdown"
+        },
+        {
+          "name": "priority",
+          "type": "integer 0–3",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "due_on",
+          "type": "string",
+          "required": false,
+          "description": "YYYY-MM-DD"
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        },
+        {
+          "name": "record_refs",
+          "type": "array of string",
+          "required": false,
+          "description": "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links"
+        }
+      ]
+    },
+    {
+      "name": "tasks_update",
+      "scope": "write:tasks",
+      "description": "Change a task's fields.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "required": false,
+          "description": "Markdown"
+        },
+        {
+          "name": "priority",
+          "type": "integer 0–3",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "due_on",
+          "type": "string",
+          "required": false,
+          "description": "YYYY-MM-DD"
+        },
+        {
+          "name": "scheduled_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "project_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "required": false,
+          "description": "The record's id"
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        },
+        {
+          "name": "record_refs",
+          "type": "array of string",
+          "required": false,
+          "description": "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links"
+        }
+      ]
+    },
+    {
+      "name": "tasks_complete",
+      "scope": "write:tasks",
+      "description": "Mark a task done.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "tasks_reopen",
+      "scope": "write:tasks",
+      "description": "Reopen a done task.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "routines_list",
+      "scope": "read:routines",
+      "description": "List active routines with their steps.",
+      "arguments": []
+    },
+    {
+      "name": "routines_get",
+      "scope": "read:routines",
+      "description": "A routine with its steps and the id of its running run.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "routines_start",
+      "scope": "write:routines",
+      "description": "Start a routine, or answer the run already going.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "finish_by",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time to finish by"
+        }
+      ]
+    },
+    {
+      "name": "events_list",
+      "scope": "read:calendar",
+      "description": "List calendar events overlapping a range of days, 14 days from today by default.",
+      "arguments": [
+        {
+          "name": "from",
+          "type": "string",
+          "required": false,
+          "description": "YYYY-MM-DD"
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "required": false,
+          "description": "YYYY-MM-DD, inclusive"
+        }
+      ]
+    },
+    {
+      "name": "events_create",
+      "scope": "write:calendar",
+      "description": "Create a calendar event.",
+      "arguments": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": null
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "all_day",
+          "type": "boolean",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "meeting_url",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        },
+        {
+          "name": "record_refs",
+          "type": "array of string",
+          "required": false,
+          "description": "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links"
+        }
+      ]
+    },
+    {
+      "name": "events_update",
+      "scope": "write:calendar",
+      "description": "Change or reschedule a calendar event.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO 8601 time"
+        },
+        {
+          "name": "all_day",
+          "type": "boolean",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "meeting_url",
+          "type": "string",
+          "required": false,
+          "description": null
+        },
+        {
+          "name": "tags",
+          "type": "array of string",
+          "required": false,
+          "description": "Tag names; replaces the record's tags"
+        },
+        {
+          "name": "record_refs",
+          "type": "array of string",
+          "required": false,
+          "description": "Linked records, each \"<extension id>/<record id>\" (for example a person from the People extension, or \"aquamarine/note-<id>\" for a note); replaces the record's links"
+        }
+      ]
+    },
+    {
+      "name": "events_delete",
+      "scope": "write:calendar",
+      "description": "Delete a calendar event.",
+      "arguments": [
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "The record's id"
+        }
+      ]
+    },
+    {
+      "name": "search",
+      "scope": "any_read",
+      "description": "Search notes, tasks, projects and routines; only the families the token can read are searched.",
+      "arguments": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true,
+          "description": null
+        }
+      ]
+    }
+  ],
+  "mcp_resources": [
+    {
+      "uri": "aquamarine://notes/{id}",
+      "singular": "note",
+      "scope": "read:notes"
+    },
+    {
+      "uri": "aquamarine://tasks/{id}",
+      "singular": "task",
+      "scope": "read:tasks"
+    },
+    {
+      "uri": "aquamarine://routines/{id}",
+      "singular": "routine",
+      "scope": "read:routines"
+    }
+  ]
+}

@@ -883,12 +883,41 @@ Differences from Rails:
 
 Server-rendered HTML. Docs are rendered from Markdown with Commonmarker.
 
-- [ ] GET /
-- [ ] GET /docs
-- [ ] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
-- [ ] GET /:account_id
-- [ ] GET /:account_id/start
-- [ ] GET /:account_id/app
+Cases: `site/home`, `site/docs`, `site/start`. Pages are compared by status,
+the security headers and content security policy, the title, the `h1`, the
+current nav link and in-docs links resolving to an id, not by markup.
+
+- [x] GET /
+- [x] GET /docs
+- [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
+- [x] GET /:account_id
+- [x] GET /:account_id/start
+- [ ] GET /:account_id/app (web unit W10 ports it)
+
+`routes/home.rs` holds the site layout (`SiteController`'s nonce policy,
+header and theme script), the home page and the start redirects; the home
+partials are static copies under `routes/home/`. `routes/docs.rs` holds the
+docs layout and pages. The four Markdown pages are rendered once with
+comrak, the library Commonmarker wraps, with `markdown_doc`'s options:
+GitHub heading anchors on `h2` and `h3`, `<pre lang>` code blocks, raw HTML
+dropped and links between the files rewritten to their docs pages.
+
+The REST and MCP reference lists are read from
+`routes/docs/reference.json`, written with `bin/rails runner` from
+`ApiDocs.sections`, `ApiScope` and `McpWorkspace`. Regenerate it, or build
+it from the Rust route table and MCP tools, when either changes.
+
+Differences from Rails:
+
+- Asset links are the undigested `/assets/app.css`, `/assets/scrollcraft.css`,
+  `/assets/scrollcraft.js` and `/assets/home.js`, with no `Link` preload
+  header.
+- `site_script_tags` is not ported. Rails reads `clients/app/dist/site.html`,
+  which no build writes, so it adds nothing there either.
+- `/session` and `/profile` with GET are this server's 404, not an account
+  id that redirects to `/accounts`.
+- An account id with a format suffix, such as `/<id>.json`, is looked up as
+  given and redirects to `/accounts`; Rails reads the suffix as the format.
 
 ### Unit 23: Published pages and custom domains (out of API)
 

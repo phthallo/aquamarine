@@ -36,15 +36,15 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
 
 /// One browser: its cookies, the CSRF token of the last page and, when
 /// set, a device token sent as a bearer.
-struct Browser<'e> {
+pub(super) struct Browser<'e> {
     env: &'e Env,
     jar: Jar,
     csrf: Option<String>,
-    bearer: Option<String>,
+    pub(super) bearer: Option<String>,
 }
 
 impl<'e> Browser<'e> {
-    fn new(env: &'e Env) -> Self {
+    pub(super) fn new(env: &'e Env) -> Self {
         Self {
             env,
             jar: Jar::default(),
@@ -53,7 +53,7 @@ impl<'e> Browser<'e> {
         }
     }
 
-    fn send(
+    pub(super) fn send(
         &mut self,
         method: &str,
         path: &str,
@@ -91,7 +91,7 @@ impl<'e> Browser<'e> {
         Ok(resp)
     }
 
-    fn get(&mut self, path: &str) -> Result<Resp, String> {
+    pub(super) fn get(&mut self, path: &str) -> Result<Resp, String> {
         self.send("GET", path, "text/html", None)
     }
 
@@ -155,7 +155,7 @@ fn flags_are(resp: &Resp, name: &str, expected: &[&str]) -> Outcome {
 }
 
 /// A page: 200, HTML and Rails' default headers.
-fn page(resp: &Resp) -> Outcome {
+pub(super) fn page(resp: &Resp) -> Outcome {
     resp.status(200).map_err(|_| {
         format!(
             "{} {}: expected a 200 page, got {}",
@@ -180,7 +180,7 @@ fn security_headers(resp: &Resp) -> Outcome {
     Ok(())
 }
 
-fn status(resp: &Resp, expected: u16) -> Outcome {
+pub(super) fn status(resp: &Resp, expected: u16) -> Outcome {
     if resp.status == expected {
         Ok(())
     } else {
@@ -191,7 +191,7 @@ fn status(resp: &Resp, expected: u16) -> Outcome {
     }
 }
 
-fn redirect_to(resp: &Resp, path: &str) -> Outcome {
+pub(super) fn redirect_to(resp: &Resp, path: &str) -> Outcome {
     redirects_to_path(resp, path)?;
     security_headers(resp)
 }
