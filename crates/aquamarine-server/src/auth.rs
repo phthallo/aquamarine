@@ -66,7 +66,7 @@ pub const ALL_SCOPES: &[&str] = &[
     "publish:notes",
 ];
 
-const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
+pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).

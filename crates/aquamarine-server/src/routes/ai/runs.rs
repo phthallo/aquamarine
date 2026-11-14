@@ -355,8 +355,8 @@ async fn create(
     .fetch_one(&mut *tx)
     .await?;
     let run = AiRun::from(&row)?;
+    agent::enqueue(&mut tx, run.id).await?;
     tx.commit().await?;
-    agent::spawn(state.pool.clone(), run.id);
     let mut out = run.json(ctx.zone);
     out.insert("actions".into(), json!([]));
     Ok((StatusCode::ACCEPTED, Json(Value::Object(out))).into_response())

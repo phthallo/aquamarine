@@ -13,6 +13,7 @@
 //! The database must be a throwaway one whose name contains "contract"; the
 //! runner refuses any other. See `docs/server-routes.md` for setting it up
 //! and running the suite against each backend.
+pub mod mail;
 pub mod shape;
 
 use std::path::PathBuf;
@@ -166,6 +167,20 @@ impl Env {
             .block_on(query.fetch_one(&self.pool))
             .map_err(|e| format!("seed SQL failed: {e}"))?;
         row.try_get("id").map_err(|e| e.to_string())
+    }
+
+    /// Runs `query`, which must return one row of one column.
+    pub fn scalar<T>(
+        &self,
+        query: sqlx::query::QueryScalar<'_, Postgres, T, PgArguments>,
+    ) -> Result<T, String>
+    where
+        T: Send + Unpin,
+        (T,): for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
+    {
+        self.rt
+            .block_on(query.fetch_one(&self.pool))
+            .map_err(|e| format!("seed SQL failed: {e}"))
     }
 
     /// An identity with a user (when `name` is given) and a device token.

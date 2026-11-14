@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::{ApiError, AppState, encryption, outbound, params};
 
 pub mod actions;
-mod agent;
+pub(crate) mod agent;
 pub mod ask;
 pub mod endpoint;
 mod executor;
@@ -24,8 +24,6 @@ pub mod settings;
 mod toolbox;
 pub mod web_search;
 mod workspace;
-
-pub use agent::fail_interrupted;
 
 pub fn router() -> Router<AppState> {
     Router::new()

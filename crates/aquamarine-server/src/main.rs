@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use aquamarine_server::{Config, app, fail_interrupted_ai_runs};
+use aquamarine_server::{Config, app, migrate, queue};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -29,26 +29,37 @@ async fn run() -> Result<(), String> {
         .connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot reach the database: {e}"))?;
-    let failed = fail_interrupted_ai_runs(&pool)
+    let applied = migrate::run(&pool)
         .await
-        .map_err(|e| format!("cannot fail interrupted AI runs: {e}"))?;
-    if failed > 0 {
-        tracing::warn!(
-            failed,
-            "marked AI runs the last process left running as failed"
-        );
+        .map_err(|e| format!("cannot apply the server's migrations: {e}"))?;
+    if applied > 0 {
+        tracing::info!(applied, "applied migrations");
     }
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", config.bind))?;
+    let worker = queue::start(pool.clone());
     tracing::info!(address = %config.bind, "listening");
-    axum::serve(
+    let served = axum::serve(
         listener,
         app(pool, config.at_rest).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    worker.stop().await;
+    served
 }

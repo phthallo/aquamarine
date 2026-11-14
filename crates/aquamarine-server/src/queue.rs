@@ -1,0 +1,573 @@
+//! The background job queue that replaces Solid Queue: rows in
+//! `queue_jobs`, claimed by a worker loop in the server process with
+//! `FOR UPDATE SKIP LOCKED`, so more than one process can share a database.
+//!
+//! - A job that succeeds is deleted.
+//! - A job that asks to be retried runs again after `retry_delay`, until it
+//!   has used its attempts; then, or when it fails outright, it is marked
+//!   failed and kept with its last error.
+//! - A worker beats its claims every 30 seconds. A claim with no beat for
+//!   five minutes belongs to a process that died, so it is released to run
+//!   again, or marked failed if that was its last attempt (Solid Queue
+//!   fails it).
+//! - On a graceful stop, running jobs get a few seconds, then their claims
+//!   are released without using an attempt.
+//!
+//! Job arguments are ids and plain values, never secrets: they sit in the
+//! table in clear text.
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use chrono::{NaiveDateTime, TimeDelta, Timelike};
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool, Row};
+use tokio::sync::{Notify, Semaphore, watch};
+use uuid::Uuid;
+
+use crate::{jobs, site, time};
+
+/// Solid Queue's worker `threads: 3` (config/queue.yml).
+const THREADS: usize = 3;
+/// `polling_interval: 1`.
+const POLL: Duration = Duration::from_secs(1);
+const HEARTBEAT: Duration = Duration::from_secs(30);
+/// Solid Queue's `process_alive_threshold`.
+const STALE: TimeDelta = TimeDelta::minutes(5);
+const MAINTENANCE: Duration = Duration::from_secs(60);
+const SCHEDULER: Duration = Duration::from_secs(10);
+/// How long a graceful stop waits for running jobs.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// One job to enqueue.
+pub(crate) struct Job {
+    kind: &'static str,
+    args: Value,
+    max_attempts: i32,
+    run_at: Option<NaiveDateTime>,
+}
+
+impl Job {
+    /// A job of `kind` (the Rails job or mailer it replaces) that runs once.
+    pub(crate) fn new(kind: &'static str, args: Value) -> Self {
+        Self {
+            kind,
+            args,
+            max_attempts: 1,
+            run_at: None,
+        }
+    }
+
+    /// `retry_on ..., attempts: n`: runs at most `n` times when it asks to
+    /// be retried.
+    pub(crate) fn attempts(mut self, n: i32) -> Self {
+        self.max_attempts = n;
+        self
+    }
+
+    /// `set(wait_until:)`.
+    pub(crate) fn at(mut self, at: NaiveDateTime) -> Self {
+        self.run_at = Some(at);
+        self
+    }
+}
+
+/// Why a job did not succeed. The message is stored as the job's last
+/// error, so it must not hold secrets.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// A `retry_on` error: run again while attempts remain.
+    Retry(String),
+    /// Any other error: the job is failed at once.
+    Fail(String),
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        tracing::error!(%error, "database error in a job");
+        Failure::Fail("database error".into())
+    }
+}
+
+impl From<crate::ApiError> for Failure {
+    fn from(error: crate::ApiError) -> Self {
+        let message = error.body()["error"]
+            .as_str()
+            .unwrap_or("error")
+            .to_string();
+        Failure::Fail(message)
+    }
+}
+
+fn wake() -> &'static Notify {
+    static WAKE: OnceLock<Notify> = OnceLock::new();
+    WAKE.get_or_init(Notify::new)
+}
+
+/// `perform_later`: adds the job inside the caller's transaction, so it
+/// runs only if that commits.
+pub(crate) async fn enqueue(conn: &mut PgConnection, job: Job) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    sqlx::query(
+        "INSERT INTO queue_jobs (kind, args, run_at, max_attempts, created_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(job.kind)
+    .bind(&job.args)
+    .bind(job.run_at.unwrap_or(now))
+    .bind(job.max_attempts)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    // The caller's transaction usually commits within this delay; if not,
+    // the worker finds the job on its next poll.
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        wake().notify_one();
+    });
+    Ok(())
+}
+
+/// [`enqueue`] outside a transaction.
+pub(crate) async fn enqueue_now(pool: &PgPool, job: Job) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    enqueue(&mut conn, job).await
+}
+
+/// Ruby `wait: :polynomially_longer`: executions⁴ + 2 seconds, plus up to
+/// 15% jitter.
+pub(crate) fn retry_delay(executions: u32) -> Duration {
+    let base = f64::from(executions.saturating_pow(4));
+    let mut byte = [0u8; 1];
+    let fraction = match getrandom::getrandom(&mut byte) {
+        Ok(()) => f64::from(byte[0]) / 255.0,
+        Err(_) => 0.0,
+    };
+    Duration::from_secs_f64(base + base * 0.15 * fraction + 2.0)
+}
+
+struct Claimed {
+    id: i64,
+    kind: String,
+    args: Value,
+    attempts: i32,
+    max_attempts: i32,
+}
+
+/// The running worker; [`Worker::stop`] ends it.
+pub struct Worker {
+    pool: PgPool,
+    id: Uuid,
+    stop: watch::Sender<bool>,
+    slots: Arc<Semaphore>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// Starts the worker, its heartbeat, the stale-claim sweep and the
+/// recurring schedule for this environment.
+pub fn start(pool: PgPool) -> Worker {
+    let id = Uuid::new_v4();
+    let (stop, stopped) = watch::channel(false);
+    let slots = Arc::new(Semaphore::new(THREADS));
+    let tasks = vec![
+        tokio::spawn(work(pool.clone(), id, slots.clone(), stopped.clone())),
+        tokio::spawn(heartbeat(pool.clone(), id, stopped.clone())),
+        tokio::spawn(maintain(pool.clone(), stopped.clone())),
+        tokio::spawn(schedule(
+            pool.clone(),
+            recurring(&site::environment()),
+            stopped,
+        )),
+    ];
+    Worker {
+        pool,
+        id,
+        stop,
+        slots,
+        tasks,
+    }
+}
+
+impl Worker {
+    /// Stops claiming, waits a little for running jobs, then releases the
+    /// claims of those still running so another process (or the next
+    /// start) runs them again. An AI run is failed instead: running it
+    /// again would apply its actions twice.
+    pub async fn stop(self) {
+        let _ = self.stop.send(true);
+        for task in self.tasks {
+            let _ = task.await;
+        }
+        let all = u32::try_from(THREADS).unwrap_or(u32::MAX);
+        let _ = tokio::time::timeout(STOP_GRACE, self.slots.acquire_many(all)).await;
+        if let Err(error) = fail_runs_in_flight(&self.pool, self.id).await {
+            tracing::error!(%error, "could not fail running AI runs");
+        }
+        let released = sqlx::query(
+            "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+             attempts = GREATEST(attempts - 1, 0) WHERE claimed_by = $1",
+        )
+        .bind(self.id)
+        .execute(&self.pool)
+        .await;
+        match released {
+            Ok(done) if done.rows_affected() > 0 => {
+                tracing::info!(jobs = done.rows_affected(), "released running jobs")
+            }
+            Ok(_) => {}
+            Err(error) => tracing::error!(%error, "could not release running jobs"),
+        }
+    }
+}
+
+/// Fails this worker's claimed AI runs at shutdown.
+async fn fail_runs_in_flight(pool: &PgPool, me: Uuid) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query(
+        "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+         failed_at = $3, last_error = 'the server stopped while it ran' \
+         WHERE claimed_by = $1 AND kind = $2 RETURNING id, args",
+    )
+    .bind(me)
+    .bind(jobs::AI_RUN)
+    .bind(time::now())
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let id: i64 = row.try_get("id")?;
+        tracing::warn!(job = id, "AI run failed: the server stopped while it ran");
+        jobs::discarded(pool, jobs::AI_RUN, &row.try_get("args")?).await;
+    }
+    Ok(())
+}
+
+async fn work(pool: PgPool, me: Uuid, slots: Arc<Semaphore>, mut stopped: watch::Receiver<bool>) {
+    loop {
+        let permit = tokio::select! {
+            permit = slots.clone().acquire_owned() => match permit {
+                Ok(permit) => permit,
+                Err(_) => return,
+            },
+            _ = stopped.changed() => return,
+        };
+        if *stopped.borrow() {
+            return;
+        }
+        match claim(&pool, me).await {
+            Ok(Some(job)) => {
+                let pool = pool.clone();
+                tokio::spawn(async move {
+                    run(&pool, me, job).await;
+                    drop(permit);
+                });
+            }
+            Ok(None) => {
+                drop(permit);
+                tokio::select! {
+                    _ = wake().notified() => {}
+                    _ = tokio::time::sleep(POLL) => {}
+                    _ = stopped.changed() => return,
+                }
+            }
+            Err(error) => {
+                drop(permit);
+                tracing::error!(%error, "could not claim a job");
+                tokio::select! {
+                    _ = tokio::time::sleep(POLL * 5) => {}
+                    _ = stopped.changed() => return,
+                }
+            }
+        }
+    }
+}
+
+async fn claim(pool: &PgPool, me: Uuid) -> Result<Option<Claimed>, sqlx::Error> {
+    let now = time::now();
+    let row = sqlx::query(
+        "UPDATE queue_jobs SET claimed_by = $1, claimed_at = $2, heartbeat_at = $2, \
+         attempts = attempts + 1 \
+         WHERE id = (SELECT id FROM queue_jobs WHERE claimed_at IS NULL AND failed_at IS NULL \
+         AND run_at <= $2 ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+         RETURNING id, kind, args, attempts, max_attempts",
+    )
+    .bind(me)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|row| {
+        Ok(Claimed {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            args: row.try_get("args")?,
+            attempts: row.try_get("attempts")?,
+            max_attempts: row.try_get("max_attempts")?,
+        })
+    })
+    .transpose()
+}
+
+async fn run(pool: &PgPool, me: Uuid, job: Claimed) {
+    let outcome = {
+        let pool = pool.clone();
+        let kind = job.kind.clone();
+        let args = job.args.clone();
+        tokio::spawn(async move { jobs::perform(&pool, &kind, args).await })
+            .await
+            .unwrap_or_else(|_| Err(Failure::Fail("the job panicked".into())))
+    };
+    let now = time::now();
+    let saved = match &outcome {
+        Ok(()) => sqlx::query("DELETE FROM queue_jobs WHERE id = $1 AND claimed_by = $2")
+            .bind(job.id)
+            .bind(me)
+            .execute(pool)
+            .await
+            .map(|_| ()),
+        Err(Failure::Retry(error)) if job.attempts < job.max_attempts => {
+            let delay = retry_delay(u32::try_from(job.attempts).unwrap_or(1));
+            let run_at = now + TimeDelta::from_std(delay).unwrap_or(TimeDelta::seconds(2));
+            tracing::info!(job = job.id, kind = job.kind, attempt = job.attempts, %error, "job will retry");
+            sqlx::query(
+                "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+                 run_at = $3, last_error = $4 WHERE id = $1 AND claimed_by = $2",
+            )
+            .bind(job.id)
+            .bind(me)
+            .bind(run_at)
+            .bind(error)
+            .execute(pool)
+            .await
+            .map(|_| ())
+        }
+        Err(Failure::Retry(error) | Failure::Fail(error)) => {
+            tracing::warn!(job = job.id, kind = job.kind, %error, "job failed");
+            let failed = sqlx::query(
+                "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+                 failed_at = $3, last_error = $4 WHERE id = $1 AND claimed_by = $2",
+            )
+            .bind(job.id)
+            .bind(me)
+            .bind(now)
+            .bind(error)
+            .execute(pool)
+            .await;
+            if failed.as_ref().is_ok_and(|done| done.rows_affected() > 0) {
+                jobs::discarded(pool, &job.kind, &job.args).await;
+            }
+            failed.map(|_| ())
+        }
+    };
+    if let Err(error) = saved {
+        tracing::error!(job = job.id, %error, "could not record how a job ended");
+    }
+}
+
+async fn heartbeat(pool: PgPool, me: Uuid, mut stopped: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(HEARTBEAT) => {}
+            _ = stopped.changed() => return,
+        }
+        let beat = sqlx::query("UPDATE queue_jobs SET heartbeat_at = $2 WHERE claimed_by = $1")
+            .bind(me)
+            .bind(time::now())
+            .execute(&pool)
+            .await;
+        if let Err(error) = beat {
+            tracing::error!(%error, "queue heartbeat failed");
+        }
+    }
+}
+
+/// Releases claims whose process stopped beating, and drops old recurring
+/// slots.
+async fn maintain(pool: PgPool, mut stopped: watch::Receiver<bool>) {
+    loop {
+        if let Err(error) = sweep(&pool).await {
+            tracing::error!(%error, "queue sweep failed");
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(MAINTENANCE) => {}
+            _ = stopped.changed() => return,
+        }
+    }
+}
+
+async fn sweep(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    let rows = sqlx::query(
+        "UPDATE queue_jobs SET claimed_by = NULL, claimed_at = NULL, heartbeat_at = NULL, \
+         failed_at = CASE WHEN attempts >= max_attempts THEN $2 END, \
+         last_error = CASE WHEN attempts >= max_attempts THEN 'the process running it stopped' \
+         ELSE last_error END \
+         WHERE claimed_at IS NOT NULL AND heartbeat_at < $1 \
+         RETURNING id, kind, args, failed_at IS NOT NULL AS failed",
+    )
+    .bind(now - STALE)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let id: i64 = row.try_get("id")?;
+        let kind: String = row.try_get("kind")?;
+        if row.try_get("failed")? {
+            tracing::warn!(job = id, kind, "job failed: the process running it stopped");
+            jobs::discarded(pool, &kind, &row.try_get("args")?).await;
+        } else {
+            tracing::info!(job = id, kind, "released a job whose process stopped");
+        }
+    }
+    sqlx::query("DELETE FROM queue_recurring_runs WHERE run_at < $1")
+        .bind(now - TimeDelta::days(1))
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// A recurring schedule from config/recurring.yml, in UTC (Rails'
+/// `config.time_zone`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Every {
+    /// "every N minutes": on the minutes divisible by N.
+    Minutes(u32),
+    /// "every hour at minute M".
+    HourAt(u32),
+    /// "every day at Ham".
+    DayAt(u32),
+}
+
+impl Every {
+    /// The first slot after `at`.
+    fn next_after(self, at: NaiveDateTime) -> NaiveDateTime {
+        let minute = at
+            .with_second(0)
+            .and_then(|t| t.with_nanosecond(0))
+            .unwrap_or(at);
+        let mut slot = minute + TimeDelta::minutes(1);
+        loop {
+            let due = match self {
+                Every::Minutes(n) => slot.minute().is_multiple_of(n),
+                Every::HourAt(m) => slot.minute() == m,
+                Every::DayAt(h) => slot.hour() == h && slot.minute() == 0,
+            };
+            if due {
+                return slot;
+            }
+            slot += TimeDelta::minutes(1);
+        }
+    }
+}
+
+struct Recurring {
+    task: &'static str,
+    kind: &'static str,
+    every: Every,
+}
+
+/// config/recurring.yml: production runs every task, development the two
+/// five-minute ones, test none.
+fn recurring(environment: &str) -> Vec<Recurring> {
+    let all = [
+        ("sync_connections", jobs::SYNC_ALL, Every::Minutes(5)),
+        (
+            "routine_reminders",
+            jobs::ROUTINE_REMINDER,
+            Every::Minutes(5),
+        ),
+        ("daily_reports", jobs::DAILY_REPORT, Every::HourAt(5)),
+        ("weekly_reports", jobs::WEEKLY_REPORT, Every::HourAt(10)),
+        ("cleanup", jobs::SESSION_CLEANUP, Every::DayAt(3)),
+    ];
+    let count = match environment {
+        "production" => all.len(),
+        "development" => 2,
+        _ => 0,
+    };
+    all.into_iter()
+        .take(count)
+        .map(|(task, kind, every)| Recurring { task, kind, every })
+        .collect()
+}
+
+/// Enqueues each recurring task at its slots. Like Solid Queue, a slot
+/// missed while no server ran is skipped, and a slot is enqueued once
+/// however many processes share the database.
+async fn schedule(pool: PgPool, tasks: Vec<Recurring>, mut stopped: watch::Receiver<bool>) {
+    if tasks.is_empty() {
+        return;
+    }
+    let start = time::now();
+    let mut next: HashMap<&'static str, NaiveDateTime> = tasks
+        .iter()
+        .map(|t| (t.task, t.every.next_after(start)))
+        .collect();
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(SCHEDULER) => {}
+            _ = stopped.changed() => return,
+        }
+        let now = time::now();
+        for task in &tasks {
+            let slot = next[task.task];
+            if slot > now {
+                continue;
+            }
+            if let Err(error) = enqueue_slot(&pool, task, slot).await {
+                tracing::error!(task = task.task, %error, "could not enqueue a recurring job");
+                continue;
+            }
+            next.insert(task.task, task.every.next_after(now));
+        }
+    }
+}
+
+async fn enqueue_slot(
+    pool: &PgPool,
+    task: &Recurring,
+    slot: NaiveDateTime,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let fresh = sqlx::query(
+        "INSERT INTO queue_recurring_runs (task, run_at, created_at) VALUES ($1, $2, $3) \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(task.task)
+    .bind(slot)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if fresh {
+        enqueue(
+            &mut tx,
+            Job::new(task.kind, Value::Object(Default::default())).at(slot),
+        )
+        .await?;
+    }
+    tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn at(h: u32, m: u32, s: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 11, 14)
+            .unwrap()
+            .and_hms_opt(h, m, s)
+            .unwrap()
+    }
+
+    #[test]
+    fn schedules_follow_recurring_yml() {
+        assert_eq!(Every::Minutes(5).next_after(at(10, 4, 59)), at(10, 5, 0));
+        assert_eq!(Every::Minutes(5).next_after(at(10, 5, 0)), at(10, 10, 0));
+        assert_eq!(Every::HourAt(10).next_after(at(10, 10, 30)), at(11, 10, 0));
+        assert_eq!(
+            Every::DayAt(3).next_after(at(3, 0, 0)),
+            at(3, 0, 0) + TimeDelta::days(1)
+        );
+        assert_eq!(Every::DayAt(3).next_after(at(2, 59, 59)), at(3, 0, 0));
+    }
+}

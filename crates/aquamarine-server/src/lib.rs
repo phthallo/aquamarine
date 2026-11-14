@@ -1,6 +1,7 @@
 //! The /api/v1 server that replaces the Rails app. It reads and writes the
-//! schema Rails made (db/schema.rb) and adds no migrations;
-//! docs/server-routes.md lists the routes still to port.
+//! schema Rails made (db/schema.rb) and adds only its job queue's tables
+//! (migrations/, applied by [`migrate::run`]); docs/server-routes.md lists
+//! the routes still to port.
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -17,11 +18,17 @@ mod changes;
 mod dns;
 mod encryption;
 mod error;
+mod integrations;
+mod jobs;
 mod json_schema;
 mod key_ring;
+mod mailer;
+pub mod migrate;
 mod outbound;
 mod params;
 mod preferences;
+pub mod queue;
+mod reports;
 mod routes;
 mod site;
 mod tags;
@@ -33,7 +40,6 @@ mod webhooks;
 mod zones;
 
 pub use error::ApiError;
-pub use routes::ai::fail_interrupted as fail_interrupted_ai_runs;
 
 #[derive(Clone)]
 pub struct AppState {

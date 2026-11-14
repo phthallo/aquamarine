@@ -8,9 +8,8 @@
 //! holds a random handle and the attempt stays in memory, so a restart
 //! drops attempts in flight. Rails' flash notices are not set.
 //!
-//! Deliveries are stored as `inbound_events` rows for
-//! `Integrations::ProcessInboundEventJob`, which is not ported, so they
-//! wait unprocessed.
+//! Deliveries are stored as `inbound_events` rows and queued for
+//! `Integrations::ProcessInboundEventJob` in the same transaction.
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -34,7 +33,8 @@ use super::connections::{self, credentials};
 use crate::auth;
 use crate::browser::{cookie, redirect};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, time};
+use crate::queue::{self, Job};
+use crate::{ApiError, AppState, jobs, time};
 
 pub mod oauth;
 
@@ -246,8 +246,7 @@ async fn finish(
         return Ok(redirect(&app));
     }
     let code = query(parts, "code").unwrap_or_default();
-    // Rails then enqueues `Integrations::SyncJob`, which is not ported.
-    if let Err(failure) = oauth::complete(
+    match oauth::complete(
         &state.pool,
         provider,
         attempt.account_id,
@@ -256,13 +255,20 @@ async fn finish(
     )
     .await
     {
-        failure.log(provider);
+        Ok(connection) => {
+            let job = Job::new(jobs::SYNC, json!({ "connection_id": connection }));
+            if let Err(error) = queue::enqueue_now(&state.pool, job).await {
+                tracing::error!(%error, provider, "enqueueing the first sync");
+            }
+        }
+        Err(failure) => failure.log(provider),
     }
     Ok(redirect(&app))
 }
 
-/// `InboundEvent.receive!`: stored once per provider and delivery id; a
-/// repeated delivery is dropped.
+/// `InboundEvent.receive!`: stored once per provider and delivery id and
+/// queued for `Integrations::ProcessInboundEventJob`; a repeated delivery
+/// is dropped.
 async fn receive(
     state: &AppState,
     provider: &str,
@@ -270,17 +276,24 @@ async fn receive(
     external_id: Option<String>,
 ) -> Result<(), ApiError> {
     let now = time::now();
-    sqlx::query(
+    let mut tx = state.pool.begin().await?;
+    let stored: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO inbound_events (provider, payload, external_id, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $4) \
-         ON CONFLICT (provider, external_id) WHERE external_id IS NOT NULL DO NOTHING",
+         ON CONFLICT (provider, external_id) WHERE external_id IS NOT NULL DO NOTHING \
+         RETURNING id",
     )
     .bind(provider)
     .bind(payload)
     .bind(external_id)
     .bind(now)
-    .execute(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    if let Some(id) = stored {
+        let job = Job::new(jobs::PROCESS_INBOUND, json!({ "inbound_event_id": id }));
+        queue::enqueue(&mut tx, job).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

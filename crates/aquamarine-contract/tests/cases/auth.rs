@@ -1,5 +1,5 @@
 //! Health, sign-in, tokens and how a request finds its workspace.
-use aquamarine_contract::{Body, Env, Outcome, id_of};
+use aquamarine_contract::{Body, Env, Outcome, id_of, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
@@ -23,6 +23,7 @@ pub const CASES: &[Case] = &[
     case("auth/scoped-token-stays-in-its-workspace", bound_token),
     case("auth/key-token-reaches-only-records", key_token),
     case("auth/session-code", session_code),
+    case("auth/session-code-mails-the-code", session_code_mail),
     case("auth/session-create", session_create),
     case("auth/session-github-web", github_web),
     case("auth/session-github-web-token", github_web_token),
@@ -255,6 +256,50 @@ fn session_code(env: &Env) -> Outcome {
     let body = json!({ "email_address": ws.email });
     let resp = env.call("POST", "/session/code", None, None, Body::Json(&body))?;
     env.expect(&resp, "session_code")
+}
+
+/// The emailed code is the one the server stored, in the subject, the text
+/// and the HTML, with a link that opens it. Mismatches name the part only:
+/// the message carries a live code.
+fn session_code_mail(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = json!({ "email_address": ws.email });
+    env.call("POST", "/session/code", None, None, Body::Json(&body))?
+        .status(202)?;
+    let code: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT code FROM magic_links WHERE identity_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(ws.identity_id),
+    )?;
+    let sent = mail::to(&ws.email)?;
+    // The origin comes from AQUAMARINE_HOST and friends, which differ by setup.
+    let link = format!("/session/magic_link/{code}");
+    let checks = [
+        ("recipient", sent.to.contains(&ws.email)),
+        (
+            "subject",
+            sent.subject == format!("Your Aquamarine sign-in code: {code}"),
+        ),
+        (
+            "text",
+            sent.text.contains(&format!("Your sign-in code is {code}."))
+                && sent.text.contains("Open Aquamarine: http")
+                && sent.text.contains(&format!("{link}\n"))
+                && sent.text.contains("expires in 15 minutes"),
+        ),
+        (
+            "html",
+            sent.html.contains(&format!("<strong>{code}</strong>"))
+                && sent.html.contains(&format!("{link}\">Open Aquamarine</a>")),
+        ),
+    ];
+    match checks.iter().find(|(_, ok)| !ok) {
+        Some((part, _)) => Err(format!(
+            "the sign-in message's {part} is not as Rails writes it"
+        )),
+        None => Ok(()),
+    }
 }
 
 fn session_create(env: &Env) -> Outcome {

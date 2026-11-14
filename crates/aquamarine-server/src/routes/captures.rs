@@ -13,7 +13,7 @@ use chrono::{Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime};
 use chrono_tz::Tz;
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::tasks::{self, Fields, Stored, Ws};
@@ -419,26 +419,39 @@ async fn create(
         .and_then(Value::as_str)
         .filter(|s| SOURCES.contains(s))
         .unwrap_or("api");
+    let ws = Ws::of(&ctx);
+    let made = run(&state.pool, &ws, &text, source).await?;
+    let mut conn = state.pool.acquire().await?;
+    let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "tasks": body }))))
+}
+
+/// `Capture.run!`: also used by the Slack slash command.
+pub(crate) async fn run(
+    pool: &PgPool,
+    ws: &Ws,
+    text: &str,
+    source: &str,
+) -> Result<Vec<Stored>, ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
             "Text is too long (maximum is {MAX_TEXT} characters)"
         )]));
     }
-    let ws = Ws::of(&ctx);
-    let mut conn = state.pool.acquire().await?;
+    let mut conn = pool.acquire().await?;
     let now = time::now();
     let capture: Uuid = sqlx::query_scalar(
         "INSERT INTO captures (account_id, text, source, task_count, created_at, updated_at) \
          VALUES ($1, $2, $3, 0, $4, $4) RETURNING id",
     )
     .bind(ws.account_id)
-    .bind(&text)
+    .bind(text)
     .bind(source)
     .bind(now)
     .fetch_one(&mut *conn)
     .await?;
 
-    let lines = candidates(&text);
+    let lines = candidates(text);
     let projects = if lines.iter().any(|l| l.contains('#')) {
         active_projects(&mut conn, ws.account_id).await?
     } else {
@@ -460,13 +473,13 @@ async fn create(
             location: parsed.location,
             ..Fields::default()
         };
-        let mut tx = state.pool.begin().await?;
+        let mut tx = pool.begin().await?;
         let mut changes = Changes::new(ws.account_id);
         let names = tags::split(&parsed.tags.join(","));
-        let saved = tasks::insert(&mut tx, &mut changes, &ws, task, Some(names)).await?;
+        let saved = tasks::insert(&mut tx, &mut changes, ws, task, Some(names)).await?;
         let events = changes.save(&mut tx).await?;
         tx.commit().await?;
-        events.send(&state.pool);
+        events.send(pool);
         made.push(saved);
     }
     sqlx::query("UPDATE captures SET task_count = $2, updated_at = $3 WHERE id = $1")
@@ -475,8 +488,7 @@ async fn create(
         .bind(time::now())
         .execute(&mut *conn)
         .await?;
-    let body: Vec<Task> = tasks::serialize(&mut conn, &ws, &made).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "tasks": body }))))
+    Ok(made)
 }
 
 /// `POST /parse`: what capture would read from one line, without saving.

@@ -13,8 +13,9 @@ use super::toolbox::{self, ASK, Toolbox};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
+use crate::queue::{self, Failure, Job};
 use crate::routes::tasks::Ws;
-use crate::{ApiError, time};
+use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = 10;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
@@ -82,27 +83,48 @@ fn result(id: &Value, content: impl Into<String>, error: bool) -> Value {
     json!({ "id": id, "content": content.into(), "error": error })
 }
 
-/// `Ai::RunJob.perform_later`: the run goes on off the request.
-pub(super) fn spawn(pool: PgPool, run: Uuid) {
-    tokio::spawn(async move {
-        if perform(&pool, run).await.is_err() {
-            tracing::error!(%run, "an AI run could not be saved");
-        }
-    });
+/// `Ai::RunJob.perform_later`, in the transaction that made the run.
+pub(super) async fn enqueue(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let job = Job::new(jobs::AI_RUN, json!({ "run_id": run }));
+    queue::enqueue(conn, job).await
 }
 
-/// Fails the runs a previous process left `running`: their task died with
-/// it and nothing resumes them. Assumes one server process per database.
-pub async fn fail_interrupted(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    let done = sqlx::query(
-        "UPDATE ai_runs SET status = 'failed', error = $1, updated_at = $2 \
-         WHERE status = 'running'",
+/// `Ai::RunJob#perform`. It runs once: a run the job could not finish is
+/// failed by [`discarded`].
+pub(crate) async fn perform_job(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let Some(run) = args["run_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return Err(Failure::Fail("bad arguments".into()));
+    };
+    perform(pool, run).await.map_err(|error| {
+        tracing::error!(%run, %error, "an AI run could not be saved");
+        Failure::Fail("the run could not be saved".into())
+    })
+}
+
+/// A run whose job failed for good, or whose process died while it ran,
+/// fails instead of staying `running`.
+pub(crate) async fn discarded(pool: &PgPool, args: &Value) {
+    let Some(run) = args["run_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return;
+    };
+    let failed = sqlx::query(
+        "UPDATE ai_runs SET status = 'failed', error = $2, updated_at = $3 \
+         WHERE id = $1 AND status = 'running'",
     )
+    .bind(run)
     .bind(BROKEN)
     .bind(time::now())
     .execute(pool)
-    .await?;
-    Ok(done.rows_affected())
+    .await;
+    if let Err(error) = failed {
+        tracing::error!(%run, %error, "an interrupted AI run could not be failed");
+    }
 }
 
 const BROKEN: &str = "The model's answer could not be read.";

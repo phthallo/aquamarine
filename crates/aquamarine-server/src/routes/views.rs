@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use super::records::{self, Event};
 use super::tasks::{self, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, preferences, reports, time};
 
 pub struct ChangesController;
 
@@ -467,13 +467,6 @@ async fn search(
     })))
 }
 
-/// `FocusSession::FLOW_MINIMUM`, in seconds.
-const FLOW_SECONDS: f64 = 1500.0;
-
-fn elapsed(from: NaiveDateTime, to: NaiveDateTime) -> f64 {
-    (to - from).num_microseconds().unwrap_or(0) as f64 / 1_000_000.0
-}
-
 /// `GET /report`: the figures for the week holding `date` (`WeeklyReport`).
 async fn report(
     ctx: Ctx<ReportsController>,
@@ -493,68 +486,10 @@ async fn report(
             })?
             .unwrap_or_else(|| time::today(ws.zone)),
     };
-    let prefs = &ctx.account.preferences;
-    let back = if preferences::get(prefs, "week_start").as_str() == Some("sunday") {
-        anchor.weekday().num_days_from_sunday()
-    } else {
-        anchor.weekday().num_days_from_monday()
-    };
-    let start = anchor - Days::new(back.into());
-    let dates: Vec<NaiveDate> = (0..7).map(|i| start + Days::new(i)).collect();
-    let from = time::local(ws.zone, start.and_time(NaiveTime::MIN));
-    let to = time::local(ws.zone, (start + Days::new(7)).and_time(NaiveTime::MIN));
     let mut conn = state.pool.acquire().await?;
     let now = time::now();
-
-    let sessions: Vec<(NaiveDate, f64)> = sqlx::query(
-        "SELECT started_at, ended_at FROM focus_sessions WHERE account_id = $1 \
-         AND ended_at IS NOT NULL AND started_at BETWEEN $2 AND $3",
-    )
-    .bind(ws.account_id)
-    .bind(from)
-    .bind(to)
-    .fetch_all(&mut *conn)
-    .await?
-    .iter()
-    .map(|row| {
-        let started: NaiveDateTime = row.try_get("started_at")?;
-        let ended: NaiveDateTime = row.try_get("ended_at")?;
-        Ok((time::date_in(started, ws.zone), elapsed(started, ended)))
-    })
-    .collect::<Result<_, sqlx::Error>>()?;
-    let flow = |s: &(NaiveDate, f64)| s.1 >= FLOW_SECONDS;
-
-    let completed = tasks::rows(
-        &sqlx::query(&format!(
-            "SELECT {} FROM tasks WHERE account_id = $1 AND status = 'done' \
-             AND completed_at BETWEEN $2 AND $3",
-            tasks::COLUMNS
-        ))
-        .bind(ws.account_id)
-        .bind(from)
-        .bind(to)
-        .fetch_all(&mut *conn)
-        .await?,
-    )?;
-    let project_ids: Vec<Uuid> = completed.iter().filter_map(|t| t.f.project_id).collect();
-    let project_names: HashMap<Uuid, String> =
-        sqlx::query("SELECT id, name FROM projects WHERE id = ANY($1)")
-            .bind(&project_ids)
-            .fetch_all(&mut *conn)
-            .await?
-            .iter()
-            .map(|row| Ok((row.try_get("id")?, row.try_get("name")?)))
-            .collect::<Result<_, sqlx::Error>>()?;
-
-    let runs = sqlx::query(
-        "SELECT id, routine_id, started_at, finished_at FROM routine_runs WHERE account_id = $1 \
-         AND status = 'finished' AND finished_at BETWEEN $2 AND $3",
-    )
-    .bind(ws.account_id)
-    .bind(from)
-    .bind(to)
-    .fetch_all(&mut *conn)
-    .await?;
+    let week = reports::week(&mut conn, &ws, &ctx.account.preferences, anchor).await?;
+    let runs = &week.runs;
     let routine_ids = runs
         .iter()
         .map(|r| r.try_get("routine_id"))
@@ -572,71 +507,6 @@ async fn report(
                 ))
             })
             .collect::<Result<_, sqlx::Error>>()?;
-
-    let minutes = |total: f64| (total / 60.0).round() as i64;
-    let by_day: Vec<(NaiveDate, i64, usize, usize)> = dates
-        .iter()
-        .map(|date| {
-            let day: Vec<_> = sessions.iter().filter(|s| s.0 == *date).collect();
-            let done = completed
-                .iter()
-                .filter(|t| {
-                    t.f.completed_at
-                        .is_some_and(|at| time::date_in(at, ws.zone) == *date)
-                })
-                .count();
-            (
-                *date,
-                minutes(day.iter().map(|s| s.1).sum()),
-                day.iter().filter(|s| flow(s)).count(),
-                done,
-            )
-        })
-        .collect();
-    let mut peak: Option<&(NaiveDate, i64, usize, usize)> = None;
-    for day in &by_day {
-        if peak.is_none_or(|p| day.1 > p.1) {
-            peak = Some(day);
-        }
-    }
-    let peak_day = peak.filter(|p| p.1 > 0).map(|p| p.0.to_string());
-
-    let mut by_project: Vec<(String, i64, usize)> = Vec::new();
-    for task in &completed {
-        let name = task
-            .f
-            .project_id
-            .and_then(|id| project_names.get(&id).cloned())
-            .unwrap_or_else(|| "No project".to_string());
-        let minutes = task.effective_duration(&ws);
-        match by_project.iter_mut().find(|p| p.0 == name) {
-            Some(group) => {
-                group.1 += minutes;
-                group.2 += 1;
-            }
-            None => by_project.push((name, minutes, 1)),
-        }
-    }
-    by_project.sort_by_key(|p| -p.1);
-
-    let flow_seconds: f64 = sessions.iter().filter(|s| flow(s)).map(|s| s.1).sum();
-    let work_days = preferences::get(prefs, "work_days");
-    let work_days: Vec<&str> = work_days
-        .as_array()
-        .map(|days| days.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let hours = preferences::integer(&preferences::get(prefs, "work_end"))
-        - preferences::integer(&preferences::get(prefs, "work_start"));
-    let working = dates
-        .iter()
-        .filter(|d| work_days.contains(&d.format("%A").to_string().to_lowercase().as_str()))
-        .count() as i64;
-    let work_minutes = working * hours * 60;
-    let flow_efficiency = if work_minutes == 0 {
-        0
-    } else {
-        ((flow_seconds / 60.0) / work_minutes as f64 * 100.0).round() as i64
-    };
 
     let routine_runs = runs
         .iter()
@@ -656,6 +526,7 @@ async fn report(
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
+    let start = week.start;
     Ok(Json(json!({
         "week": {
             "start": start.to_string(),
@@ -663,20 +534,20 @@ async fn report(
             "previous": (start - Days::new(7)).to_string(),
             "next": (start + Days::new(7)).to_string(),
         },
-        "empty": sessions.is_empty() && completed.is_empty() && runs.is_empty(),
-        "focus_minutes": minutes(sessions.iter().map(|s| s.1).sum()),
-        "flow_sessions": sessions.iter().filter(|s| flow(s)).count(),
-        "tasks_done": completed.len(),
-        "flow_efficiency": flow_efficiency,
+        "empty": week.empty(),
+        "focus_minutes": week.focus_minutes(),
+        "flow_sessions": week.flow_sessions(),
+        "tasks_done": week.completed.len(),
+        "flow_efficiency": week.flow_efficiency,
         "routines_finished": runs.len(),
-        "peak_day": peak_day,
-        "by_day": by_day.iter().map(|(date, minutes, flows, done)| json!({
+        "peak_day": week.peak_day.map(|day| day.to_string()),
+        "by_day": week.by_day.iter().map(|(date, minutes, flows, done)| json!({
             "date": date.to_string(),
             "focus_minutes": minutes,
             "flow_sessions": flows,
             "tasks_done": done,
         })).collect::<Vec<_>>(),
-        "by_project": by_project.iter().map(|(name, minutes, count)| json!({
+        "by_project": week.by_project.iter().map(|(name, minutes, count)| json!({
             "name": name, "minutes": minutes, "tasks": count,
         })).collect::<Vec<_>>(),
         "routine_runs": routine_runs,

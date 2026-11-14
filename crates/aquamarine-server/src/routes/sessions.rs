@@ -15,13 +15,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::TimeDelta;
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::auth::{self, Controller, Rule, Signed, Visitor};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, time, token};
+use crate::queue::{self, Job};
+use crate::{ApiError, AppState, jobs, time, token};
 
 pub struct SessionsController;
 
@@ -77,11 +78,10 @@ pub(crate) fn normalize_email(email: &str) -> String {
     params::strip(email).to_lowercase()
 }
 
-/// `Aquamarine.mail_configured?` as development and test answer it: true.
-/// Production needs `AQUAMARINE_SMTP_ADDRESS`, which matters once the
-/// mailer is ported.
+/// `Aquamarine.mail_configured?`: production needs
+/// `AQUAMARINE_SMTP_ADDRESS`; elsewhere mail goes to a file or the log.
 pub(crate) fn mail_configured() -> bool {
-    true
+    !crate::site::production() || crate::mailer::smtp_configured()
 }
 
 pub(crate) const MAIL_NOT_SET_UP: &str = "Emailed codes are not set up on this server.";
@@ -166,16 +166,22 @@ pub(crate) async fn send_magic_link(
         }
     };
     let now = time::now();
-    sqlx::query(
+    let magic_link: Uuid = sqlx::query_scalar(
         "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
-         VALUES ($1, $2, 'sign_in', $3, $4, $4)",
+         VALUES ($1, $2, 'sign_in', $3, $4, $4) RETURNING id",
     )
     .bind(identity)
     .bind(token::alphanumeric(8)?.to_uppercase())
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
-    .execute(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
+    // The job reads the code from the row, so it never sits in the queue.
+    let job = Job::new(
+        jobs::MAGIC_LINK_MAIL,
+        json!({ "magic_link_id": magic_link }),
+    );
+    queue::enqueue(conn, job).await?;
     Ok(Some(email))
 }
 

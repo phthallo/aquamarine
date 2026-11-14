@@ -776,6 +776,91 @@ async fn predicted_steps(
         .collect())
 }
 
+/// `RoutineReminderJob`: a routine with a finish-by time that is due today
+/// gets one notification in the ten minutes after its predicted start.
+pub(crate) async fn remind(pool: &sqlx::PgPool) -> Result<(), crate::queue::Failure> {
+    for (account, ws) in crate::reports::onboarded(pool).await? {
+        if !preferences::boolean(&preferences::get(&account.preferences, "routine_reminders")) {
+            continue;
+        }
+        let zone = ws.zone;
+        let now = time::now();
+        let today = time::today(zone);
+        let weekday = today.format("%A").to_string().to_lowercase();
+        let mut conn = pool.acquire().await?;
+        let routines = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM routines WHERE account_id = $1 AND archived_at IS NULL \
+             AND finish_by IS NOT NULL ORDER BY position, created_at"
+        ))
+        .bind(account.id)
+        .fetch_all(&mut *conn)
+        .await?
+        .iter()
+        .map(Routine::from)
+        .collect::<Result<Vec<_>, _>>()?;
+        let routines: Vec<Routine> = routines
+            .into_iter()
+            .filter(|r| r.days.iter().flatten().any(|d| *d == weekday))
+            .collect();
+        if routines.is_empty() {
+            continue;
+        }
+        let ids: Vec<Uuid> = routines.iter().map(|r| r.id).collect();
+        let mut required: HashMap<Uuid, i64> = HashMap::new();
+        for (routine_id, step, prediction) in predicted_steps(&mut conn, &ids).await? {
+            if !step.optional {
+                *required.entry(routine_id).or_default() += prediction;
+            }
+        }
+        let (day_start, day_end) = super::tasks::day_range(today, zone);
+        for routine in routines {
+            let Some(finish_by) = routine.finish_by else {
+                continue;
+            };
+            let clock = zone
+                .from_utc_datetime(&finish_by_date().and_time(finish_by))
+                .naive_local()
+                .time();
+            let finish = time::local(zone, today.and_time(clock));
+            let start_at =
+                finish - TimeDelta::seconds(required.get(&routine.id).copied().unwrap_or_default());
+            if !(start_at <= now && start_at > now - TimeDelta::minutes(10)) {
+                continue;
+            }
+            let name = routine.name.clone().unwrap_or_default();
+            let pattern = format!("{}%", name);
+            let sent: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM notifications WHERE account_id = $1 \
+                 AND kind = 'routine_due' AND created_at BETWEEN $2 AND $3 AND title LIKE $4)",
+            )
+            .bind(account.id)
+            .bind(day_start)
+            .bind(day_end)
+            .bind(&pattern)
+            .fetch_one(&mut *conn)
+            .await?;
+            if sent {
+                continue;
+            }
+            let stamp = time::now();
+            sqlx::query(
+                "INSERT INTO notifications (account_id, kind, title, path, created_at, updated_at) \
+                 VALUES ($1, 'routine_due', $2, $3, $4, $4)",
+            )
+            .bind(account.id)
+            .bind(format!(
+                "{name}: start now to finish by {}",
+                clock.format("%H:%M")
+            ))
+            .bind(format!("/{}/routines/{}/runs/new", account.id, routine.id))
+            .bind(stamp)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// The routines as the API answers them, with their steps' predictions
 /// (`Routine.with_predictions`).
 async fn serialize(

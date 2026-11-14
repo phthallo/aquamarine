@@ -1,19 +1,20 @@
 //! Outgoing webhooks (Rails' `WebhookDispatcher` and `DeliverWebhookJob`):
 //! once a transaction commits, each enabled webhook subscribed to an event
-//! it caused gets a signed POST, sent off the request and retried on
+//! it caused gets a signed POST, sent from the job queue and retried on
 //! transport errors.
 use std::net::IpAddr;
 use std::time::Duration;
 
 use hmac::{Hmac, Mac};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::outbound::{self, Refused};
+use crate::queue::{self, Failure, Job};
 use crate::routes::{focus, pages, routines, tasks};
-use crate::{ApiError, time};
+use crate::{ApiError, jobs, time};
 
 pub const EVENTS: &[&str] = &[
     "task.created",
@@ -25,7 +26,7 @@ pub const EVENTS: &[&str] = &[
 ];
 
 /// `retry_on Faraday::Error, attempts: 4`.
-const ATTEMPTS: u32 = 4;
+const ATTEMPTS: i32 = 4;
 /// Net::HTTP's open, read and write timeouts.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -44,11 +45,21 @@ pub fn event_name(record_type: &str, action: &str, finished: bool) -> Option<&'s
     }
 }
 
-/// The events a saved transaction caused, to send once it commits.
+/// A change Rails' `Synced` concern pushes to the connected providers.
+pub(crate) struct Push {
+    pub record_type: &'static str,
+    pub id: Uuid,
+    pub action: &'static str,
+    pub status_changed: bool,
+}
+
+/// The events and provider pushes a saved transaction caused, to send once
+/// it commits.
 #[must_use = "send the events after the transaction commits"]
 pub struct Events {
     account_id: Uuid,
     items: Vec<(&'static str, &'static str, Uuid)>,
+    pushes: Vec<Push>,
 }
 
 impl Events {
@@ -56,6 +67,7 @@ impl Events {
         Self {
             account_id,
             items: Vec::new(),
+            pushes: Vec::new(),
         }
     }
 
@@ -63,44 +75,91 @@ impl Events {
         self.items.push((event, record_type, id));
     }
 
+    pub(crate) fn push_sync(
+        &mut self,
+        record_type: &'static str,
+        id: Uuid,
+        action: &'static str,
+        status_changed: bool,
+    ) {
+        self.pushes.push(Push {
+            record_type,
+            id,
+            action,
+            status_changed,
+        });
+    }
+
     /// The events of a later commit in the same request, sent after these.
     pub fn extend(&mut self, other: Events) {
         self.items.extend(other.items);
+        self.pushes.extend(other.pushes);
     }
 
-    /// Finds the subscribed webhooks and starts a delivery for each, off
-    /// the request.
+    /// Enqueues a delivery for each subscribed webhook and a push for each
+    /// synced record, off the request (Rails' `after_commit` enqueues).
     pub fn send(self, pool: &PgPool) {
-        if self.items.is_empty() {
+        if self.items.is_empty() && self.pushes.is_empty() {
             return;
         }
         let pool = pool.clone();
         tokio::spawn(async move {
-            if let Err(error) = self.dispatch(&pool).await {
-                tracing::error!(%error, "webhooks were not dispatched");
+            if let Err(error) = self.enqueue(&pool).await {
+                tracing::error!(%error, "webhook deliveries and pushes were not enqueued");
             }
         });
     }
 
-    async fn dispatch(self, pool: &PgPool) -> Result<(), sqlx::Error> {
-        let hooks: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
-            "SELECT id, events FROM webhooks WHERE account_id = $1 AND enabled = true",
-        )
-        .bind(self.account_id)
-        .fetch_all(pool)
-        .await?;
-        for (event, record_type, record_id) in self.items {
-            for (webhook_id, events) in &hooks {
-                if events.iter().any(|e| e == event) {
-                    let pool = pool.clone();
-                    let webhook_id = *webhook_id;
-                    tokio::spawn(async move {
-                        deliver(&pool, webhook_id, event, record_type, record_id).await
-                    });
+    async fn enqueue(self, pool: &PgPool) -> Result<(), sqlx::Error> {
+        let mut tx = pool.begin().await?;
+        if !self.items.is_empty() {
+            let hooks: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+                "SELECT id, events FROM webhooks WHERE account_id = $1 AND enabled = true",
+            )
+            .bind(self.account_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            for (event, record_type, record_id) in &self.items {
+                for (webhook_id, events) in &hooks {
+                    if events.iter().any(|e| e == event) {
+                        let args = json!({
+                            "webhook_id": webhook_id,
+                            "event": event,
+                            "record_type": record_type,
+                            "record_id": record_id,
+                        });
+                        let job = Job::new(jobs::DELIVER_WEBHOOK, args).attempts(ATTEMPTS);
+                        queue::enqueue(&mut tx, job).await?;
+                    }
                 }
             }
         }
-        Ok(())
+        if !self.pushes.is_empty() {
+            let connected: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM connections WHERE account_id = $1 AND status = 'connected')",
+            )
+            .bind(self.account_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if connected {
+                for push in &self.pushes {
+                    let changed: &[&str] = if push.status_changed {
+                        &["status"]
+                    } else {
+                        &[]
+                    };
+                    let args = json!({
+                        "account_id": self.account_id,
+                        "record_type": push.record_type,
+                        "record_id": push.id,
+                        "action": push.action,
+                        "changed": changed,
+                    });
+                    queue::enqueue(&mut tx, Job::new(jobs::PUSH, args).attempts(5)).await?;
+                }
+            }
+        }
+        tx.commit().await
     }
 }
 
@@ -113,50 +172,23 @@ enum Sent {
     Fail(&'static str),
 }
 
-async fn deliver(
-    pool: &PgPool,
-    webhook_id: Uuid,
-    event: &'static str,
-    record_type: &'static str,
-    record_id: Uuid,
-) {
-    for attempt in 1..=ATTEMPTS {
-        match attempt_once(pool, webhook_id, event, record_type, record_id).await {
-            Ok(None) => return,
-            Ok(Some(Sent::Status(status))) => {
-                tracing::info!(%webhook_id, event, status, "webhook delivered");
-                return;
-            }
-            Ok(Some(Sent::Fail(reason))) => {
-                tracing::warn!(%webhook_id, event, reason, "webhook not delivered");
-                return;
-            }
-            Ok(Some(Sent::Retry(reason))) if attempt < ATTEMPTS => {
-                tracing::info!(%webhook_id, event, reason, attempt, "webhook delivery will retry");
-                tokio::time::sleep(retry_delay(attempt)).await;
-            }
-            Ok(Some(Sent::Retry(reason))) => {
-                tracing::warn!(%webhook_id, event, reason, "webhook not delivered; out of attempts");
-                return;
-            }
-            Err(error) => {
-                tracing::error!(%webhook_id, event, ?error, "webhook delivery failed");
-                return;
-            }
-        }
-    }
-}
-
-/// `wait: :polynomially_longer`: executions⁴ + 2 seconds, plus up to 15%
-/// jitter.
-fn retry_delay(executions: u32) -> Duration {
-    let base = f64::from(executions.pow(4));
-    let mut byte = [0u8; 1];
-    let fraction = match getrandom::getrandom(&mut byte) {
-        Ok(()) => f64::from(byte[0]) / 255.0,
-        Err(_) => 0.0,
+/// `DeliverWebhookJob#perform`, one attempt; the queue retries.
+pub(crate) async fn deliver(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let uuid = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let (Some(webhook_id), Some(record_id)) = (uuid("webhook_id"), uuid("record_id")) else {
+        return Err(Failure::Fail("bad arguments".into()));
     };
-    Duration::from_secs_f64(base + base * 0.15 * fraction + 2.0)
+    let event = args["event"].as_str().unwrap_or_default();
+    let record_type = args["record_type"].as_str().unwrap_or_default();
+    match attempt_once(pool, webhook_id, event, record_type, record_id).await? {
+        None => Ok(()),
+        Some(Sent::Status(status)) => {
+            tracing::info!(%webhook_id, event, status, "webhook delivered");
+            Ok(())
+        }
+        Some(Sent::Retry(reason)) => Err(Failure::Retry(reason.into())),
+        Some(Sent::Fail(reason)) => Err(Failure::Fail(reason.into())),
+    }
 }
 
 /// One run of the job: `None` when the webhook is gone, as the job's
@@ -164,8 +196,8 @@ fn retry_delay(executions: u32) -> Duration {
 async fn attempt_once(
     pool: &PgPool,
     webhook_id: Uuid,
-    event: &'static str,
-    record_type: &'static str,
+    event: &str,
+    record_type: &str,
     record_id: Uuid,
 ) -> Result<Option<Sent>, ApiError> {
     let mut conn = pool.acquire().await?;
@@ -183,7 +215,8 @@ async fn attempt_once(
     drop(conn);
     let body = payload(event, account_id, record_type, record_id, &record);
     let signature = format!("sha256={}", sign(&secret, &body));
-    let sent = tokio::task::spawn_blocking(move || post(&url, event, &signature, body))
+    let event = event.to_string();
+    let sent = tokio::task::spawn_blocking(move || post(&url, &event, &signature, body))
         .await
         .unwrap_or(Sent::Fail("sender panicked"));
     if let Sent::Status(status) = sent {

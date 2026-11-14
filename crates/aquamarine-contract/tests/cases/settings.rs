@@ -1,6 +1,6 @@
 //! /settings: devices, webhooks, members, invitations, passkeys, Ask, tags,
 //! import and connections.
-use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, id_of};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, id_of, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
     case("settings/invitations-check-the-address", invitations),
+    case("settings/invitations-mail-the-address", invitation_mail),
     case("settings/passkeys", passkeys),
     case("settings/passkeys-registration", passkey_registration),
     case("settings/passkeys-refusals", passkey_refusals),
@@ -482,6 +483,41 @@ fn members_owner(env: &Env) -> Outcome {
 
 /// An address is stripped and lowercased; one that belongs to someone with
 /// an account adds them as a member instead of inviting them.
+/// The invited address gets a message naming the workspace, escaped in the
+/// HTML part, with a sign-in link that fills in the address.
+fn invitation_mail(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("zoe-{}@contract.test", Uuid::new_v4().simple());
+    ws.post("/settings/invitations", json!({ "email_address": address }))?
+        .status(201)?;
+    let sent = mail::to(&address)?;
+    let link = format!("/session/new?email={}", address.replace('@', "%40"));
+    let checks = [
+        ("recipient", sent.to.contains(&address)),
+        (
+            "subject",
+            sent.subject == "You were added to Kim's workspace on Aquamarine",
+        ),
+        (
+            "text",
+            sent.text
+                .contains("You were added to the workspace Kim's workspace.")
+                && sent.text.contains(&format!("{link}\n")),
+        ),
+        (
+            "html",
+            sent.html.contains("<strong>Kim&#39;s workspace</strong>")
+                && sent
+                    .html
+                    .contains(&format!("{link}\">Sign in to Aquamarine</a>")),
+        ),
+    ];
+    match checks.iter().find(|(_, ok)| !ok) {
+        Some((part, _)) => Err(format!("the invitation's {part} is not as Rails writes it")),
+        None => Ok(()),
+    }
+}
+
 fn invitations(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let address = format!("Zoe-{}@Contract.TEST", Uuid::new_v4().simple());

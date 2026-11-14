@@ -26,7 +26,8 @@ RAILS_ENV=test DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aqu
 ```
 
 Start the Rails backend. The test environment has no cache, the `:test` job
-adapter and the `:test` mailer, so nothing leaves the machine.
+adapter and the `:test` mailer, so nothing leaves the machine. The webhook
+and mail cases need the `RUBYOPT` hook in unit 25.
 
 ```
 RAILS_ENV=test DATABASE_URL=... bin/rails server -p 3997
@@ -69,12 +70,17 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
   and times are not compared. Each case also makes explicit value assertions.
 
+Mail cases read what each server wrote instead of sending: set
+`CONTRACT_MAIL_DIR` to the directory the server under test writes to (see
+unit 25 for both servers' settings).
+
 Current results are recounted at each full run, not per unit; each unit's
-section lists its own cases. At the last count (dc8a00b with `GET /server`
-and `PATCH /me`) Rust passed 199 of 199 cases and Rails passed 195 of 195,
-with `focus/finished-webhook`, `settings/connections-settings-must-be-an-object`,
-`signin/csrf-is-checked` and `ai/run-against-a-local-model` skipped as Rust
-only. Neither server failed a case.
+section lists its own cases. At the last count (unit 25 on e1498e3) Rust
+passed 215 of 215 cases and Rails passed 210 of 210, with
+`focus/finished-webhook`, `settings/connections-settings-must-be-an-object`,
+`signin/csrf-is-checked`, `published/password-tries-are-limited` and
+`ai/run-against-a-local-model` skipped as Rust only. Neither server failed a
+case.
 
 ## Side effects to port with the routes
 
@@ -96,17 +102,18 @@ Callbacks that fire when a record is written, whichever route writes it:
   `DeliverWebhookJob`, which posts to the webhook URL with Faraday and
   retries up to 4 times. Webhook routes themselves send nothing. In Rust,
   `Changes::save` returns the events for the rows it wrote and the route
-  sends them after commit; `crates/aquamarine-server/src/webhooks.rs`
-  delivers them (see unit 11). Rust also sends `routine_run.finished` and
-  `focus_session.finished`, which Rails never does.
+  sends them after commit, which enqueues one `DeliverWebhookJob` per
+  subscribed webhook (see units 11 and 25). Rust also sends
+  `routine_run.finished` and `focus_session.finished`, which Rails never
+  does.
 - Provider push. `Synced` (Task, Project, CalendarEvent) enqueues
   `Integrations::PushJob` after commit, only when the workspace has a
-  connected provider. It calls Todoist, Slack or Google.
+  connected provider. It calls Todoist, Slack or Google. In Rust the same
+  `Changes::save` events carry the pushes (unit 25).
 
-Jobs outside any route: recurring `Integrations::SyncAllJob`,
-`RoutineReminderJob`, `DailyReportJob` and `SessionCleanupJob`, and
-`WeeklyReportJob`, which send `ReportMailer` mail. Move them with the queue,
-not with a route.
+Jobs outside any route (recurring `Integrations::SyncAllJob`,
+`RoutineReminderJob`, `DailyReportJob`, `WeeklyReportJob` and
+`SessionCleanupJob`) run on the Rust queue; see unit 25.
 
 ## Checklist
 
@@ -158,13 +165,9 @@ running the contract suite against the Rust server more than once in 3
 minutes can answer 429 to the sign-in cases. `Aquamarine.mail_configured?`
 answers true, as it does outside production.
 
-Side effects not yet ported:
+`MagicLinkMailer.sign_in` and the onboarding step's pushes run on the
+queue (unit 25).
 
-- `MagicLinkMailer.sign_in` (`deliver_later`) from POST /session/code. The
-  magic link row is written, but no mail is sent.
-- `Integrations::PushJob` (`Synced`) for the projects, tasks and pages the
-  onboarding "first" step makes. Their webhooks are sent through
-  `webhooks.rs`.
 - The GitHub device flow is ported but has no contract case beyond "not set
   up": the suite has no GitHub stand-in.
 
@@ -203,10 +206,6 @@ enqueue `Integrations::PushJob` when a provider is connected. No webhook event.
 - [x] POST /api/v1/projects/:id/restore
 - [x] POST /api/v1/projects/reorder
 
-Side effects not yet ported:
-
-- `Integrations::PushJob` (`Synced`) after each project create, update and
-  destroy when the workspace has a connected provider.
 
 ### Unit 5: Tasks
 
@@ -230,11 +229,6 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 - [x] POST /api/v1/tasks/reorder
 - [x] POST /api/v1/tasks/autoplan
 
-Side effects not yet ported:
-
-- `Integrations::PushJob` (`Synced`) after each task create, update and
-  destroy when the workspace has a connected provider, and for each
-  calendar event a task destroy removes.
 
 ### Unit 6: Capture, parse and read-only views
 
@@ -254,11 +248,6 @@ variant of the change feed is in unit 20.
 - [x] POST /api/v1/parse
 
 Each task a capture makes sends `task.created` through `webhooks.rs`.
-
-Side effects not yet ported:
-
-- `Integrations::PushJob` (`Synced`) for each task a capture makes, when
-  the workspace has a connected provider.
 
 Known differences from Rails:
 
@@ -400,15 +389,10 @@ nothing, although Rails' `event_name` would match them too.
 - [x] PATCH /api/v1/notifications/:id
 - [x] POST /api/v1/notifications/read_all
 
-Side effects not yet ported:
-
-- `Integrations::PushJob` (`Synced`) after each calendar event create,
-  update and destroy when the workspace has a connected provider, and the
-  Google Calendar pull that brings provider events in.
-- Task `PushJob` for the task writes focus sessions make: resuming a
-  paused task on start, resizing its block on `delta` and
-  `then: "done_now"`, and completing or pausing it on finish. Their
-  `task.updated` and `task.completed` webhooks are sent.
+The task writes focus sessions make (resuming a paused task on start,
+resizing its block on `delta` and `then: "done_now"`, completing or pausing
+it on finish) send `task.updated` and `task.completed` webhooks and their
+pushes. The Google Calendar pull is unit 25's `Integrations::SyncJob`.
 
 ### Unit 11: Tags, webhooks and Ask settings
 
@@ -443,13 +427,8 @@ Differences from Rails:
 - The User-Agent is `Aquamarine`, and no proxy is used.
 
 `settings/webhooks-delivery` listens on 127.0.0.1:3989. Rails' test
-environment uses the `:test` job adapter, so run Rails with
-`RUBYOPT=-r<file>`, where the file holds:
-
-```
-require "active_support/lazy_load_hooks"
-ActiveSupport.on_load(:after_initialize) { DeliverWebhookJob.queue_adapter = :async }
-```
+environment uses the `:test` job adapter, so run Rails with the
+`RUBYOPT` hook in unit 25.
 
 Run Rust with `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` for that case, and with
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
@@ -478,11 +457,8 @@ body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 - [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
 - [x] POST /api/v1/settings/import
 
-Side effects not yet ported:
-
-- `InvitationMailer.invite(invitation).deliver_later` when an invitation is
-  created for an address with no account. Adding an existing user sends no
-  mail.
+An invitation for an address with no account enqueues
+`InvitationMailer.invite` (unit 25). Adding an existing user sends no mail.
 
 An import sends `page.updated` through `webhooks.rs` for each existing note
 whose body it changes. Creates send no webhook.
@@ -682,11 +658,12 @@ Differences from Rails:
   model. Try again in a moment."
 - Undoing an event change cannot restore `source` or `task_id`; the
   `events_update` tool never changes them.
-- At start the server marks every run still `running` as failed with "The
-  model's answer could not be read.", since its task died with the last
-  process. This assumes one server process per database. Rails has no
-  sweep: Solid Queue re-runs the job after a graceful worker shutdown, and
-  after a crash it marks the job failed and leaves the run `running`.
+- `Ai::RunJob` runs on the unit 25 queue with one attempt and never runs
+  again. When the job fails, its claim goes stale after a crash, or the
+  server stops while it runs, a run still `running` is marked failed with
+  "The model's answer could not be read." Rails leaves it `running` after a
+  crash, and Solid Queue runs it again after a graceful stop, which can
+  apply its actions twice.
 
 ### Unit 17: Connections, provider OAuth and inbound webhooks
 
@@ -724,11 +701,10 @@ code exchange and revoke. These requests go through `outbound::agent` with
 no redirects. Tokens are stored through `encryption.rs`. Signatures are
 compared in constant time, as Rails compares them.
 
-Deferred side effects:
-
-- `Integrations::SyncJob` after `sync` and after a connected callback.
-- `Integrations::ProcessInboundEventJob`: inbound rows stay unprocessed.
-- Token refresh before the jobs call a provider.
+`Integrations::SyncJob` (after `sync` and a connected callback),
+`Integrations::ProcessInboundEventJob` (for each new inbound delivery,
+enqueued in the same transaction) and token refresh run on the unit 25
+queue.
 
 Not covered by a case (they would call a provider):
 
@@ -816,8 +792,7 @@ Rust differs:
 - [x] GET /api/v1/extensions/:extension_id/files/:id
 - [x] DELETE /api/v1/extensions/:extension_id/files/:id
 
-Side effects not yet ported: `Integrations::PushJob` for a rewritten
-calendar event that is synced to a connected calendar.
+A rewritten calendar event enqueues its `Integrations::PushJob` (unit 25).
 
 ### Unit 20: Sealed variants of earlier routes (crypto)
 
@@ -860,8 +835,7 @@ Rust differs:
 - [x] Sealed update, locked page and legacy show fixtures pass on both
       backends
 
-Side effects not yet ported: none beyond unit 10's `Integrations::PushJob`
-for calendar event writes, which sealed writes share.
+Sealed calendar event writes enqueue the same pushes as plain ones.
 
 ### Unit 21: Browser sign-in, profile and accounts (out of API)
 
@@ -901,9 +875,8 @@ across the two servers. `routes/sign_in.rs` holds the routes; it reuses the
 magic link, GitHub and user set-up code of `routes/sessions.rs` and
 `routes/accounts.rs`.
 
-Deferred side effects:
-
-- `MagicLinkMailer.sign_in`: the code is stored but not emailed.
+The browser sign-in sends `MagicLinkMailer.sign_in` through the same code
+as the API (unit 25).
 
 Not covered by a case (they would call GitHub):
 
@@ -1077,6 +1050,105 @@ Differences from Rails:
 
 Not covered by a case: writes to an end-to-end encrypted collection (the
 id-only action) and `notes_publish`'s link confirmation.
+
+### Unit 25: Job queue, mailers and deferred jobs (no routes)
+
+Cases: `auth/session-code-mails-the-code`,
+`settings/invitations-mail-the-address`, and `settings/webhooks-delivery`
+(unit 11), which now delivers through the queue.
+
+- [x] Postgres job queue replacing Solid Queue
+- [x] `MagicLinkMailer`, `InvitationMailer` and `ReportMailer` over SMTP
+- [x] `DeliverWebhookJob`
+- [x] `Integrations::PushJob`, `SyncJob`, `SyncAllJob` and
+      `ProcessInboundEventJob`, with token refresh
+- [x] `Ai::RunJob`
+- [x] `RoutineReminderJob`, `DailyReportJob`, `WeeklyReportJob` and
+      `SessionCleanupJob`, scheduled as `config/recurring.yml` says
+
+Files: `queue.rs` (worker and scheduler), `jobs.rs` (job names and
+dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data
+`GET /views/report` and the report mails share), `integrations.rs` and
+`integrations/` (Todoist, Slack, Google Calendar), `migrate.rs` and
+`migrations/`.
+
+The queue:
+
+- Its tables (`queue_jobs`, `queue_recurring_runs`) are the server's one
+  migration. `migrate::run` applies it at start, recording the version in
+  Rails' `schema_migrations` under an advisory lock, so several processes
+  can start together. `db/schema.rb` does not list these tables.
+- A job is enqueued in the caller's transaction, so it exists only if the
+  write commits. The webhook and push jobs from `Changes::save` events are
+  enqueued in a task spawned after commit, as `after_commit` does; a crash
+  between the two loses them, as it does in Rails.
+- Three worker slots poll every second and claim with
+  `FOR UPDATE SKIP LOCKED`; an enqueue also wakes them. A claim is
+  heartbeated every 30 seconds. A claim with no heartbeat for 5 minutes is
+  released, or failed once its attempts are used up.
+- A failed attempt with attempts left is retried after Active Job's
+  `polynomially_longer` delay. Otherwise the row keeps `failed_at` and
+  `last_error`; `SessionCleanupJob` deletes failed rows after 30 days.
+  Attempts follow Rails' `retry_on`: webhooks 4, pushes 5, the rest 1.
+- On SIGTERM or ctrl-c the server stops claiming, waits up to 10 seconds for
+  running jobs, and releases the rest without spending an attempt, except
+  `Ai::RunJob`, which it fails along with its run.
+- Recurring slots are checked every 10 seconds. Each slot runs once across
+  processes (`queue_recurring_runs`), and a slot missed while the server was
+  down is not run later. Production runs all five tasks; development runs
+  `SyncAllJob` and `RoutineReminderJob` every 5 minutes, as
+  `config/recurring.yml` does; other environments run none.
+
+Mail:
+
+- In production, mail goes over SMTP (`lettre`, STARTTLS when offered,
+  PLAIN auth when a user is set) using `AQUAMARINE_SMTP_ADDRESS`,
+  `AQUAMARINE_SMTP_PORT` (default 587), `AQUAMARINE_SMTP_USER` and
+  `AQUAMARINE_SMTP_PASSWORD`, from `AQUAMARINE_MAIL_FROM` (default
+  `Aquamarine <no-reply@AQUAMARINE_HOST>`). Production with no SMTP address
+  drops the message with a warning, and email sign-in answers that mail is
+  not set up, as Rails does.
+- Outside production nothing is sent. With `AQUAMARINE_MAIL_DIR` set, each
+  message is appended to a file named after the recipient (mode 0600), as
+  Rails' `:file` delivery writes it. Without it only the mail's kind is
+  logged, never its body, which can carry a sign-in code.
+- Job arguments hold record ids, not the code or token. A record deleted
+  before the job runs means no mail, as Rails discards the job.
+- Link URLs use `AQUAMARINE_HOST`, `AQUAMARINE_SCHEME` and
+  `AQUAMARINE_PORT`. In production these now default to https with no port,
+  as `Aquamarine.url_options` does.
+
+Running the mail cases: run Rust with `AQUAMARINE_MAIL_DIR=<dir>/rust` and
+Rails with `RUBYOPT=-r<file>`, where the file holds the following, then set
+`CONTRACT_MAIL_DIR` to the matching directory for each run:
+
+```
+require "active_support/lazy_load_hooks"
+ActiveSupport.on_load(:after_initialize) do
+  DeliverWebhookJob.queue_adapter = :async
+  ActionMailer::MailDeliveryJob.queue_adapter = :async
+  ActionMailer::Base.delivery_method = :file
+  ActionMailer::Base.file_settings = { location: "<dir>/rails" }
+end
+```
+
+Differences from Rails:
+
+- A pull from a provider never pushes the records it wrote back to that
+  provider. Rails skips the push for pulled creates and updates but pushes
+  pulled deletes back.
+- `DailyReportJob` logs a failed Slack daily plan and carries on with the
+  other workspaces. Rails fails the job.
+- `Ai::RunJob` marks a run failed when its job fails, goes stale or is
+  running at shutdown, and is never run twice (see unit 16).
+- Provider errors stored in `last_error` name the provider ("Todoist could
+  not be reached."), not the HTTP client's message.
+
+Not covered by a case: the report mails, routine reminders, session
+cleanup, and each provider job, since they wait on the clock or call a
+provider. A unit test checks the recurring schedule. The domain check
+`publishing_domains.rs` starts after creating a domain is still a spawned
+task, not a queued job.
 
 ## Not yet covered by contract cases
 

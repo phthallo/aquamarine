@@ -1,9 +1,9 @@
 //! The providers' OAuth endpoints (`Integrations::<Provider>::OAuth`):
-//! the authorize URL, the code exchange the callback runs and the revoke
+//! the authorize URL, the code exchange the callback runs, the token
+//! refresh the sync jobs run and the revoke
 //! `DELETE /settings/connections/:provider` runs. Requests go to fixed
 //! provider hosts as `Integrations.http` sends them: a form body, 5 second
 //! connect and 15 second overall timeouts, no redirects followed.
-//! Refreshing a token belongs to the sync jobs, which are not ported.
 use std::time::Duration;
 
 use base64::Engine;
@@ -230,7 +230,7 @@ pub async fn complete(
     account: Uuid,
     code: String,
     verifier: String,
-) -> Result<(), Failure> {
+) -> Result<Uuid, Failure> {
     let credentials = credentials(provider).ok_or(Failure::NotConfigured)?;
     let (id, secret) = (credentials.client_id, credentials.client_secret);
     let answer = match provider {
@@ -285,16 +285,18 @@ pub async fn complete(
     if !accepted {
         return Err(Failure::Refused(answer.status));
     }
-    store(pool, provider, account, &answer.body).await
+    store(pool, provider, account, &answer.body, true).await
 }
 
-/// `store!`, plus Slack's team, user token and ids.
+/// `store!`, plus Slack's team, user token and ids on a code exchange; a
+/// refresh keeps those.
 async fn store(
     pool: &PgPool,
     provider: &str,
     account: Uuid,
     body: &Map<String, Value>,
-) -> Result<(), Failure> {
+    exchange: bool,
+) -> Result<Uuid, Failure> {
     let encrypt = |value: Option<String>| -> Result<Option<String>, ApiError> {
         Ok(value.map(|v| encryption::encrypt(&v)).transpose()?)
     };
@@ -325,7 +327,7 @@ async fn store(
     };
     let refresh = refresh.map_or_else(|| kept("refresh_token"), |r| Ok(Some(r)))?;
     let scopes = scopes.map_or_else(|| kept("scopes"), |s| Ok(Some(s)))?;
-    let (secondary, team_id, team_name, settings) = if provider == "slack" {
+    let (secondary, team_id, team_name, settings) = if provider == "slack" && exchange {
         let user = body.get("authed_user");
         let team = body.get("team");
         fn dig<'v>(outer: Option<&'v Value>, key: &str) -> Option<&'v Value> {
@@ -354,16 +356,16 @@ async fn store(
             "UPDATE connections SET access_token = $3, refresh_token = $4, expires_at = $5, \
              scopes = $6, status = 'connected', last_error = NULL, secondary_token = $7, \
              external_account_id = $8, external_account_name = $9, settings = settings || $10, \
-             updated_at = $11 WHERE id = $1 AND provider = $2"
+             updated_at = $11 WHERE id = $1 AND provider = $2 RETURNING id"
         }
         None => {
             "INSERT INTO connections (account_id, provider, access_token, refresh_token, expires_at, \
              scopes, status, secondary_token, external_account_id, external_account_name, settings, \
              created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, 'connected', $7, $8, $9, $10, $11, $11)"
+             VALUES ($1, $2, $3, $4, $5, $6, 'connected', $7, $8, $9, $10, $11, $11) RETURNING id"
         }
     };
-    sqlx::query(query)
+    let stored: Uuid = sqlx::query_scalar(query)
         .bind(id.unwrap_or(account))
         .bind(provider)
         .bind(access)
@@ -375,10 +377,74 @@ async fn store(
         .bind(team_name)
         .bind(settings)
         .bind(now)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(stored)
+}
+
+/// `refresh(connection)`. Todoist and Google mark the connection expired
+/// when the provider refuses; the message is safe for `last_error`.
+pub(crate) async fn refresh(
+    pool: &PgPool,
+    provider: &str,
+    connection: Uuid,
+    account: Uuid,
+    refresh_token: &str,
+) -> Result<(), String> {
+    let name = connections::provider(provider).map_or("Integration", |p| p.name);
+    let Some(credentials) = credentials(provider) else {
+        return Err(format!("{name} is not configured on this server."));
+    };
+    let url = match provider {
+        "google_calendar" => GOOGLE_TOKEN,
+        "slack" => SLACK_TOKEN,
+        "todoist" => TODOIST_TOKEN,
+        _ => return Err(format!("{name} is not configured on this server.")),
+    };
+    let form = vec![
+        ("client_id", credentials.client_id),
+        ("client_secret", credentials.client_secret),
+        ("grant_type", "refresh_token".to_string()),
+        ("refresh_token", refresh_token.to_string()),
+    ];
+    let answer = post(url, form, None)
+        .await
+        .map_err(|_| format!("Could not reach {name}."))?;
+    let error = answer
+        .body
+        .get("error")
+        .filter(|v| !v.is_null())
+        .map(params::to_s)
+        .unwrap_or_default();
+    if provider == "slack" {
+        if !truthy(answer.body.get("ok")) {
+            return Err(format!("Slack refresh failed: {error}."));
+        }
+    } else if !(200..300).contains(&answer.status) {
+        let label = if provider == "todoist" {
+            "Todoist"
+        } else {
+            "Google"
+        };
+        sqlx::query(
+            "UPDATE connections SET status = 'expired', last_error = $2, updated_at = $3 WHERE id = $1",
+        )
+        .bind(connection)
+        .bind(&error)
+        .bind(time::now())
+        .execute(pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "marking a connection expired");
+            format!("{label} refresh failed: {error}.")
+        })?;
+        return Err(format!("{label} refresh failed: {error}."));
+    }
+    store(pool, provider, account, &answer.body, false)
+        .await
+        .map(|_| ())
+        .map_err(|_| format!("Could not store the refreshed {name} token."))
 }
 
 /// `revoke(connection)`, with any failure ignored as the controller's

@@ -1,0 +1,798 @@
+//! The provider integrations (Rails' `Integrations` module and its
+//! `Sync` and `Client` classes) and the jobs that run them:
+//! `Integrations::PushJob`, `SyncJob`, `SyncAllJob` and
+//! `ProcessInboundEventJob`.
+//!
+//! Records a pull writes go through the route helpers with
+//! `Changes::skip_sync`, so they get change rows and webhook events but are
+//! not pushed back. A record a pull deletes is not pushed either (Rails
+//! pushes a pulled Todoist project delete back to Todoist), and its sync
+//! links go with it.
+use std::time::Duration;
+
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+use crate::auth::Account;
+use crate::queue::{self, Failure, Job};
+use crate::routes::connections;
+use crate::routes::integrations::oauth;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, jobs, outbound, params, preferences, time};
+
+mod google;
+mod slack;
+mod todoist;
+
+/// Why a provider call failed: Rails' `Integrations::Error`,
+/// `Faraday::Error`, `Google::Apis::Error` and `SlackError`, which the jobs
+/// rescue, or anything else, which fails the job. The provider message is
+/// stored as `last_error`, so it never quotes a token.
+pub(crate) enum Error {
+    Provider(String),
+    Database(sqlx::Error),
+    Api(ApiError),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        Error::Database(error)
+    }
+}
+
+impl From<ApiError> for Error {
+    fn from(error: ApiError) -> Self {
+        Error::Api(error)
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Provider(message) => Failure::Fail(message),
+            Error::Database(error) => error.into(),
+            Error::Api(error) => error.into(),
+        }
+    }
+}
+
+/// ActiveSupport's `String#truncate(length)`: "..." included in the length.
+pub(crate) fn truncate(text: &str, length: usize) -> String {
+    if text.chars().count() <= length {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(length.saturating_sub(3)).collect();
+    format!("{kept}...")
+}
+
+/// A connection with its tokens in clear text. No `Debug`.
+#[derive(Clone)]
+pub(crate) struct Connection {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub provider: String,
+    pub status: String,
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub secondary_token: Option<String>,
+    pub expires_at: Option<NaiveDateTime>,
+    pub settings: Value,
+    pub sync_cursor: Option<String>,
+}
+
+const CONNECTION_COLUMNS: &str = "id, account_id, provider, status, access_token, refresh_token, \
+     secondary_token, expires_at, settings, sync_cursor";
+
+impl Connection {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            account_id: row.try_get("account_id")?,
+            provider: row.try_get("provider")?,
+            status: row.try_get("status")?,
+            access_token: connections::decrypt(row.try_get("access_token")?),
+            refresh_token: connections::decrypt(row.try_get("refresh_token")?),
+            secondary_token: connections::decrypt(row.try_get("secondary_token")?),
+            expires_at: row.try_get("expires_at")?,
+            settings: row.try_get("settings")?,
+            sync_cursor: row.try_get("sync_cursor")?,
+        })
+    }
+
+    pub(crate) async fn load(pool: &PgPool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
+        let row = sqlx::query(&format!(
+            "SELECT {CONNECTION_COLUMNS} FROM connections WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+        row.as_ref().map(Self::from).transpose()
+    }
+
+    /// The connections matching `condition`, whose `$n` placeholders take
+    /// `binds` in order.
+    async fn all(
+        pool: &PgPool,
+        condition: &str,
+        binds: &[Option<String>],
+    ) -> Result<Vec<Self>, sqlx::Error> {
+        let sql =
+            format!("SELECT {CONNECTION_COLUMNS} FROM connections WHERE {condition} ORDER BY id");
+        let mut query = sqlx::query(&sql);
+        for bind in binds {
+            query = query.bind(bind.clone());
+        }
+        let rows = query.fetch_all(pool).await?;
+        rows.iter().map(Self::from).collect()
+    }
+
+    /// `Integrations.setting`.
+    pub(crate) fn setting(&self, key: &str) -> Value {
+        connections::setting_of(&self.provider, &self.settings, key)
+    }
+
+    /// `Connection#expired?`.
+    fn expired(&self) -> bool {
+        self.expires_at
+            .is_some_and(|at| at < time::now() + TimeDelta::minutes(1))
+    }
+
+    /// `sync_cursor.presence`.
+    pub(crate) fn cursor(&self) -> Option<&str> {
+        self.sync_cursor.as_deref().filter(|c| !params::blank(c))
+    }
+
+    /// The bot token, or an empty one, as Ruby sends a nil token.
+    pub(crate) fn access(&self) -> String {
+        self.access_token.clone().unwrap_or_default()
+    }
+
+    /// `OAuthBase#ensure_fresh`: refreshes when the provider gave a refresh
+    /// token and the access token is about to expire.
+    pub(crate) async fn ensure_fresh(self, pool: &PgPool) -> Result<Self, Error> {
+        let Some(refresh) = self.refresh_token.clone().filter(|t| !params::blank(t)) else {
+            return Ok(self);
+        };
+        if !self.expired() {
+            return Ok(self);
+        }
+        oauth::refresh(pool, &self.provider, self.id, self.account_id, &refresh)
+            .await
+            .map_err(Error::Provider)?;
+        Connection::load(pool, self.id)
+            .await?
+            .ok_or_else(|| Error::Provider("The connection is gone.".into()))
+    }
+
+    /// `mark_error!`.
+    pub(crate) async fn mark_error(&self, pool: &PgPool, message: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE connections SET status = 'error', last_error = $2, updated_at = $3 WHERE id = $1",
+        )
+        .bind(self.id)
+        .bind(truncate(message, 500))
+        .bind(time::now())
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    /// `mark_synced!(cursor:)`.
+    pub(crate) async fn mark_synced(
+        &self,
+        pool: &PgPool,
+        cursor: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        let now = time::now();
+        sqlx::query(
+            "UPDATE connections SET status = 'connected', last_error = NULL, last_synced_at = $2, \
+             sync_cursor = $3, updated_at = $2 WHERE id = $1",
+        )
+        .bind(self.id)
+        .bind(now)
+        .bind(cursor)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    /// `update!(sync_cursor:)`.
+    pub(crate) async fn save_cursor(&self, pool: &PgPool, cursor: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE connections SET sync_cursor = $2, updated_at = $3 WHERE id = $1")
+            .bind(self.id)
+            .bind(cursor)
+            .bind(time::now())
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    /// `update!(settings:)`.
+    pub(crate) async fn save_settings(
+        &self,
+        pool: &PgPool,
+        settings: &Value,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE connections SET settings = $2, updated_at = $3 WHERE id = $1")
+            .bind(self.id)
+            .bind(settings)
+            .bind(time::now())
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+}
+
+/// A `sync_links` row.
+pub(crate) struct Link {
+    pub id: Uuid,
+    pub record_type: String,
+    pub record_id: Uuid,
+    pub external_id: String,
+}
+
+const LINK_COLUMNS: &str = "id, record_type, record_id, external_id";
+
+impl Link {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            record_type: row.try_get("record_type")?,
+            record_id: row.try_get("record_id")?,
+            external_id: row.try_get("external_id")?,
+        })
+    }
+
+    /// `sync_links.find_by(external_id:)`.
+    pub(crate) async fn by_external(
+        conn: &mut PgConnection,
+        connection: Uuid,
+        external_id: &str,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let row = sqlx::query(&format!(
+            "SELECT {LINK_COLUMNS} FROM sync_links WHERE connection_id = $1 AND external_id = $2"
+        ))
+        .bind(connection)
+        .bind(external_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        row.as_ref().map(Self::from).transpose()
+    }
+
+    /// `link_for(record)`.
+    pub(crate) async fn for_record(
+        conn: &mut PgConnection,
+        connection: Uuid,
+        record_type: &str,
+        record_id: Uuid,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        let row = sqlx::query(&format!(
+            "SELECT {LINK_COLUMNS} FROM sync_links WHERE connection_id = $1 \
+             AND record_type = $2 AND record_id = $3"
+        ))
+        .bind(connection)
+        .bind(record_type)
+        .bind(record_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        row.as_ref().map(Self::from).transpose()
+    }
+
+    /// `link.record`: the linked record's type and id while it exists.
+    pub(crate) async fn record(
+        &self,
+        conn: &mut PgConnection,
+    ) -> Result<Option<(&str, Uuid)>, sqlx::Error> {
+        Ok(record_exists(conn, &self.record_type, self.record_id)
+            .await?
+            .then_some((self.record_type.as_str(), self.record_id)))
+    }
+
+    /// `sync_links.create!`, stamped as pulled or pushed now.
+    pub(crate) async fn create(
+        conn: &mut PgConnection,
+        connection: &Connection,
+        record_type: &str,
+        record_id: Uuid,
+        external_id: &str,
+        pulled: bool,
+    ) -> Result<Uuid, sqlx::Error> {
+        let now = time::now();
+        let column = if pulled { "pulled_at" } else { "pushed_at" };
+        sqlx::query_scalar(&format!(
+            "INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, \
+             {column}, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $6) RETURNING id"
+        ))
+        .bind(connection.account_id)
+        .bind(connection.id)
+        .bind(record_type)
+        .bind(record_id)
+        .bind(external_id)
+        .bind(now)
+        .fetch_one(&mut *conn)
+        .await
+    }
+
+    /// `link.update!(pulled_at:)` or `(pushed_at:)`, and the
+    /// `external_version` when one is given.
+    pub(crate) async fn touch(
+        conn: &mut PgConnection,
+        id: Uuid,
+        pulled: bool,
+        external_version: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        let column = if pulled { "pulled_at" } else { "pushed_at" };
+        let now = time::now();
+        sqlx::query(&format!(
+            "UPDATE sync_links SET {column} = $2, \
+             external_version = COALESCE($3, external_version), updated_at = $2 WHERE id = $1"
+        ))
+        .bind(id)
+        .bind(now)
+        .bind(external_version)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn destroy(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM sync_links WHERE id = $1")
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// The links of a record a pull deleted.
+    pub(crate) async fn destroy_for(
+        conn: &mut PgConnection,
+        record_type: &str,
+        record_id: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("DELETE FROM sync_links WHERE record_type = $1 AND record_id = $2")
+            .bind(record_type)
+            .bind(record_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Whether a synced record still exists.
+async fn record_exists(
+    conn: &mut PgConnection,
+    record_type: &str,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let table = match record_type {
+        "Task" => "tasks",
+        "Project" => "projects",
+        "CalendarEvent" => "calendar_events",
+        _ => return Ok(false),
+    };
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// The workspace a job writes in, as `Current.account=` sets it up.
+pub(crate) async fn workspace(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<(Account, Ws)>, sqlx::Error> {
+    let Some(row) =
+        sqlx::query("SELECT id, name, preferences, onboarded_at FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&mut *conn)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let account = Account {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        preferences: row.try_get("preferences")?,
+        onboarded_at: row.try_get("onboarded_at")?,
+    };
+    let ws = Ws::new(&account, zone_of(&account));
+    Ok(Some((account, ws)))
+}
+
+fn zone_of(account: &Account) -> Tz {
+    time::zone(&preferences::text(&preferences::get(
+        &account.preferences,
+        "timezone",
+    )))
+}
+
+/// A request body for [`request`].
+pub(crate) enum Body {
+    Empty,
+    Form(Vec<(String, String)>),
+    Json(Value),
+}
+
+/// A provider's answer: the status and the parsed body when it is JSON
+/// (`Integrations.http` parses `\bjson$` bodies only), else null.
+pub(crate) struct Answer {
+    pub status: u16,
+    pub body: Value,
+}
+
+impl Answer {
+    pub(crate) fn success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+}
+
+fn authorize<B>(
+    request: ureq::RequestBuilder<B>,
+    bearer: &Option<String>,
+) -> ureq::RequestBuilder<B> {
+    match bearer {
+        Some(token) => request.header("Authorization", &format!("Bearer {token}")),
+        None => request,
+    }
+}
+
+/// One call to a provider, as `Integrations.http` makes it: 5 second
+/// connect and 15 second overall timeouts, no redirects followed. A
+/// transport error is reported as `unreachable`, since ureq's text can
+/// quote the request.
+pub(crate) async fn request(
+    method: &'static str,
+    url: String,
+    bearer: Option<String>,
+    body: Body,
+    unreachable: &'static str,
+) -> Result<Answer, Error> {
+    let answer = tokio::task::spawn_blocking(move || {
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .proxy(None)
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build();
+        let agent = outbound::agent(&url, config).ok()?;
+        let sent = match (method, body) {
+            ("GET", _) => authorize(agent.get(&url), &bearer).call(),
+            ("DELETE", _) => authorize(agent.delete(&url), &bearer).call(),
+            (method, body) => {
+                let request = if method == "PATCH" {
+                    agent.patch(&url)
+                } else {
+                    agent.post(&url)
+                };
+                let request = authorize(request, &bearer);
+                match body {
+                    Body::Empty => request.send_empty(),
+                    Body::Form(form) => {
+                        request.send_form(form.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                    }
+                    Body::Json(value) => request
+                        .header("Content-Type", "application/json")
+                        .send(value.to_string()),
+                }
+            }
+        };
+        let mut response = sent.ok()?;
+        let status = response.status().as_u16();
+        let json = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|mime| mime.trim().ends_with("json"));
+        let text = response.body_mut().read_to_string().ok()?;
+        let body = if json {
+            serde_json::from_str(&text).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        Some(Answer { status, body })
+    })
+    .await
+    .ok()
+    .flatten();
+    answer.ok_or_else(|| Error::Provider(unreachable.into()))
+}
+
+/// `Integrations.describe(provider)[:name]`.
+fn name(provider: &str) -> &'static str {
+    connections::provider(provider).map_or("Integration", |p| p.name)
+}
+
+/// A pushed record's details from `Integrations::PushJob`'s arguments.
+pub(crate) struct Pushed {
+    pub record_type: String,
+    pub record_id: Uuid,
+    pub action: String,
+    /// `saved_change_to_status?`.
+    pub status_changed: bool,
+}
+
+/// `Integrations::PushJob#perform`.
+pub(crate) async fn push(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let uuid = |key: &str| args[key].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let (Some(account_id), Some(record_id)) = (uuid("account_id"), uuid("record_id")) else {
+        return Err(Failure::Fail("bad arguments".into()));
+    };
+    let pushed = Pushed {
+        record_type: args["record_type"].as_str().unwrap_or_default().to_string(),
+        record_id,
+        action: args["action"].as_str().unwrap_or_default().to_string(),
+        status_changed: args["changed"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == "status")),
+    };
+    let mut conn = pool.acquire().await?;
+    let Some((_, ws)) = workspace(&mut conn, account_id).await? else {
+        return Ok(());
+    };
+    if pushed.action != "deleted"
+        && !record_exists(&mut conn, &pushed.record_type, record_id).await?
+    {
+        return Ok(());
+    }
+    drop(conn);
+    let connected = Connection::all(
+        pool,
+        "account_id = $1::uuid AND status = 'connected'",
+        &[Some(account_id.to_string())],
+    )
+    .await?;
+    for connection in connected {
+        let result = match connection.provider.as_str() {
+            "todoist" => todoist::push(pool, &ws, connection.clone(), &pushed).await,
+            "slack" => slack::push(pool, &ws, &connection, &pushed).await,
+            "google_calendar" => google::push(pool, &ws, connection.clone(), &pushed).await,
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => {}
+            Err(Error::Provider(message)) => {
+                connection.mark_error(pool, &message).await?;
+                return Err(Failure::Retry(message));
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    // Links outlive the record so the delete can be pushed; they go once
+    // every provider has been told.
+    if pushed.action == "deleted" {
+        sqlx::query(
+            "DELETE FROM sync_links WHERE account_id = $1 AND record_type = $2 AND record_id = $3",
+        )
+        .bind(account_id)
+        .bind(&pushed.record_type)
+        .bind(record_id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Runs a provider's pull for a connection.
+async fn pull(pool: &PgPool, ws: &Ws, connection: Connection) -> Result<(), Error> {
+    match connection.provider.as_str() {
+        "todoist" => todoist::pull(pool, ws, connection).await,
+        "slack" => slack::pull(pool, ws, &connection).await,
+        "google_calendar" => google::pull(pool, ws, connection).await,
+        _ => Ok(()),
+    }
+}
+
+/// `Integrations::SyncJob#perform`, with `connection_id` in `args`.
+pub(crate) async fn sync(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let Some(id) = args["connection_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return Err(Failure::Fail("bad arguments".into()));
+    };
+    let Some(connection) = Connection::load(pool, id).await? else {
+        return Ok(());
+    };
+    if connection.status != "connected" && connection.status != "error" {
+        return Ok(());
+    }
+    let mut conn = pool.acquire().await?;
+    let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
+        return Ok(());
+    };
+    drop(conn);
+    let (id, account_id, provider) = (
+        connection.id,
+        connection.account_id,
+        connection.provider.clone(),
+    );
+    match pull(pool, &ws, connection).await {
+        Ok(()) => Ok(()),
+        Err(Error::Provider(message)) => {
+            let now = time::now();
+            sqlx::query(
+                "UPDATE connections SET status = 'error', last_error = $2, updated_at = $3 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(truncate(&message, 500))
+            .bind(now)
+            .execute(pool)
+            .await?;
+            sqlx::query(
+                "INSERT INTO notifications (account_id, kind, title, body, path, created_at, updated_at) \
+                 VALUES ($1, 'sync_error', $2, $3, $4, $5, $5)",
+            )
+            .bind(account_id)
+            .bind(format!("{} sync failed", name(&provider)))
+            .bind(truncate(&message, 200))
+            .bind(format!("/{account_id}/settings/connections"))
+            .bind(now)
+            .execute(pool)
+            .await?;
+            Ok(())
+        }
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// `Integrations::SyncAllJob#perform`: the polling fallback for each
+/// connection whose sync interval has passed.
+pub(crate) async fn sync_all(pool: &PgPool) -> Result<(), Failure> {
+    let rows = sqlx::query(
+        "SELECT connections.id, connections.last_synced_at, accounts.preferences \
+         FROM connections JOIN accounts ON accounts.id = connections.account_id \
+         WHERE connections.status IN ('connected', 'error') ORDER BY connections.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let now = time::now();
+    for row in rows {
+        let id: Uuid = row.try_get("id")?;
+        let last: Option<NaiveDateTime> = row.try_get("last_synced_at")?;
+        let preferences: Value = row.try_get("preferences")?;
+        let minutes =
+            preferences::integer(&preferences::get(&preferences, "sync_interval_minutes"));
+        if last.is_some_and(|at| at > now - TimeDelta::minutes(minutes)) {
+            continue;
+        }
+        queue::enqueue_now(pool, Job::new(jobs::SYNC, json!({ "connection_id": id }))).await?;
+    }
+    Ok(())
+}
+
+/// `Integrations::ProcessInboundEventJob#perform`, with `inbound_event_id`
+/// in `args`.
+pub(crate) async fn process_inbound(pool: &PgPool, args: &Value) -> Result<(), Failure> {
+    let Some(id) = args["inbound_event_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return Err(Failure::Fail("bad arguments".into()));
+    };
+    let Some(row) =
+        sqlx::query("SELECT provider, payload, processed_at FROM inbound_events WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+    else {
+        return Ok(());
+    };
+    let processed: Option<NaiveDateTime> = row.try_get("processed_at")?;
+    if processed.is_some() {
+        return Ok(());
+    }
+    let provider: String = row.try_get("provider")?;
+    let payload: Value = row.try_get("payload")?;
+    for connection in connections_for(pool, &provider, &payload).await? {
+        let mut conn = pool.acquire().await?;
+        let Some((_, ws)) = workspace(&mut conn, connection.account_id).await? else {
+            continue;
+        };
+        drop(conn);
+        let result = match provider.as_str() {
+            "slack" => slack::handle_event(pool, &ws, &connection, &payload).await,
+            // Todoist and Google Calendar deliveries only say something
+            // changed: `handle_event` pulls.
+            _ => pull(pool, &ws, connection.clone()).await,
+        };
+        match result {
+            Ok(()) => {}
+            Err(Error::Provider(message)) => {
+                connection.mark_error(pool, &message).await?;
+                sqlx::query("UPDATE inbound_events SET error = $2, updated_at = $3 WHERE id = $1")
+                    .bind(id)
+                    .bind(truncate(&message, 500))
+                    .bind(time::now())
+                    .execute(pool)
+                    .await?;
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let now = time::now();
+    sqlx::query("UPDATE inbound_events SET processed_at = $2, updated_at = $2 WHERE id = $1")
+        .bind(id)
+        .bind(now)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// `ProcessInboundEventJob#connections_for`.
+async fn connections_for(
+    pool: &PgPool,
+    provider: &str,
+    payload: &Value,
+) -> Result<Vec<Connection>, sqlx::Error> {
+    let text = |value: Option<&Value>| value.filter(|v| !v.is_null()).map(params::to_s);
+    match provider {
+        "slack" => {
+            let team = text(payload.get("team_id"))
+                .or_else(|| text(payload.get("command").and_then(|c| c.get("team_id"))));
+            Connection::all(
+                pool,
+                "provider = 'slack' AND external_account_id = $1",
+                &[team],
+            )
+            .await
+        }
+        "google_calendar" => {
+            Connection::all(
+                pool,
+                "provider = 'google_calendar' AND settings->>'channel_id' = $1",
+                &[text(payload.get("channel_id"))],
+            )
+            .await
+        }
+        "todoist" => {
+            // `user_id.to_s`: a missing id matches the empty string.
+            let user = text(payload.get("user_id")).unwrap_or_default();
+            let matched = Connection::all(
+                pool,
+                "provider = 'todoist' AND external_account_id = $1",
+                &[Some(user)],
+            )
+            .await?;
+            if !matched.is_empty() {
+                return Ok(matched);
+            }
+            Connection::all(pool, "provider = 'todoist'", &[]).await
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// `Integrations::Slack::Sync#post_daily_plan(Day.new(account, date))`,
+/// when the workspace's Slack connection is connected.
+pub(crate) async fn post_daily_plan(
+    pool: &PgPool,
+    account_id: Uuid,
+    date: NaiveDate,
+) -> Result<(), Failure> {
+    let slack = Connection::all(
+        pool,
+        "account_id = $1::uuid AND provider = 'slack' AND status = 'connected'",
+        &[Some(account_id.to_string())],
+    )
+    .await?;
+    let Some(connection) = slack.into_iter().next() else {
+        return Ok(());
+    };
+    let mut conn = pool.acquire().await?;
+    let Some((_, ws)) = workspace(&mut conn, account_id).await? else {
+        return Ok(());
+    };
+    drop(conn);
+    slack::post_daily_plan(pool, &ws, &connection, date)
+        .await
+        .map_err(Failure::from)
+}

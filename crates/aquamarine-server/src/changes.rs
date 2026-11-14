@@ -6,12 +6,18 @@ use uuid::Uuid;
 use crate::time;
 use crate::webhooks::{self, Events};
 
+/// The record types Rails' `Synced` concern pushes to connected providers.
+const SYNCED: &[&str] = &["Task", "Project", "CalendarEvent"];
+
 /// The changes one transaction makes, saved with it. Like Rails' commit
 /// callbacks, a record written more than once in the transaction gets one
 /// row: "created" if it was new, "deleted" if it went, else "updated".
 pub struct Changes {
     account_id: Uuid,
     entries: Vec<Entry>,
+    /// Rails' `skip_sync`: the changes came from a provider, so they are
+    /// not pushed back to one.
+    skip_sync: bool,
 }
 
 struct Entry {
@@ -21,6 +27,9 @@ struct Entry {
     /// Whether the record's last save finished it, which the commit
     /// callback reads from that save alone.
     finished: bool,
+    /// Whether the record's last save changed its status
+    /// (`saved_change_to_status?`).
+    status_changed: bool,
 }
 
 impl Changes {
@@ -28,7 +37,13 @@ impl Changes {
         Self {
             account_id,
             entries: Vec::new(),
+            skip_sync: false,
         }
+    }
+
+    /// Marks these changes as pulled from a provider.
+    pub fn skip_sync(&mut self) {
+        self.skip_sync = true;
     }
 
     pub fn created(&mut self, record_type: &'static str, id: Uuid) {
@@ -49,6 +64,17 @@ impl Changes {
         self.note(record_type, id, "deleted", false);
     }
 
+    /// The record's last save, already noted, changed its status.
+    pub fn status_changed(&mut self, record_type: &'static str, id: Uuid) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.record_type == record_type && e.id == id)
+        {
+            entry.status_changed = true;
+        }
+    }
+
     fn note(&mut self, record_type: &'static str, id: Uuid, action: &'static str, finished: bool) {
         match self
             .entries
@@ -60,18 +86,20 @@ impl Changes {
                     entry.action = action;
                 }
                 entry.finished = finished;
+                entry.status_changed = false;
             }
             None => self.entries.push(Entry {
                 record_type,
                 id,
                 action,
                 finished,
+                status_changed: false,
             }),
         }
     }
 
-    /// Writes the rows and answers the webhook events they cause, which
-    /// the caller sends once the transaction commits.
+    /// Writes the rows and answers the webhook events and provider pushes
+    /// they cause, which the caller sends once the transaction commits.
     pub async fn save(self, conn: &mut PgConnection) -> Result<Events, sqlx::Error> {
         let now = time::now();
         let mut events = Events::new(self.account_id);
@@ -91,6 +119,14 @@ impl Changes {
                 webhooks::event_name(entry.record_type, entry.action, entry.finished)
             {
                 events.push(event, entry.record_type, entry.id);
+            }
+            if !self.skip_sync && SYNCED.contains(&entry.record_type) {
+                events.push_sync(
+                    entry.record_type,
+                    entry.id,
+                    entry.action,
+                    entry.status_changed,
+                );
             }
         }
         Ok(events)

@@ -1,10 +1,20 @@
 //! `Aquamarine.host` and `Aquamarine.origin` (lib/aquamarine.rb), from
 //! `AQUAMARINE_SCHEME`, `AQUAMARINE_HOST` and `AQUAMARINE_PORT` with Rails'
-//! development defaults (http, localhost, 3000). An empty port leaves it
-//! out, as production's unset port does.
+//! defaults: http, localhost and 3000, or https and no port in production.
+//! An empty port leaves it out.
 use axum::http::HeaderMap;
 
 use crate::params;
+
+/// `AQUAMARINE_ENV`, Rust's `RAILS_ENV`: production, development (the
+/// default) or test.
+pub fn environment() -> String {
+    std::env::var("AQUAMARINE_ENV").unwrap_or_else(|_| "development".into())
+}
+
+pub fn production() -> bool {
+    environment() == "production"
+}
 
 pub fn host() -> String {
     std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
@@ -23,10 +33,14 @@ pub fn request_origin(headers: &HeaderMap) -> String {
     format!("{}://{host}", if https { "https" } else { "http" })
 }
 
+/// Production defaults to https with no port, as Rails does.
 pub fn origin() -> String {
-    let scheme = std::env::var("AQUAMARINE_SCHEME").unwrap_or_else(|_| "http".into());
+    let production = production();
+    let scheme = std::env::var("AQUAMARINE_SCHEME")
+        .unwrap_or_else(|_| if production { "https" } else { "http" }.into());
     let host = host();
-    let port = std::env::var("AQUAMARINE_PORT").unwrap_or_else(|_| "3000".into());
+    let port = std::env::var("AQUAMARINE_PORT")
+        .unwrap_or_else(|_| if production { "" } else { "3000" }.into());
     let default_port = (scheme == "https" && port == "443") || (scheme == "http" && port == "80");
     if params::blank(&port) || default_port {
         format!("{scheme}://{host}")

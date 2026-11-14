@@ -2,9 +2,6 @@
 //! and the provider registry (`Integrations`). OAuth has to run in the
 //! browser, so `create` answers a start URL; `routes::integrations` runs
 //! the flow, and the browser's callback stores the connection.
-//!
-//! `Integrations::SyncJob`, which `sync` and the callback enqueue, is not
-//! ported: nothing pulls from the providers yet (docs/server-routes.md).
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -152,6 +149,16 @@ fn setting(stored: &Value, setting: &Setting) -> Value {
         (Kind::Boolean(default), None) => json!(default),
         (Kind::Text(_), Some(value)) => value.clone(),
         (Kind::Boolean(_), Some(value)) => json!(params::boolean(value)),
+    }
+}
+
+/// `Connection#setting(key)`: a registered setting with its default and
+/// cast, anything else as stored.
+pub(crate) fn setting_of(provider: &str, stored: &Value, key: &str) -> Value {
+    let known = self::provider(provider).and_then(|p| p.settings.iter().find(|s| s.key == key));
+    match known {
+        Some(known) => setting(stored, known),
+        None => stored.get(key).cloned().unwrap_or(Value::Null),
     }
 }
 
@@ -326,14 +333,19 @@ async fn update(
     Ok(Json(entry(provider, Some(&connection), ctx.zone)))
 }
 
-/// `POST /settings/connections/:provider/sync`. Rails enqueues
-/// `Integrations::SyncJob`, which is not ported.
+/// `POST /settings/connections/:provider/sync`: enqueues
+/// `Integrations::SyncJob`.
 async fn sync(
     ctx: Ctx<ConnectionsController>,
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    find(&state, ctx.account.id, &key).await?;
+    let connection = find(&state, ctx.account.id, &key).await?;
+    crate::queue::enqueue_now(
+        &state.pool,
+        crate::queue::Job::new(crate::jobs::SYNC, json!({ "connection_id": connection.id })),
+    )
+    .await?;
     Ok(StatusCode::ACCEPTED)
 }
 

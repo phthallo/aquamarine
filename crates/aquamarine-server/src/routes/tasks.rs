@@ -572,6 +572,9 @@ pub(crate) async fn save(
     } else {
         changes.updated("Task", task.id);
     }
+    if task.f.status != before.f.status {
+        changes.status_changed("Task", task.id);
+    }
     if task.f == before.f {
         return Ok(task);
     }

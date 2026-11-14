@@ -1,7 +1,6 @@
 //! `/settings/members` and `/settings/invitations`
 //! (`Api::V1::Settings::MembersController` and `InvitationsController`).
-//! Both answer the whole member and invitation list. The invitation email
-//! (`InvitationMailer.invite`) is not sent yet (see docs/server-routes.md).
+//! Both answer the whole member and invitation list.
 use std::sync::LazyLock;
 
 use axum::extract::{FromRequest, Path, Request, State};
@@ -16,7 +15,8 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, time};
+use crate::queue::{self, Job};
+use crate::{ApiError, AppState, jobs, time};
 
 pub struct MembersController;
 
@@ -260,16 +260,21 @@ async fn invite(
             ));
         }
         let stamp = time::now();
-        sqlx::query(
+        let invitation: Uuid = sqlx::query_scalar(
             "INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $4)",
+             VALUES ($1, $2, $3, $4, $4) RETURNING id",
         )
         .bind(account)
         .bind(&normalized)
         .bind(crate::token::secure_token(24)?)
         .bind(stamp)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
+        let job = Job::new(
+            jobs::INVITATION_MAIL,
+            json!({ "invitation_id": invitation }),
+        );
+        queue::enqueue(&mut tx, job).await?;
     }
     let out = payload(&mut tx, &ctx).await?;
     tx.commit().await?;
