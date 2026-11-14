@@ -580,13 +580,15 @@ secret and tokens are never logged or put in an error. A sign-in started
 with the "Web app" device token returns to `/:account_id/app/settings/ai`,
 as in Rails after web unit W8; any other returns to `/:account_id/app`.
 
-Deferred:
-
-- When a server refuses a stored OAuth token (401, or 403 with
-  `insufficient_scope`), Rails refreshes the token, or starts a new
-  authorization and saves its pending state and any registered client.
-  Rust answers "{name} needs you to sign in again." without either; the
-  user signs in again through start and callback.
+When a server refuses the stored token, `oauth::Provider` does what the
+gem's `HTTP#send_request` does, once per request: a 401 trades the refresh
+token for a new one and retries, and a refused grant (`invalid_grant`)
+drops the tokens; with no new token, or a 403 `insufficient_scope`, it
+starts a new authorization, saves its pending state and any registered
+client, and answers "{name} needs you to sign in again.". What the flow
+wrote is saved after the session, in the action's transaction when the
+executor runs it. `ai/server-oauth-refresh` covers the refresh and the
+refused grant on 127.0.0.1:3961.
 
 Differences from Rails:
 

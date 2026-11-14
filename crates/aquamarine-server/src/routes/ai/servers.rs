@@ -19,7 +19,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::mcp::{self, Client, Failure};
-use super::{decrypt, http_config, internal, require_ai_enabled, settings, text_param};
+use super::{decrypt, http_config, internal, oauth, require_ai_enabled, settings, text_param};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
 use crate::params::{self, Params};
@@ -49,7 +49,8 @@ const AUTH_KINDS: &[&str] = &["none", "header", "oauth"];
 const TOOL_LIMIT: usize = 100;
 
 const COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_value, \
-                       oauth_client_id, oauth_client_secret, oauth_tokens, tools, allowed_tools";
+                       oauth_client_id, oauth_client_secret, oauth_tokens, \
+                       oauth_client_information, tools, allowed_tools";
 
 /// A server as stored, or as a request left it before validation. Holds
 /// clear secrets, so it has no `Debug`.
@@ -65,6 +66,8 @@ pub(super) struct Stored {
     oauth_client_id: Option<String>,
     oauth_client_secret: Option<String>,
     oauth_tokens: Option<String>,
+    /// Clear, as `OauthStorage` reads it.
+    oauth_client_information: Option<String>,
     pub(super) tools: Value,
     allowed_tools: Value,
 }
@@ -111,6 +114,7 @@ impl Stored {
             oauth_client_id: row.try_get("oauth_client_id")?,
             oauth_client_secret: decrypt(row.try_get("oauth_client_secret")?)?,
             oauth_tokens: decrypt(row.try_get("oauth_tokens")?)?,
+            oauth_client_information: decrypt(row.try_get("oauth_client_information")?)?,
             tools: row.try_get("tools")?,
             allowed_tools: row.try_get("allowed_tools")?,
         })
@@ -248,6 +252,25 @@ impl Stored {
         let token = tokens.get("access_token")?;
         params::present(token).then(|| params::to_s(token))
     }
+
+    /// `oauth_provider` over the stored tokens and client information.
+    fn oauth_provider(&self) -> oauth::Provider {
+        let read = |stored: &Option<String>| {
+            stored
+                .as_deref()
+                .and_then(|clear| serde_json::from_str::<Value>(clear).ok())
+        };
+        let with_secret = self
+            .oauth_client_secret
+            .as_deref()
+            .is_some_and(|s| !params::blank(s));
+        oauth::Provider::new(
+            &self.url,
+            with_secret,
+            read(&self.oauth_tokens),
+            read(&self.oauth_client_information),
+        )
+    }
 }
 
 /// `tool_list`'s names.
@@ -304,6 +327,7 @@ async fn create(
         oauth_client_id: None,
         oauth_client_secret: text_param(params.scalar("oauth_client_secret")).flatten(),
         oauth_tokens: None,
+        oauth_client_information: None,
         tools: json!([]),
         allowed_tools: json!([]),
     };
@@ -473,9 +497,10 @@ pub(super) async fn refresh_tools(
     server: Stored,
 ) -> Result<Result<(), String>, ApiError> {
     let remote = server.clone();
-    let listed = tokio::task::spawn_blocking(move || remote_tools(&remote))
+    let (listed, writes) = tokio::task::spawn_blocking(move || remote_tools(&remote))
         .await
         .map_err(|_| internal("the MCP refresh panicked"))?;
+    oauth::save(pool, server.id, writes).await?;
     let now = time::now();
     let listed = match listed {
         Ok(listed) => listed,
@@ -573,14 +598,39 @@ pub(super) async fn load(
 }
 
 /// `Ai::RemoteSession#call`: the tool's text content and whether the
-/// server marked it an error, or the session's error message. Blocks on
-/// DNS and HTTP.
-pub(super) fn call_tool(
+/// server marked it an error, or the session's error message. The OAuth
+/// columns are read again first, as an earlier call may have refreshed the
+/// tokens, and what the session wrote to them is saved.
+pub(super) async fn call_tool(
+    conn: &mut PgConnection,
     server: &Stored,
     name: &str,
-    arguments: &Value,
-) -> Result<(String, bool), String> {
-    let response = session(server, |client| client.call_tool(name, arguments))?;
+    arguments: Value,
+) -> Result<Result<(String, bool), String>, ApiError> {
+    let mut server = server.clone();
+    let stored: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT oauth_tokens, oauth_client_information FROM remote_mcp_servers WHERE id = $1",
+    )
+    .bind(server.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some((tokens, information)) = stored {
+        server.oauth_tokens = decrypt(tokens)?;
+        server.oauth_client_information = decrypt(information)?;
+    }
+    let id = server.id;
+    let name = name.to_string();
+    let (called, writes) = tokio::task::spawn_blocking(move || {
+        session(&server, |client| client.call_tool(&name, &arguments))
+    })
+    .await
+    .map_err(|_| internal("the remote tool call panicked"))?;
+    oauth::save(&mut *conn, id, writes).await?;
+    Ok(called.map(|response| tool_text(&response)))
+}
+
+/// The text and error flag of a `tools/call` answer.
+fn tool_text(response: &Value) -> (String, bool) {
     let result = response
         .get("result")
         .filter(|r| r.is_object())
@@ -603,37 +653,47 @@ pub(super) fn call_tool(
         text = structured.to_string();
     }
     let error = result.get("isError") == Some(&Value::Bool(true));
-    Ok((
+    (
         if params::blank(&text) {
             "(no content)".into()
         } else {
             text
         },
         error,
-    ))
+    )
 }
 
 /// `Ai::RemoteSession`'s client and `guarded`: the tools the server
 /// lists, or the error message Rails saves. Blocks on DNS and HTTP.
-fn remote_tools(server: &Stored) -> Result<Vec<Value>, String> {
+fn remote_tools(server: &Stored) -> (Result<Vec<Value>, String>, oauth::Writes) {
     session(server, |client| client.tools())
 }
 
 /// One connection to the server, used by `work`, with the session's
-/// errors as Rails words them.
+/// errors as Rails words them, and what the OAuth flow wrote to the
+/// server's storage on the way.
 fn session<T>(
     server: &Stored,
     work: impl FnOnce(&mut Client) -> Result<T, Failure>,
+) -> (Result<T, String>, oauth::Writes) {
+    let mut provider = (server.auth_kind() == "oauth").then(|| server.oauth_provider());
+    let answered = connected(server, provider.as_mut(), work);
+    (answered, provider.map(|p| p.writes).unwrap_or_default())
+}
+
+fn connected<T>(
+    server: &Stored,
+    provider: Option<&mut oauth::Provider>,
+    work: impl FnOnce(&mut Client) -> Result<T, Failure>,
 ) -> Result<T, String> {
     let name = server.name();
-    let oauth = server.auth_kind() == "oauth";
     if !server.authorized() {
         return Err(format!("Sign in to {name} first."));
     }
     let agent = outbound::agent(&server.url, http_config(mcp::TIMEOUT, mcp::OPEN_TIMEOUT))?;
     let answered_with =
         |message: &str| format!("{name} answered with an error: {}", first(message, 200));
-    if oauth && !secure_url(&server.url) {
+    if provider.is_some() && !secure_url(&server.url) {
         return Err(answered_with(&format!(
             "MCP URL {:?} must use https or be a loopback http URL when an oauth provider is set; \
              sending bearer tokens over plain http to a remote host would leak them on the wire.",
@@ -647,12 +707,12 @@ fn session<T>(
         )],
         _ => Vec::new(),
     };
-    let token = if oauth { server.access_token() } else { None };
-    let answered = Client::connect(agent, &server.url, &headers, token.as_deref())
-        .and_then(|mut c| work(&mut c));
+    let answered =
+        Client::connect(agent, &server.url, &headers, provider).and_then(|mut c| work(&mut c));
     match answered {
         Ok(answer) => Ok(answer),
         Err(Failure::SignIn) => Err(format!("{name} needs you to sign in again.")),
+        Err(Failure::Refused(message)) => Err(message),
         Err(Failure::Message(message)) => Err(answered_with(&message)),
     }
 }

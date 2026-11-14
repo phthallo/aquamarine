@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("ai/server-refresh", server_refresh),
     case("ai/server-refusals", server_refusals),
     case("ai/server-oauth-sign-in", server_oauth_sign_in),
+    case("ai/server-oauth-refresh", server_oauth_refresh),
     case("ai/runs", runs),
     case("ai/actions", actions),
     case("ai/refuses-scoped-tokens", scoped),
@@ -656,6 +657,109 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
             return Err("the tool listing should use the access token".into());
         }
         Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// A second OAuth stub, whose tokens expire on request.
+const REFRESH_STUB: u16 = 3961;
+const FRESH_TOKENS: &str = r#"{"access_token":"contract-fresh","token_type":"Bearer","refresh_token":"contract-refresh-2"}"#;
+
+/// When an MCP server refuses the access token, the session trades the
+/// refresh token for a new one, keeps it and asks again. When the
+/// authorization server refuses the refresh token, the tokens are dropped
+/// and the server needs a new sign-in.
+fn server_oauth_refresh(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let on_port = |s: &str| -> &'static str { s.replace("3960", "3961").leak() };
+    let (prm, auth) = (on_port(STUB_PRM), on_port(STUB_AS));
+    // 0: tokens work; 1: only the refreshed token works; 2: nothing works.
+    let phase = Arc::new(AtomicU8::new(0));
+    let answer_phase = phase.clone();
+    let stub = move |request: &super::settings::Delivery, _: usize| {
+        let phase = answer_phase.load(Ordering::Relaxed);
+        let line = request.head.lines().next().unwrap_or("");
+        match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+            ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, prm),
+            ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, auth),
+            ["POST", "/auth/register"] => (201, STUB_CLIENT),
+            ["POST", "/auth/token"] if request.body.contains("grant_type=refresh_token") => {
+                match phase {
+                    1 => (200, FRESH_TOKENS),
+                    _ => (400, r#"{"error":"invalid_grant"}"#),
+                }
+            }
+            ["POST", "/auth/token"] => (200, STUB_TOKENS),
+            ["POST", "/mcp"] => match (phase, request.header("authorization")) {
+                (0, _) | (1, Some("Bearer contract-fresh")) => (200, MCP_ANSWER),
+                _ => (401, "{}"),
+            },
+            _ => (404, "{}"),
+        }
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(REFRESH_STUB, requests.clone(), stop.clone(), stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Wiki", "url": "http://127.0.0.1:3961/mcp", "auth_kind": "oauth" }),
+        )?;
+        let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+        let mut jar = Jar::default();
+        let started = browse(&ws, &mut jar, path)?;
+        let state = query_param(location(&started)?, "state").ok_or("no state")?;
+        let finished = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&finished, &format!("/{}/app", ws.account_id))?;
+
+        phase.store(1, Ordering::Relaxed);
+        let refresh = format!("/ai/servers/{id}/refresh");
+        ws.post(&refresh, json!({}))?
+            .same("/status", json!("ready"))?;
+        ws.post(&refresh, json!({}))?
+            .same("/status", json!("ready"))?;
+        {
+            let requests = requests.lock().unwrap();
+            let refreshes: Vec<_> = requests
+                .iter()
+                .filter(|r| r.body.contains("grant_type=refresh_token"))
+                .collect();
+            let [refreshed] = refreshes.as_slice() else {
+                return Err(format!(
+                    "the refreshed token should be kept, so one refresh is enough; saw {}",
+                    refreshes.len()
+                ));
+            };
+            for part in [
+                "refresh_token=contract-refresh",
+                "resource=http%3A%2F%2F127.0.0.1%3A3961%2Fmcp",
+            ] {
+                if !refreshed.body.split('&').any(|pair| pair == part) {
+                    return Err(format!("the refresh request lacks {part}"));
+                }
+            }
+        }
+
+        phase.store(2, Ordering::Relaxed);
+        let failed = ws.post(&refresh, json!({}))?;
+        failed.refused(422, "Wiki needs you to sign in again.")?;
+        failed.same("/server/status", json!("needs_sign_in"))?;
+        ws.get("/ai/servers")?
+            .same("/0/status", json!("needs_sign_in"))
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();

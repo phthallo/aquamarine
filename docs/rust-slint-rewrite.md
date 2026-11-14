@@ -551,9 +551,8 @@ time with the Slint builds.
 - [x] Also port MCP OAuth (`mcp_oauth.rb`), webhooks (`ChangeBroadcaster`
       dispatching through `WebhookDispatcher`), and GitHub device-flow
       sign-in.
-      Result: `routes/ai/oauth.rs`, `webhooks.rs` and `routes/sessions.rs`;
-      refreshing an OAuth token the MCP server refuses is still deferred
-      (unit 15 in `docs/server-routes.md`).
+      Result: `routes/ai/oauth.rs`, `webhooks.rs` and `routes/sessions.rs`,
+      including the refresh of an OAuth token the MCP server refuses.
 - [ ] Public published pages: the core markdown parser compiled to wasm
       replaces `published.ts`. `site.ts`, the theme picker on the home and
       docs pages, stays web code and reads its themes from the kit's theme

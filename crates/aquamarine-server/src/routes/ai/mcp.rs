@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use super::oauth;
 use crate::params;
 
 pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
@@ -28,16 +29,28 @@ fn client_info() -> Value {
 
 /// Why a request failed.
 pub(super) enum Failure {
-    /// The server refused the bearer token. The gem would refresh it or
-    /// start a new sign-in, which ends in `NeedsSignIn` either way when
-    /// nobody is in a browser.
+    /// The server refused the bearer token and no refreshed one was
+    /// accepted: the sign-in the gem then starts stays pending, since
+    /// nobody is at a browser (`NeedsSignIn`).
     SignIn,
+    /// `OutboundUrl::Refused` while signing in, whose message is shown as
+    /// it is.
+    Refused(String),
     /// The gem's error message.
     Message(String),
 }
 
 fn message(text: impl Into<String>) -> Failure {
     Failure::Message(text.into())
+}
+
+impl From<oauth::Error> for Failure {
+    fn from(error: oauth::Error) -> Self {
+        match error {
+            oauth::Error::Other(message) => Failure::Refused(message),
+            _ => Failure::SignIn,
+        }
+    }
 }
 
 /// Ruby's `inspect` for a JSON value read from an answer.
@@ -58,7 +71,7 @@ pub(super) struct Client<'a> {
     agent: ureq::Agent,
     url: &'a str,
     headers: &'a [(String, String)],
-    bearer: Option<&'a str>,
+    oauth: Option<&'a mut oauth::Provider>,
     session_id: Option<String>,
     protocol_version: Option<String>,
     modern: bool,
@@ -67,29 +80,29 @@ pub(super) struct Client<'a> {
 impl<'a> Client<'a> {
     /// `connect` in `:auto` mode: `server/discover` first, and the
     /// `initialize` handshake when the server does not speak the modern
-    /// protocol or the discovery fails in any way short of a refused token.
+    /// protocol or the discovery fails with a request error.
     pub(super) fn connect(
         agent: ureq::Agent,
         url: &'a str,
         headers: &'a [(String, String)],
-        bearer: Option<&'a str>,
+        oauth: Option<&'a mut oauth::Provider>,
     ) -> Result<Self, Failure> {
         let mut client = Self {
             agent,
             url,
             headers,
-            bearer,
+            oauth,
             session_id: None,
             protocol_version: None,
             modern: false,
         };
         match client.discover() {
             Ok(true) => return Ok(client),
-            Err(Failure::SignIn) => return Err(Failure::SignIn),
             Ok(false) | Err(Failure::Message(_)) => {
                 client.modern = false;
                 client.protocol_version = None;
             }
+            Err(failure) => return Err(failure),
         }
         client.initialize()?;
         Ok(client)
@@ -239,28 +252,58 @@ impl<'a> Client<'a> {
             body.insert("params".into(), params);
         }
 
-        let mut request = self
-            .agent
-            .post(self.url)
-            .header("Content-Type", "application/json")
-            .header("Accept", ACCEPT);
-        for (name, value) in self.headers {
-            request = request.header(name, value);
-        }
-        if let Some(id) = &self.session_id {
-            request = request.header("Mcp-Session-Id", id);
-        }
-        if let Some(version) = &self.protocol_version {
-            request = request.header("MCP-Protocol-Version", version);
-        }
-        if let Some(token) = self.bearer {
-            request = request.header("Authorization", &format!("Bearer {token}"));
-        }
-        request = request.header("Mcp-Method", method);
-        let mut response = request
-            .send(Value::Object(body).to_string())
-            .map_err(|_| internal())?;
-
+        let body = Value::Object(body).to_string();
+        // Each OAuth retry runs at most once per request, so a server that
+        // keeps refusing ends in its error rather than a loop.
+        let mut oauth_retried = false;
+        let mut step_up_retried = false;
+        let mut response = loop {
+            let mut request = self
+                .agent
+                .post(self.url)
+                .header("Content-Type", "application/json")
+                .header("Accept", ACCEPT);
+            for (name, value) in self.headers {
+                request = request.header(name, value);
+            }
+            if let Some(id) = &self.session_id {
+                request = request.header("Mcp-Session-Id", id);
+            }
+            if let Some(version) = &self.protocol_version {
+                request = request.header("MCP-Protocol-Version", version);
+            }
+            if let Some(token) = self.oauth.as_ref().and_then(|o| o.access_token()) {
+                request = request.header("Authorization", &format!("Bearer {token}"));
+            }
+            request = request.header("Mcp-Method", method);
+            let response = request.send(body.as_str()).map_err(|_| internal())?;
+            let status = response.status().as_u16();
+            let challenge = || {
+                response
+                    .headers()
+                    .get("www-authenticate")
+                    .map(|h| oauth::parse_www_authenticate(&String::from_utf8_lossy(h.as_bytes())))
+                    .unwrap_or_default()
+            };
+            match (status, self.oauth.as_deref_mut()) {
+                (401, Some(provider)) if !oauth_retried => {
+                    oauth_retried = true;
+                    provider.unauthorized(&challenge())?;
+                }
+                (403, Some(provider)) if !step_up_retried => {
+                    let challenge = challenge();
+                    if challenge.get("error").and_then(Value::as_str) != Some("insufficient_scope")
+                    {
+                        return Err(refused(status, method));
+                    }
+                    step_up_retried = true;
+                    provider.step_up(&challenge)?;
+                }
+                (202, _) => return Ok(None),
+                (400..=599, _) => return Err(refused(status, method)),
+                _ => break response,
+            }
+        };
         let status = response.status().as_u16();
         let header = |name: &str| {
             response
@@ -269,15 +312,6 @@ impl<'a> Client<'a> {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
         };
-        let insufficient_scope =
-            header("www-authenticate").is_some_and(|h| h.contains("error=\"insufficient_scope\""));
-        match status {
-            401 if self.bearer.is_some() => return Err(Failure::SignIn),
-            403 if self.bearer.is_some() && insufficient_scope => return Err(Failure::SignIn),
-            202 => return Ok(None),
-            400..=599 => return Err(refused(status, method)),
-            _ => {}
-        }
         let content_type = header("content-type");
         let session_id = header("mcp-session-id");
         let success = (200..300).contains(&status);

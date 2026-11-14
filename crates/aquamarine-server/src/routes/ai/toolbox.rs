@@ -214,12 +214,8 @@ impl Toolbox {
         let args = tool.sent_args(input);
         let (text, error) = if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name)
         {
-            let server = server.clone();
-            let remote = remote.clone();
-            let args = Value::Object(args);
-            tokio::task::spawn_blocking(move || servers::call_tool(&server, &remote, &args))
-                .await
-                .map_err(|_| internal("the remote tool call panicked"))?
+            servers::call_tool(conn, server, remote, Value::Object(args))
+                .await?
                 .unwrap_or_else(|message| (message, true))
         } else if tool.name == WEB_SEARCH {
             self.web_search(&args).await?

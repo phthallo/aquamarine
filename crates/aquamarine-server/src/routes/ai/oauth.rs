@@ -279,11 +279,11 @@ fn callback_url() -> String {
 /// What `run!` wrote to the server's storage on the way, kept even when it
 /// then fails, as Rails saves each write as it goes.
 #[derive(Default)]
-struct Writes {
+pub(super) struct Writes {
     /// `save_client_information`: `Some(None)` clears it.
     client_information: Option<Option<Value>>,
-    /// `clear_tokens!`.
-    clear_tokens: bool,
+    /// `save_tokens`: `Some(None)` is `clear_tokens!`.
+    tokens: Option<Option<Value>>,
     /// `save_pending_authorization`: the `{state, pending}` entry.
     pending: Option<Value>,
 }
@@ -320,7 +320,15 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
         .is_some_and(|s| !params::blank(s));
     let (result, writes) = tokio::task::spawn_blocking(move || {
         let mut writes = Writes::default();
-        let result = run(&url, &redirect_uri, with_secret, stored, &mut writes);
+        let result = run(
+            &url,
+            &redirect_uri,
+            with_secret,
+            stored,
+            None,
+            None,
+            &mut writes,
+        );
         (result, writes)
     })
     .await
@@ -329,30 +337,35 @@ async fn begin(pool: &PgPool, server: &Server) -> Result<Result<Started, String>
     Ok(result.map_err(Error::message))
 }
 
-async fn save(pool: &PgPool, id: Uuid, writes: Writes) -> Result<(), ApiError> {
-    if writes.client_information.is_none() && !writes.clear_tokens && writes.pending.is_none() {
+pub(super) async fn save(
+    db: impl sqlx::PgExecutor<'_>,
+    id: Uuid,
+    writes: Writes,
+) -> Result<(), ApiError> {
+    if writes.client_information.is_none() && writes.tokens.is_none() && writes.pending.is_none() {
         return Ok(());
     }
-    let information = match &writes.client_information {
-        Some(Some(info)) => Some(encrypt_json(info)?),
-        _ => None,
+    let encrypted = |value: &Option<Option<Value>>| match value {
+        Some(Some(value)) => encrypt_json(value).map(Some),
+        _ => Ok(None),
     };
     let pending = writes.pending.as_ref().map(encrypt_json).transpose()?;
     sqlx::query(
         "UPDATE remote_mcp_servers SET \
          oauth_client_information = CASE WHEN $2 THEN $3 ELSE oauth_client_information END, \
-         oauth_tokens = CASE WHEN $4 THEN NULL ELSE oauth_tokens END, \
-         oauth_pending = CASE WHEN $5 THEN $6 ELSE oauth_pending END, \
-         updated_at = $7 WHERE id = $1",
+         oauth_tokens = CASE WHEN $4 THEN $5 ELSE oauth_tokens END, \
+         oauth_pending = CASE WHEN $6 THEN $7 ELSE oauth_pending END, \
+         updated_at = $8 WHERE id = $1",
     )
     .bind(id)
     .bind(writes.client_information.is_some())
-    .bind(information)
-    .bind(writes.clear_tokens)
+    .bind(encrypted(&writes.client_information)?)
+    .bind(writes.tokens.is_some())
+    .bind(encrypted(&writes.tokens)?)
     .bind(writes.pending.is_some())
     .bind(pending)
     .bind(time::now())
-    .execute(pool)
+    .execute(db)
     .await?;
     Ok(())
 }
@@ -556,9 +569,11 @@ fn required(info: &Value, key: &str) -> Option<String> {
 
 /// The flow's errors, by the class the gem raises: the callers rescue
 /// some and not others.
-enum Error {
+pub(super) enum Error {
     /// `MetadataNotPublishedError`: no candidate URL published metadata.
     NotPublished(String),
+    /// `InvalidGrantError`: the token endpoint answered `invalid_grant`.
+    InvalidGrant(String),
     /// Any other `AuthorizationError`.
     Authorization(String),
     /// Anything else the controller rescues (`OutboundUrl::Refused`,
@@ -569,7 +584,10 @@ enum Error {
 impl Error {
     fn message(self) -> String {
         match self {
-            Self::NotPublished(m) | Self::Authorization(m) | Self::Other(m) => m,
+            Self::NotPublished(m)
+            | Self::InvalidGrant(m)
+            | Self::Authorization(m)
+            | Self::Other(m) => m,
         }
     }
 }
@@ -579,14 +597,22 @@ fn authorization(message: impl Into<String>) -> Error {
 }
 
 /// `Flow#run!` up to the redirect: blocks on DNS and HTTP.
+/// `resource_metadata_url` and `scope` come from a `WWW-Authenticate`
+/// challenge.
 fn run(
     server_url: &str,
     redirect_uri: &str,
     with_secret: bool,
     stored: Option<Value>,
+    resource_metadata_url: Option<&str>,
+    scope: Option<&str>,
     writes: &mut Writes,
 ) -> Result<Started, Error> {
-    let (prm, authorization_server) = locate_authorization_server(server_url)?;
+    if let Some(url) = resource_metadata_url {
+        ensure_challenge_url(url, server_url)?;
+    }
+    let (prm, authorization_server) =
+        locate_authorization_server(server_url, resource_metadata_url)?;
     let resource = canonical_resource(server_url, prm.as_ref().and_then(|p| p.get("resource")))?;
     let metadata = authorization_server_metadata(&authorization_server, prm.is_none(), server_url)?;
     let s256 = metadata
@@ -598,12 +624,16 @@ fn run(
             "Authorization server does not advertise S256 PKCE support; refusing to proceed.",
         ));
     }
-    let scope = prm
-        .as_ref()
-        .and_then(|p| p.get("scopes_supported"))
-        .and_then(Value::as_array)
+    let scope = scope
         .filter(|s| !s.is_empty())
-        .map(|s| s.iter().map(params::to_s).collect::<Vec<_>>().join(" "));
+        .map(str::to_string)
+        .or_else(|| {
+            prm.as_ref()
+                .and_then(|p| p.get("scopes_supported"))
+                .and_then(Value::as_array)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.iter().map(params::to_s).collect::<Vec<_>>().join(" "))
+        });
     let scope = offline_access(scope, &metadata);
     let Some(endpoint) = metadata
         .get("authorization_endpoint")
@@ -672,6 +702,247 @@ fn run(
     Ok(Started { url, state })
 }
 
+/// `RemoteMcpServer#oauth_provider` for one MCP session: the stored tokens
+/// and client information as the flow last left them, and what it wrote.
+/// Holds clear tokens, so it has no `Debug`.
+pub(super) struct Provider {
+    server_url: String,
+    with_secret: bool,
+    tokens: Option<Value>,
+    client_information: Option<Value>,
+    pub(super) writes: Writes,
+}
+
+impl Provider {
+    pub(super) fn new(
+        server_url: &str,
+        with_secret: bool,
+        tokens: Option<Value>,
+        client_information: Option<Value>,
+    ) -> Self {
+        Self {
+            server_url: server_url.to_string(),
+            with_secret,
+            tokens,
+            client_information,
+            writes: Writes::default(),
+        }
+    }
+
+    /// `access_token`, which goes out as the bearer token.
+    pub(super) fn access_token(&self) -> Option<String> {
+        match self.tokens.as_ref()?.get("access_token")? {
+            Value::Null | Value::Bool(false) => None,
+            token => Some(params::to_s(token)),
+        }
+    }
+
+    /// `read_token`: a stored token field that is not empty.
+    fn token(&self, key: &str) -> Option<String> {
+        let value = self.tokens.as_ref()?.get(key)?;
+        let text = if value.is_null() {
+            String::new()
+        } else {
+            params::to_s(value)
+        };
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn save_tokens(&mut self, tokens: Option<Value>) {
+        self.tokens.clone_from(&tokens);
+        self.writes.tokens = Some(tokens);
+    }
+
+    /// `HTTP#run_oauth_flow!` after a 401: `Ok` once a refreshed token is
+    /// stored to retry with. Otherwise a new sign-in is left pending, which
+    /// ends in an error since nobody is at a browser.
+    pub(super) fn unauthorized(&mut self, challenge: &Map<String, Value>) -> Result<(), Error> {
+        let metadata_url = challenge.get("resource_metadata").and_then(Value::as_str);
+        if self.attempt_refresh(metadata_url)? {
+            return Ok(());
+        }
+        let scope = challenge.get("scope").and_then(Value::as_str);
+        self.authorize(metadata_url, scope)
+    }
+
+    /// `HTTP#run_step_up_flow!` after a 403 `insufficient_scope`: a new
+    /// sign-in for the granted scopes and the ones the challenge asks for.
+    pub(super) fn step_up(&mut self, challenge: &Map<String, Value>) -> Result<(), Error> {
+        let granted = self
+            .tokens
+            .as_ref()
+            .and_then(|t| t.get("scope"))
+            .filter(|s| !s.is_null())
+            .map(params::to_s);
+        let asked = challenge.get("scope").and_then(Value::as_str);
+        let mut scopes: Vec<&str> = Vec::new();
+        for scope in granted.iter().map(String::as_str).chain(asked) {
+            for token in scope.split_whitespace() {
+                if !scopes.contains(&token) {
+                    scopes.push(token);
+                }
+            }
+        }
+        let scope = (!scopes.is_empty()).then(|| scopes.join(" "));
+        let metadata_url = challenge.get("resource_metadata").and_then(Value::as_str);
+        self.authorize(metadata_url, scope.as_deref())
+    }
+
+    /// `run_full_authorization_flow!`: `run!` saves a pending sign-in, and
+    /// the request cannot be retried until the browser finishes it.
+    fn authorize(
+        &mut self,
+        resource_metadata_url: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<(), Error> {
+        run(
+            &self.server_url,
+            &callback_url(),
+            self.with_secret,
+            self.client_information.clone(),
+            resource_metadata_url,
+            scope,
+            &mut self.writes,
+        )?;
+        Err(authorization("Authorization is pending."))
+    }
+
+    /// `HTTP#attempt_refresh`: whether a refreshed token is stored. A
+    /// refused grant clears the tokens; any other authorization error
+    /// keeps them for the next attempt.
+    fn attempt_refresh(&mut self, resource_metadata_url: Option<&str>) -> Result<bool, Error> {
+        if self.token("refresh_token").is_none() {
+            return Ok(false);
+        }
+        match self.refresh(resource_metadata_url) {
+            Ok(tokens) => {
+                self.save_tokens(Some(tokens));
+                Ok(true)
+            }
+            Err(Error::InvalidGrant(_)) => {
+                self.save_tokens(None);
+                Ok(false)
+            }
+            Err(Error::NotPublished(_) | Error::Authorization(_)) => Ok(false),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// `Flow#refresh!`: the new tokens, with the refresh token kept when
+    /// the answer has none and the issuer recorded.
+    fn refresh(&self, resource_metadata_url: Option<&str>) -> Result<Value, Error> {
+        let refresh_token = self.token("refresh_token").ok_or_else(|| {
+            authorization("Cannot refresh: no refresh_token in provider storage.")
+        })?;
+        let client = self
+            .client_information
+            .clone()
+            .filter(|c| c.is_object() && required(c, "client_id").is_some())
+            .ok_or_else(|| {
+                authorization("Cannot refresh: no client_information in provider storage.")
+            })?;
+        let server_url = self.server_url.as_str();
+        if let Some(url) = resource_metadata_url {
+            ensure_challenge_url(url, server_url)?;
+        }
+        let (prm, authorization_server) =
+            locate_authorization_server(server_url, resource_metadata_url)?;
+        let resource =
+            canonical_resource(server_url, prm.as_ref().and_then(|p| p.get("resource")))?;
+        let metadata =
+            authorization_server_metadata(&authorization_server, prm.is_none(), server_url)?;
+        let issuer = metadata.get("issuer").unwrap_or(&Value::Null);
+        if let Some(stored) = self.token("issuer")
+            && issuer.as_str() != Some(stored.as_str())
+        {
+            return Err(authorization(
+                "Cannot refresh: the stored tokens were issued by a different authorization \
+                 server; re-authorization is required.",
+            ));
+        }
+        if let Some(stored) = required(&client, "issuer")
+            && issuer.as_str() != Some(stored.as_str())
+            && !required(&client, "client_id")
+                .is_some_and(|id| client_id_metadata_document_url(&id))
+        {
+            return Err(authorization(
+                "Cannot refresh: stored client credentials were issued by a different \
+                 authorization server; re-registration is required (SEP-2352).",
+            ));
+        }
+        let form = vec![
+            ("grant_type".to_string(), "refresh_token".to_string()),
+            ("refresh_token".to_string(), refresh_token.clone()),
+            ("resource".to_string(), resource),
+        ];
+        let mut tokens = post_to_token_endpoint(&metadata, &client, form)?;
+        if matches!(
+            tokens.get("refresh_token"),
+            None | Some(Value::Null | Value::Bool(false))
+        ) {
+            tokens.insert("refresh_token".into(), Value::String(refresh_token));
+        }
+        if !matches!(issuer, Value::Null | Value::Bool(false)) {
+            tokens.insert("issuer".into(), issuer.clone());
+        }
+        Ok(Value::Object(tokens))
+    }
+}
+
+/// `Discovery.parse_www_authenticate`: the Bearer challenge's parameters,
+/// names lowercased and quoted values unescaped.
+pub(super) fn parse_www_authenticate(header: &str) -> Map<String, Value> {
+    static BEARER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)(?:\A|,)\s*Bearer(?:\s+|\z)").unwrap());
+    static SEPARATOR: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\A\s*,?\s*").unwrap());
+    static PARAM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"\A([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))"#).unwrap()
+    });
+    static ESCAPE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\\(.)").unwrap());
+    let mut params = Map::new();
+    let Some(found) = BEARER.find(header) else {
+        return params;
+    };
+    let mut rest = &header[found.end()..];
+    loop {
+        rest = &rest[SEPARATOR.find(rest).map_or(0, |m| m.end())..];
+        let Some(captures) = PARAM.captures(rest) else {
+            break;
+        };
+        let value = match (captures.get(2), captures.get(3)) {
+            (Some(quoted), _) => ESCAPE.replace_all(quoted.as_str(), "$1").into_owned(),
+            (None, Some(bare)) => bare.as_str().to_string(),
+            (None, None) => String::new(),
+        };
+        params.insert(captures[1].to_lowercase(), Value::String(value));
+        rest = &rest[captures.get(0).map_or(0, |m| m.end())..];
+    }
+    params
+}
+
+/// The `resource_metadata` URL of a challenge is the first thing fetched,
+/// so it must be secure and on the MCP server's origin.
+fn ensure_challenge_url(url: &str, server_url: &str) -> Result<(), Error> {
+    let label = "WWW-Authenticate resource_metadata URL";
+    ensure_secure_url(url, label)?;
+    let origin = |url: &str| {
+        url::Url::parse(url).ok().and_then(|u| {
+            let host = u.host_str().filter(|h| !h.is_empty())?.to_lowercase();
+            Some((u.scheme().to_string(), host, u.port_or_known_default()))
+        })
+    };
+    if origin(url).is_some() && origin(url) == origin(server_url) {
+        return Ok(());
+    }
+    Err(authorization(format!(
+        "{label} {:?} is not on the MCP server origin {:?}; refusing to fetch it.",
+        origin_and_path(url),
+        origin_and_path(server_url)
+    )))
+}
+
 /// The URL before its query, the query, and the fragment with its "#".
 fn split_url(url: &str) -> (&str, &str, &str) {
     let (rest, fragment) = match url.find('#') {
@@ -707,14 +978,24 @@ fn offline_access(scope: Option<String>, metadata: &Value) -> Option<String> {
 /// `locate_authorization_server`: the protected resource metadata and its
 /// first authorization server, or, when the server publishes none, its
 /// origin as the legacy authorization base.
-fn locate_authorization_server(server_url: &str) -> Result<(Option<Value>, String), Error> {
+fn locate_authorization_server(
+    server_url: &str,
+    resource_metadata_url: Option<&str>,
+) -> Result<(Option<Value>, String), Error> {
     let url = parse_url(server_url)?;
     let path = path_or_empty(&url);
     let base = base_of(&url);
-    let mut urls = vec![format!("{base}/.well-known/oauth-protected-resource{path}")];
-    let plain = format!("{base}/.well-known/oauth-protected-resource");
-    if !urls.contains(&plain) {
-        urls.push(plain);
+    let mut urls: Vec<String> = resource_metadata_url
+        .map(str::to_string)
+        .into_iter()
+        .collect();
+    for candidate in [
+        format!("{base}/.well-known/oauth-protected-resource{path}"),
+        format!("{base}/.well-known/oauth-protected-resource"),
+    ] {
+        if !urls.contains(&candidate) {
+            urls.push(candidate);
+        }
     }
     match fetch_metadata_json(&urls, "protected resource metadata") {
         Ok(prm) => {
@@ -903,7 +1184,7 @@ fn ensure_client_registered(
             return Ok(existing);
         }
         writes.client_information = Some(None);
-        writes.clear_tokens = true;
+        writes.tokens = Some(None);
     }
     let Some(endpoint) = metadata
         .get("registration_endpoint")
@@ -1065,7 +1346,9 @@ fn post_to_token_endpoint(
     };
     if !(200..300).contains(&status) {
         let mut message = format!("Token endpoint returned status {status}.");
+        let mut invalid_grant = false;
         if let Ok(Value::Object(parsed)) = serde_json::from_slice::<Value>(&answer) {
+            invalid_grant = parsed.get("error").and_then(Value::as_str) == Some("invalid_grant");
             let text = |key: &str, limit| {
                 parsed
                     .get(key)
@@ -1080,7 +1363,11 @@ fn post_to_token_endpoint(
                 message = format!("{message} {}", detail.join(": "));
             }
         }
-        return Err(authorization(message));
+        return Err(if invalid_grant {
+            Error::InvalidGrant(message)
+        } else {
+            authorization(message)
+        });
     }
     match serde_json::from_slice::<Value>(&answer) {
         Ok(Value::Object(tokens)) => Ok(tokens),

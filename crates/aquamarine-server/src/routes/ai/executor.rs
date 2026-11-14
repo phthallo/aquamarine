@@ -262,12 +262,7 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
         )));
     }
     let _ = owner;
-    let remote = remote_name.to_string();
-    let arguments = action.arguments.clone();
-    let called =
-        tokio::task::spawn_blocking(move || servers::call_tool(&server, &remote, &arguments))
-            .await
-            .map_err(|_| internal("the remote tool call panicked"))?;
+    let called = servers::call_tool(conn, &server, remote_name, action.arguments.clone()).await?;
     let now = time::now();
     let query = match called {
         Ok((text, error)) => sqlx::query(
