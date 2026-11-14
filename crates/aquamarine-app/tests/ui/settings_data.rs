@@ -208,7 +208,7 @@ fn chosen_files_without_notes_are_reported() {
 }
 
 #[test]
-fn the_exports_are_saved_where_the_dialog_says() {
+fn the_exports_are_saved_under_the_name_the_dialog_answers() {
     let dir = TempDir::new("settings-data-export");
     let mut fake = server();
     let export = json!({ "account": { "name": "Home" }, "pages": [] });
@@ -222,15 +222,13 @@ fn the_exports_are_saved_where_the_dialog_says() {
     let (server, app) = opened(&dir, fake, "settings/data");
     let date = chrono::Local::now().date_naive();
 
-    let json_path = dir.0.join("saved.json");
-    *server.save_to.borrow_mut() = Some(json_path.clone());
+    *server.save_as.borrow_mut() = Some("saved.json".to_string());
     press(&app, "Download", Some("Everything as JSON"));
     wait_for_note(&app, "Saved saved.json");
-    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+    let saved: Value = serde_json::from_slice(&server.saved.borrow()[0]).unwrap();
     assert_eq!(saved, export);
 
-    let zip_path = dir.0.join("saved.zip");
-    *server.save_to.borrow_mut() = Some(zip_path.clone());
+    *server.save_as.borrow_mut() = Some("saved.zip".to_string());
     press(&app, "Download", Some("Pages as Markdown"));
     wait_for_note(&app, "Saved saved.zip");
     assert_eq!(
@@ -240,7 +238,8 @@ fn the_exports_are_saved_where_the_dialog_says() {
             format!("Save export: home-notes-{date}.zip"),
         ]
     );
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+    let zip = server.saved.borrow()[1].clone();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
     let mut names: Vec<String> = archive
         .file_names()
         .map(|name| name.unwrap().into_owned())

@@ -54,7 +54,8 @@ web-sys = { version = "0.3.107", features = [
   "IdbRequest", "IdbTransaction", "IdbTransactionMode",
   "Blob", "BlobPropertyBag", "Url", "File", "FileList", "HtmlInputElement",
 ] }
-# Picks files in the browser; no folders and no paths there.
+# Unused on the web: files are picked with an <input type=file> through
+# web-sys (platform/web.rs).
 rfd = { version = "0.18", default-features = false }
 
 # The rpm, built by packaging/build.sh, which adds the staged files as assets.

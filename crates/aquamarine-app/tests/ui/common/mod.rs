@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use aquamarine_app::api::{Backend, Reply};
 use aquamarine_app::browser::Browser;
 use aquamarine_app::keychain::{Keychain, MemoryKeychain};
-use aquamarine_app::picker::{Picked, Picker};
+use aquamarine_app::picker::{Picked, PickedFile, Picker};
 use aquamarine_app::storage::Files;
 use aquamarine_app::{App, AppWindow, Config, GateState, GateStep, ShellState};
 use aquamarine_core::store::{Method, Request, Response, Unreachable};
@@ -81,7 +81,10 @@ pub struct FakeServer {
     /// What the file dialogs answer; empty or `None` is a cancel.
     pub picked_files: RefCell<Vec<PathBuf>>,
     pub picked_folder: RefCell<Option<PathBuf>>,
-    pub save_to: RefCell<Option<PathBuf>>,
+    /// The name the save dialog answers.
+    pub save_as: RefCell<Option<String>>,
+    /// The bytes of each file saved.
+    pub saved: RefCell<Vec<Vec<u8>>>,
     /// The title of each dialog opened.
     pub dialogs: RefCell<Vec<String>>,
 }
@@ -94,9 +97,20 @@ impl Browser for FakeServer {
 }
 
 impl Picker for FakeServer {
-    fn files(&self, title: &str, _extensions: &[&str]) -> Picked<Vec<PathBuf>> {
+    fn files(&self, title: &str, _extensions: &[&str]) -> Picked<Result<Vec<PickedFile>, String>> {
         self.dialogs.borrow_mut().push(title.to_string());
-        let picked = self.picked_files.borrow().clone();
+        let picked = self
+            .picked_files
+            .borrow()
+            .iter()
+            .map(|path| {
+                Ok(PickedFile {
+                    name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                    mime: String::new(),
+                    bytes: std::fs::read(path).map_err(|e| e.to_string())?,
+                })
+            })
+            .collect();
         Box::pin(async move { picked })
     }
 
@@ -106,10 +120,18 @@ impl Picker for FakeServer {
         Box::pin(async move { picked })
     }
 
-    fn save(&self, title: &str, name: &str) -> Picked<Option<PathBuf>> {
+    fn save_bytes(
+        &self,
+        title: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Picked<Result<Option<String>, String>> {
         self.dialogs.borrow_mut().push(format!("{title}: {name}"));
-        let picked = self.save_to.borrow().clone();
-        Box::pin(async move { picked })
+        let picked = self.save_as.borrow().clone();
+        if picked.is_some() {
+            self.saved.borrow_mut().push(bytes);
+        }
+        Box::pin(async move { Ok(picked) })
     }
 }
 

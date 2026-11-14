@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::api::{Backend, HttpRequest, Reply, TIMEOUT};
 use crate::browser::Browser;
 use crate::keychain::{Keychain, KeychainError, UNANSWERED};
-use crate::picker::{Picked, Picker};
+use crate::picker::{Picked, PickedFile, Picker};
 
 /// Runs blocking `call` on a thread, so the window stays responsive while
 /// it waits. `None` when the thread panicked.
@@ -278,18 +278,35 @@ impl History {
 pub struct SystemPicker;
 
 impl Picker for SystemPicker {
-    fn files(&self, title: &str, extensions: &[&str]) -> Picked<Vec<PathBuf>> {
+    fn files(&self, title: &str, extensions: &[&str]) -> Picked<Result<Vec<PickedFile>, String>> {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(title)
             .add_filter(extensions.join(", "), extensions);
         Box::pin(async move {
-            dialog
+            let paths: Vec<PathBuf> = dialog
                 .pick_files()
                 .await
                 .unwrap_or_default()
                 .into_iter()
                 .map(|f| f.path().to_path_buf())
-                .collect()
+                .collect();
+            if paths.is_empty() {
+                return Ok(Vec::new());
+            }
+            off_thread(move || {
+                paths
+                    .iter()
+                    .map(|path| {
+                        Ok(PickedFile {
+                            name: file_name(path),
+                            mime: String::new(),
+                            bytes: std::fs::read(path).map_err(|e| e.to_string())?,
+                        })
+                    })
+                    .collect()
+            })
+            .await
+            .unwrap_or_else(|| Err("The files could not be read.".to_string()))
         })
     }
 
@@ -298,12 +315,34 @@ impl Picker for SystemPicker {
         Box::pin(async move { dialog.pick_folder().await.map(|f| f.path().to_path_buf()) })
     }
 
-    fn save(&self, title: &str, name: &str) -> Picked<Option<PathBuf>> {
+    fn save_bytes(
+        &self,
+        title: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Picked<Result<Option<String>, String>> {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title(title)
             .set_file_name(name);
-        Box::pin(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) })
+        Box::pin(async move {
+            let Some(path) = dialog.save_file().await.map(|f| f.path().to_path_buf()) else {
+                return Ok(None);
+            };
+            let saved = file_name(&path);
+            off_thread(move || {
+                std::fs::write(&path, bytes).map_err(|e| format!("Could not save: {e}"))
+            })
+            .await
+            .unwrap_or_else(|| Err("Could not save.".to_string()))
+            .map(|()| Some(saved))
+        })
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// One file per key in `dir`.

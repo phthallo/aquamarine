@@ -126,7 +126,7 @@ impl Config {
             backend: Rc::new(platform::FetchBackend),
             keychain: Arc::new(keychain),
             browser: Rc::new(platform::WebBrowser),
-            picker: Rc::new(platform::Unavailable),
+            picker: Rc::new(platform::WebPicker),
             os: Os::current(),
             secrets: stored.secrets,
         }

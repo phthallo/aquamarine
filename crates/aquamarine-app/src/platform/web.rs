@@ -22,7 +22,7 @@ use super::indexed_db;
 use super::write_queue::{Write, WriteQueue};
 use crate::api::{Backend, HttpRequest, Reply, TIMEOUT};
 use crate::browser::Browser;
-use crate::picker::{Picked, Picker};
+use crate::picker::{Picked, PickedFile, Picker, has_extension};
 use crate::route::Route;
 
 const NOT_ON_WEB: &str = "This is not available on the web.";
@@ -300,22 +300,222 @@ fn pathname() -> Option<String> {
     web_sys::window()?.location().pathname().ok()
 }
 
-/// The file dialogs, before the web build has its own: every dialog is
-/// cancelled.
-pub struct Unavailable;
+/// The browser's file dialog, through a hidden `<input type=file>`, and
+/// saving as a download. Browser dialogs take no title, and there is no
+/// folder to choose.
+pub struct WebPicker;
 
-impl Picker for Unavailable {
-    fn files(&self, _title: &str, _extensions: &[&str]) -> Picked<Vec<PathBuf>> {
-        Box::pin(async { Vec::new() })
+impl Picker for WebPicker {
+    fn files(&self, _title: &str, extensions: &[&str]) -> Picked<Result<Vec<PickedFile>, String>> {
+        // Opened before the first poll, while the click still counts as
+        // user activation; the browser ignores the input's click otherwise.
+        let chosen = FileInput::open(extensions);
+        let extensions: Vec<String> = extensions.iter().map(|e| e.to_string()).collect();
+        Box::pin(async move {
+            let chosen =
+                chosen.map_err(|_| "The browser did not open its file dialog.".to_string())?;
+            let Ok(Some(list)) = chosen.await else {
+                return Ok(Vec::new());
+            };
+            let files: Vec<web_sys::File> =
+                (0..list.length()).filter_map(|i| list.get(i)).collect();
+            let allowed = |file: &web_sys::File| {
+                extensions.is_empty()
+                    || extensions
+                        .iter()
+                        .any(|ext| has_extension(&file.name(), ext))
+            };
+            if !files.is_empty() && !files.iter().any(allowed) {
+                let names: Vec<String> = extensions.iter().map(|e| format!(".{e}")).collect();
+                return Err(format!("Choose {} files.", names.join(" or ")));
+            }
+            let mut picked = Vec::new();
+            for file in files.into_iter().filter(allowed) {
+                let name = file.name();
+                let read = JsFuture::from(file.array_buffer()).await;
+                let Ok(buffer) = read else {
+                    return Err(format!("Could not read {name}."));
+                };
+                picked.push(PickedFile {
+                    mime: file.type_(),
+                    bytes: js_sys::Uint8Array::new(&buffer).to_vec(),
+                    name,
+                });
+            }
+            Ok(picked)
+        })
     }
 
     fn folder(&self, _title: &str) -> Picked<Option<PathBuf>> {
         Box::pin(async { None })
     }
 
-    fn save(&self, _title: &str, _name: &str) -> Picked<Option<PathBuf>> {
-        Box::pin(async { None })
+    fn save_bytes(
+        &self,
+        _title: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Picked<Result<Option<String>, String>> {
+        let saved = download(name, &bytes)
+            .map(|()| Some(name.to_string()))
+            .map_err(|_| "The browser did not save the file.".to_string());
+        Box::pin(async move { saved })
     }
+}
+
+/// How long after the page gets focus back an unanswered dialog counts as
+/// cancelled. Some browsers fire `change` a little after `focus`.
+const DIALOG_SETTLE: i32 = 1000;
+
+/// A hidden `<input type=file>` in the page while its dialog is open. It
+/// answers the chosen files, or `None` when the dialog was cancelled.
+/// Browsers without the `cancel` event are covered by the page getting
+/// focus back with no `change`.
+struct FileInput {
+    input: web_sys::HtmlInputElement,
+    window: web_sys::Window,
+    answer: Option<futures_channel::oneshot::Sender<Option<web_sys::FileList>>>,
+    listeners: Vec<(&'static str, Closure<dyn FnMut()>)>,
+    on_focus: Option<Closure<dyn FnMut()>>,
+    settle: Option<(i32, Closure<dyn FnMut()>)>,
+}
+
+impl FileInput {
+    fn open(
+        extensions: &[&str],
+    ) -> Result<futures_channel::oneshot::Receiver<Option<web_sys::FileList>>, JsValue> {
+        let window = web_sys::window().ok_or(JsValue::NULL)?;
+        let document = window.document().ok_or(JsValue::NULL)?;
+        let input: web_sys::HtmlInputElement = document.create_element("input")?.dyn_into()?;
+        input.set_type("file");
+        input.set_multiple(true);
+        let accept: Vec<String> = extensions.iter().map(|e| format!(".{e}")).collect();
+        input.set_accept(&accept.join(","));
+        input.set_hidden(true);
+        document.body().ok_or(JsValue::NULL)?.append_child(&input)?;
+
+        let (tx, rx) = futures_channel::oneshot::channel();
+        let state = Rc::new(RefCell::new(FileInput {
+            input: input.clone(),
+            window: window.clone(),
+            answer: Some(tx),
+            listeners: Vec::new(),
+            on_focus: None,
+            settle: None,
+        }));
+        let on_change = {
+            let state = state.clone();
+            Closure::<dyn FnMut()>::new(move || {
+                let files = state
+                    .borrow()
+                    .input
+                    .files()
+                    .filter(|list| list.length() > 0);
+                FileInput::finish(&state, files);
+            })
+        };
+        let on_cancel = {
+            let state = state.clone();
+            Closure::<dyn FnMut()>::new(move || FileInput::finish(&state, None))
+        };
+        let on_focus = {
+            let state = state.clone();
+            Closure::<dyn FnMut()>::new(move || FileInput::settle_soon(&state))
+        };
+        for (event, listener) in [("change", on_change), ("cancel", on_cancel)] {
+            input.add_event_listener_with_callback(event, listener.as_ref().unchecked_ref())?;
+            state.borrow_mut().listeners.push((event, listener));
+        }
+        window.add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref())?;
+        state.borrow_mut().on_focus = Some(on_focus);
+        input.click();
+        Ok(rx)
+    }
+
+    /// The page has focus again: the dialog closed. Waits for a late
+    /// `change` before calling it cancelled.
+    fn settle_soon(state: &Rc<RefCell<FileInput>>) {
+        if state.borrow().settle.is_some() {
+            return;
+        }
+        let on_settle = {
+            let state = state.clone();
+            Closure::<dyn FnMut()>::new(move || FileInput::finish(&state, None))
+        };
+        let window = state.borrow().window.clone();
+        let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            on_settle.as_ref().unchecked_ref(),
+            DIALOG_SETTLE,
+        );
+        match timer {
+            Ok(timer) => state.borrow_mut().settle = Some((timer, on_settle)),
+            Err(_) => FileInput::finish(state, None),
+        }
+    }
+
+    /// Answers once, then takes the input out of the page and drops the
+    /// listeners, which also ends the `Rc` cycle through them.
+    fn finish(state: &Rc<RefCell<FileInput>>, files: Option<web_sys::FileList>) {
+        let mut s = state.borrow_mut();
+        let Some(answer) = s.answer.take() else {
+            return;
+        };
+        let _ = answer.send(files);
+        for (event, listener) in &s.listeners {
+            let _ = s
+                .input
+                .remove_event_listener_with_callback(event, listener.as_ref().unchecked_ref());
+        }
+        if let Some(on_focus) = &s.on_focus {
+            let _ = s
+                .window
+                .remove_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
+        }
+        if let Some((timer, _)) = &s.settle {
+            s.window.clear_timeout_with_handle(*timer);
+        }
+        s.input.remove();
+        // One of these closures is running now; they are dropped after it
+        // returns.
+        let closures = (
+            std::mem::take(&mut s.listeners),
+            s.on_focus.take(),
+            s.settle.take(),
+        );
+        spawn_local(async move { drop(closures) });
+    }
+}
+
+/// How long a download's blob URL stays valid. Revoking it at once can
+/// stop the download in some browsers before it starts reading.
+const DOWNLOAD_URL_LIFETIME: Duration = Duration::from_secs(60);
+
+/// Saves `bytes` as the file `name` through the browser's downloads: a
+/// blob URL and a click on an `<a download>`.
+fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or(JsValue::NULL)?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let anchor: web_sys::HtmlAnchorElement = document.create_element("a")?.dyn_into()?;
+    anchor.set_href(&url);
+    anchor.set_download(name);
+    anchor.set_hidden(true);
+    let appended = document
+        .body()
+        .ok_or(JsValue::NULL)
+        .and_then(|body| body.append_child(&anchor));
+    if appended.is_ok() {
+        anchor.click();
+        anchor.remove();
+    }
+    spawn_local(async move {
+        sleep(DOWNLOAD_URL_LIFETIME).await;
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    appended.map(|_| ())
 }
 
 /// What the web app keeps in this browser, read before the app opens.

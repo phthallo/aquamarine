@@ -12,7 +12,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write as _};
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,6 +24,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::{note, spawn};
+use crate::picker::{PickedFile, has_extension};
 use crate::screens::Context;
 use crate::{AppStore, AppWindow, DataState, ToastKind};
 
@@ -102,31 +102,24 @@ impl Data {
                 .map_err(|e| e.message),
         };
         match file {
-            Ok((name, bytes)) => {
-                if let Some(path) = self.cx.picker.save("Save export", &name).await {
-                    let saved = file_name(&path);
-                    let written = off_thread(move || {
-                        std::fs::write(&path, bytes).map_err(|e| format!("Could not save: {e}"))
-                    })
-                    .await;
-                    match written {
-                        Ok(()) => self.note(&format!("Saved {saved}"), ToastKind::Info),
-                        Err(message) => self.note(&message, ToastKind::Error),
-                    }
-                }
-            }
+            Ok((name, bytes)) => match self.cx.picker.save_bytes("Save export", &name, bytes).await {
+                Ok(Some(saved)) => self.note(&format!("Saved {saved}"), ToastKind::Info),
+                Ok(None) => {}
+                Err(message) => self.note(&message, ToastKind::Error),
+            },
             Err(message) => self.note(&message, ToastKind::Error),
         }
         self.state(|g| g.set_preparing(SharedString::new()));
     }
 
     async fn choose(&self) {
-        let paths = self.cx.picker.files("Choose files to import", &["zip", "md"]).await;
-        if paths.is_empty() {
-            return;
-        }
+        let picked = match self.cx.picker.files("Choose files to import", &["zip", "md"]).await {
+            Ok(picked) if picked.is_empty() => return,
+            Ok(picked) => picked,
+            Err(message) => return self.note(&message, ToastKind::Error),
+        };
         self.state(|g| g.set_reading(true));
-        let planned = match off_thread(move || read_files(&paths)).await {
+        let planned = match off_thread(move || read_files(picked)).await {
             Ok(files) => import::preview(&*self.cx.store, files)
                 .await
                 .map_err(|e| e.to_string()),
@@ -227,12 +220,6 @@ fn slug(name: &str) -> String {
     }
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// One `.md` file per active note at its workspace folder path; locked
 /// notes are left out. Bodies not on this device are fetched.
 async fn markdown_zip(store: &AppStore) -> Result<Vec<u8>, String> {
@@ -281,11 +268,6 @@ async fn off_thread<T: Send + 'static>(
         .unwrap_or_else(|| Err("The import stopped unexpectedly.".into()))
 }
 
-fn is_ext(path: &str, ext: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, e)| e.eq_ignore_ascii_case(ext))
-}
-
 /// Reads at most one byte past the limit, which is enough for the plan to
 /// call the file too large.
 fn read_limited(reader: impl Read) -> std::io::Result<Vec<u8>> {
@@ -298,22 +280,23 @@ fn read_limited(reader: impl Read) -> std::io::Result<Vec<u8>> {
 
 /// The `.md` files to import: a zip's entries when a zip was chosen (the
 /// other files are then left out), else the chosen files by name.
-fn read_files(paths: &[PathBuf]) -> Result<Vec<ImportFile>, String> {
+fn read_files(mut picked: Vec<PickedFile>) -> Result<Vec<ImportFile>, String> {
     let io = |e: std::io::Error| e.to_string();
-    let Some(zip) = paths.iter().find(|p| is_ext(&p.to_string_lossy(), "zip")) else {
-        return paths
-            .iter()
-            .map(|path| {
-                Ok(ImportFile {
-                    path: file_name(path),
-                    bytes: read_limited(std::fs::File::open(path).map_err(io)?).map_err(io)?,
-                })
+    let Some(zip) = picked.iter().position(|f| has_extension(&f.name, "zip")) else {
+        return Ok(picked
+            .into_iter()
+            .map(|mut file| {
+                file.bytes.truncate(MAX_NOTE_BYTES + 1);
+                ImportFile {
+                    path: file.name,
+                    bytes: file.bytes,
+                }
             })
-            .collect();
+            .collect());
     };
-    let file = std::fs::File::open(zip).map_err(io)?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|_| "That file is not a zip archive.".to_string())?;
+    let zip = picked.swap_remove(zip).bytes;
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip))
+        .map_err(|_| "That file is not a zip archive.".to_string())?;
     if archive.len() > MAX_FILES {
         return Err(format!("The archive has more than {MAX_FILES} files."));
     }
@@ -326,7 +309,7 @@ fn read_files(paths: &[PathBuf]) -> Result<Vec<ImportFile>, String> {
             .name()
             .map_err(|_| "That file is not a zip archive.".to_string())?
             .to_string();
-        if !entry.is_file() || !is_ext(&path, "md") {
+        if !entry.is_file() || !has_extension(&path, "md") {
             continue;
         }
         files.push(ImportFile {
