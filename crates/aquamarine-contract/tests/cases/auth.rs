@@ -29,6 +29,17 @@ pub const CASES: &[Case] = &[
     case("auth/session-destroy", session_destroy),
     case("auth/profile-create", profile_create),
     case("auth/accounts-create-and-destroy", accounts),
+    case(
+        "auth/session-code-refuses-bad-addresses",
+        session_code_invalid,
+    ),
+    case("auth/session-github-device-not-set-up", github_device),
+    case(
+        "auth/session-github-web-token-hands-over-once",
+        github_web_handover,
+    ),
+    case("auth/profile-checks-and-invitations", profile_rules),
+    case("auth/accounts-guard-live-publications", accounts_guard),
 ];
 
 fn health(env: &Env) -> Outcome {
@@ -267,6 +278,97 @@ fn session_create(env: &Env) -> Outcome {
         .refused(401, "That code has expired. Request a new one.")
 }
 
+fn session_code_invalid(env: &Env) -> Outcome {
+    let body = json!({ "email_address": "not an address" });
+    env.call("POST", "/session/code", None, None, Body::Json(&body))?
+        .refused(422, "That email address does not look right.")?;
+    // Rails' test environment renders the 400 as its debug page, so only
+    // the status is compared.
+    env.call("POST", "/session/code", None, None, Body::Json(&json!({})))?
+        .status(400)
+}
+
+fn github_device(env: &Env) -> Outcome {
+    env.call("POST", "/session/github/device", None, None, Body::None)?
+        .refused(422, "GitHub sign-in is not set up on this server.")?;
+    env.call(
+        "POST",
+        "/session/github/token",
+        None,
+        None,
+        Body::Json(&json!({})),
+    )?
+    .status(400)?;
+    let body = json!({ "device_code": "abc" });
+    env.call(
+        "POST",
+        "/session/github/token",
+        None,
+        None,
+        Body::Json(&body),
+    )?
+    .refused(401, "GitHub sign-in is not set up on this server.")
+}
+
+/// Pending sign-ins as the browser leaves them: unfinished, failed, or
+/// finished with a device session.
+fn github_web_handover(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let pending = |code: &str, error: Option<&str>, session: Option<Uuid>| {
+        env.exec(
+            sqlx::query("INSERT INTO pending_sign_ins (code, error, session_id, expires_at, created_at, updated_at) VALUES ($1, $2, $3, now() + interval '10 minutes', now(), now())")
+                .bind(code.to_string())
+                .bind(error.map(str::to_string))
+                .bind(session),
+        )
+    };
+    let poll = |code: &str| {
+        let body = json!({ "code": code });
+        env.call(
+            "POST",
+            "/session/github/web/token",
+            None,
+            None,
+            Body::Json(&body),
+        )
+    };
+    let expired = "That sign-in has expired. Try again.";
+    let tag = Uuid::new_v4().simple().to_string();
+
+    let waiting = format!("wait-{tag}");
+    pending(&waiting, None, None)?;
+    let resp = poll(&waiting)?;
+    resp.status(202)?;
+    resp.same("", json!({ "status": "pending" }))?;
+    poll(&waiting)?.status(202)?;
+
+    let failed = format!("fail-{tag}");
+    pending(&failed, Some("GitHub did not accept the sign-in."), None)?;
+    poll(&failed)?.refused(401, "GitHub did not accept the sign-in.")?;
+    poll(&failed)?.refused(401, expired)?;
+
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
+    let session = env.insert(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, created_at, updated_at) VALUES ($1, $2, 'device', 'Laptop', now(), now()) RETURNING id")
+            .bind(ws.identity_id)
+            .bind(token.clone()),
+    )?;
+    let done = format!("done-{tag}");
+    pending(&done, None, Some(session))?;
+    let resp = poll(&done)?;
+    resp.status(201)?;
+    resp.same(
+        "",
+        json!({
+            "token": token,
+            "user": { "id": ws.user_id.to_string(), "name": "Kim" },
+            "accounts": [{ "id": ws.account(), "name": "Kim's workspace" }],
+        }),
+    )?;
+    poll(&done)?.refused(401, expired)?;
+    poll("")?.status(400)
+}
+
 fn github_web(env: &Env) -> Outcome {
     let body = json!({ "device_name": "Phone" });
     let resp = env.call("POST", "/session/github/web", None, None, Body::Json(&body))?;
@@ -307,6 +409,87 @@ fn profile_create(env: &Env) -> Outcome {
     me.same("/account/preferences/timezone", json!("Europe/London"))?;
     env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?
         .refused(409, "profile already set up")
+}
+
+fn profile_rules(env: &Env) -> Outcome {
+    let (identity, _, email, token) = env.identity("invitee", None)?;
+    let scoped = env.session(identity, Some(&["write:workspace"]), None)?;
+    let body = json!({ "name": "Ines", "timezone": "Europe/Paris" });
+    env.call("POST", "/profile", Some(&scoped), None, Body::Json(&body))?
+        .refused(403, "this token cannot use profiles")?;
+    let blank = json!({ "name": " ", "timezone": "UTC" });
+    env.call("POST", "/profile", Some(&token), None, Body::Json(&blank))?
+        .refused(422, "Name can't be blank")?;
+
+    // An invitation waiting for the address is accepted with the profile.
+    let host = env.workspace()?;
+    env.exec(
+        sqlx::query("INSERT INTO invitations (account_id, email_address, token, created_at, updated_at) VALUES ($1, $2, $3, now(), now())")
+            .bind(host.account_id)
+            .bind(email)
+            .bind(Uuid::new_v4().simple().to_string()),
+    )?;
+    let body = json!({ "name": "Ines", "timezone": "CEST" });
+    let resp = env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?;
+    resp.status(201)?;
+    let mut names = resp.pluck("/accounts", "name");
+    names.sort_by_key(|v| v.to_string());
+    if names != vec![json!("Ines's workspace"), json!("Kim's workspace")] {
+        return Err(format!("profile accounts: {names:?}"));
+    }
+    // A timezone ActiveSupport does not know becomes UTC.
+    let own = resp
+        .pluck("/accounts", "id")
+        .into_iter()
+        .find(|id| *id != json!(host.account()))
+        .ok_or("no own workspace")?;
+    let me = env.call("GET", "/me", Some(&token), own.as_str(), Body::None)?;
+    me.same("/account/preferences/timezone", json!("UTC"))
+}
+
+fn accounts_guard(env: &Env) -> Outcome {
+    let (_, _, _, newcomer) = env.identity("noprofile", None)?;
+    let body = json!({ "name": "Side" });
+    env.call(
+        "POST",
+        "/accounts",
+        Some(&newcomer),
+        None,
+        Body::Json(&body),
+    )?
+    .refused(403, "profile incomplete")?;
+    let ws = env.workspace()?;
+    ws.post("/accounts", json!({ "name": "" }))?
+        .refused(422, "Name can't be blank")?;
+    let side = ws.create("/accounts", json!({ "name": "Side" }))?;
+    ws.delete(&format!("/accounts/{}", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+
+    let side_id: Uuid = side.parse().map_err(|_| "bad id")?;
+    let page = env.insert(
+        sqlx::query("INSERT INTO pages (account_id, title, body, created_at, updated_at) VALUES ($1, 'Garden', '', now(), now()) RETURNING id")
+            .bind(side_id),
+    )?;
+    let slug = format!("garden-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    env.exec(
+        sqlx::query("INSERT INTO publications (account_id, page_id, slug, author_name, title, edited_at, published_at, created_at, updated_at) VALUES ($1, $2, $3, 'Kim', 'Garden', now(), now(), now(), now())")
+            .bind(side_id)
+            .bind(page)
+            .bind(slug.clone()),
+    )?;
+    let resp = ws.delete(&format!("/accounts/{side}"))?;
+    resp.refused(409, "This takes a published page offline.")?;
+    resp.same("/publications/0/path", json!(format!("/p/{slug}")))?;
+    resp.same("/linked_from", json!([]))?;
+    ws.delete_with(
+        &format!("/accounts/{side}"),
+        json!({ "confirm_takedown": "1" }),
+    )?
+    .status(204)?;
+    ws.get("/me")?.same(
+        "/accounts",
+        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+    )
 }
 
 fn accounts(env: &Env) -> Outcome {

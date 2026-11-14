@@ -1,0 +1,730 @@
+//! `/session` (`Api::V1::SessionsController`): native clients sign in with
+//! an emailed code, GitHub's device flow or GitHub in the system browser,
+//! and get a device token. `MagicLinkMailer.sign_in`, which Rails sends for
+//! `POST /session/code`, is not ported yet (see docs/server-routes.md).
+use std::time::Duration;
+
+use aquamarine_core::api::AccountRef;
+use aquamarine_core::api::session::{GithubWebStarted, SignInPending, SignedIn, UserRef};
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use chrono::TimeDelta;
+use regex::Regex;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::auth::{self, Controller, Rule, Signed, Visitor};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub struct SessionsController;
+
+impl Controller for SessionsController {
+    const PATH: &'static str = "sessions";
+    const READ: Rule = Rule::All(&[]);
+    const WRITE: Rule = Rule::All(&[]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/session", post(create).delete(destroy))
+        .route("/session/code", post(code))
+        .route("/session/github/device", post(github_device))
+        .route("/session/github/token", post(github_token))
+        .route("/session/github/web", post(github_web))
+        .route("/session/github/web/token", post(github_web_token))
+}
+
+const MAGIC_LINK_LIFETIME: TimeDelta = TimeDelta::minutes(15);
+const PENDING_LIFETIME: TimeDelta = TimeDelta::minutes(10);
+
+/// The controller's two `rate_limit`s, each with its own counter.
+enum Limit {
+    SignIn,
+    GithubPoll,
+}
+
+/// `head :too_many_requests` when the request is over its limit.
+fn limited(state: &AppState, visitor: &Visitor, limit: Limit) -> Option<Response> {
+    let (name, to, within) = match limit {
+        Limit::SignIn => ("sign_in", 10, Duration::from_secs(180)),
+        Limit::GithubPoll => ("github_poll", 30, Duration::from_secs(60)),
+    };
+    state
+        .rate_limits
+        .exceeded(name, visitor.ip, to, within)
+        .then(|| StatusCode::TOO_MANY_REQUESTS.into_response())
+}
+
+/// `params.require(key)`: present, or `false`; otherwise
+/// `ActionController::ParameterMissing`, which renders 400.
+fn require<'a>(params: &'a Params, key: &str) -> Result<&'a Value, ApiError> {
+    params
+        .get(key)
+        .filter(|v| params::present(v) || **v == Value::Bool(false))
+        .ok_or_else(|| {
+            ApiError::with(
+                StatusCode::BAD_REQUEST,
+                json!({ "status": 400, "error": "Bad Request" }),
+            )
+        })
+}
+
+/// `URI::MailTo::EMAIL_REGEXP`.
+pub(crate) fn valid_email(email: &str) -> bool {
+    Regex::new(
+        r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$",
+    )
+    .expect("a valid pattern")
+    .is_match(email)
+}
+
+/// `Identity`'s `normalizes :email_address`.
+pub(crate) fn normalize_email(email: &str) -> String {
+    params::strip(email).to_lowercase()
+}
+
+/// `Aquamarine.mail_configured?` as development and test answer it: true.
+/// Production needs `AQUAMARINE_SMTP_ADDRESS`, which matters once the
+/// mailer is ported.
+fn mail_configured() -> bool {
+    true
+}
+
+/// `POST /session/code`: emails a sign-in code, making the identity for a
+/// new address.
+async fn code(
+    visitor: Visitor,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::SignIn) {
+        return Ok(refused);
+    }
+    let params = params?;
+    if !mail_configured() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Emailed codes are not set up on this server.",
+        ));
+    }
+    let email = normalize_email(&params::to_s(require(&params, "email_address")?));
+    let mut tx = state.pool.begin().await?;
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM identities WHERE email_address = $1")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let identity = match found {
+        Some(id) => id,
+        None => {
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM identities WHERE lower(email_address) = lower($1))",
+            )
+            .bind(&email)
+            .fetch_one(&mut *tx)
+            .await?;
+            if taken || !valid_email(&email) {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "That email address does not look right.",
+                ));
+            }
+            let now = time::now();
+            sqlx::query_scalar(
+                "INSERT INTO identities (email_address, created_at, updated_at) \
+                 VALUES ($1, $2, $2) RETURNING id",
+            )
+            .bind(&email)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?
+        }
+    };
+    let now = time::now();
+    sqlx::query(
+        "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
+         VALUES ($1, $2, 'sign_in', $3, $4, $4)",
+    )
+    .bind(identity)
+    .bind(auth::random_alphanumeric(8).to_uppercase())
+    .bind(now + MAGIC_LINK_LIFETIME)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+/// `POST /session`: an emailed code, once and before it expires, becomes a
+/// device token.
+async fn create(
+    visitor: Visitor,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::SignIn) {
+        return Ok(refused);
+    }
+    let params = params?;
+    let expired = || {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "That code has expired. Request a new one.",
+        )
+    };
+    let code = params
+        .get("code")
+        .filter(|v| params::present(v))
+        .ok_or_else(expired)?;
+    let code = params::strip(&params::to_s(code)).to_uppercase();
+    let mut tx = state.pool.begin().await?;
+    let now = time::now();
+    let identity: Uuid = sqlx::query_scalar(
+        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
+         WHERE code = $1 AND used_at IS NULL AND expires_at > $2 RETURNING identity_id",
+    )
+    .bind(&code)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(expired)?;
+    let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
+    tx.commit().await?;
+    Ok(response)
+}
+
+/// `identity.sessions.create!(kind: "device", ...)` named after
+/// `device_name`, answered as the new token.
+async fn issue_device_token(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    params: &Params,
+    visitor: &Visitor,
+) -> Result<Response, ApiError> {
+    let name = device_name(params).unwrap_or_else(|| "Device".into());
+    let token = auth::random_base58(36);
+    let now = time::now();
+    let session: Uuid = sqlx::query_scalar(
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6) RETURNING id",
+    )
+    .bind(identity)
+    .bind(&token)
+    .bind(name)
+    .bind(&visitor.user_agent)
+    .bind(visitor.ip.map(|ip| ip.to_string()))
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    render_device_token(conn, session).await
+}
+
+/// `params[:device_name].presence`.
+fn device_name(params: &Params) -> Option<String> {
+    params
+        .get("device_name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+}
+
+/// The device token with the person's user and workspaces, oldest first.
+async fn render_device_token(conn: &mut PgConnection, session: Uuid) -> Result<Response, ApiError> {
+    let row = sqlx::query(
+        "SELECT s.token, u.id AS user_id, u.name FROM sessions s \
+         LEFT JOIN users u ON u.identity_id = s.identity_id WHERE s.id = $1",
+    )
+    .bind(session)
+    .fetch_one(&mut *conn)
+    .await?;
+    let user = match row.try_get::<Option<Uuid>, _>("user_id")? {
+        Some(id) => Some(UserRef {
+            id: id.to_string(),
+            name: row.try_get("name")?,
+        }),
+        None => None,
+    };
+    let accounts = match &user {
+        Some(user) => accounts_of(conn, &user.id).await?,
+        None => Vec::new(),
+    };
+    let body = SignedIn {
+        token: row.try_get("token")?,
+        user,
+        accounts,
+    };
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// `user.accounts.order(:created_at)`.
+pub(crate) async fn accounts_of(
+    conn: &mut PgConnection,
+    user: &str,
+) -> Result<Vec<AccountRef>, ApiError> {
+    let user = Uuid::parse_str(user).map_err(|_| ApiError::not_found())?;
+    let rows = sqlx::query(
+        "SELECT a.id, a.name FROM accounts a JOIN memberships m ON m.account_id = a.id \
+         WHERE m.user_id = $1 ORDER BY a.created_at",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(AccountRef {
+                id: row.try_get::<Uuid, _>("id")?.to_string(),
+                name: row.try_get("name")?,
+            })
+        })
+        .collect::<Result<_, sqlx::Error>>()
+        .map_err(ApiError::from)
+}
+
+/// `DELETE /session`: signs this token out. Any scope may.
+async fn destroy(
+    ctx: Signed<SessionsController>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    sqlx::query("DELETE FROM sessions WHERE id = $1")
+        .bind(ctx.session.id)
+        .execute(&state.pool)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /session/github/web`: the client opens `url`, the browser signs
+/// in with GitHub, and the client polls `/session/github/web/token` with
+/// `code`.
+async fn github_web(
+    visitor: Visitor,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::SignIn) {
+        return Ok(refused);
+    }
+    let params = params?;
+    if github::credentials().is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            github::NOT_SET_UP,
+        ));
+    }
+    let code = auth::random_urlsafe(32);
+    let now = time::now();
+    sqlx::query(
+        "INSERT INTO pending_sign_ins (code, device_name, expires_at, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4)",
+    )
+    .bind(&code)
+    .bind(device_name(&params))
+    .bind(now + PENDING_LIFETIME)
+    .bind(now)
+    .execute(&state.pool)
+    .await?;
+    let url = format!(
+        "{}/session/github/start?code={code}",
+        super::pages::origin()
+    );
+    Ok((StatusCode::CREATED, Json(GithubWebStarted { code, url })).into_response())
+}
+
+/// `POST /session/github/web/token`: 202 until the browser has finished;
+/// the token, or what went wrong, is handed over once.
+async fn github_web_token(
+    visitor: Visitor,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::GithubPoll) {
+        return Ok(refused);
+    }
+    let params = params?;
+    let code = params::to_s(require(&params, "code")?);
+    let mut tx = state.pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT id, session_id, error FROM pending_sign_ins \
+         WHERE code = $1 AND expires_at > $2 FOR UPDATE",
+    )
+    .bind(&code)
+    .bind(time::now())
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "That sign-in has expired. Try again.",
+        )
+    })?;
+    let id: Uuid = row.try_get("id")?;
+    let session: Option<Uuid> = row.try_get("session_id")?;
+    let error: Option<String> = row.try_get("error")?;
+    let finished = error.as_deref().is_some_and(|e| !params::blank(e)) || session.is_some();
+    if finished {
+        sqlx::query("DELETE FROM pending_sign_ins WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let response = match (error, session) {
+        (Some(error), _) if !params::blank(&error) => {
+            tx.commit().await?;
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, error));
+        }
+        (_, None) => pending("pending"),
+        (_, Some(session)) => render_device_token(&mut tx, session).await?,
+    };
+    tx.commit().await?;
+    Ok(response)
+}
+
+fn pending(status: &str) -> Response {
+    let body = SignInPending {
+        status: status.into(),
+    };
+    (StatusCode::ACCEPTED, Json(body)).into_response()
+}
+
+/// `POST /session/github/device`: GitHub's device flow, step one.
+async fn github_device(
+    visitor: Visitor,
+    State(state): State<AppState>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::SignIn) {
+        return Ok(refused);
+    }
+    let code = github::device_code()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    Ok(Json(Value::Object(code)).into_response())
+}
+
+/// `POST /session/github/token`: polled until the person approves on
+/// GitHub (202), then the device token.
+async fn github_token(
+    visitor: Visitor,
+    State(state): State<AppState>,
+    params: Result<Params, ApiError>,
+) -> Result<Response, ApiError> {
+    if let Some(refused) = limited(&state, &visitor, Limit::GithubPoll) {
+        return Ok(refused);
+    }
+    let params = params?;
+    let device_code = params::to_s(require(&params, "device_code")?);
+    let unauthorized = |e: String| ApiError::new(StatusCode::UNAUTHORIZED, e);
+    let token = match github::device_token(device_code)
+        .await
+        .map_err(unauthorized)?
+    {
+        github::DeviceToken::Pending => return Ok(pending("pending")),
+        github::DeviceToken::SlowDown => return Ok(pending("slow_down")),
+        github::DeviceToken::Token(token) => token,
+    };
+    let account = github::account(token).await.map_err(unauthorized)?;
+    let mut tx = state.pool.begin().await?;
+    let identity = identity_for(&mut tx, &account).await?;
+    let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
+    tx.commit().await?;
+    Ok(response)
+}
+
+/// `GithubSignIn.identity_for`: the identity already linked to this GitHub
+/// account, else the one with its primary verified email, else a new one.
+async fn identity_for(
+    conn: &mut PgConnection,
+    account: &github::Account,
+) -> Result<Uuid, ApiError> {
+    let linked = sqlx::query(
+        "SELECT id, email_address, github_id, github_login FROM identities WHERE github_id = $1",
+    )
+    .bind(&account.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let email = normalize_email(&account.email);
+    let row = match linked {
+        Some(row) => Some(row),
+        None => {
+            sqlx::query("SELECT id, email_address, github_id, github_login FROM identities WHERE email_address = $1")
+                .bind(&email)
+                .fetch_optional(&mut *conn)
+                .await?
+        }
+    };
+    let now = time::now();
+    let Some(row) = row else {
+        let mut errors = Vec::new();
+        if params::blank(&email) {
+            errors.push("Email address can't be blank".to_string());
+        }
+        let taken: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM identities WHERE lower(email_address) = lower($1))",
+        )
+        .bind(&email)
+        .fetch_one(&mut *conn)
+        .await?;
+        if taken {
+            errors.push("Email address has already been taken".to_string());
+        }
+        if !valid_email(&email) {
+            errors.push("Email address is invalid".to_string());
+        }
+        if !errors.is_empty() {
+            return Err(params::invalid(&errors));
+        }
+        return Ok(sqlx::query_scalar(
+            "INSERT INTO identities (email_address, github_id, github_login, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4) RETURNING id",
+        )
+        .bind(&email)
+        .bind(&account.id)
+        .bind(&account.login)
+        .bind(now)
+        .fetch_one(&mut *conn)
+        .await?);
+    };
+    let id: Uuid = row.try_get("id")?;
+    let address: String = row.try_get("email_address")?;
+    let github_id: Option<String> = row.try_get("github_id")?;
+    let github_login: Option<String> = row.try_get("github_login")?;
+    if let Some(linked) = github_id.as_deref().filter(|g| !params::blank(g))
+        && linked != account.id
+    {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            format!(
+                "{address} is already linked to another GitHub account. Disconnect it in Settings > Profile first."
+            ),
+        ));
+    }
+    if github_id.as_deref() != Some(account.id.as_str()) || github_login != account.login {
+        if !valid_email(&address) {
+            return Err(params::invalid(&["Email address is invalid".to_string()]));
+        }
+        sqlx::query(
+            "UPDATE identities SET github_id = $2, github_login = $3, updated_at = $4 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&account.id)
+        .bind(&account.login)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(id)
+}
+
+/// The GitHub calls `GithubSignIn` makes, with the credentials from
+/// `AQUAMARINE_GITHUB_CLIENT_ID` and `_CLIENT_SECRET`. Errors are the
+/// messages Rails answers with.
+mod github {
+    use std::time::Duration;
+
+    use serde_json::{Map, Value};
+
+    pub const NOT_SET_UP: &str = "GitHub sign-in is not set up on this server.";
+    const SCOPE: &str = "read:user user:email";
+    const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+    pub struct Credentials {
+        client_id: String,
+    }
+
+    /// `Aquamarine.provider(:github)`: both values set and not blank. The
+    /// secret is checked here but only the web flow, not ported yet, sends
+    /// it.
+    pub fn credentials() -> Option<Credentials> {
+        let get = |key: &str| std::env::var(key).ok().filter(|v| !super::params::blank(v));
+        let client_id = get("AQUAMARINE_GITHUB_CLIENT_ID")?;
+        get("AQUAMARINE_GITHUB_CLIENT_SECRET")?;
+        Some(Credentials { client_id })
+    }
+
+    pub enum DeviceToken {
+        Token(String),
+        Pending,
+        SlowDown,
+    }
+
+    pub struct Account {
+        pub id: String,
+        pub login: Option<String>,
+        pub email: String,
+    }
+
+    /// Device flow, step one: what the person types in at
+    /// github.com/login/device.
+    pub async fn device_code() -> Result<Map<String, Value>, String> {
+        let credentials = credentials().ok_or(NOT_SET_UP)?;
+        let body = post(
+            "https://github.com/login/device/code",
+            vec![
+                ("client_id", credentials.client_id),
+                ("scope", SCOPE.into()),
+            ],
+        )
+        .await?;
+        if body.get("device_code").is_none_or(Value::is_null) {
+            return Err(failure(&body));
+        }
+        Ok([
+            "device_code",
+            "user_code",
+            "verification_uri",
+            "expires_in",
+            "interval",
+        ]
+        .iter()
+        .filter_map(|key| body.get(*key).map(|v| (key.to_string(), v.clone())))
+        .collect())
+    }
+
+    /// Device flow, step two, polled until the person has approved.
+    pub async fn device_token(device_code: String) -> Result<DeviceToken, String> {
+        let credentials = credentials().ok_or(NOT_SET_UP)?;
+        let body = post(
+            "https://github.com/login/oauth/access_token",
+            vec![
+                ("client_id", credentials.client_id),
+                ("device_code", device_code),
+                ("grant_type", DEVICE_GRANT.into()),
+            ],
+        )
+        .await?;
+        if let Some(token) = body.get("access_token").filter(|v| present(v)) {
+            return Ok(DeviceToken::Token(super::params::to_s(token)));
+        }
+        match body.get("error").and_then(Value::as_str) {
+            Some("authorization_pending") => Ok(DeviceToken::Pending),
+            Some("slow_down") => Ok(DeviceToken::SlowDown),
+            _ => Err(failure(&body)),
+        }
+    }
+
+    /// The GitHub user and its primary verified email address.
+    pub async fn account(access_token: String) -> Result<Account, String> {
+        let user = get("https://api.github.com/user", access_token.clone()).await?;
+        let emails = get("https://api.github.com/user/emails", access_token).await?;
+        let email = emails
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|e| truthy(e.get("primary")) && truthy(e.get("verified")))
+            .and_then(|e| e.get("email"))
+            .filter(|v| present(v))
+            .map(super::params::to_s)
+            .ok_or("Your GitHub account needs a verified primary email address.")?;
+        Ok(Account {
+            id: user.get("id").map(super::params::to_s).unwrap_or_default(),
+            login: user
+                .get("login")
+                .filter(|v| !v.is_null())
+                .map(super::params::to_s),
+            email,
+        })
+    }
+
+    fn present(value: &Value) -> bool {
+        super::params::present(value)
+    }
+
+    /// Ruby truthiness: anything but nil and false.
+    fn truthy(value: Option<&Value>) -> bool {
+        !matches!(value, None | Some(Value::Null) | Some(Value::Bool(false)))
+    }
+
+    fn failure(body: &Map<String, Value>) -> String {
+        let field = |key: &str| {
+            body.get(key)
+                .filter(|v| present(v))
+                .map(super::params::to_s)
+        };
+        let reason = field("error_description")
+            .or_else(|| field("error"))
+            .unwrap_or_else(|| "no response".into());
+        format!("GitHub sign-in failed: {reason}.")
+    }
+
+    fn agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(15)))
+            .build()
+            .into()
+    }
+
+    /// A form POST answered with JSON; a body that is not a JSON object
+    /// reads as empty.
+    async fn post(
+        url: &'static str,
+        form: Vec<(&'static str, String)>,
+    ) -> Result<Map<String, Value>, String> {
+        let text = tokio::task::spawn_blocking(move || {
+            let mut response = agent()
+                .post(url)
+                .header("Accept", "application/json")
+                .send_form(form.iter().map(|(k, v)| (*k, v.as_str())))?;
+            response.body_mut().read_to_string()
+        })
+        .await
+        .map_err(|e| unreachable_github(&e))?
+        .map_err(|e| unreachable_github(&e))?;
+        match serde_json::from_str(&text) {
+            Ok(Value::Object(map)) => Ok(map),
+            _ => Ok(Map::new()),
+        }
+    }
+
+    async fn get(url: &'static str, access_token: String) -> Result<Value, String> {
+        let (ok, text) = tokio::task::spawn_blocking(move || {
+            let mut response = agent()
+                .get(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("Authorization", &format!("Bearer {access_token}"))
+                .call()?;
+            let ok = response.status().is_success();
+            response.body_mut().read_to_string().map(|text| (ok, text))
+        })
+        .await
+        .map_err(|e| unreachable_github(&e))?
+        .map_err(|e| unreachable_github(&e))?;
+        if !ok {
+            return Err("GitHub did not accept the sign-in.".into());
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    fn unreachable_github(error: &dyn std::fmt::Display) -> String {
+        format!("Could not reach GitHub: {error}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Map;
+
+    use super::*;
+
+    #[test]
+    fn email_addresses_follow_uri_mailto() {
+        assert!(valid_email("kim@example.com"));
+        assert!(valid_email("k.i+m@sub.example-site.org"));
+        assert!(!valid_email("kim"));
+        assert!(!valid_email("kim@"));
+        assert!(!valid_email("kim@-example.com"));
+        assert!(!valid_email("kim @example.com"));
+        assert_eq!(normalize_email("  Kim@Example.COM \n"), "kim@example.com");
+    }
+
+    #[test]
+    fn device_names_need_to_be_present() {
+        let params = |v: Value| Params(Map::from_iter([("device_name".to_string(), v)]));
+        assert_eq!(device_name(&params(json!("Phone"))), Some("Phone".into()));
+        assert_eq!(device_name(&params(json!("  "))), None);
+        assert_eq!(device_name(&params(json!(7))), Some("7".into()));
+    }
+}

@@ -850,6 +850,24 @@ async fn create(
     Ok(json_response(StatusCode::CREATED, out))
 }
 
+/// `account.pages.create!` for pages the server makes itself.
+pub(crate) async fn create_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    title: &str,
+    icon: &str,
+    body: &str,
+    template: bool,
+) -> Result<Uuid, ApiError> {
+    let mut page = PageRow::new();
+    page.title = title.into();
+    page.icon = Some(icon.into());
+    page.body = body.into();
+    page.template = template;
+    Ok(Save::create(page).run(conn, account, changes).await?.id)
+}
+
 /// `PATCH` and `PUT /pages/:id`.
 async fn update(
     ctx: PageCtx,
@@ -956,7 +974,7 @@ struct Publication {
 }
 
 /// A publication as `Publication.guard!` lists it.
-fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
+pub(crate) fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
     let path = path(slug, host);
     let url = match host {
         Some(host) => format!("https://{host}{path}"),
@@ -968,7 +986,7 @@ fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
 /// `Aquamarine.origin`, from `AQUAMARINE_SCHEME`, `AQUAMARINE_HOST` and
 /// `AQUAMARINE_PORT` with Rails' development defaults (http, localhost,
 /// 3000). An empty port leaves it out, as production's unset port does.
-fn origin() -> String {
+pub(crate) fn origin() -> String {
     let scheme = std::env::var("AQUAMARINE_SCHEME").unwrap_or_else(|_| "http".into());
     let host = std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into());
     let port = std::env::var("AQUAMARINE_PORT").unwrap_or_else(|_| "3000".into());

@@ -277,27 +277,60 @@ async fn create(
         updated_at: now,
     };
     project.assign(&params, &mut tx, ctx.account.id).await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let project = insert(&mut tx, &mut changes, ctx.account.id, &project).await?;
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
+}
+
+/// `create!`.
+async fn insert(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    project: &Stored,
+) -> Result<Stored, ApiError> {
     project.validate()?;
     let row = sqlx::query(&format!(
         "INSERT INTO projects (account_id, name, color, keyword, page_id, position, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"
     ))
-    .bind(ctx.account.id)
+    .bind(account_id)
     .bind(&project.name)
     .bind(&project.color)
     .bind(&project.keyword)
     .bind(project.page_id)
     .bind(project.position)
-    .bind(now)
-    .fetch_one(&mut *tx)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
     .await?;
     let project = Stored::from(&row)?;
-    let mut changes = Changes::new(ctx.account.id);
     changes.created("Project", project.id);
-    let events = changes.save(&mut tx).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
-    Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
+    Ok(project)
+}
+
+/// `account.projects.create!(name:, position:)` with the column defaults.
+pub(crate) async fn create_named(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    name: &str,
+    position: i32,
+) -> Result<(), ApiError> {
+    let project = Stored {
+        id: Uuid::nil(),
+        name: Some(name.into()),
+        color: Some("blue".into()),
+        keyword: None,
+        page_id: None,
+        position,
+        archived_at: None,
+        updated_at: time::now(),
+    };
+    insert(conn, changes, account_id, &project).await?;
+    Ok(())
 }
 
 /// `PATCH` and `PUT /projects/:id`.

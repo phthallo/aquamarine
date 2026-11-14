@@ -10,6 +10,8 @@ pub const CASES: &[Case] = &[
     case("workspace/me-update", me_update),
     case("workspace/onboarding-show", onboarding_show),
     case("workspace/onboarding-update", onboarding_update),
+    case("workspace/onboarding-first-step", onboarding_first),
+    case("workspace/onboarding-validates", onboarding_invalid),
     case("workspace/today-show", today_show),
     case("workspace/search-show", search_show),
     case("workspace/report-show", report_show),
@@ -115,6 +117,72 @@ fn onboarding_update(env: &Env) -> Outcome {
     )?;
     env.expect(&resp, "onboarding_update")?;
     resp.same("/preferences/work_start", json!("08:00"))
+}
+
+/// The last step makes up to five projects, the starter content, and
+/// marks the workspace onboarded, once.
+fn onboarding_first(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1").bind(ws.account_id),
+    )?;
+    let cursor = ws.get("/me")?.at("/cursor").clone();
+    let resp = ws.put(
+        "/onboarding",
+        json!({ "step": "first", "at": "first", "starter": "1", "projects": [" Garden ", "", "A", "B", "C", "D", "E"] }),
+    )?;
+    resp.status(200)?;
+    resp.same("/done", json!(true))?;
+    resp.same("/step", json!("first"))?;
+    resp.same("/projects", json!(["Garden", "A", "B", "C", "D"]))?;
+    let pages = ws.get("/pages")?;
+    let mut titles = pages.pluck("", "title");
+    titles.sort_by_key(|v| v.to_string());
+    if titles != vec![json!("Start here"), json!("Weekly review")] {
+        return Err(format!("starter pages: {titles:?}"));
+    }
+    // Projects, then the account, then the starter records, as Rails' commit
+    // callbacks write them.
+    let ordered = env.exec(
+        sqlx::query(
+            "SELECT 1 FROM (SELECT min(id) AS first, \
+             min(id) FILTER (WHERE record_type = 'Project') AS project, \
+             min(id) FILTER (WHERE record_type = 'Account' AND action = 'updated') AS account, \
+             min(id) FILTER (WHERE record_type = 'Page') AS page \
+             FROM changes WHERE account_id = $1 AND id > $2) c \
+             WHERE project = first AND account < page",
+        )
+        .bind(ws.account_id)
+        .bind(cursor.as_i64().unwrap_or(0)),
+    )?;
+    if ordered != 1 {
+        return Err("change rows are not projects, account, starter content".into());
+    }
+    // Done once: a second "first" step adds nothing.
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "first", "projects": ["Again"] }),
+    )?
+    .same("/projects", json!(["Garden", "A", "B", "C", "D"]))
+}
+
+fn onboarding_invalid(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/onboarding", json!({ "at": "nowhere" }))?
+        .refused(422, "Onboarding step is not included in the list")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "workday", "preferences": { "work_start": "9am", "timezone": "Mars/Olympus" } }),
+    )?
+    .refused(422, "Timezone is not included in the list and Work start is invalid")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "step": "look", "preferences": { "theme": "dark", "theme_tokens": { "accent": "#123456" }, "accent": "rose" } }),
+    )?
+    .same("/preferences/theme", json!("dark"))?;
+    // `accent` is not a look step preference.
+    ws.get("/me")?
+        .same("/account/preferences/accent", json!("blue"))
 }
 
 fn today_show(env: &Env) -> Outcome {

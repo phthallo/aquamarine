@@ -614,6 +614,46 @@ async fn save(
     Ok(id)
 }
 
+/// `account.routines.create!` and then `routine.steps.create!` for each
+/// `(name, estimated_seconds)`, for routines the server makes itself.
+pub(crate) async fn create_routine(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    name: &str,
+    icon: &str,
+    color: &str,
+    days: &[&str],
+    steps: &[(&str, i64)],
+) -> Result<Uuid, ApiError> {
+    let routine = Routine {
+        id: Uuid::nil(),
+        name: Some(name.into()),
+        icon: Some(icon.into()),
+        color: Some(color.into()),
+        finish_by: None,
+        days: days.iter().map(|d| Some(d.to_string())).collect(),
+        position: 0,
+        halfway_cue: true,
+        sound: true,
+        archived_at: None,
+        updated_at: time::now(),
+    };
+    let edits: Vec<Edit> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, (name, seconds))| {
+            let mut edit = Edit::new();
+            edit.step.name = Some(name.to_string());
+            edit.step.estimated_seconds = Some(*seconds);
+            edit.estimate = Some(Value::from(*seconds));
+            edit.step.position = i as i64;
+            edit
+        })
+        .collect();
+    save(conn, changes, account_id, None, &routine, &edits).await
+}
+
 /// Steps go with their step runs (`dependent: :destroy`).
 async fn destroy_steps(
     conn: &mut PgConnection,

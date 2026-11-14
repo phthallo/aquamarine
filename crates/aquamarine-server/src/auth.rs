@@ -93,6 +93,31 @@ impl Throttle {
     }
 }
 
+/// Rails' `rate_limit`: requests counted per limit name and address in a
+/// window that opens with the first one (`cache.increment` with
+/// `expires_in`). In memory, like [`Throttle`].
+#[derive(Default)]
+pub struct RateLimits {
+    counts: Mutex<HashMap<(&'static str, Option<IpAddr>), (u32, Instant)>>,
+}
+
+impl RateLimits {
+    /// Counts this request; true when it is over `to` in `within`.
+    pub fn exceeded(
+        &self,
+        name: &'static str,
+        ip: Option<IpAddr>,
+        to: u32,
+        within: Duration,
+    ) -> bool {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        counts.retain(|(limit, _), (_, since)| *limit != name || since.elapsed() < within);
+        let entry = counts.entry((name, ip)).or_insert((0, Instant::now()));
+        entry.0 += 1;
+        entry.0 > to
+    }
+}
+
 pub struct Session {
     pub id: Uuid,
     pub identity_id: Uuid,
@@ -165,34 +190,10 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        if parts.uri.query().is_some_and(|q| q.contains("aqm_")) {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "send the token in the Authorization header, not the URL",
-            ));
-        }
-        let ip = parts
-            .extensions
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ConnectInfo(addr)| addr.ip());
-        let session = authenticate(parts, state, ip).await?;
-
-        let row = sqlx::query(
-            "SELECT i.email_address, u.id AS user_id, u.name, u.ai_enabled FROM identities i \
-             LEFT JOIN users u ON u.identity_id = i.id WHERE i.id = $1",
-        )
-        .bind(session.identity_id)
-        .fetch_one(&state.pool)
-        .await?;
-        let email_address: String = row.try_get("email_address")?;
-        let Some(user_id) = row.try_get::<Option<Uuid>, _>("user_id")? else {
-            return Err(ApiError::forbidden("profile incomplete"));
-        };
-        let user = User {
-            id: user_id,
-            name: row.try_get("name")?,
-            ai_enabled: row.try_get("ai_enabled")?,
-        };
+        refuse_token_in_query(parts)?;
+        let session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
 
         let requested = requested_account(parts);
         let account = workspace_for(&state.pool, &session, user.id, requested.as_deref())
@@ -213,6 +214,135 @@ impl<C: Controller> FromRequestParts<AppState> for Ctx<C> {
             zone,
             controller: PhantomData,
         })
+    }
+}
+
+/// A signed-in request to a controller that skips `set_account` (signing
+/// out, the profile, workspaces): the session and its user, if the identity
+/// has one yet, after the scope check.
+pub struct Signed<C> {
+    pub session: Session,
+    pub email_address: String,
+    pub user: Option<User>,
+    controller: PhantomData<C>,
+}
+
+impl<C: Controller> FromRequestParts<AppState> for Signed<C> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        refuse_token_in_query(parts)?;
+        let session = authenticate(parts, state, remote_ip(parts)).await?;
+        let (email_address, user) = identity_user(&state.pool, session.identity_id).await?;
+        require_scope::<C>(&session, &parts.method)?;
+        Ok(Self {
+            session,
+            email_address,
+            user,
+            controller: PhantomData,
+        })
+    }
+}
+
+/// A request to an action that allows unauthenticated access. Rails still
+/// resumes any session it carries, which marks the session used and counts
+/// a failed aqm_ token, but the action does not use it.
+pub struct Visitor {
+    pub ip: Option<IpAddr>,
+    pub user_agent: Option<String>,
+}
+
+impl FromRequestParts<AppState> for Visitor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        refuse_token_in_query(parts)?;
+        let ip = remote_ip(parts);
+        let _ = authenticate(parts, state, ip).await;
+        let user_agent = parts
+            .headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        Ok(Self { ip, user_agent })
+    }
+}
+
+/// A key-carrying token in a URL ends up in proxy and browser logs, so it is
+/// refused before it is checked.
+fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
+    if parts.uri.query().is_some_and(|q| q.contains("aqm_")) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "send the token in the Authorization header, not the URL",
+        ));
+    }
+    Ok(())
+}
+
+/// The identity's email address and its user, `None` before the profile
+/// is set up.
+async fn identity_user(
+    pool: &PgPool,
+    identity_id: Uuid,
+) -> Result<(String, Option<User>), ApiError> {
+    let row = sqlx::query(
+        "SELECT i.email_address, u.id AS user_id, u.name, u.ai_enabled FROM identities i \
+         LEFT JOIN users u ON u.identity_id = i.id WHERE i.id = $1",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await?;
+    let user = match row.try_get::<Option<Uuid>, _>("user_id")? {
+        Some(id) => Some(User {
+            id,
+            name: row.try_get("name")?,
+            ai_enabled: row.try_get("ai_enabled")?,
+        }),
+        None => None,
+    };
+    Ok((row.try_get("email_address")?, user))
+}
+
+/// `ActionDispatch::RemoteIp` with Rails' default trusted proxies: the
+/// nearest address in `X-Forwarded-For` and `Client-Ip` that is not a
+/// proxy, else the farthest one, else the peer. Rails' spoofing check, which
+/// raises when the two headers disagree, is not ported.
+pub fn remote_ip(parts: &Parts) -> Option<IpAddr> {
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    let header_ips = |name: &str| -> Vec<IpAddr> {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| {
+                v.split([',', ' ', '\t'])
+                    .filter_map(|ip| ip.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut ips: Vec<IpAddr> = header_ips("x-forwarded-for").into_iter().rev().collect();
+    ips.extend(header_ips("client-ip").into_iter().rev());
+    ips.iter()
+        .chain(peer.iter())
+        .find(|ip| !trusted_proxy(ip))
+        .or(ips.last())
+        .copied()
+        .or(peer)
+}
+
+/// `ActionDispatch::RemoteIp::TRUSTED_PROXIES`.
+fn trusted_proxy(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
     }
 }
 
@@ -453,6 +583,48 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
             }
         }
     }
+}
+
+/// `SecureRandom.base58(len)`, as `has_secure_token` makes tokens.
+pub fn random_base58(len: usize) -> String {
+    random_from(
+        b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz",
+        len,
+    )
+}
+
+/// `SecureRandom.alphanumeric(len)`.
+pub fn random_alphanumeric(len: usize) -> String {
+    random_from(
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        len,
+    )
+}
+
+/// `SecureRandom.urlsafe_base64(bytes)`, unpadded.
+pub fn random_urlsafe(bytes: usize) -> String {
+    URL_SAFE_NO_PAD.encode(random_bytes(bytes))
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    getrandom::getrandom(&mut bytes).expect("the system random source failed");
+    bytes
+}
+
+/// Uniform picks from `alphabet`: bytes past the last whole multiple of its
+/// length are drawn again.
+fn random_from(alphabet: &[u8], len: usize) -> String {
+    let limit = 256 - 256 % alphabet.len();
+    let mut out = String::with_capacity(len);
+    while out.len() < len {
+        for byte in random_bytes(len) {
+            if usize::from(byte) < limit && out.len() < len {
+                out.push(char::from(alphabet[usize::from(byte) % alphabet.len()]));
+            }
+        }
+    }
+    out
 }
 
 fn hex(bytes: &[u8]) -> String {

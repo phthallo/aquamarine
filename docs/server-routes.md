@@ -118,21 +118,42 @@ rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
 Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
 `auth/session-github-web`, `auth/session-github-web-token`,
 `auth/profile-create`, `auth/profile-incomplete`,
-`auth/accounts-create-and-destroy`, `workspace/onboarding-show`,
-`workspace/onboarding-update`.
+`auth/accounts-create-and-destroy`, `auth/session-code-refuses-bad-addresses`,
+`auth/session-github-device-not-set-up`,
+`auth/session-github-web-token-hands-over-once`,
+`auth/profile-checks-and-invitations`, `auth/accounts-guard-live-publications`,
+`workspace/onboarding-show`, `workspace/onboarding-update`,
+`workspace/onboarding-first-step`, `workspace/onboarding-validates`.
 
-- [ ] POST /api/v1/session
-- [ ] DELETE /api/v1/session
-- [ ] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`)
-- [ ] POST /api/v1/session/github/device (calls GitHub through `GithubSignIn`)
-- [ ] POST /api/v1/session/github/token (calls GitHub)
-- [ ] POST /api/v1/session/github/web (calls GitHub)
-- [ ] POST /api/v1/session/github/web/token (calls GitHub)
-- [ ] POST /api/v1/profile
-- [ ] POST /api/v1/accounts
-- [ ] DELETE /api/v1/accounts/:id
-- [ ] GET /api/v1/onboarding
-- [ ] PATCH /api/v1/onboarding
+- [x] POST /api/v1/session
+- [x] DELETE /api/v1/session
+- [x] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [x] POST /api/v1/session/github/device (calls GitHub through `GithubSignIn`)
+- [x] POST /api/v1/session/github/token (calls GitHub)
+- [x] POST /api/v1/session/github/web
+- [x] POST /api/v1/session/github/web/token
+- [x] POST /api/v1/profile
+- [x] POST /api/v1/accounts
+- [x] DELETE /api/v1/accounts/:id
+- [x] GET /api/v1/onboarding
+- [x] PATCH and PUT /api/v1/onboarding
+
+The `rate_limit`s (10 sign-in requests per 3 minutes and 30 GitHub polls per
+minute, per address) are kept in memory, so a restart clears them, as
+clearing Rails' cache does. Rails' test environment does not count, so
+running the contract suite against the Rust server more than once in 3
+minutes can answer 429 to the sign-in cases. `Aquamarine.mail_configured?`
+answers true, as it does outside production.
+
+Side effects not yet ported:
+
+- `MagicLinkMailer.sign_in` (`deliver_later`) from POST /session/code. The
+  magic link row is written, but no mail is sent.
+- `Integrations::PushJob` (`Synced`) for the projects, tasks and pages the
+  onboarding "first" step makes. Their webhooks are sent through
+  `webhooks.rs`.
+- The GitHub device flow is ported but has no contract case beyond "not set
+  up": the suite has no GitHub stand-in.
 
 ### Unit 3: Passkeys and devices
 

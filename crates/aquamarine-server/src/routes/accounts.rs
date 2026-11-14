@@ -1,0 +1,372 @@
+//! `/profile` and `/accounts` (`Api::V1::ProfilesController` and
+//! `Api::V1::AccountsController`): the first sign-in's user and personal
+//! workspace, more workspaces, and deleting one.
+use aquamarine_core::api::AccountRef;
+use aquamarine_core::api::session::{Profile, UserRef};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::pages::link;
+use super::sessions::accounts_of;
+use crate::auth::{Controller, Rule, Signed};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, preferences, time, zones};
+
+pub struct ProfilesController;
+
+impl Controller for ProfilesController {
+    const PATH: &'static str = "profiles";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub struct AccountsController;
+
+impl Controller for AccountsController {
+    const PATH: &'static str = "accounts";
+    const READ: Rule = Rule::All(&["read:workspace"]);
+    const WRITE: Rule = Rule::All(&["write:workspace"]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/profile", post(create_profile))
+        .route("/accounts", post(create))
+        .route("/accounts/{id}", delete(destroy))
+}
+
+const OWNER: i32 = 2;
+const MEMBER: i32 = 0;
+
+/// `POST /profile` (`User.set_up!`): the user, their personal workspace,
+/// and the workspaces of invitations waiting for the email address. A
+/// timezone ActiveSupport does not know becomes UTC.
+async fn create_profile(
+    ctx: Signed<ProfilesController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    if ctx.user.is_some() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "profile already set up",
+        ));
+    }
+    let name = params.text("name");
+    let timezone = params.text("timezone");
+    let timezone = if zones::known(&timezone) {
+        timezone
+    } else {
+        "UTC".to_string()
+    };
+    let mut errors = Vec::new();
+    if params::blank(&name) {
+        errors.push("Name can't be blank".to_string());
+    }
+    if name.chars().count() > 80 {
+        errors.push("Name is too long (maximum is 80 characters)".to_string());
+    }
+    if !zones::valid(&timezone) {
+        errors.push("Timezone is not included in the list".to_string());
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let mut tx = state.pool.begin().await?;
+    let now = time::now();
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (identity_id, name, timezone, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4) RETURNING id",
+    )
+    .bind(ctx.session.identity_id)
+    .bind(&name)
+    .bind(&timezone)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    create_account(&mut tx, &format!("{name}'s workspace"), &timezone, user).await?;
+    let invitations: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, account_id FROM invitations \
+         WHERE accepted_at IS NULL AND email_address = $1 ORDER BY id",
+    )
+    .bind(&ctx.email_address)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (invitation, account) in invitations {
+        add_member(&mut tx, account, user, MEMBER).await?;
+        let now = time::now();
+        sqlx::query("UPDATE invitations SET accepted_at = $2, updated_at = $2 WHERE id = $1")
+            .bind(invitation)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let accounts = accounts_of(&mut tx, &user.to_string()).await?;
+    tx.commit().await?;
+    let body = Profile {
+        user: UserRef {
+            id: user.to_string(),
+            name,
+        },
+        accounts,
+    };
+    Ok((StatusCode::CREATED, Json(body)).into_response())
+}
+
+/// `POST /accounts`: a workspace in the user's timezone, which they own.
+async fn create(
+    ctx: Signed<AccountsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let user = ctx
+        .user
+        .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    let mut tx = state.pool.begin().await?;
+    let timezone: String = sqlx::query_scalar("SELECT timezone FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let account = create_account(&mut tx, &params.text("name"), &timezone, user.id).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(account)).into_response())
+}
+
+/// `Account.new(name:, timezone:).save!` and `add_member(user, role: :owner)`.
+async fn create_account(
+    conn: &mut PgConnection,
+    name: &str,
+    timezone: &str,
+    owner: Uuid,
+) -> Result<AccountRef, ApiError> {
+    let mut stored = json!({});
+    preferences::write(&mut stored, "timezone", Value::String(timezone.into()));
+    let mut errors = preferences::errors(&stored);
+    errors.extend(account_errors(name));
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounts (name, preferences, created_at, updated_at) \
+         VALUES ($1, $2, $3, $3) RETURNING id",
+    )
+    .bind(name)
+    .bind(&stored)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    add_member(conn, id, owner, OWNER).await?;
+    Ok(AccountRef {
+        id: id.to_string(),
+        name: name.into(),
+    })
+}
+
+/// `Account`'s own validations of its name, after the preferences'.
+pub(crate) fn account_errors(name: &str) -> Vec<String> {
+    let mut errors = Vec::new();
+    if params::blank(name) {
+        errors.push("Name can't be blank".to_string());
+    }
+    if name.chars().count() > 100 {
+        errors.push("Name is too long (maximum is 100 characters)".to_string());
+    }
+    errors
+}
+
+/// `Account#add_member`: under the account's lock, the membership if there
+/// is none.
+async fn add_member(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    role: i32,
+) -> Result<(), ApiError> {
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO memberships (user_id, account_id, role, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4) ON CONFLICT (user_id, account_id) DO NOTHING",
+    )
+    .bind(user)
+    .bind(account)
+    .bind(role)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// `DELETE /accounts/:id`: the owner deletes a workspace and everything in
+/// it. Live publications go offline only with `confirm_takedown`.
+async fn destroy(
+    ctx: Signed<AccountsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    let user = ctx
+        .user
+        .ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    let account = Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?;
+    let mut tx = state.pool.begin().await?;
+    let member: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM memberships WHERE account_id = $1 AND user_id = $2)",
+    )
+    .bind(account)
+    .bind(user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !member {
+        return Err(ApiError::not_found());
+    }
+    sqlx::query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    let owner: Option<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM memberships WHERE account_id = $1 AND role = $2 ORDER BY id LIMIT 1",
+    )
+    .bind(account)
+    .bind(OWNER)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if owner != Some(user.id) {
+        return Err(ApiError::forbidden(
+            "Only the owner can delete a workspace.",
+        ));
+    }
+    let confirmed = params
+        .get("confirm_takedown")
+        .is_some_and(preferences::boolean);
+    guard(&mut tx, account, confirmed).await?;
+    delete_account(&mut tx, account).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `Publication.guard!(account.publications.to_a, confirm_takedown)`.
+async fn guard(conn: &mut PgConnection, account: Uuid, confirmed: bool) -> Result<(), ApiError> {
+    let now = time::now();
+    let live = sqlx::query(
+        "SELECT p.id, p.page_id, p.slug, p.title, d.host FROM publications p \
+         LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+         WHERE p.account_id = $1 AND p.taken_down_at IS NULL \
+         AND (p.expires_at IS NULL OR p.expires_at > $2) ORDER BY p.created_at, p.id",
+    )
+    .bind(account)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await?;
+    if live.is_empty() || confirmed {
+        return Ok(());
+    }
+    let mut ids = Vec::new();
+    let mut page_ids = Vec::new();
+    let mut publications = Vec::new();
+    for row in &live {
+        let host: Option<String> = row.try_get("host")?;
+        ids.push(row.try_get::<Uuid, _>("id")?);
+        if let Some(page) = row.try_get::<Option<Uuid>, _>("page_id")? {
+            page_ids.push(page);
+        }
+        publications.push(link(
+            row.try_get("title")?,
+            row.try_get("slug")?,
+            host.as_deref(),
+        ));
+    }
+    let rows = sqlx::query(
+        "SELECT p.slug, p.title, d.host FROM publications p \
+         LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+         WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
+         AND p.linked_page_ids && $2::uuid[] AND NOT (p.id = ANY($3)) ORDER BY p.created_at, p.id",
+    )
+    .bind(now)
+    .bind(&page_ids)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut linked_from = Vec::new();
+    for row in rows {
+        let host: Option<String> = row.try_get("host")?;
+        linked_from.push(link(
+            row.try_get("title")?,
+            row.try_get("slug")?,
+            host.as_deref(),
+        ));
+    }
+    let pages = match live.len() {
+        1 => "a published page".to_string(),
+        n => format!("{n} published pages"),
+    };
+    Err(ApiError::with(
+        StatusCode::CONFLICT,
+        json!({
+            "error": format!("This takes {pages} offline."),
+            "publications": publications,
+            "linked_from": linked_from,
+        }),
+    ))
+}
+
+/// `account.destroy!`. The records go without change rows: Rails skips
+/// "deleted" for an account that no longer exists and deletes the change
+/// log itself. Sessions and collection keys go by cascade.
+async fn delete_account(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE published_slugs SET released_at = $2 WHERE released_at IS NULL \
+         AND publication_id IN (SELECT id FROM publications WHERE account_id = $1)",
+    )
+    .bind(account)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    for table in [
+        "ai_actions",
+        "ai_runs",
+        "publications",
+        "publishing_domains",
+        "extension_records",
+        "extension_files",
+        "extension_installs",
+        "invitations",
+        "memberships",
+        "calendar_events",
+        "captures",
+        "changes",
+        "connections",
+        "focus_sessions",
+        "notifications",
+        "page_links",
+        "routine_step_runs",
+        "routine_runs",
+        "routine_steps",
+        "routines",
+        "sync_links",
+        "taggings",
+        "tags",
+        "tasks",
+        "projects",
+        "pages",
+        "webhooks",
+    ] {
+        sqlx::query(&format!("DELETE FROM {table} WHERE account_id = $1"))
+            .bind(account)
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query("DELETE FROM accounts WHERE id = $1")
+        .bind(account)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}

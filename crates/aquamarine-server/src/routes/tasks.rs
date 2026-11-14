@@ -519,6 +519,33 @@ pub(crate) async fn insert(
     Ok(saved)
 }
 
+/// `account.tasks.create!` for tasks the server makes itself.
+pub(crate) async fn create_task(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: &crate::auth::Account,
+    title: &str,
+    duration_minutes: i64,
+    page_id: Option<Uuid>,
+) -> Result<Uuid, ApiError> {
+    let ws = Ws {
+        account_id: account.id,
+        zone: time::zone(&preferences::text(&preferences::get(
+            &account.preferences,
+            "timezone",
+        ))),
+        default_minutes: preferences::integer(&preferences::get(
+            &account.preferences,
+            "default_task_minutes",
+        )),
+    };
+    let mut task = Stored::new();
+    task.f.title = Some(title.into());
+    task.f.duration_minutes = Some(duration_minutes);
+    task.f.page_id = page_id;
+    Ok(insert(conn, changes, &ws, task, None).await?.id)
+}
+
 /// `update!`: new tags replace the old ones before the task is checked;
 /// `updated_at` moves only when a column changed, and the update is
 /// logged either way.

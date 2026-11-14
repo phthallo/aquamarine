@@ -138,6 +138,130 @@ fn cast(key: &str, value: Value) -> Value {
     }
 }
 
+/// `write_preference`: stores the value cast as reading casts it.
+pub(crate) fn write(stored: &mut Value, key: &str, value: Value) {
+    if !stored.is_object() {
+        *stored = json!({});
+    }
+    if let Value::Object(map) = stored {
+        map.insert(key.to_string(), cast(key, value));
+    }
+}
+
+/// `Account::Preferences`' validations, in order, as full messages.
+pub(crate) fn errors(stored: &Value) -> Vec<String> {
+    let prefs = all(stored);
+    let text = |key: &str| prefs.get(key).map(text).unwrap_or_default();
+    let int = |key: &str| prefs.get(key).map(integer).unwrap_or_default();
+    let mut errors = Vec::new();
+    let mut add = |key: &str, message: &str| {
+        errors.push(format!("{} {message}", humanize(key)));
+    };
+    let inclusions: [(&str, &[&str]); 10] = [
+        ("theme", &["system", "light", "dark"]),
+        (
+            "accent",
+            &["blue", "teal", "green", "amber", "rose", "violet", "gray"],
+        ),
+        ("font", &["sans", "serif", "mono"]),
+        ("density", &["comfortable", "compact"]),
+        ("panels", &["flush", "rounded"]),
+        (
+            "start_page",
+            &["today", "tasks", "calendar", "pages", "routines"],
+        ),
+        (
+            "task_view",
+            &[
+                "list", "kanban", "grid", "planner", "skyline", "stream", "workload", "matrix",
+                "calendar",
+            ],
+        ),
+        ("week_start", &["monday", "sunday"]),
+        ("time_format", &["24h", "12h"]),
+        (
+            "date_format",
+            &["day_month", "month_day", "dmy", "mdy", "iso"],
+        ),
+    ];
+    for (key, allowed) in inclusions {
+        if !allowed.contains(&text(key).as_str()) {
+            add(key, "is not included in the list");
+        }
+    }
+    if !crate::zones::valid(&text("timezone")) {
+        add("timezone", "is not included in the list");
+    }
+    let clock = regex::Regex::new(r"^[0-9]{2}:[0-9]{2}$").expect("a valid pattern");
+    for key in ["work_start", "work_end"] {
+        if !clock.is_match(&text(key)) {
+            add(key, "is invalid");
+        }
+    }
+    for (key, min, max) in [
+        ("focus_minutes", 5, 240),
+        ("default_task_minutes", 5, 240),
+        ("break_minutes", 0, 60),
+        ("sync_interval_minutes", 5, 120),
+        ("double_click_ms", 150, 800),
+    ] {
+        if !(min..=max).contains(&int(key)) {
+            add(key, &format!("must be in {min}..{max}"));
+        }
+    }
+    if text("custom_css").chars().count() > 20_000 {
+        add("custom_css", "is too long (maximum is 20000 characters)");
+    }
+    let style = regex::Regex::new(r"^[a-z0-9-]{0,40}$").expect("a valid pattern");
+    if !style.is_match(&text("theme_style")) {
+        add("theme_style", "is invalid");
+    }
+    let model = text("ai_model");
+    let word = regex::Regex::new(r"^[A-Za-z0-9_.-]+$").expect("a valid pattern");
+    if !word.is_match(&model) {
+        add("ai_model", "is invalid");
+    }
+    if model.chars().count() > 80 {
+        add("ai_model", "is too long (maximum is 80 characters)");
+    }
+    for (key, max) in [
+        ("layout", 50_000),
+        ("today_dashboard", 20_000),
+        ("theme_tokens", 5_000),
+        ("themes", 200_000),
+    ] {
+        if prefs.get(key).map_or(0, json_bytes) > max {
+            add(key, "is too large");
+        }
+    }
+    errors
+}
+
+/// `to_json.bytesize`: ActiveSupport escapes `<`, `>`, `&`, U+2028 and
+/// U+2029 as `\uXXXX`, which serde_json writes as they are.
+fn json_bytes(value: &Value) -> usize {
+    let json = value.to_string();
+    let escaped: usize = json
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | '&' => 5,
+            '\u{2028}' | '\u{2029}' => 3,
+            _ => 0,
+        })
+        .sum();
+    json.len() + escaped
+}
+
+/// `human_attribute_name`.
+fn humanize(key: &str) -> String {
+    let words = key.replace('_', " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// `ActiveModel::Type::Boolean#cast`, with nil as false.
 pub(crate) fn boolean(value: &Value) -> bool {
     match value {

@@ -55,6 +55,20 @@ const MAPPING: &[(&str, &str)] = &[
     ("Chatham Is.", "Pacific/Chatham"), ("Samoa", "Pacific/Apia"),
 ];
 
+/// Whether the `timezone` validations of `User` and `Account` accept it:
+/// an ActiveSupport name or one of the IANA zones they map to.
+pub fn valid(name: &str) -> bool {
+    MAPPING
+        .iter()
+        .any(|(rails, iana)| *rails == name || *iana == name)
+}
+
+/// Whether `ActiveSupport::TimeZone[name]` finds a zone: an ActiveSupport
+/// name or any tz database identifier.
+pub fn known(name: &str) -> bool {
+    MAPPING.iter().any(|(rails, _)| *rails == name) || name.parse::<chrono_tz::Tz>().is_ok()
+}
+
 /// The IANA zone for an ActiveSupport name, or the name itself.
 pub fn iana(name: &str) -> &str {
     MAPPING
