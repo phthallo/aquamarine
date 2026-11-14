@@ -491,6 +491,8 @@ wasm now and for iOS once a Mac is available.
 - [ ] Android build, with keys in Keystore and biometric unlock. Ships
       without screen reader support until Slint's Android backend has it
       (see Web app).
+      Deferred (owner, 2026-11-14): not part of this rewrite pass; picked up
+      after Tauri is removed.
 - [ ] Web build served by the backend at `/:account/app`, with the browser
       differences listed under Web app.
 - [ ] Packaging and updates: Tauri's bundler builds deb, rpm and AppImage
