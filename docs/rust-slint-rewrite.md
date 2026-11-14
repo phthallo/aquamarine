@@ -509,20 +509,18 @@ wasm now and for iOS once a Mac is available.
 
 ## Phase 5: Rust backend (axum + sqlx)
 
+Runs alongside Phase 4 (owner, 2026-11-13). Builds still queue one at a
+time with the Slint builds.
+
 - [ ] Contract test suite at the HTTP level, built from the kept Rails tests
       and run against both backends.
-- [ ] Ownership while both backends run:
-      - Rails owns database migrations until cutover, then sqlx migrations
-        take over from the final schema.
-      - Background jobs run in Rails until the routes that enqueue them have
-        moved, then move to the Rust queue together.
-      - Both backends read the same session cookies and the same sessions,
-        so a signed-in user stays signed in whichever backend answers.
-      - A reverse proxy in front of both routes each path to the backend
-        that owns it.
-- [ ] Move routes one at a time. A route switches to Rust once its contract
-      tests pass. There is no data migration, since the schema does not
-      change.
+- [ ] Single cutover (owner, 2026-11-13; the app has no users): there are no
+      shared sessions, no reverse proxy and no route-by-route move. Routes
+      are built in Rust against the contract suite, and Rails is swapped out
+      in one step once every contract test passes. sqlx migrations start
+      from the final Rails schema, and background jobs move to the Rust
+      queue at the same time. There is no data migration, since the schema
+      does not change.
 - [ ] Replacements: webauthn gem to `webauthn-rs`; mcp gem to `rmcp`;
       solid_queue to a Postgres-backed queue; anthropic gem to plain HTTP
       (there is no official Rust SDK); Google Calendar and Slack to
