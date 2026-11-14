@@ -440,7 +440,7 @@ fn events(rows: &[PgRow]) -> Result<Vec<Event>, sqlx::Error> {
 
 /// The extension an extension's own token makes and changes events as.
 fn token_extension(ctx: &EventCtx) -> Option<String> {
-    ctx.session.extension_id().map(str::to_string)
+    ctx.session.token_extension_id().map(str::to_string)
 }
 
 /// `writable_events.find(id)`: an extension's token reaches only its own.

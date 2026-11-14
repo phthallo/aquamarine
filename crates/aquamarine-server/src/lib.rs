@@ -18,8 +18,12 @@ mod outbound;
 mod params;
 mod preferences;
 mod routes;
+mod site;
 mod tags;
 mod time;
+mod token;
+mod verifier;
+mod webauthn;
 mod webhooks;
 mod zones;
 
@@ -54,6 +58,8 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::onboarding::router())
         .merge(routes::keys::router())
         .merge(routes::ai::router())
+        .merge(routes::settings_passkeys::router())
+        .merge(routes::settings_devices::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);

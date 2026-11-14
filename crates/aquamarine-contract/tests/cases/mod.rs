@@ -2,6 +2,7 @@
 //! (see docs/server-routes.md). A case's name starts with its module.
 mod ai;
 mod auth;
+mod authenticator;
 mod calendar;
 mod extensions;
 mod focus;

@@ -30,6 +30,8 @@ pub type Outcome = Result<(), String>;
 /// database.
 const SECRET_KEYS: &[&str] = &[
     "token",
+    "challenge",
+    "challenge_token",
     "secret",
     "code",
     "device_code",

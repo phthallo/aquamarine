@@ -1,9 +1,12 @@
 //! /settings: devices, webhooks, members, invitations, passkeys, Ask, tags,
 //! import and connections.
-use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace, id_of};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::authenticator::{Authenticator, Ceremony};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -18,6 +21,10 @@ pub const CASES: &[Case] = &[
     case("settings/members-owner-stays", members_owner),
     case("settings/invitations-check-the-address", invitations),
     case("settings/passkeys", passkeys),
+    case("settings/passkeys-registration", passkey_registration),
+    case("settings/passkeys-refusals", passkey_refusals),
+    case("settings/passkeys-other-identity", passkey_other_identity),
+    case("settings/devices-refusals", device_refusals),
     case("settings/webhooks-refusals", webhook_refusals),
     case("settings/webhooks-delivery", webhook_delivery),
     case("settings/ask", ask),
@@ -497,13 +504,32 @@ fn invitations(env: &Env) -> Outcome {
     Ok(())
 }
 
+/// Asks for creation options and answers them with `ceremony` changed by
+/// `change`, the way a browser posts `navigator.credentials.create`.
+fn register(
+    ws: &Workspace,
+    key: &Authenticator,
+    name: &str,
+    change: impl FnOnce(&mut Ceremony),
+) -> Result<(Resp, Value), String> {
+    let options = ws.post("/settings/passkeys/options", json!({}))?;
+    options.ok()?;
+    let challenge = options.at("/challenge").as_str().ok_or("no challenge")?;
+    let mut ceremony = Ceremony::new(challenge);
+    change(&mut ceremony);
+    let body = json!({
+        "challenge_token": options.at("/challenge_token"),
+        "credential": key.create(&ceremony),
+        "name": name,
+    });
+    Ok((ws.post("/settings/passkeys", body.clone())?, body))
+}
+
 fn passkey(ws: &Workspace, name: &str) -> Result<Uuid, String> {
-    ws.env.insert(
-        sqlx::query("INSERT INTO passkeys (identity_id, external_id, public_key, name, created_at, updated_at) VALUES ($1, $2, 'fake', $3, now(), now()) RETURNING id")
-            .bind(ws.identity_id)
-            .bind(format!("contract-{}", Uuid::new_v4().simple()))
-            .bind(name.to_string()),
-    )
+    let key = Authenticator::new(0)?;
+    let (resp, _) = register(ws, &key, name, |_| {})?;
+    resp.status(201)?;
+    Uuid::parse_str(&id_of(&resp.body)?).map_err(|e| e.to_string())
 }
 
 fn passkeys(env: &Env) -> Outcome {
@@ -523,6 +549,160 @@ fn passkeys(env: &Env) -> Outcome {
     ws.delete(&format!("/settings/passkeys/{id}"))?
         .status(204)?;
     ws.get("/settings/passkeys")?.same("", json!([]))
+}
+
+/// The stored row is what webauthn-ruby stores: the credential id, the
+/// COSE key in base64url and the authenticator's sign count.
+fn passkey_registration(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let key = Authenticator::new(41)?;
+    let (resp, _) = register(&ws, &key, "", |_| {})?;
+    resp.status(201)?;
+    resp.same("/name", json!("Passkey"))?;
+    env.insert(
+        sqlx::query("SELECT id FROM passkeys WHERE identity_id = $1 AND external_id = $2 AND public_key = $3 AND sign_count = 41")
+            .bind(ws.identity_id)
+            .bind(key.credential_id())
+            .bind(URL_SAFE_NO_PAD.encode(key.cose_key())),
+    )
+    .map_err(|e| format!("stored passkey: {e}"))?;
+    let none = Authenticator::new(0)?;
+    register(&ws, &none, "Phone", |c| c.format = "none")?
+        .0
+        .status(201)?;
+    let options = ws.post("/settings/passkeys/options", json!({}))?;
+    let mut excluded: Vec<Value> = options.pluck("/excludeCredentials", "id");
+    excluded.sort_by_key(Value::to_string);
+    let mut expected = vec![json!(key.credential_id()), json!(none.credential_id())];
+    expected.sort_by_key(Value::to_string);
+    if excluded != expected {
+        return Err(format!("excludeCredentials: {excluded:?}"));
+    }
+    Ok(())
+}
+
+fn passkey_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let key = Authenticator::new(0)?;
+    let failed = |change: fn(&mut Ceremony), error: &str| -> Outcome {
+        register(&ws, &key, "Bad", change)?
+            .0
+            .refused(422, &format!("Registration failed: WebAuthn::{error}"))
+    };
+    failed(
+        |c| c.challenge = "c3RhbGUtY2hhbGxlbmdl",
+        "ChallengeVerificationError",
+    )?;
+    failed(
+        |c| c.origin = "https://evil.example",
+        "OriginVerificationError",
+    )?;
+    failed(|c| c.rp_id = "evil.example", "RpIdVerificationError")?;
+    failed(|c| c.without_user(), "UserPresenceVerificationError")?;
+    failed(
+        |c| c.bad_signature = true,
+        "AttestationStatementVerificationError",
+    )?;
+
+    let (_, body) = register(&ws, &key, "Bad", |c| c.origin = "https://evil.example")?;
+    let mut tampered = body.clone();
+    let token = body["challenge_token"].as_str().unwrap_or_default();
+    tampered["challenge_token"] = json!(format!("{token}0"));
+    ws.post("/settings/passkeys", tampered)?
+        .refused(422, "The registration request expired. Start again.")?;
+    let mut missing = body.clone();
+    missing["challenge_token"] = Value::Null;
+    ws.post("/settings/passkeys", missing)?
+        .refused(422, "The registration request expired. Start again.")?;
+    let mut no_credential = body;
+    no_credential["credential"] = Value::Null;
+    ws.post("/settings/passkeys", no_credential)?.status(400)?;
+
+    let long = "k".repeat(81);
+    register(&ws, &key, &long, |_| {})?
+        .0
+        .refused(422, "Name is too long (maximum is 80 characters)")?;
+    ws.get("/settings/passkeys")?.same("", json!([]))?;
+
+    let (stored, replay) = register(&ws, &key, "Key", |_| {})?;
+    stored.status(201)?;
+    ws.post("/settings/passkeys", replay)?.status(500)?;
+    let names = ws.get("/settings/passkeys")?.pluck("", "name");
+    if names != [json!("Key")] {
+        return Err(format!("passkeys after a replay: {names:?}"));
+    }
+    Ok(())
+}
+
+fn passkey_other_identity(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let id = passkey(&other, "Theirs")?;
+    ws.patch(
+        &format!("/settings/passkeys/{id}"),
+        json!({ "name": "Mine now" }),
+    )?
+    .status(404)?;
+    ws.delete(&format!("/settings/passkeys/{id}"))?
+        .status(404)?;
+    other
+        .get("/settings/passkeys")?
+        .same("/0/name", json!("Theirs"))
+}
+
+fn device_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    let theirs = other.create("/settings/devices", json!({ "name": "Their phone" }))?;
+    ws.delete(&format!("/settings/devices/{theirs}"))?
+        .status(404)?;
+    ws.delete("/settings/devices/not-a-uuid")?.status(404)?;
+    let index = ws.get("/settings/devices")?;
+    let current = index
+        .at("")
+        .as_array()
+        .and_then(|all| all.iter().find(|d| d["current"] == json!(true)))
+        .ok_or("no current device")?;
+    ws.delete(&format!("/settings/devices/{}", id_of(current)?))?
+        .refused(
+            422,
+            "This device is the one you are using. Sign out instead.",
+        )?;
+
+    let unknown = ws.post(
+        "/settings/devices",
+        json!({ "name": "Odd", "scopes": ["read:everything"] }),
+    )?;
+    let error = unknown.at("/error").as_str().unwrap_or_default();
+    if unknown.status != 422 || !error.starts_with("Scopes must be from read:") {
+        return Err(format!("unknown scope: {} {error:?}", unknown.status));
+    }
+
+    let scoped = ws.scoped(&["write:settings", "read:tasks"])?;
+    let as_scoped = |body: Value| {
+        env.call(
+            "POST",
+            "/settings/devices",
+            Some(&scoped),
+            Some(&ws.account()),
+            Body::Json(&body),
+        )
+    };
+    as_scoped(json!({ "scopes": ["read:tasks"], "extension_id": "com.example.notes" }))?.refused(
+        403,
+        "this token cannot grant access to com.example.notes's records",
+    )?;
+    as_scoped(json!({ "scopes": ["read:tasks", "read:notes"] }))?
+        .refused(403, "this token cannot grant read:notes")?;
+    as_scoped(json!({ "key_token": "x" }))?.refused(
+        403,
+        "only the app's own sessions can make a token that carries keys",
+    )?;
+    ws.post("/settings/devices", json!({ "key_token": "x" }))?
+        .refused(
+            403,
+            "only a desktop device that holds the whole account key can make a token that carries keys",
+        )
 }
 
 fn ask(env: &Env) -> Outcome {

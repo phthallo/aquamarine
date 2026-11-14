@@ -13,7 +13,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use chrono::TimeDelta;
 use regex::Regex;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -60,20 +60,6 @@ fn limited(state: &AppState, visitor: &Visitor, limit: Limit) -> Option<Response
         .then(|| StatusCode::TOO_MANY_REQUESTS.into_response())
 }
 
-/// `params.require(key)`: present, or `false`; otherwise
-/// `ActionController::ParameterMissing`, which renders 400.
-fn require<'a>(params: &'a Params, key: &str) -> Result<&'a Value, ApiError> {
-    params
-        .get(key)
-        .filter(|v| params::present(v) || **v == Value::Bool(false))
-        .ok_or_else(|| {
-            ApiError::with(
-                StatusCode::BAD_REQUEST,
-                json!({ "status": 400, "error": "Bad Request" }),
-            )
-        })
-}
-
 /// `URI::MailTo::EMAIL_REGEXP`.
 pub(crate) fn valid_email(email: &str) -> bool {
     Regex::new(
@@ -112,7 +98,7 @@ async fn code(
             "Emailed codes are not set up on this server.",
         ));
     }
-    let email = normalize_email(&params::to_s(require(&params, "email_address")?));
+    let email = normalize_email(&params::to_s(params.require("email_address")?));
     let mut tx = state.pool.begin().await?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM identities WHERE email_address = $1")
@@ -326,10 +312,7 @@ async fn github_web(
     .bind(now)
     .execute(&state.pool)
     .await?;
-    let url = format!(
-        "{}/session/github/start?code={code}",
-        super::pages::origin()
-    );
+    let url = format!("{}/session/github/start?code={code}", crate::site::origin());
     Ok((StatusCode::CREATED, Json(GithubWebStarted { code, url })).into_response())
 }
 
@@ -344,7 +327,7 @@ async fn github_web_token(
         return Ok(refused);
     }
     let params = params?;
-    let code = params::to_s(require(&params, "code")?);
+    let code = params::to_s(params.require("code")?);
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query(
         "SELECT id, session_id, error FROM pending_sign_ins \
@@ -414,7 +397,7 @@ async fn github_token(
         return Ok(refused);
     }
     let params = params?;
-    let device_code = params::to_s(require(&params, "device_code")?);
+    let device_code = params::to_s(params.require("device_code")?);
     let unauthorized = |e: String| ApiError::new(StatusCode::UNAUTHORIZED, e);
     let token = match github::device_token(device_code)
         .await
@@ -705,7 +688,7 @@ mod github {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Map;
+    use serde_json::{Map, json};
 
     use super::*;
 

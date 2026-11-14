@@ -15,7 +15,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
 use crate::params::{self, Params};
 use crate::webhooks::EVENTS;
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, time, token};
 
 pub struct WebhooksController;
 
@@ -138,27 +138,6 @@ impl Stored {
     }
 }
 
-/// `has_secure_token`: 24 base58 characters.
-fn secure_token() -> Result<String, ApiError> {
-    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-    let mut token = String::with_capacity(24);
-    let mut buf = [0u8; 64];
-    while token.len() < 24 {
-        getrandom::getrandom(&mut buf).map_err(|_| {
-            tracing::error!("no system randomness for a webhook secret");
-            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-        })?;
-        // 58 * 4 = 232: bytes past it would favour the first characters.
-        for b in buf.iter().filter(|&&b| b < 232) {
-            if token.len() == 24 {
-                break;
-            }
-            token.push(char::from(ALPHABET[usize::from(b % 58)]));
-        }
-    }
-    Ok(token)
-}
-
 async fn find(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<Stored, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
     let row = sqlx::query(&format!(
@@ -207,7 +186,7 @@ async fn create(
     hook.assign(&params);
     hook.validate()?;
     let (url, events, enabled) = hook.columns()?;
-    let secret = secure_token()?;
+    let secret = token::secure_token(24)?;
     let row = sqlx::query(&format!(
         "INSERT INTO webhooks (account_id, url, secret, events, enabled, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $6) RETURNING {COLUMNS}"

@@ -121,14 +121,6 @@ fn uuid_of(value: Option<&Value>) -> Option<Uuid> {
         .and_then(|s| Uuid::parse_str(s).ok())
 }
 
-/// `params.require(key)`: absent or blank is a 400, `false` passes.
-fn require<'a>(params: &'a Params, key: &str) -> Result<&'a Value, ApiError> {
-    match params.get(key) {
-        Some(value) if params::present(value) || *value == Value::Bool(false) => Ok(value),
-        _ => Err(params::bad_request()),
-    }
-}
-
 /// Ruby's `Array(value)`: nil is empty, a hash becomes its pairs and any
 /// other scalar a list of one.
 fn array(value: Option<&Value>) -> Vec<Value> {
@@ -438,7 +430,7 @@ impl NewKey {
         version: i32,
         rotation: bool,
     ) -> Result<Self, ApiError> {
-        let raw = require(params, "key")?;
+        let raw = params.require("key")?;
         let raw = raw
             .as_object()
             .ok_or_else(|| refuse("key must be an object"))?;
@@ -668,7 +660,7 @@ async fn add_recovery_grant(
     key: &Key,
 ) -> Result<(), ApiError> {
     let raw = slice(
-        require(params, "recovery_grant")?,
+        params.require("recovery_grant")?,
         GRANT_FIELDS,
         "each grant must be an object",
     )?;
@@ -1354,7 +1346,7 @@ async fn create(
     let key = NewKey::from(&params, identity, latest.unwrap_or(0) + 1, false)?
         .insert(&mut tx)
         .await?;
-    let mut grant = grant_params(require(&params, "grant")?)?;
+    let mut grant = grant_params(params.require("grant")?)?;
     grant.insert("session_id".into(), json!(ctx.session.id.to_string()));
     add_grants(&mut tx, identity, &key, &[grant]).await?;
     add_recovery_grant(&mut tx, &params, &key).await?;
@@ -1479,7 +1471,7 @@ async fn rotate(
     let key = NewKey::from(&params, identity, old.version + 1, true)?
         .insert(&mut tx)
         .await?;
-    let grants = array(Some(require(&params, "grants")?))
+    let grants = array(Some(params.require("grants")?))
         .iter()
         .map(grant_params)
         .collect::<Result<Vec<_>, _>>()?;
@@ -1564,7 +1556,7 @@ async fn grants(
     let key = current_key(&mut tx, identity)
         .await?
         .ok_or_else(|| refuse("there is no account key"))?;
-    let raws = array(Some(require(&params, "grants")?))
+    let raws = array(Some(params.require("grants")?))
         .iter()
         .map(grant_params)
         .collect::<Result<Vec<_>, _>>()?;
@@ -1590,7 +1582,7 @@ async fn signatures(
     let key = current_key(&mut tx, identity)
         .await?
         .ok_or_else(|| refuse("there is no account key"))?;
-    let raws = require(&params, "signatures")?.clone();
+    let raws = params.require("signatures")?.clone();
     let made = add_signatures(&mut tx, &ctx, &key, Some(&raws)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
@@ -1760,7 +1752,7 @@ async fn device(
     request: Request,
 ) -> Result<Response, ApiError> {
     let params = Params::from_request(request, &state).await?;
-    let sent = match require(&params, "public_key")? {
+    let sent = match params.require("public_key")? {
         value @ (Value::Array(_) | Value::Object(_)) => value.to_string(),
         value => params::to_s(value),
     };
@@ -1824,7 +1816,7 @@ async fn create_collection_keys(
         ));
     }
     let params = Params::from_request(request, &state).await?;
-    let raws = array(Some(require(&params, "grants")?));
+    let raws = array(Some(params.require("grants")?));
     let grants = Grants {
         account: ctx.account.id,
         identity,
@@ -1856,7 +1848,7 @@ async fn countersign(
     };
     let params = Params::from_request(request, &state).await?;
     let mut signed = Vec::new();
-    for raw in array(Some(require(&params, "signatures")?)) {
+    for raw in array(Some(params.require("signatures")?)) {
         let row = match uuid_of(raw.get("id")) {
             Some(id) => sqlx::query(&format!(
                 "SELECT {COLLECTION_COLUMNS} FROM collection_keys WHERE id = $1 AND identity_key_id = $2"

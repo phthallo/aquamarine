@@ -12,11 +12,9 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hmac::{Hmac, Mac};
 use serde_json::Value;
-use sha2::Sha256;
 
-use crate::ApiError;
+use crate::{ApiError, verifier};
 
 const ITERATIONS: u32 = 1 << 16;
 const COMPRESS_OVER: usize = 140;
@@ -55,21 +53,10 @@ fn cipher() -> Result<&'static Aes256Gcm, Error> {
         .ok_or(Error::NoKey)
 }
 
-/// `ActiveSupport::KeyGenerator#generate_key`: PBKDF2-HMAC-SHA256, one
-/// block, as long as an AES-256 key.
+/// `ActiveSupport::KeyGenerator#generate_key`, as long as an AES-256 key.
 fn derive(password: &[u8], salt: &[u8]) -> [u8; 32] {
-    let prf = <Hmac<Sha256> as Mac>::new_from_slice(password).expect("HMAC takes any key length");
-    let mut mac = prf.clone();
-    mac.update(salt);
-    mac.update(&1u32.to_be_bytes());
-    let mut block: [u8; 32] = mac.finalize().into_bytes().into();
-    let mut out = block;
-    for _ in 1..ITERATIONS {
-        let mut mac = prf.clone();
-        mac.update(&block);
-        block = mac.finalize().into_bytes().into();
-        out.iter_mut().zip(block).for_each(|(o, b)| *o ^= b);
-    }
+    let mut out = [0u8; 32];
+    verifier::pbkdf2_sha256(password, salt, ITERATIONS, &mut out);
     out
 }
 

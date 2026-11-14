@@ -37,6 +37,33 @@ pub const READ_SCOPES: &[&str] = &[
     "read:extensions",
 ];
 
+/// `ApiScope::ALL`.
+pub const ALL_SCOPES: &[&str] = &[
+    "read:notes",
+    "write:notes",
+    "read:tasks",
+    "write:tasks",
+    "read:projects",
+    "write:projects",
+    "read:routines",
+    "write:routines",
+    "read:tags",
+    "write:tags",
+    "read:calendar",
+    "write:calendar",
+    "read:focus",
+    "write:focus",
+    "read:notifications",
+    "write:notifications",
+    "read:workspace",
+    "write:workspace",
+    "read:settings",
+    "write:settings",
+    "read:extensions",
+    "write:extensions",
+    "publish:notes",
+];
+
 const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
@@ -124,24 +151,37 @@ pub struct Session {
     kind: String,
     scopes: Option<Vec<String>>,
     account_id: Option<Uuid>,
+    extension_id: Option<String>,
     secret_digest: Option<String>,
     expires_at: Option<NaiveDateTime>,
     created_at: NaiveDateTime,
     last_used_at: Option<NaiveDateTime>,
     last_used_ip: Option<String>,
-    extension_id: Option<String>,
 }
 
 impl Session {
-    /// The extension an extension's own token acts as.
-    pub fn extension_id(&self) -> Option<&str> {
+    /// `token_extension_id`: the extension an extension's own token acts as.
+    pub fn token_extension_id(&self) -> Option<&str> {
         (self.kind == "extension")
             .then_some(self.extension_id.as_deref())
             .flatten()
     }
 
-    fn key_token(&self) -> bool {
+    pub fn key_token(&self) -> bool {
         self.secret_digest.as_deref().is_some_and(|d| !d.is_empty())
+    }
+
+    pub fn scopes(&self) -> Option<&[String]> {
+        self.scopes.as_deref()
+    }
+
+    /// The workspace a scoped token is bound to.
+    pub fn account_id(&self) -> Option<Uuid> {
+        self.account_id
+    }
+
+    pub fn extension_id(&self) -> Option<&str> {
+        self.extension_id.as_deref()
     }
 
     fn expired(&self, now: NaiveDateTime) -> bool {
@@ -381,8 +421,8 @@ async fn authenticate(
     }
 }
 
-const SESSION_COLUMNS: &str = "id, identity_id, kind, scopes, account_id, secret_digest, expires_at, \
-                               created_at, last_used_at, last_used_ip, extension_id FROM sessions";
+const SESSION_COLUMNS: &str = "id, identity_id, kind, scopes, account_id, extension_id, secret_digest, expires_at, \
+                               created_at, last_used_at, last_used_ip FROM sessions";
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
     Ok(Session {
@@ -391,12 +431,12 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         kind: row.try_get("kind")?,
         scopes: row.try_get("scopes")?,
         account_id: row.try_get("account_id")?,
+        extension_id: row.try_get("extension_id")?,
         secret_digest: row.try_get("secret_digest")?,
         expires_at: row.try_get("expires_at")?,
         created_at: row.try_get("created_at")?,
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
-        extension_id: row.try_get("extension_id")?,
     })
 }
 

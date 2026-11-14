@@ -161,19 +161,22 @@ Side effects not yet ported:
 
 ### Unit 3: Passkeys and devices
 
-Cases: `settings/passkeys`, `settings/devices`,
-`settings/devices-cannot-grant-missing-scopes`. Registration and sign-in use
-the webauthn gem today (`webauthn-rs` in Rust). Creating a device key token is
-a crypto case, see the uncovered list.
+Cases: `settings/passkeys`, `settings/passkeys-registration`,
+`settings/passkeys-refusals`, `settings/passkeys-other-identity`,
+`settings/devices`, `settings/devices-refusals`,
+`settings/devices-cannot-grant-missing-scopes`. Registration uses the webauthn
+gem in Rails and `webauthn-rs-core` in Rust; the cases register with a
+software authenticator. Creating a device key token is a crypto case, see the
+uncovered list: Rust answers its two 403 refusals, then 501.
 
-- [ ] GET /api/v1/settings/passkeys
-- [ ] POST /api/v1/settings/passkeys
-- [ ] PATCH /api/v1/settings/passkeys/:id
-- [ ] DELETE /api/v1/settings/passkeys/:id
-- [ ] POST /api/v1/settings/passkeys/options
-- [ ] GET /api/v1/settings/devices
-- [ ] POST /api/v1/settings/devices
-- [ ] DELETE /api/v1/settings/devices/:id
+- [x] GET /api/v1/settings/passkeys
+- [x] POST /api/v1/settings/passkeys
+- [x] PATCH /api/v1/settings/passkeys/:id
+- [x] DELETE /api/v1/settings/passkeys/:id
+- [x] POST /api/v1/settings/passkeys/options
+- [x] GET /api/v1/settings/devices
+- [x] POST /api/v1/settings/devices (without `key_token`)
+- [x] DELETE /api/v1/settings/devices/:id
 
 ### Unit 4: Projects
 

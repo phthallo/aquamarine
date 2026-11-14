@@ -24,7 +24,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::webhooks::Events;
-use crate::{ApiError, AppState, tags, time};
+use crate::{ApiError, AppState, site, tags, time};
 
 mod text;
 pub mod vault;
@@ -978,24 +978,9 @@ pub(crate) fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
     let path = path(slug, host);
     let url = match host {
         Some(host) => format!("https://{host}{path}"),
-        None => format!("{}{path}", origin()),
+        None => format!("{}{path}", site::origin()),
     };
     json!({ "title": title, "path": path, "url": url })
-}
-
-/// `Aquamarine.origin`, from `AQUAMARINE_SCHEME`, `AQUAMARINE_HOST` and
-/// `AQUAMARINE_PORT` with Rails' development defaults (http, localhost,
-/// 3000). An empty port leaves it out, as production's unset port does.
-pub(crate) fn origin() -> String {
-    let scheme = std::env::var("AQUAMARINE_SCHEME").unwrap_or_else(|_| "http".into());
-    let host = std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into());
-    let port = std::env::var("AQUAMARINE_PORT").unwrap_or_else(|_| "3000".into());
-    let default_port = (scheme == "https" && port == "443") || (scheme == "http" && port == "80");
-    if params::blank(&port) || default_port {
-        format!("{scheme}://{host}")
-    } else {
-        format!("{scheme}://{host}:{port}")
-    }
 }
 
 async fn publication_of(

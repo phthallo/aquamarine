@@ -54,9 +54,6 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// `has_secure_token`'s alphabet (`SecureRandom.base58`).
-const BASE58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
 /// `Settings::BaseController#require_manager`: an admin or the owner.
 async fn require_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<(), ApiError> {
     let role: Option<i32> =
@@ -269,7 +266,7 @@ async fn invite(
         )
         .bind(account)
         .bind(&normalized)
-        .bind(secure_token()?)
+        .bind(crate::token::secure_token(24)?)
         .bind(stamp)
         .execute(&mut *tx)
         .await?;
@@ -277,25 +274,6 @@ async fn invite(
     let out = payload(&mut tx, &ctx).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(out)).into_response())
-}
-
-/// `has_secure_token`: 24 base58 characters. Rails stores it as is, and
-/// no route reads it back; an invitation is accepted by its email address.
-fn secure_token() -> Result<String, ApiError> {
-    let mut token = String::with_capacity(24);
-    let mut buf = [0u8; 64];
-    while token.len() < 24 {
-        getrandom::getrandom(&mut buf)
-            .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))?;
-        // 232 is the largest multiple of 58 under 256, so each pick is even.
-        for byte in buf.iter().copied().filter(|b| *b < 232) {
-            if token.len() == 24 {
-                break;
-            }
-            token.push(BASE58[usize::from(byte % 58)] as char);
-        }
-    }
-    Ok(token)
 }
 
 /// `DELETE /settings/invitations/:id`: pending ones only.
@@ -323,14 +301,6 @@ async fn destroy_invitation(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tokens_are_24_base58_characters() {
-        let token = secure_token().unwrap();
-        assert_eq!(token.len(), 24);
-        assert!(token.bytes().all(|b| BASE58.contains(&b)));
-        assert_ne!(token, secure_token().unwrap());
-    }
 
     #[test]
     fn email_format_matches_uri_mailto() {
