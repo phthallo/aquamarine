@@ -1,6 +1,5 @@
-//! /extensions and their plain records. Sealed collections, files and
-//! key tokens need the end-to-end encryption cases, which are not ported yet
-//! (docs/server-routes.md).
+//! /extensions, their plain records and their files. Turning on encryption
+//! is in `keys`.
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
@@ -18,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("extensions/records-tokens", records_tokens),
     case("extensions/records-search", records_search),
     case("extensions/records-sealed", records_sealed),
+    case("extensions/files", files),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -433,4 +433,68 @@ fn records_sealed(env: &Env) -> Outcome {
     .same("/ciphertext", json!(other))?;
     ws.get(&format!("{PEOPLE}/{plain}"))?
         .same("/data", json!({ "name": "Lee" }))
+}
+
+const FILES: &str = "/extensions/recipes/files";
+
+/// Files keep the ciphertext as sent, under the id the device names.
+fn files(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": CIPHERTEXT }),
+    )?
+    .refused(404, "not found")?;
+    install(&ws, "recipes")?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let resp = ws.post(FILES, json!({ "id": id, "ciphertext": CIPHERTEXT }))?;
+    env.expect(&resp, "extension_files_create")?;
+    resp.same("/byte_size", json!(CIPHERTEXT.len()))?;
+    ws.post(FILES, json!({ "id": id, "ciphertext": CIPHERTEXT }))?
+        .refused(409, "a file with that id already exists")?;
+    ws.post(FILES, json!({ "id": "photo", "ciphertext": CIPHERTEXT }))?
+        .status(400)?;
+    ws.post(FILES, json!({ "id": uuid::Uuid::new_v4().to_string() }))?
+        .status(400)?;
+    ws.post(
+        FILES,
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": "v1.AAAA.AAAA" }),
+    )?
+    .refused(422, "Ciphertext is not an encrypted value")?;
+
+    let path = format!("{FILES}/{id}");
+    let show = ws.get(&path)?;
+    env.expect(&show, "extension_files_show")?;
+    show.same("/ciphertext", json!(CIPHERTEXT))?;
+
+    install(&ws, "people")?;
+    let token = format!("{}", uuid::Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, \
+             created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, 'people', $4, now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(token.clone())
+        .bind(Vec::<String>::new())
+        .bind(ws.account_id),
+    )?;
+    let account = ws.account();
+    env.call("GET", &path, Some(&token), Some(&account), Body::None)?
+        .refused(
+            403,
+            "an extension's token reaches only its own records and files",
+        )?;
+    env.call(
+        "GET",
+        "/extensions/people/files/0",
+        Some(&token),
+        Some(&account),
+        Body::None,
+    )?
+    .refused(404, "not found")?;
+
+    ws.delete(&path)?.status(204)?;
+    ws.get(&path)?.refused(404, "not found")?;
+    ws.delete(&path)?.refused(404, "not found")
 }

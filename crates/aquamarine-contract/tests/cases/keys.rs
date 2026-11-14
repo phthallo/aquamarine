@@ -14,6 +14,8 @@ pub const CASES: &[Case] = &[
     case("keys/identity-key-refusals", identity_refusals),
     case("keys/collection-keys", collection_keys),
     case("keys/collection-keys-refusals", collection_refusals),
+    case("keys/encryption-pages", encryption_pages),
+    case("keys/encryption-refusals", encryption_refusals),
 ];
 
 const EXTENSION: &str = "aquamarine";
@@ -623,5 +625,121 @@ fn collection_refusals(env: &Env) -> Outcome {
     .refused(
         403,
         "only a desktop device that holds the whole account key can countersign",
+    )
+}
+
+const ENCRYPT_PAGES: &str = "/extensions/aquamarine/encryption/pages";
+
+/// Each record read for the move, sealed under a throwaway key.
+fn sealed(read: &Resp) -> Result<Vec<Value>, String> {
+    read.body
+        .as_array()
+        .ok_or("records: expected a list")?
+        .iter()
+        .map(|r| Ok(json!({ "id": r["id"], "updated_at": r["updated_at"], "ciphertext": blob()? })))
+        .collect()
+}
+
+/// Turning on encryption for pages: the device reads every page, sends each
+/// one sealed, and the new key wrapped for every member.
+fn encryption_pages(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let lee = member_key(env, ws.account_id)?;
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
+    ws.create("/pages", json!({ "title": "Journal" }))?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Lunch with Lee", "starts_at": "2026-11-12T12:00:00Z",
+                "ends_at": "2026-11-12T13:00:00Z", "location": "Cafe" }),
+    )?;
+    let events = ws.get("/extensions/aquamarine/encryption/calendar_events/records")?;
+    env.expect(&events, "encryption_core_records_calendar_events")?;
+    events.same("/0/data/location", json!("Cafe"))?;
+
+    let read = ws.get(&format!("{ENCRYPT_PAGES}/records"))?;
+    env.expect(&read, "encryption_core_records_pages")?;
+    let records = sealed(&read)?;
+    if records.len() < 2 {
+        return Err(format!(
+            "records: expected both pages, got {}",
+            records.len()
+        ));
+    }
+    let put = |body: Value| call(env, &ws, &desktop.token, "PUT", ENCRYPT_PAGES, body);
+    let to_kim = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
+    let to_lee = key_grant(ws.account_id, &lee.key, &kim, "pages", 1)?;
+    put(json!({ "key_version": 1, "records": records, "grants": [to_kim] }))?
+        .refused(422, "the new key must be wrapped for Lee too")?;
+    let mut stale = records.clone();
+    stale[0]["updated_at"] = json!("2020-01-01T00:00:00.000Z");
+    let changed = "records changed since they were read; read them again and retry";
+    put(json!({ "key_version": 1, "records": stale, "grants": [to_kim, to_lee] }))?
+        .refused(409, changed)?;
+    put(json!({ "key_version": 1, "records": records[1..], "grants": [to_kim, to_lee] }))?
+        .refused(409, changed)?;
+
+    let resp = put(json!({ "key_version": 1, "records": records, "grants": [to_kim, to_lee] }))?;
+    env.expect_free(
+        &resp,
+        "encryption_update_pages",
+        &["/encrypted_collections"],
+    )?;
+    resp.same("/encrypted_collections/pages", json!(1))?;
+
+    let read = ws.get(&format!("{ENCRYPT_PAGES}/records"))?;
+    for (record, sent) in read.body.as_array().into_iter().flatten().zip(&records) {
+        if record["ciphertext"] != sent["ciphertext"] || record["key_version"] != json!(1) {
+            return Err(format!("{}: not stored as sent", record["id"]));
+        }
+        if record.get("data").is_some() {
+            return Err(format!("{}: plain fields are left", record["id"]));
+        }
+    }
+    put(json!({ "key_version": 1, "records": [], "grants": [] }))?
+        .refused(422, "key version must be 2")
+}
+
+fn encryption_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.get("/extensions/aquamarine/encryption/tasks/records")?
+        .refused(404, "not found")?;
+    let desktop = device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    let put = |token: &str, path: &str, body: Value| call(env, &ws, token, "PUT", path, body);
+    put(
+        &desktop.token,
+        "/extensions/recipes/encryption/recipes",
+        json!({}),
+    )?
+    .refused(404, "not found")?;
+
+    let laptop = device(env, &ws, env.session(ws.identity_id, None, None)?)?;
+    put(&laptop.token, ENCRYPT_PAGES, json!({ "key_version": 1 }))?.refused(
+        422,
+        "only a desktop device that holds the whole account key can change a collection's encryption",
+    )?;
+    put(&desktop.token, ENCRYPT_PAGES, json!({ "key_version": 2 }))?
+        .refused(422, "key version must be 1")?;
+    put(
+        &desktop.token,
+        ENCRYPT_PAGES,
+        json!({ "key_version": 1, "revoke_session_ids": [desktop.id.to_string()] }),
+    )?
+    .refused(422, "the session making this change cannot revoke itself")?;
+
+    let (_, lee, _, _) = env.identity("lee", Some("Lee"))?;
+    env.member(ws.account_id, lee.ok_or("no user")?, 0)?;
+    put(
+        &desktop.token,
+        ENCRYPT_PAGES,
+        json!({ "key_version": 1, "records": [], "grants": [key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?] }),
+    )?
+    .refused(
+        422,
+        "Lee must set up an account key before this workspace can encrypt",
     )
 }

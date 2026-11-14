@@ -125,8 +125,8 @@ impl FromRequestParts<AppState> for Access {
 }
 
 /// `ExtensionDataAccess#require_extension_data_scope`.
-fn require_extension_data_scope(
-    ctx: &Ctx<ExtensionRecordsController>,
+pub(crate) fn require_extension_data_scope<C>(
+    ctx: &Ctx<C>,
     extension_id: &str,
     read: bool,
 ) -> Result<(), ApiError> {
@@ -169,7 +169,7 @@ fn unprocessable(message: &str) -> ApiError {
 }
 
 /// `UUID` in the controller: 8-4-4-4-12 hex digits.
-fn uuid_text(text: &str) -> bool {
+pub(crate) fn uuid_text(text: &str) -> bool {
     let groups: Vec<&str> = text.split('-').collect();
     groups.len() == 5
         && groups

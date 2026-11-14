@@ -16,6 +16,8 @@ pub mod calendar;
 pub mod captures;
 pub mod connections;
 pub mod export;
+pub mod extension_encryptions;
+pub mod extension_files;
 pub mod extension_records;
 pub mod extensions;
 pub mod focus;

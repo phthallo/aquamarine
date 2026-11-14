@@ -739,13 +739,33 @@ Side effects not yet ported: none.
 
 ### Unit 19: Extension encryption and files (crypto)
 
-Needs crypto in the test client. No case yet.
+Cases: `keys/encryption-pages`, `keys/encryption-refusals`,
+`extensions/files`. Files live in the `extension_files` table as Rails keeps
+them, not in Active Storage, so there are no file paths. The server stores
+and returns ciphertext as sent and only checks that it is well formed. The
+PUT writes change rows for every rewritten record (`ExtensionRecord`, `Page`
+or `CalendarEvent`), so sealing pages sends `page.updated` webhooks as Rails
+does. Files write no change rows.
 
-- [ ] PUT /api/v1/extensions/:extension_id/encryption/:collection
-- [ ] GET /api/v1/extensions/aquamarine/encryption/:collection/records
-- [ ] POST /api/v1/extensions/:extension_id/files
-- [ ] GET /api/v1/extensions/:extension_id/files/:id
-- [ ] DELETE /api/v1/extensions/:extension_id/files/:id
+Rust differs:
+
+- An entry in `records` that is not an object answers 409; Rails would
+  answer 500.
+- A file body over 2 MB answers 400 before validation; Rails answers 422
+  "Ciphertext is larger than 1 MB". The PUT accepts bodies up to 256 MB.
+- Rewritten pages and events skip the validations that do not look at
+  ciphertext (title length, parent, recurrence), as no plain field changes.
+- Records are rewritten, and core records listed with `ids`, in id order;
+  Rails leaves them unordered.
+
+- [x] PUT /api/v1/extensions/:extension_id/encryption/:collection
+- [x] GET /api/v1/extensions/aquamarine/encryption/:collection/records
+- [x] POST /api/v1/extensions/:extension_id/files
+- [x] GET /api/v1/extensions/:extension_id/files/:id
+- [x] DELETE /api/v1/extensions/:extension_id/files/:id
+
+Side effects not yet ported: `Integrations::PushJob` for a rewritten
+calendar event that is synced to a connected calendar.
 
 ### Unit 20: Sealed variants of earlier routes (crypto)
 

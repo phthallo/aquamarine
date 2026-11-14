@@ -75,7 +75,7 @@ const SESSION_COLUMNS: &str = "id, identity_id, kind, name, user_agent, ip_addre
 
 /// `CollectionKeyGrants::Invalid` and the other refusals these
 /// controllers render as 422.
-fn refuse(message: impl Into<String>) -> ApiError {
+pub(crate) fn refuse(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)
 }
 
@@ -115,7 +115,7 @@ fn to_s(value: Option<&Value>) -> String {
     value.map(params::to_s).unwrap_or_default()
 }
 
-fn uuid_of(value: Option<&Value>) -> Option<Uuid> {
+pub(crate) fn uuid_of(value: Option<&Value>) -> Option<Uuid> {
     value
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok())
@@ -123,7 +123,7 @@ fn uuid_of(value: Option<&Value>) -> Option<Uuid> {
 
 /// Ruby's `Array(value)`: nil is empty, a hash becomes its pairs and any
 /// other scalar a list of one.
-fn array(value: Option<&Value>) -> Vec<Value> {
+pub(crate) fn array(value: Option<&Value>) -> Vec<Value> {
     match value {
         None | Some(Value::Null) => vec![],
         Some(Value::Array(items)) => items.clone(),
@@ -161,8 +161,8 @@ async fn lock_identity(conn: &mut PgConnection, identity: Uuid) -> Result<(), Ap
 }
 
 /// One version of a person's account key.
-struct Key {
-    id: Uuid,
+pub(crate) struct Key {
+    pub(crate) id: Uuid,
     identity_id: Uuid,
     version: i32,
     encryption_public_key: String,
@@ -226,7 +226,10 @@ impl Key {
     }
 }
 
-async fn current_key(conn: &mut PgConnection, identity: Uuid) -> Result<Option<Key>, ApiError> {
+pub(crate) async fn current_key(
+    conn: &mut PgConnection,
+    identity: Uuid,
+) -> Result<Option<Key>, ApiError> {
     let row = sqlx::query(&format!(
         "SELECT {KEY_COLUMNS} FROM identity_keys WHERE identity_id = $1 AND retired_at IS NULL"
     ))
@@ -238,7 +241,11 @@ async fn current_key(conn: &mut PgConnection, identity: Uuid) -> Result<Option<K
 
 /// `IdentityKey#full_grant_for?`: a grant to the session with the signing
 /// half too.
-async fn full_grant(conn: &mut PgConnection, key: Uuid, session: Uuid) -> Result<bool, ApiError> {
+pub(crate) async fn full_grant(
+    conn: &mut PgConnection,
+    key: Uuid,
+    session: Uuid,
+) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM identity_key_grants WHERE identity_key_id = $1 \
          AND session_id = $2 AND wrapped_signing_key IS NOT NULL)",
@@ -308,10 +315,10 @@ fn grant_json(row: &PgRow) -> Result<Value, sqlx::Error> {
 
 /// A stored collection key. `/identity_key` lists it with its workspace,
 /// `/collection_keys` with its session.
-struct CollectionKey {
+pub(crate) struct CollectionKey {
     id: Uuid,
-    session_id: Option<Uuid>,
-    identity_key_id: Option<Uuid>,
+    pub(crate) session_id: Option<Uuid>,
+    pub(crate) identity_key_id: Option<Uuid>,
     account_id: Uuid,
     extension_id: String,
     collection: String,
@@ -751,6 +758,7 @@ async fn add_collection_keys(
             identity,
             granter,
             signer: Some(key),
+            tokens: &[],
         };
         added.extend(grants.add(conn, &raws).await?);
     }
@@ -759,13 +767,15 @@ async fn add_collection_keys(
 
 /// `CollectionKeyGrants`: checks and stores wrapped collection keys for key
 /// holders in one workspace.
-struct Grants<'a> {
-    account: Uuid,
-    identity: Uuid,
+pub(crate) struct Grants<'a> {
+    pub(crate) account: Uuid,
+    pub(crate) identity: Uuid,
     /// Every grant must be for a key this session holds.
-    granter: Option<Uuid>,
+    pub(crate) granter: Option<Uuid>,
     /// Signs grants to an identity key.
-    signer: Option<&'a Key>,
+    pub(crate) signer: Option<&'a Key>,
+    /// Other members' tokens a grant may name by `token_public_key`.
+    pub(crate) tokens: &'a [Uuid],
 }
 
 enum Holder {
@@ -774,7 +784,7 @@ enum Holder {
 }
 
 impl Grants<'_> {
-    async fn add(
+    pub(crate) async fn add(
         &self,
         conn: &mut PgConnection,
         raws: &[Value],
@@ -891,11 +901,22 @@ impl Grants<'_> {
         if present("session_id") && present("token_public_key") {
             return Err(refuse("a key has exactly one holder"));
         }
-        // Rails names another member's token by its public key but looks it
-        // up among the signed-in person's own sessions, so these routes
-        // never find one.
+        // Rails names another member's token by its public key but, outside
+        // a re-key, looks it up among the signed-in person's own sessions,
+        // so `tokens` is empty and none is found.
         let session = if present("token_public_key") {
-            None
+            let id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM sessions WHERE id = ANY($1) AND identity_id <> $2 AND public_key = $3 LIMIT 1",
+            )
+            .bind(self.tokens)
+            .bind(self.identity)
+            .bind(to_s(attrs.get("token_public_key")))
+            .fetch_optional(&mut *conn)
+            .await?;
+            match id {
+                Some(id) => find_session(conn, id).await?,
+                None => None,
+            }
         } else {
             match uuid_of(attrs.get("session_id")) {
                 Some(id) => find_session(conn, id)
@@ -1062,7 +1083,7 @@ async fn install_version(
 /// `CollectionKeyGrants.holds?`: the session holds the key itself, or
 /// through its person's current account key once that key is granted to
 /// it.
-async fn holds(
+pub(crate) async fn holds(
     conn: &mut PgConnection,
     session: Uuid,
     identity: Uuid,
@@ -1822,6 +1843,7 @@ async fn create_collection_keys(
         identity,
         granter: Some(ctx.session.id),
         signer: key.as_ref(),
+        tokens: &[],
     };
     let made = grants.add(&mut tx, &raws).await?;
     tx.commit().await?;

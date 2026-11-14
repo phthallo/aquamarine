@@ -110,11 +110,11 @@ const COLUMNS: &str =
     "id, extension_id, name, version, declaration, encrypted_collections, updated_at";
 
 pub(crate) struct Install {
-    id: Uuid,
+    pub(crate) id: Uuid,
     pub extension_id: String,
-    name: String,
+    pub(crate) name: String,
     version: String,
-    declaration: Value,
+    pub(crate) declaration: Value,
     encrypted_collections: Value,
     updated_at: NaiveDateTime,
 }
@@ -170,7 +170,7 @@ impl Install {
             .collect()
     }
 
-    fn json(&self, zone: Tz) -> Value {
+    pub(crate) fn json(&self, zone: Tz) -> Value {
         let collections: Vec<&String> = self
             .collections()
             .map(|c| jsonb_order(c).into_iter().map(|(k, _)| k).collect())
@@ -189,7 +189,7 @@ impl Install {
 
 /// The MCP name of one of an extension's tools: recipes + import is
 /// recipes_import.
-fn tool_name(extension_id: &str, tool: &Value) -> String {
+pub(crate) fn tool_name(extension_id: &str, tool: &Value) -> String {
     let name = tool.get("name").map(ruby_to_s).unwrap_or_default();
     format!("{}_{name}", extension_id.replace('-', "_"))
 }
@@ -350,7 +350,7 @@ async fn destroy(
 /// `restore_encrypted_collections`: a collection that was end-to-end
 /// encrypted before the extension was removed stays so, at the newest key
 /// version its records or wrapped keys name.
-async fn restored_encryption(
+pub(crate) async fn restored_encryption(
     conn: &mut PgConnection,
     account_id: Uuid,
     extension_id: &str,
