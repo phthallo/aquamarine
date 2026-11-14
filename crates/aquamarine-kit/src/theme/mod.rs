@@ -6,7 +6,7 @@
 //! the stock themes.
 
 pub mod color;
-mod fonts;
+pub mod fonts;
 pub mod resolve;
 pub mod schema;
 

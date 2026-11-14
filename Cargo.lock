@@ -345,9 +345,11 @@ version = "0.1.0"
 dependencies = [
  "aquamarine-app",
  "aquamarine-kit",
+ "js-sys",
  "serde_json",
  "slint",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

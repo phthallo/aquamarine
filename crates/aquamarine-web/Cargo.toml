@@ -15,8 +15,11 @@ crate-type = ["cdylib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 aquamarine-app = { path = "../aquamarine-app" }
 aquamarine-kit = { path = "../aquamarine-kit" }
-slint = { version = "=1.20.0", default-features = false }
+# Fonts are added to Slint's collection at start.
+slint = { version = "=1.20.0", default-features = false, features = ["unstable-fontique-012"] }
 serde_json = "1.0.154"
 # Must equal the wasm-bindgen CLI that script/web-build.sh runs.
 wasm-bindgen = "=0.2.130"
-web-sys = { version = "0.3.107", features = ["Window", "Document", "Element", "Performance", "console"] }
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = ["Window", "Document", "Element", "NodeList", "Performance", "Response", "console"] }
