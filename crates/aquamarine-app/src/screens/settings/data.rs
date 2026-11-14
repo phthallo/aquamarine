@@ -104,9 +104,14 @@ impl Data {
         match file {
             Ok((name, bytes)) => {
                 if let Some(path) = self.cx.picker.save("Save export", &name).await {
-                    match std::fs::write(&path, bytes) {
-                        Ok(()) => self.note(&format!("Saved {}", file_name(&path)), ToastKind::Info),
-                        Err(e) => self.note(&format!("Could not save: {e}"), ToastKind::Error),
+                    let saved = file_name(&path);
+                    let written = off_thread(move || {
+                        std::fs::write(&path, bytes).map_err(|e| format!("Could not save: {e}"))
+                    })
+                    .await;
+                    match written {
+                        Ok(()) => self.note(&format!("Saved {saved}"), ToastKind::Info),
+                        Err(message) => self.note(&message, ToastKind::Error),
                     }
                 }
             }
@@ -266,16 +271,14 @@ async fn markdown_zip(store: &AppStore) -> Result<Vec<u8>, String> {
     .await
 }
 
-/// Runs `f` on a thread, so a large zip does not hold up the window.
+/// Runs `f` on a thread, so a large zip or file does not hold up the
+/// window.
 async fn off_thread<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(f());
-    });
-    rx.await
-        .unwrap_or_else(|_| Err("The import stopped unexpectedly.".into()))
+    crate::off_thread(f)
+        .await
+        .unwrap_or_else(|| Err("The import stopped unexpectedly.".into()))
 }
 
 fn is_ext(path: &str, ext: &str) -> bool {

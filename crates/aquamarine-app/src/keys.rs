@@ -12,9 +12,9 @@ use aquamarine_core::sealed::{CollectionKey, EventText, PageText};
 use aquamarine_core::store::{Encryption, Keys, Method};
 use zeroize::Zeroizing;
 
-use crate::AppStore;
 use crate::api::Api;
 use crate::keychain::Keychain;
+use crate::{AppStore, off_thread};
 
 #[derive(Clone, Default)]
 pub struct AppKeys {
@@ -112,16 +112,6 @@ impl AppKeys {
             .clone()
             .ok_or_else(|| "The system keychain is not open yet.".to_string())
     }
-}
-
-/// Runs a keychain call on a thread: it can wait for the keychain to be
-/// unlocked, and the window stays responsive meanwhile.
-async fn off_thread<R: Send + 'static>(call: impl FnOnce() -> R + Send + 'static) -> Option<R> {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(call());
-    });
-    rx.await.ok()
 }
 
 const NOT_ANSWERED: &str = "The system keychain did not answer. Try again.";

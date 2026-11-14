@@ -6,7 +6,7 @@
 //! watcher. The state shows in `FolderState` (ui/settings/folder.slint).
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -44,9 +44,11 @@ pub(crate) struct WorkspaceFolder {
     files: Files,
     window: slint::Weak<AppWindow>,
     timer: Timer,
+    /// One run at a time across workspaces; `again` asks for one more.
     running: Cell<bool>,
     again: Cell<bool>,
-    status: RefCell<Status>,
+    /// By workspace id; a workspace missing here is `NotYet`.
+    status: RefCell<HashMap<String, Status>>,
     /// Hands a run's store writes to the screens; set by the shell.
     after: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -59,9 +61,13 @@ impl WorkspaceFolder {
             timer: Timer::default(),
             running: Cell::new(false),
             again: Cell::new(false),
-            status: RefCell::new(Status::NotYet),
+            status: RefCell::default(),
             after: RefCell::default(),
         })
+    }
+
+    fn set_status(&self, account: &str, status: Status) {
+        self.status.borrow_mut().insert(account.to_string(), status);
     }
 
     pub(crate) fn set_after(&self, after: Rc<dyn Fn()>) {
@@ -114,9 +120,9 @@ impl WorkspaceFolder {
         }
         std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder: {e}"))?;
         let name = store.me().map(|me| me.account.name).unwrap_or_default();
+        self.set_status(&account, Status::NotYet);
         saved.insert(account, Saved { path, name });
         self.save(&saved)?;
-        *self.status.borrow_mut() = Status::NotYet;
         self.show(store);
         self.clone().start(store.clone());
         Ok(())
@@ -132,7 +138,7 @@ impl WorkspaceFolder {
             self.save(&saved)?;
         }
         self.timer.stop();
-        *self.status.borrow_mut() = Status::NotYet;
+        self.set_status(&account, Status::NotYet);
         self.show(store);
         Ok(())
     }
@@ -174,15 +180,18 @@ impl WorkspaceFolder {
             return;
         }
         self.running.set(true);
-        *self.status.borrow_mut() = Status::Writing;
+        self.set_status(&account, Status::Writing);
         self.show(&store);
         let result = wf::run(&DiskFolder { root: root.clone() }, &store, &[]).await;
         self.running.set(false);
         if self.path(&account).as_ref() == Some(&root) {
-            *self.status.borrow_mut() = match &result {
-                Ok(_) => Status::Mirrored(SystemClock.now_ms()),
-                Err(e) => Status::Failed(e.0.clone()),
-            };
+            self.set_status(
+                &account,
+                match &result {
+                    Ok(_) => Status::Mirrored(SystemClock.now_ms()),
+                    Err(e) => Status::Failed(e.0.clone()),
+                },
+            );
             self.show(&store);
         }
         if let Ok(report) = result
@@ -211,12 +220,15 @@ impl WorkspaceFolder {
             return;
         };
         let g = window.global::<FolderState>();
-        let path = store.account().and_then(|a| self.path(&a));
+        let account = store.account();
+        let path = account.as_ref().and_then(|a| self.path(a));
         let name = store.me().map(|me| me.account.name).unwrap_or_default();
         g.set_named(!name.is_empty());
         g.set_has_folder(path.is_some());
         g.set_path(path.as_deref().map(shown).unwrap_or_default().into());
-        let status = self.status.borrow().clone();
+        let status = account
+            .and_then(|a| self.status.borrow().get(&a).cloned())
+            .unwrap_or(Status::NotYet);
         g.set_failed(matches!(status, Status::Failed(_)));
         g.set_status(
             match status {
@@ -248,7 +260,9 @@ fn shown(path: &Path) -> String {
     }
 }
 
-/// The core's `Folder` over a directory on disk.
+/// The core's `Folder` over a directory on disk. Each call runs on a
+/// thread, so a large folder does not freeze the window; the core awaits
+/// one call at a time, so they never overlap.
 pub(crate) struct DiskFolder {
     pub root: PathBuf,
 }
@@ -257,75 +271,99 @@ fn error(e: std::io::Error) -> FolderError {
     FolderError(e.to_string())
 }
 
+/// Runs `call` on a thread; only paths and text cross over.
+async fn on_thread<R: Send + 'static>(
+    call: impl FnOnce() -> std::io::Result<R> + Send + 'static,
+) -> Result<R, FolderError> {
+    crate::off_thread(call)
+        .await
+        .unwrap_or_else(|| Err(std::io::Error::other("The folder thread stopped.")))
+        .map_err(error)
+}
+
 impl DiskFolder {
     fn at(&self, path: &str) -> PathBuf {
         path.split('/')
             .filter(|p| !p.is_empty())
             .fold(self.root.clone(), |at, p| at.join(p))
     }
+}
 
-    fn list_into(&self, dir: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // Hidden entries are never notes; `.git` alone can be large.
-            if name.starts_with('.') {
-                continue;
-            }
-            let path = format!("{prefix}{name}");
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                self.list_into(&entry.path(), &format!("{path}/"), out)?;
-            } else if kind.is_file() {
-                out.push(path);
-            }
+fn list_into(dir: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Hidden entries are never notes; `.git` alone can be large.
+        if name.starts_with('.') {
+            continue;
         }
-        Ok(())
+        let path = format!("{prefix}{name}");
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            list_into(&entry.path(), &format!("{path}/"), out)?;
+        } else if kind.is_file() {
+            out.push(path);
+        }
     }
+    Ok(())
 }
 
 impl Folder for DiskFolder {
     async fn list(&self) -> Result<Vec<String>, FolderError> {
-        let mut out = Vec::new();
-        if self.root.is_dir() {
-            self.list_into(&self.root, "", &mut out).map_err(error)?;
-        }
-        Ok(out)
+        let root = self.root.clone();
+        on_thread(move || {
+            let mut out = Vec::new();
+            if root.is_dir() {
+                list_into(&root, "", &mut out)?;
+            }
+            Ok(out)
+        })
+        .await
     }
 
     async fn read(&self, path: &str) -> Result<Option<String>, FolderError> {
-        match std::fs::read(self.at(path)) {
+        let at = self.at(path);
+        on_thread(move || match std::fs::read(at) {
             Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(error(e)),
-        }
+            Err(e) => Err(e),
+        })
+        .await
     }
 
     async fn write(&self, path: &str, text: &str) -> Result<(), FolderError> {
-        let at = self.at(path);
-        let dir = at.parent().unwrap_or(&self.root);
-        std::fs::create_dir_all(dir).map_err(error)?;
-        let name = at.file_name().unwrap_or_default().to_string_lossy();
-        let partial = dir.join(format!(".{name}.partial"));
-        std::fs::write(&partial, text).map_err(error)?;
-        std::fs::rename(&partial, &at).map_err(error)
+        let (at, root, text) = (self.at(path), self.root.clone(), text.to_string());
+        on_thread(move || {
+            let dir = at.parent().unwrap_or(&root);
+            std::fs::create_dir_all(dir)?;
+            let name = at.file_name().unwrap_or_default().to_string_lossy();
+            let partial = dir.join(format!(".{name}.partial"));
+            std::fs::write(&partial, text)?;
+            std::fs::rename(&partial, &at)
+        })
+        .await
     }
 
     async fn rename(&self, from: &str, to: &str) -> Result<(), FolderError> {
-        let to = self.at(to);
-        if let Some(dir) = to.parent() {
-            std::fs::create_dir_all(dir).map_err(error)?;
-        }
-        match std::fs::rename(self.at(from), to) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(error(e)),
-            _ => Ok(()),
-        }
+        let (from, to) = (self.at(from), self.at(to));
+        on_thread(move || {
+            if let Some(dir) = to.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            match std::fs::rename(from, to) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        })
+        .await
     }
 
     async fn remove(&self, path: &str) -> Result<(), FolderError> {
-        match std::fs::remove_file(self.at(path)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(error(e)),
+        let at = self.at(path);
+        on_thread(move || match std::fs::remove_file(at) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        })
+        .await
     }
 }

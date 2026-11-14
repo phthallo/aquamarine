@@ -52,6 +52,18 @@ use crate::storage::{AppStorage, Files};
 
 pub type AppStore = Store<AppStorage, Api, AppKeys, SystemClock>;
 
+/// Runs blocking `call` on a thread, so the window stays responsive while
+/// it waits. `None` when the thread panicked.
+pub(crate) async fn off_thread<R: Send + 'static>(
+    call: impl FnOnce() -> R + Send + 'static,
+) -> Option<R> {
+    let (tx, rx) = futures_channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(call());
+    });
+    rx.await.ok()
+}
+
 pub struct SystemClock;
 
 impl Clock for SystemClock {
