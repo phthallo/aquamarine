@@ -35,6 +35,11 @@ fn main() {
             ("screens".to_string(), host),
         ]))
         .with_debug_info(debug);
+    // The Slint generator reads this variable in this process.
+    if std::env::var_os("CARGO_FEATURE_SLINT_LIVE_PREVIEW").is_some() {
+        // SAFETY: the build script is single threaded.
+        unsafe { std::env::set_var("SLINT_LIVE_PREVIEW", "1") };
+    }
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint compile");
 }
 
