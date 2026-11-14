@@ -31,10 +31,10 @@ const SLACK_CLIENT_ID: &str = "contract-slack-id";
 
 /// The cookies a browser keeps between responses.
 #[derive(Default)]
-struct Jar(BTreeMap<String, String>);
+pub(super) struct Jar(BTreeMap<String, String>);
 
 impl Jar {
-    fn keep(&mut self, resp: &Resp) {
+    pub(super) fn keep(&mut self, resp: &Resp) {
         for (name, value) in &resp.headers {
             if name != "set-cookie" {
                 continue;
@@ -53,7 +53,7 @@ impl Jar {
         }
     }
 
-    fn header(&self) -> String {
+    pub(super) fn header(&self) -> String {
         self.0
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -82,7 +82,7 @@ fn browse(ws: &Workspace, jar: &mut Jar, path: &str) -> Result<Resp, String> {
 }
 
 /// The redirect target, checked without printing it: it can hold a state.
-fn location(resp: &Resp) -> Result<&str, String> {
+pub(super) fn location(resp: &Resp) -> Result<&str, String> {
     if resp.status != 302 {
         return Err(format!(
             "{}: expected a redirect, got {}",
@@ -93,7 +93,7 @@ fn location(resp: &Resp) -> Result<&str, String> {
         .ok_or_else(|| format!("{}: a redirect without a location", resp.path))
 }
 
-fn redirects_to_path(resp: &Resp, path: &str) -> Outcome {
+pub(super) fn redirects_to_path(resp: &Resp, path: &str) -> Outcome {
     let target = location(resp)?;
     let without_origin = target
         .split_once("://")

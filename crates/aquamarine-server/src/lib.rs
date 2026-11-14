@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 
 pub mod at_rest;
 pub mod auth;
+mod browser;
 mod changes;
 mod dns;
 mod encryption;
@@ -78,6 +79,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
     Router::new()
         .route("/up", get(routes::health))
         .merge(routes::integrations::router())
+        .merge(routes::sign_in::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)
         // Method and path only: a query string can carry a token.
@@ -103,9 +105,11 @@ pub struct Config {
 
 impl Config {
     /// `DATABASE_URL` (required), `AQUAMARINE_BIND` (default
-    /// 127.0.0.1:3000), `AQUAMARINE_DB_POOL` (default 5) and the at-rest
-    /// encryption keys (`at_rest::Key::from_env`).
+    /// 127.0.0.1:3000), `AQUAMARINE_DB_POOL` (default 5), the at-rest
+    /// encryption keys (`at_rest::Key::from_env`) and `SECRET_KEY_BASE`,
+    /// which production must set.
     pub fn from_env() -> Result<Self, String> {
+        verifier::check_secret_key_base()?;
         let database_url =
             std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_string())?;
         let bind = std::env::var("AQUAMARINE_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());

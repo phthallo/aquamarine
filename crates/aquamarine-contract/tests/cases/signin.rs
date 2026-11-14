@@ -1,0 +1,437 @@
+//! Browser sign-in outside the API: /session, its magic link, GitHub and
+//! passkey routes, /profile and /accounts. The server runs without GitHub
+//! credentials, so no case reaches GitHub. Pages are compared by status,
+//! redirect, cookie names and flags, and headers, not by markup.
+//!
+//! Rails' test environment turns CSRF checks off and renders no token, so a
+//! token is sent only when the page carried one.
+use aquamarine_contract::{Env, Outcome, Resp};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::authenticator::Authenticator;
+use super::integrations::{Jar, redirects_to_path};
+use super::{Case, case, rust_only};
+
+pub const CASES: &[Case] = &[
+    case("signin/pages-and-redirects", pages),
+    case("signin/magic-link-profile-and-workspaces", magic_link),
+    case("signin/github-without-credentials", github),
+    case("signin/passkey", passkey),
+    rust_only("signin/csrf-is-checked", csrf),
+];
+
+/// A browser `allow_browser versions: :modern` lets through.
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+
+const SECURITY_HEADERS: &[(&str, &str)] = &[
+    ("x-frame-options", "SAMEORIGIN"),
+    ("x-xss-protection", "0"),
+    ("x-content-type-options", "nosniff"),
+    ("x-permitted-cross-domain-policies", "none"),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+];
+
+/// One browser: its cookies, the CSRF token of the last page and, when
+/// set, a device token sent as a bearer.
+struct Browser<'e> {
+    env: &'e Env,
+    jar: Jar,
+    csrf: Option<String>,
+    bearer: Option<String>,
+}
+
+impl<'e> Browser<'e> {
+    fn new(env: &'e Env) -> Self {
+        Self {
+            env,
+            jar: Jar::default(),
+            csrf: None,
+            bearer: None,
+        }
+    }
+
+    fn send(
+        &mut self,
+        method: &str,
+        path: &str,
+        accept: &str,
+        body: Option<(&str, Vec<u8>)>,
+    ) -> Result<Resp, String> {
+        let cookies = self.jar.header();
+        let bearer = self.bearer.as_ref().map(|t| format!("Bearer {t}"));
+        let mut headers = vec![
+            ("User-Agent", USER_AGENT),
+            ("Accept", accept),
+            ("Cookie", cookies.as_str()),
+        ];
+        if let Some(bearer) = &bearer {
+            headers.push(("Authorization", bearer));
+        }
+        if method != "GET"
+            && let Some(token) = &self.csrf
+        {
+            headers.push(("X-CSRF-Token", token));
+        }
+        if let Some((content_type, _)) = &body {
+            headers.push(("Content-Type", content_type));
+        }
+        let resp = self.env.call_out(
+            method,
+            path,
+            &headers,
+            body.as_ref().map(|(_, b)| b.as_slice()),
+        )?;
+        self.jar.keep(&resp);
+        if let Some(token) = csrf_meta(&resp) {
+            self.csrf = Some(token);
+        }
+        Ok(resp)
+    }
+
+    fn get(&mut self, path: &str) -> Result<Resp, String> {
+        self.send("GET", path, "text/html", None)
+    }
+
+    fn form(&mut self, method: &str, path: &str, form: &str) -> Result<Resp, String> {
+        let body = (
+            "application/x-www-form-urlencoded",
+            form.as_bytes().to_vec(),
+        );
+        self.send(method, path, "text/html", Some(body))
+    }
+
+    fn json(&mut self, path: &str, body: Value) -> Result<Resp, String> {
+        let body = ("application/json", body.to_string().into_bytes());
+        self.send("POST", path, "application/json", Some(body))
+    }
+}
+
+/// The token of `<meta name="csrf-token" content="...">`.
+fn csrf_meta(resp: &Resp) -> Option<String> {
+    let html = resp.body.as_str()?;
+    let start = html.find(r#"<meta name="csrf-token" content=""#)? + 33;
+    let len = html[start..].find('"')?;
+    Some(html[start..start + len].to_string())
+}
+
+/// The attributes of the `Set-Cookie` for `name`, lowercased and sorted,
+/// with `expires` and `max-age` reduced to their names. The value is not
+/// read: it is a session.
+fn cookie_flags(resp: &Resp, name: &str) -> Result<Vec<String>, String> {
+    let prefix = format!("{name}=");
+    let header = resp
+        .headers
+        .iter()
+        .filter(|(key, _)| key == "set-cookie")
+        .map(|(_, value)| value)
+        .find(|value| value.starts_with(&prefix))
+        .ok_or_else(|| format!("{}: no {name} cookie set", resp.path))?;
+    let mut flags: Vec<String> = header
+        .split(';')
+        .skip(1)
+        .map(|a| a.trim().to_ascii_lowercase())
+        .map(|a| match a.split_once('=') {
+            Some((key @ ("expires" | "max-age"), _)) => key.to_string(),
+            _ => a,
+        })
+        .collect();
+    flags.sort();
+    Ok(flags)
+}
+
+fn flags_are(resp: &Resp, name: &str, expected: &[&str]) -> Outcome {
+    let flags = cookie_flags(resp, name)?;
+    if flags == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: the {name} cookie has {flags:?}, expected {expected:?}",
+            resp.path
+        ))
+    }
+}
+
+/// A page: 200, HTML and Rails' default headers.
+fn page(resp: &Resp) -> Outcome {
+    resp.status(200).map_err(|_| {
+        format!(
+            "{} {}: expected a 200 page, got {}",
+            resp.method, resp.path, resp.status
+        )
+    })?;
+    if !resp
+        .header("content-type")
+        .is_some_and(|t| t.starts_with("text/html"))
+    {
+        return Err(format!("{}: not HTML", resp.path));
+    }
+    security_headers(resp)
+}
+
+fn security_headers(resp: &Resp) -> Outcome {
+    for (name, value) in SECURITY_HEADERS {
+        if resp.header(name) != Some(value) {
+            return Err(format!("{}: {name} is {:?}", resp.path, resp.header(name)));
+        }
+    }
+    Ok(())
+}
+
+fn status(resp: &Resp, expected: u16) -> Outcome {
+    if resp.status == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} {}: expected {expected}, got {}",
+            resp.method, resp.path, resp.status
+        ))
+    }
+}
+
+fn redirect_to(resp: &Resp, path: &str) -> Outcome {
+    redirects_to_path(resp, path)?;
+    security_headers(resp)
+}
+
+/// Runs `sql`, which must return one uuid `id`.
+fn id(env: &Env, sql: &'static str, bind: Uuid) -> Result<Uuid, String> {
+    env.insert(sqlx::query(sql).bind(bind))
+}
+
+fn pages(env: &Env) -> Outcome {
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    page(&browser.get("/session/magic_link/new?email=kim%40contract.test")?)?;
+
+    let mut stranger = Browser::new(env);
+    let asked = stranger.get("/accounts")?;
+    redirect_to(&asked, "/session/new")?;
+    flags_are(
+        &asked,
+        "_aquamarine_session",
+        &["httponly", "path=/", "samesite=lax"],
+    )?;
+    redirect_to(&stranger.get("/profile/new")?, "/session/new")?;
+    redirect_to(&stranger.get("/accounts/new")?, "/session/new")?;
+    stranger
+        .send("GET", "/accounts", "application/json", None)?
+        .refused(401, "unauthenticated")?;
+    let unknown = stranger.get("/session/nope")?;
+    status(&unknown, 404)
+}
+
+fn magic_link(env: &Env) -> Outcome {
+    let (identity, _, email, _) = env.identity("signin", None)?;
+    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
+             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
+        )
+        .bind(identity)
+        .bind(code.clone()),
+    )?;
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    let sent = browser.form("POST", "/session", &format!("email_address={email}"))?;
+    redirect_to(
+        &sent,
+        &format!(
+            "/session/magic_link/new?email={}",
+            email.replace('@', "%40")
+        ),
+    )?;
+    let invalid = browser.form("POST", "/session", "email_address=not-an-address")?;
+    redirect_to(&invalid, "/session/new")?;
+    let wrong = browser.get("/session/magic_link/NOTACODE?email=x")?;
+    redirect_to(&wrong, "/session/magic_link/new?email=x")?;
+
+    let signed_in = browser.form(
+        "POST",
+        "/session/magic_link",
+        &format!("code={}", code.to_lowercase()),
+    )?;
+    redirect_to(&signed_in, "/accounts")?;
+    flags_are(
+        &signed_in,
+        "session_token",
+        &["expires", "httponly", "path=/", "samesite=lax"],
+    )?;
+    let reused = browser.get(&format!("/session/magic_link/{code}"))?;
+    redirect_to(&reused, "/session/magic_link/new")?;
+
+    redirect_to(&browser.get("/accounts")?, "/profile/new")?;
+    page(&browser.get("/profile/new?tz=Europe/London")?)?;
+    let blank = browser.form("POST", "/profile", "user[name]=&user[timezone]=UTC")?;
+    status(&blank, 422)?;
+    let made = browser.form(
+        "POST",
+        "/profile",
+        "user%5Bname%5D=Sam&user%5Btimezone%5D=Europe%2FLondon",
+    )?;
+    let first = id(
+        env,
+        "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
+         JOIN users u ON u.id = m.user_id WHERE u.identity_id = $1 ORDER BY a.id LIMIT 1",
+        identity,
+    )?;
+    redirect_to(&made, &format!("/{first}/app"))?;
+    redirect_to(&browser.get("/profile/new")?, "/accounts")?;
+    redirect_to(&browser.get("/accounts")?, &format!("/{first}/start"))?;
+
+    page(&browser.get("/accounts/new")?)?;
+    status(&browser.form("POST", "/accounts", "account[name]=")?, 422)?;
+    let second = browser.form("POST", "/accounts", "account[name]=Side+project")?;
+    let second_id = id(
+        env,
+        "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
+         JOIN users u ON u.id = m.user_id WHERE u.identity_id = $1 AND a.name = 'Side project'",
+        identity,
+    )?;
+    redirect_to(&second, &format!("/{second_id}/app"))?;
+    page(&browser.get("/accounts")?)?;
+
+    let out = browser.form("DELETE", "/session", "")?;
+    redirect_to(&out, "/session/new")?;
+    flags_are(
+        &out,
+        "session_token",
+        &["expires", "max-age", "path=/", "samesite=lax"],
+    )?;
+    redirect_to(&browser.get("/accounts")?, "/session/new")
+}
+
+fn github(env: &Env) -> Outcome {
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    redirect_to(
+        &browser.form("POST", "/session/github", "")?,
+        "/session/new",
+    )?;
+    redirect_to(
+        &browser.get("/session/github/start?code=not-pending")?,
+        "/session/new",
+    )?;
+    redirect_to(
+        &browser.get("/session/github?code=x&state=y")?,
+        "/session/new",
+    )?;
+
+    let ws = env.workspace()?;
+    let github_id = Uuid::new_v4().simple().to_string();
+    env.exec(
+        sqlx::query("UPDATE identities SET github_id = $2, github_login = 'kim' WHERE id = $1")
+            .bind(ws.identity_id)
+            .bind(github_id),
+    )?;
+    let mut kim = Browser::new(env);
+    kim.bearer = Some(ws.token.clone());
+    page(&kim.get("/accounts/new")?)?;
+    let away = kim.form("DELETE", "/session/github", "return_to=%2F%2Fevil.example")?;
+    redirect_to(&away, "/accounts")?;
+    let back = kim.form("DELETE", "/session/github", "return_to=%2Fsettings")?;
+    redirect_to(&back, "/settings")?;
+    let linked = env.exec(
+        sqlx::query(
+            "SELECT 1 FROM identities WHERE id = $1 AND github_id IS NULL AND github_login IS NULL",
+        )
+        .bind(ws.identity_id),
+    )?;
+    if linked != 1 {
+        return Err("DELETE /session/github should clear github_id and github_login".into());
+    }
+    Ok(())
+}
+
+fn passkey(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let mut key = Authenticator::new(0)?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO passkeys (identity_id, external_id, public_key, sign_count, name, created_at, updated_at) \
+             VALUES ($1, $2, $3, 0, 'Contract key', now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(key.credential_id())
+        .bind(URL_SAFE_NO_PAD.encode(key.cose_key())),
+    )?;
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    let options = browser.json("/session/passkey/options", json!({}))?;
+    status(&options, 200)?;
+    options.same("/userVerification", json!("preferred"))?;
+    options.same("/rpId", json!(super::authenticator::RP_ID))?;
+    options.same("/timeout", json!(300000))?;
+    options.same("/allowCredentials", json!([]))?;
+    let challenge = options
+        .at("/challenge")
+        .as_str()
+        .ok_or("the options carry no challenge")?
+        .to_string();
+    let signed_in = browser.json(
+        "/session/passkey",
+        json!({ "credential": key.get(&challenge) }),
+    )?;
+    status(&signed_in, 200)?;
+    signed_in.same("/redirect", json!("/accounts"))?;
+    flags_are(
+        &signed_in,
+        "session_token",
+        &["expires", "httponly", "path=/", "samesite=lax"],
+    )?;
+    let counted = env.exec(
+        sqlx::query("SELECT 1 FROM passkeys WHERE external_id = $1 AND sign_count = 1")
+            .bind(key.credential_id()),
+    )?;
+    if counted != 1 {
+        return Err("a passkey sign-in should store the new sign count".into());
+    }
+    redirect_to(
+        &browser.get("/accounts")?,
+        &format!("/{}/start", ws.account_id),
+    )?;
+
+    let mut stranger = Browser::new(env);
+    page(&stranger.get("/session/new")?)?;
+    let options = stranger.json("/session/passkey/options", json!({}))?;
+    let challenge = options.at("/challenge").as_str().unwrap_or_default();
+    let unknown = Authenticator::new(0)?.get(challenge);
+    stranger
+        .json("/session/passkey", json!({ "credential": unknown }))?
+        .refused(422, "That passkey did not verify.")
+}
+
+/// Rails checks these too outside its test environment.
+fn csrf(env: &Env) -> Outcome {
+    let mut browser = Browser::new(env);
+    page(&browser.get("/session/new")?)?;
+    let token = browser
+        .csrf
+        .take()
+        .ok_or("the page carries no CSRF token")?;
+    status(
+        &browser.form("POST", "/session", "email_address=not-an-address")?,
+        422,
+    )?;
+    let form = format!("authenticity_token={token}&email_address=not-an-address");
+    redirect_to(&browser.form("POST", "/session", &form)?, "/session/new")?;
+    let cookies = browser.jar.header();
+    let foreign = env.call_out(
+        "POST",
+        "/session",
+        &[
+            ("User-Agent", USER_AGENT),
+            ("Cookie", &cookies),
+            ("Origin", "http://evil.example"),
+            ("X-CSRF-Token", &token),
+        ],
+        None,
+    )?;
+    status(&foreign, 422)?;
+    let refused = browser.json("/session/passkey/options", json!({}))?;
+    status(&refused, 422)?;
+    refused.same("/error", json!("Unprocessable Content"))
+}

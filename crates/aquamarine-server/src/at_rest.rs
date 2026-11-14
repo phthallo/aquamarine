@@ -28,6 +28,12 @@ pub(crate) fn setting(name: &str) -> Result<String, String> {
     if let Ok(value) = std::env::var(name) {
         return Ok(value);
     }
+    fallback(name)
+}
+
+/// What an unset key variable `name` falls back to: the fixed key outside
+/// production, else an error.
+pub(crate) fn fallback(name: &str) -> Result<String, String> {
     let env = std::env::var("AQUAMARINE_ENV").unwrap_or_else(|_| "development".into());
     (env != "production")
         .then(|| format!("aquamarine-{env}-key-not-for-production"))

@@ -23,7 +23,7 @@ use super::{decrypt, http_config, internal, require_ai_enabled, settings, text_p
 use crate::auth::{Controller, Ctx, Rule};
 use crate::outbound::{self, Uri};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, encryption, time};
+use crate::{ApiError, AppState, encryption, site, time, verifier};
 
 pub struct ServersController;
 
@@ -598,40 +598,20 @@ async fn sign_in(
     let (server_id, user_id, account_id) = (server.id, ctx.user.id, ctx.account.id);
     let token = tokio::task::spawn_blocking(move || start_token(server_id, user_id, account_id))
         .await
-        .map_err(|_| internal("signing the start token panicked"))??;
+        .map_err(|_| internal("signing the start token panicked"))?;
     let url = format!(
         "{}/integrations/mcp/start?token={token}",
-        request_origin(&headers)
+        site::request_origin(&headers)
     );
     Ok(Json(SignIn { url }).into_response())
 }
 
-/// The scheme and host the client reached, as Rails' URL helpers read
-/// them from the request, or `Aquamarine.origin` without a Host header.
-fn request_origin(headers: &HeaderMap) -> String {
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let Some(host) = header("host").filter(|h| !h.is_empty()) else {
-        return crate::site::origin();
-    };
-    let https = header("x-forwarded-proto")
-        .and_then(|p| p.split(',').next())
-        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
-    format!("{}://{host}", if https { "https" } else { "http" })
-}
-
 /// `McpOauth.token_for`: the server, user and workspace, valid for ten
-/// minutes. Rails signs this with `secret_key_base`, which this server
-/// does not have, so the format is this server's own: the JSON in
-/// base64url, "--", and its HMAC-SHA256 in base64url.
-fn start_token(server: Uuid, user: Uuid, account: Uuid) -> Result<String, ApiError> {
+/// minutes. The format is this server's own: the JSON in base64url, "--",
+/// and its HMAC-SHA256 in base64url under `verifier::signing_key`.
+fn start_token(server: Uuid, user: Uuid, account: Uuid) -> String {
     static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    let key = match KEY.get() {
-        Some(key) => key,
-        None => {
-            let key = encryption::signing_key("mcp_oauth_start")?;
-            KEY.get_or_init(|| key)
-        }
-    };
+    let key = KEY.get_or_init(|| verifier::signing_key("mcp_oauth_start"));
     let expires = chrono::Utc::now().timestamp() + 600;
     let payload = URL_SAFE_NO_PAD.encode(
         json!({
@@ -645,5 +625,5 @@ fn start_token(server: Uuid, user: Uuid, account: Uuid) -> Result<String, ApiErr
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
     mac.update(payload.as_bytes());
     let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-    Ok(format!("{payload}--{signature}"))
+    format!("{payload}--{signature}")
 }

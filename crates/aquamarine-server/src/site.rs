@@ -2,10 +2,25 @@
 //! `AQUAMARINE_SCHEME`, `AQUAMARINE_HOST` and `AQUAMARINE_PORT` with Rails'
 //! development defaults (http, localhost, 3000). An empty port leaves it
 //! out, as production's unset port does.
+use axum::http::HeaderMap;
+
 use crate::params;
 
 pub fn host() -> String {
     std::env::var("AQUAMARINE_HOST").unwrap_or_else(|_| "localhost".into())
+}
+
+/// The scheme and host the client reached, as Rails' URL helpers and
+/// `request.base_url` read them, or [`origin`] without a Host header.
+pub fn request_origin(headers: &HeaderMap) -> String {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let Some(host) = header("host").filter(|h| !h.is_empty()) else {
+        return origin();
+    };
+    let https = header("x-forwarded-proto")
+        .and_then(|p| p.split(',').next())
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"));
+    format!("{}://{host}", if https { "https" } else { "http" })
 }
 
 pub fn origin() -> String {

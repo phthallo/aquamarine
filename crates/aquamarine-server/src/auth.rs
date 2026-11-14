@@ -1,7 +1,8 @@
 //! Who is asking and in which workspace, as `Api::V1::BaseController` and
 //! the `Authentication` concern decide it, from the `sessions` rows Rails
-//! writes. Only `Authorization: Bearer` is read: browser sessions use
-//! Rails' signed cookie, which this server does not sign or verify.
+//! writes. The API reads only `Authorization: Bearer`; the browser
+//! controllers also read the signed `session_token` cookie
+//! ([`browser_session`]).
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr};
@@ -327,14 +328,19 @@ impl FromRequestParts<AppState> for Visitor {
 }
 
 /// `Authentication#resume_session` for the browser controllers under
-/// `ApplicationController`: `Some(user)` for a signed-in request, the user
-/// being `None` before the profile is set up. Only a plain bearer token is
-/// read: Rails' signed `session_token` cookie is not, and an aqm_ token is
-/// ignored there without being counted, as Rails does.
-pub(crate) async fn resume_browser(
+/// `ApplicationController`: the signed `session_token` cookie, else a plain
+/// bearer token. An aqm_ token is ignored there without being counted, as
+/// Rails does.
+pub(crate) async fn browser_session(
     parts: &Parts,
     state: &AppState,
-) -> Result<Option<Option<User>>, ApiError> {
+) -> Result<Option<Session>, ApiError> {
+    let ip = remote_ip(parts).map(|ip| ip.to_string());
+    if let Some(token) = crate::browser::signed_session_token(&parts.headers)
+        && let Some(session) = resume(&state.pool, &token, ip.as_deref()).await?
+    {
+        return Ok(Some(session));
+    }
     let token = parts
         .headers
         .get("authorization")
@@ -342,8 +348,16 @@ pub(crate) async fn resume_browser(
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| !t.is_empty() && !t.starts_with("aqm_"));
     let Some(token) = token else { return Ok(None) };
-    let ip = remote_ip(parts).map(|ip| ip.to_string());
-    let Some(session) = resume(&state.pool, token, ip.as_deref()).await? else {
+    resume(&state.pool, token, ip.as_deref()).await
+}
+
+/// [`browser_session`]'s user: `Some(user)` for a signed-in request, the
+/// user being `None` before the profile is set up.
+pub(crate) async fn resume_browser(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<Option<User>>, ApiError> {
+    let Some(session) = browser_session(parts, state).await? else {
         return Ok(None);
     };
     let (_, user) = identity_user(&state.pool, session.identity_id).await?;
@@ -364,7 +378,7 @@ pub(crate) fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
 
 /// The identity's email address and its user, `None` before the profile
 /// is set up.
-async fn identity_user(
+pub(crate) async fn identity_user(
     pool: &PgPool,
     identity_id: Uuid,
 ) -> Result<(String, Option<User>), ApiError> {

@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Controller, Ctx, Rule};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, encryption, time};
+use crate::{ApiError, AppState, encryption, time, verifier};
 
 pub struct ConnectionsController;
 
@@ -374,16 +374,10 @@ pub(crate) fn decrypt(stored: Option<String>) -> Option<String> {
 
 const START_LIFETIME: Duration = Duration::from_secs(600);
 
-/// The signing key for start tokens, made when the process starts. Rails
-/// signs them with `secret_key_base`; here a restart ends the ten minutes a
-/// token has early.
+/// The signing key for start tokens (`verifier::signing_key`).
 fn start_key() -> &'static [u8; 32] {
     static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    KEY.get_or_init(|| {
-        let mut key = [0u8; 32];
-        getrandom::getrandom(&mut key).expect("the system random source failed");
-        key
-    })
+    KEY.get_or_init(|| verifier::signing_key("oauth_start"))
 }
 
 fn start_mac(payload: &str) -> String {

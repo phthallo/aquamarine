@@ -77,9 +77,12 @@ pub(crate) fn normalize_email(email: &str) -> String {
 /// `Aquamarine.mail_configured?` as development and test answer it: true.
 /// Production needs `AQUAMARINE_SMTP_ADDRESS`, which matters once the
 /// mailer is ported.
-fn mail_configured() -> bool {
+pub(crate) fn mail_configured() -> bool {
     true
 }
+
+pub(crate) const MAIL_NOT_SET_UP: &str = "Emailed codes are not set up on this server.";
+pub(crate) const EMAIL_INVALID: &str = "That email address does not look right.";
 
 /// `POST /session/code`: emails a sign-in code, making the identity for a
 /// new address.
@@ -95,15 +98,32 @@ async fn code(
     if !mail_configured() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Emailed codes are not set up on this server.",
+            MAIL_NOT_SET_UP,
         ));
     }
-    let email = normalize_email(&params::to_s(params.require("email_address")?));
+    let email = params::to_s(params.require("email_address")?);
     let mut tx = state.pool.begin().await?;
+    if send_magic_link(&mut tx, &email).await?.is_none() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            EMAIL_INVALID,
+        ));
+    }
+    tx.commit().await?;
+    Ok(StatusCode::ACCEPTED.into_response())
+}
+
+/// `Identity.find_or_create_by!(email_address:).send_magic_link`: the
+/// normalized address, or `None` when it does not validate.
+pub(crate) async fn send_magic_link(
+    conn: &mut PgConnection,
+    email: &str,
+) -> Result<Option<String>, ApiError> {
+    let email = normalize_email(email);
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM identities WHERE email_address = $1")
             .bind(&email)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut *conn)
             .await?;
     let identity = match found {
         Some(id) => id,
@@ -112,13 +132,10 @@ async fn code(
                 "SELECT EXISTS (SELECT 1 FROM identities WHERE lower(email_address) = lower($1))",
             )
             .bind(&email)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?;
             if taken || !valid_email(&email) {
-                return Err(ApiError::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "That email address does not look right.",
-                ));
+                return Ok(None);
             }
             let now = time::now();
             sqlx::query_scalar(
@@ -127,7 +144,7 @@ async fn code(
             )
             .bind(&email)
             .bind(now)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut *conn)
             .await?
         }
     };
@@ -140,10 +157,29 @@ async fn code(
     .bind(token::alphanumeric(8)?.to_uppercase())
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    tx.commit().await?;
-    Ok(StatusCode::ACCEPTED.into_response())
+    Ok(Some(email))
+}
+
+/// `MagicLink.authenticate`: the identity of an unused, unexpired code,
+/// which is used up.
+pub(crate) async fn redeem_magic_link(
+    conn: &mut PgConnection,
+    code: &str,
+) -> Result<Option<Uuid>, ApiError> {
+    if params::blank(code) {
+        return Ok(None);
+    }
+    let now = time::now();
+    Ok(sqlx::query_scalar(
+        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
+         WHERE code = $1 AND used_at IS NULL AND expires_at > $2 RETURNING identity_id",
+    )
+    .bind(params::strip(code).to_uppercase())
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?)
 }
 
 /// `POST /session`: an emailed code, once and before it expires, becomes a
@@ -167,18 +203,10 @@ async fn create(
         .get("code")
         .filter(|v| params::present(v))
         .ok_or_else(expired)?;
-    let code = params::strip(&params::to_s(code)).to_uppercase();
     let mut tx = state.pool.begin().await?;
-    let now = time::now();
-    let identity: Uuid = sqlx::query_scalar(
-        "UPDATE magic_links SET used_at = $2, updated_at = $2 \
-         WHERE code = $1 AND used_at IS NULL AND expires_at > $2 RETURNING identity_id",
-    )
-    .bind(&code)
-    .bind(now)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(expired)?;
+    let identity = redeem_magic_link(&mut tx, &params::to_s(code))
+        .await?
+        .ok_or_else(expired)?;
     let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
     tx.commit().await?;
     Ok(response)
@@ -409,7 +437,9 @@ async fn github_token(
     };
     let account = github::account(token).await.map_err(unauthorized)?;
     let mut tx = state.pool.begin().await?;
-    let identity = identity_for(&mut tx, &account).await?;
+    let identity = identity_for(&mut tx, &account)
+        .await?
+        .map_err(unauthorized)?;
     let response = issue_device_token(&mut tx, identity, &params, &visitor).await?;
     tx.commit().await?;
     Ok(response)
@@ -417,10 +447,11 @@ async fn github_token(
 
 /// `GithubSignIn.identity_for`: the identity already linked to this GitHub
 /// account, else the one with its primary verified email, else a new one.
-async fn identity_for(
+/// The inner error is a `GithubSignIn::Error` message.
+pub(crate) async fn identity_for(
     conn: &mut PgConnection,
     account: &github::Account,
-) -> Result<Uuid, ApiError> {
+) -> Result<Result<Uuid, String>, ApiError> {
     let linked = sqlx::query(
         "SELECT id, email_address, github_id, github_login FROM identities WHERE github_id = $1",
     )
@@ -458,7 +489,7 @@ async fn identity_for(
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
-        return Ok(sqlx::query_scalar(
+        return Ok(Ok(sqlx::query_scalar(
             "INSERT INTO identities (email_address, github_id, github_login, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $4) RETURNING id",
         )
@@ -467,7 +498,7 @@ async fn identity_for(
         .bind(&account.login)
         .bind(now)
         .fetch_one(&mut *conn)
-        .await?);
+        .await?));
     };
     let id: Uuid = row.try_get("id")?;
     let address: String = row.try_get("email_address")?;
@@ -476,12 +507,9 @@ async fn identity_for(
     if let Some(linked) = github_id.as_deref().filter(|g| !params::blank(g))
         && linked != account.id
     {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            format!(
-                "{address} is already linked to another GitHub account. Disconnect it in Settings > Profile first."
-            ),
-        ));
+        return Ok(Err(format!(
+            "{address} is already linked to another GitHub account. Disconnect it in Settings > Profile first."
+        )));
     }
     if github_id.as_deref() != Some(account.id.as_str()) || github_login != account.login {
         if !valid_email(&address) {
@@ -497,13 +525,58 @@ async fn identity_for(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(id)
+    Ok(Ok(id))
+}
+
+/// `GithubSignIn.link!`: connects the GitHub account to a signed-in
+/// identity unless it signs in to another one. The error is a
+/// `GithubSignIn::Error` message.
+pub(crate) async fn link_github(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    account: &github::Account,
+) -> Result<Result<(), String>, ApiError> {
+    let taken: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM identities WHERE github_id = $1 AND id <> $2)",
+    )
+    .bind(&account.id)
+    .bind(identity)
+    .fetch_one(&mut *conn)
+    .await?;
+    if taken {
+        return Ok(Err(
+            "That GitHub account already signs in to a different Aquamarine account.".into(),
+        ));
+    }
+    set_github(conn, identity, Some(&account.id), account.login.as_deref()).await?;
+    Ok(Ok(()))
+}
+
+/// `identity.update!(github_id:, github_login:)`; `GithubSignIn.unlink!`
+/// with `None`.
+pub(crate) async fn set_github(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    id: Option<&str>,
+    login: Option<&str>,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE identities SET github_id = $2, github_login = $3, updated_at = $4 \
+         WHERE id = $1 AND (github_id IS DISTINCT FROM $2 OR github_login IS DISTINCT FROM $3)",
+    )
+    .bind(identity)
+    .bind(id)
+    .bind(login)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The GitHub calls `GithubSignIn` makes, with the credentials from
 /// `AQUAMARINE_GITHUB_CLIENT_ID` and `_CLIENT_SECRET`. Errors are the
 /// messages Rails answers with.
-mod github {
+pub(crate) mod github {
     use std::time::Duration;
 
     use serde_json::{Map, Value};
@@ -512,18 +585,49 @@ mod github {
     const SCOPE: &str = "read:user user:email";
     const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
+    /// No `Debug`: it holds the client secret.
     pub struct Credentials {
         client_id: String,
+        client_secret: String,
     }
 
-    /// `Aquamarine.provider(:github)`: both values set and not blank. The
-    /// secret is checked here but only the web flow, not ported yet, sends
-    /// it.
+    /// `Aquamarine.provider(:github)`: both values set and not blank.
     pub fn credentials() -> Option<Credentials> {
         let get = |key: &str| std::env::var(key).ok().filter(|v| !super::params::blank(v));
-        let client_id = get("AQUAMARINE_GITHUB_CLIENT_ID")?;
-        get("AQUAMARINE_GITHUB_CLIENT_SECRET")?;
-        Some(Credentials { client_id })
+        Some(Credentials {
+            client_id: get("AQUAMARINE_GITHUB_CLIENT_ID")?,
+            client_secret: get("AQUAMARINE_GITHUB_CLIENT_SECRET")?,
+        })
+    }
+
+    /// `GithubSignIn.authorize_url`, its query in `to_query`'s sorted order.
+    pub fn authorize_url(credentials: &Credentials, state: &str, redirect_uri: &str) -> String {
+        let query: String = form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", &credentials.client_id)
+            .append_pair("redirect_uri", redirect_uri)
+            .append_pair("scope", SCOPE)
+            .append_pair("state", state)
+            .finish();
+        format!("https://github.com/login/oauth/authorize?{query}")
+    }
+
+    /// `GithubSignIn.exchange`: the access token for a callback's code.
+    pub async fn exchange(code: String, redirect_uri: String) -> Result<String, String> {
+        let credentials = credentials().ok_or(NOT_SET_UP)?;
+        let body = post(
+            "https://github.com/login/oauth/access_token",
+            vec![
+                ("client_id", credentials.client_id),
+                ("client_secret", credentials.client_secret),
+                ("code", code),
+                ("redirect_uri", redirect_uri),
+            ],
+        )
+        .await?;
+        body.get("access_token")
+            .filter(|v| present(v))
+            .map(super::params::to_s)
+            .ok_or_else(|| failure(&body))
     }
 
     pub enum DeviceToken {

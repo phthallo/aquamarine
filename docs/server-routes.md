@@ -44,8 +44,10 @@ the log level and defaults to `info`. Columns Rails encrypts at rest
 (`encrypts`, such as extension record data) use the same keys as Rails:
 `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
 `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, which production must set.
-Without them both servers fall back to `aquamarine-<env>-key-not-for-production`,
-where `<env>` is `RAILS_ENV` for Rails and `AQUAMARINE_ENV` (default
+Browser cookies and the OAuth start tokens use `SECRET_KEY_BASE`, which
+production must also set. Without these the Rust server falls back to
+`aquamarine-<env>-key-not-for-production`, and Rails does the same for the
+encryption keys, where `<env>` is `RAILS_ENV` for Rails and `AQUAMARINE_ENV` (default
 `development`) for Rust, so run the Rust server with `AQUAMARINE_ENV=test`
 against a database Rails wrote in its test environment.
 
@@ -593,9 +595,9 @@ at the listener on 127.0.0.1:3989.
 Deferred:
 
 - `/integrations/mcp/start` and `/callback` need the browser's signed-in
-  user, which this server cannot read until unit 21 ports browser sessions.
-  Without that check, a start link sent to another user would put their
-  tokens on the sender's server. Porting them also means porting the OAuth
+  user, which `browser.rs` (unit 21) now reads. Without that check, a start
+  link sent to another user would put their tokens on the sender's server.
+  Porting them also means porting the OAuth
   flow: discovery, client registration, PKCE, the pending authorization in
   `oauth_pending`, the token exchange and refresh.
 - When a server refuses a stored OAuth token (401, or 403 with
@@ -608,9 +610,9 @@ Differences from Rails:
 
 - The `sign_in` token is this server's own: base64url JSON of the server,
   user, workspace and expiry, "--", and an HMAC-SHA256 under a key derived
-  from `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` with the salt "mcp_oauth_start".
-  Rails signs with `secret_key_base`, which this server does not have. The
-  start route must verify this format when it is ported.
+  from `SECRET_KEY_BASE` with the salt "mcp_oauth_start". Rails uses a
+  `MessageVerifier` instead. The start route must verify this format when
+  it is ported.
 - The start URL's host comes from the `Host` header and the scheme from
   `X-Forwarded-Proto`; `X-Forwarded-Host` is not read.
 - A null or "" `enabled` changes nothing instead of failing with a 500.
@@ -689,16 +691,18 @@ Not covered by a case (they would call a provider):
 
 Differences from Rails:
 
-- The browser routes accept only a plain bearer token. Rails' signed
-  `session_token` cookie belongs to unit 21. Flash messages are not set, and
+- The browser routes accept the signed `session_token` cookie or a plain
+  bearer token, but a signed-out browser is not sent to sign in and back:
+  `return_to` is not stored. Flash messages are not set, and
   `allow_browser` is not applied.
 - The pending OAuth attempt (state, PKCE verifier, workspace, user) lives in
   server memory behind an `aquamarine_oauth` cookie, for an hour, not in the
   Rails session. A restart drops attempts in flight. The callback also checks
   that the user who started the attempt is the one finishing it.
-- The start token is signed with a key made at process start, not
-  `secret_key_base`, so a restart voids unused start URLs (they last 10
-  minutes). The start URL uses the configured origin, not the request host.
+- The start token is signed under a key derived from `SECRET_KEY_BASE` with
+  the salt "oauth_start", in this server's own format, so it survives a
+  restart but not a switch between the servers. The start URL uses the
+  configured origin, not the request host.
 - A provider that cannot be reached during the callback redirects to the
   app. Rails answers 500.
 - A `settings` value that is not an object answers 400. Rails answers 500.
@@ -814,26 +818,66 @@ for calendar event writes, which sealed writes share.
 
 ### Unit 21: Browser sign-in, profile and accounts (out of API)
 
-Server-rendered HTML. No cases. Sessions are cookie sessions shared with the
-API. Passkeys use the webauthn gem today.
+Cases: `signin/pages-and-redirects`,
+`signin/magic-link-profile-and-workspaces`,
+`signin/github-without-credentials`, `signin/passkey`,
+`signin/csrf-is-checked` (Rust only). Run both servers without
+`AQUAMARINE_GITHUB_*` credentials. Pages are compared by status, redirect
+path, cookie names and flags, and Rails' default security headers, not by
+markup.
 
-- [ ] GET /session/new
-- [ ] POST /session (sends `MagicLinkMailer.sign_in` with `deliver_later`)
-- [ ] DELETE /session
-- [ ] GET /session/magic_link/new
-- [ ] POST /session/magic_link
-- [ ] GET /session/magic_link/:code
-- [ ] POST /session/github (outbound GitHub token exchange)
-- [ ] GET /session/github (GitHub callback; outbound token exchange)
-- [ ] DELETE /session/github
-- [ ] GET /session/github/start
-- [ ] POST /session/passkey/options
-- [ ] POST /session/passkey
-- [ ] GET /profile/new
-- [ ] POST /profile
-- [ ] GET /accounts
-- [ ] GET /accounts/new
-- [ ] POST /accounts
+- [x] GET /session/new
+- [x] POST /session (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [x] DELETE /session
+- [x] GET /session/magic_link/new
+- [x] POST /session/magic_link
+- [x] GET /session/magic_link/:code
+- [x] POST /session/github (outbound GitHub token exchange)
+- [x] GET /session/github (GitHub callback; outbound token exchange)
+- [x] DELETE /session/github
+- [x] GET /session/github/start
+- [x] POST /session/passkey/options
+- [x] POST /session/passkey
+- [x] GET /profile/new
+- [x] POST /profile
+- [x] GET /accounts
+- [x] GET /accounts/new
+- [x] POST /accounts
+
+`browser.rs` holds what the pages share: Rails' encrypted
+`_aquamarine_session` cookie (AES-256-GCM, key from `SECRET_KEY_BASE` and
+the salt "authenticated encrypted cookie") and its flash, the signed
+`session_token` cookie, masked CSRF tokens, `request_authentication`, the
+default security headers and the public layout. Both cookies use Rails'
+formats, so with the same `SECRET_KEY_BASE` a browser stays signed in
+across the two servers. `routes/sign_in.rs` holds the routes; it reuses the
+magic link, GitHub and user set-up code of `routes/sessions.rs` and
+`routes/accounts.rs`.
+
+Deferred side effects:
+
+- `MagicLinkMailer.sign_in`: the code is stored but not emailed.
+
+Not covered by a case (they would call GitHub):
+
+- A GitHub callback with a matching state: the code exchange, signing in,
+  connecting GitHub to a signed-in identity, and completing a native
+  client's pending sign-in.
+
+Differences from Rails:
+
+- CSRF is checked in every environment. Rails' test environment turns it
+  off, so the contract sends a token only when the page carried one. The
+  token is the session's global one; per-form tokens are not used.
+- `allow_browser versions: :modern` is not applied.
+- `_method` in a form body does not override the method. No page posts one.
+- Redirects carry a path, not an absolute URL.
+- Asset links are the undigested `/assets/app.css` and `/assets/public.js`.
+- A passkey credential is looked up by `id` before its shape is checked, so
+  a malformed credential with an unknown id answers 422. Rails answers 500
+  for some malformed shapes.
+- A passkey sign-in with no challenge in the session answers 500, as Rails
+  does.
 
 ### Unit 22: Home, docs and web app shell (out of API)
 
@@ -904,8 +948,7 @@ checks against `pages_index` instead.
 
 ### Routes with no case
 
-- Out of API, all of units 21 to 24, plus the OAuth and webhook routes in
-  units 15 and 17.
+- Out of API, all of units 22 to 24, plus the MCP OAuth routes in unit 15.
 - `POST /api/v1/session/github/device` and `/github/token` (only the web
   variants have cases).
 - `POST /api/v1/ask`.

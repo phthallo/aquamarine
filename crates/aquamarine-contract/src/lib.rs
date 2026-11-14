@@ -347,6 +347,13 @@ impl Env {
                 .max_redirects_will_error(false)
                 .build()
                 .send(body.unwrap_or_default()),
+            ("DELETE", body) => with_headers(self.agent.delete(&url), &headers)
+                .config()
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .build()
+                .force_send_body()
+                .send(body.unwrap_or_default()),
             (other, _) => return Err(format!("call_out does not send {other}")),
         };
         // The query can hold a token or an OAuth state.

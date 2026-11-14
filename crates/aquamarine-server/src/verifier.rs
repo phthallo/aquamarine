@@ -4,6 +4,9 @@
 //! `base64(json)--hex(HMAC-SHA1)`, where the JSON is
 //! `{"_rails":{"data":...,"exp":...}}`. With the same `SECRET_KEY_BASE`
 //! the two servers read each other's messages.
+//!
+//! `SECRET_KEY_BASE` is the one secret every signed message and cookie is
+//! keyed from, so they survive a restart.
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -15,29 +18,45 @@ use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::Sha256;
 
+use crate::at_rest;
+
 const ROUNDS: u32 = 1000;
 const KEY_LEN: usize = 64;
 const DIGEST_HEX_LEN: usize = 40;
 
-/// `SECRET_KEY_BASE`, else a random secret for this process, so messages
-/// still work but do not outlive a restart.
-fn secret_key_base() -> &'static [u8] {
+/// `SECRET_KEY_BASE`, or outside production the fixed value
+/// [`at_rest::fallback`] gives. An empty value counts as unset.
+pub(crate) fn check_secret_key_base() -> Result<String, String> {
+    match std::env::var("SECRET_KEY_BASE") {
+        Ok(secret) if !secret.is_empty() => Ok(secret),
+        _ => at_rest::fallback("SECRET_KEY_BASE"),
+    }
+}
+
+/// [`check_secret_key_base`], which `Config::from_env` runs before the
+/// server starts, so it cannot fail here.
+pub(crate) fn secret_key_base() -> &'static [u8] {
     static SECRET: OnceLock<Vec<u8>> = OnceLock::new();
-    SECRET.get_or_init(|| match std::env::var("SECRET_KEY_BASE") {
-        Ok(secret) if !secret.is_empty() => secret.into_bytes(),
-        _ => {
-            tracing::warn!(
-                "SECRET_KEY_BASE is not set; signed messages last only until this process stops"
-            );
-            let mut bytes = [0u8; 64];
-            getrandom::getrandom(&mut bytes).expect("system randomness");
-            bytes
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-                .into_bytes()
-        }
+    SECRET.get_or_init(|| {
+        check_secret_key_base()
+            .expect("SECRET_KEY_BASE is checked when the server starts")
+            .into_bytes()
     })
+}
+
+/// A 32-byte HMAC key for this server's own `purpose` tokens:
+/// PBKDF2-HMAC-SHA256 of `SECRET_KEY_BASE` with the purpose as salt. Its
+/// rounds differ from [`Verifier`]'s, so it never equals a verifier key for
+/// the same purpose. Slow: callers keep it.
+pub(crate) fn signing_key(purpose: &str) -> [u8; 32] {
+    let mut key = [0u8; 32];
+    pbkdf2_sha256(
+        secret_key_base(),
+        purpose.as_bytes(),
+        at_rest::ITERATIONS,
+        &mut key,
+    );
+    key
 }
 
 /// `ActiveSupport::KeyGenerator#generate_key` with SHA-256 as the PRF.
@@ -86,11 +105,21 @@ impl Verifier {
 
     /// `generate(data, expires_in:)`.
     pub fn generate(&self, data: Value, expires_in: Duration) -> String {
+        self.generate_for(data, expires_in, None)
+    }
+
+    /// `generate(data, expires_in:, purpose:)`; a signed cookie's purpose
+    /// is `cookie.<name>`.
+    pub fn generate_for(&self, data: Value, expires_in: Duration, purpose: Option<&str>) -> String {
         let exp = Utc::now() + expires_in;
-        let message = json!({ "_rails": {
+        let mut envelope = json!({
             "data": data,
             "exp": exp.to_rfc3339_opts(SecondsFormat::Millis, true),
-        } });
+        });
+        if let Some(purpose) = purpose {
+            envelope["pur"] = json!(purpose);
+        }
+        let message = json!({ "_rails": envelope });
         let encoded = STANDARD.encode(message.to_string());
         let digest = self.digest(&encoded);
         format!("{encoded}--{digest}")
@@ -99,6 +128,12 @@ impl Verifier {
     /// `verified(token)`: the data, or `None` for a message that is
     /// tampered with, malformed or expired.
     pub fn verified(&self, token: &str) -> Option<Value> {
+        self.verified_for(token, None)
+    }
+
+    /// `verified(token, purpose:)`: also `None` when the message was made
+    /// for another purpose.
+    pub fn verified_for(&self, token: &str, purpose: Option<&str>) -> Option<Value> {
         let split = token.len().checked_sub(DIGEST_HEX_LEN + 2)?;
         let (encoded, rest) = (token.get(..split)?, token.get(split..)?);
         let digest = rest.strip_prefix("--")?;
@@ -107,9 +142,14 @@ impl Verifier {
         }
         let message: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
         let Some(envelope) = message.get("_rails") else {
-            return Some(message);
+            return purpose.is_none().then_some(message);
         };
-        if envelope.get("pur").is_some_and(|p| !p.is_null()) {
+        let same_purpose = match (envelope.get("pur").filter(|p| !p.is_null()), purpose) {
+            (None, None) => true,
+            (Some(sent), Some(wanted)) => sent.as_str() == Some(wanted),
+            _ => false,
+        };
+        if !same_purpose {
             return None;
         }
         if let Some(exp) = envelope.get("exp").filter(|e| !e.is_null()) {
@@ -163,6 +203,14 @@ mod tests {
         assert_eq!(verifier.verified("garbage"), None);
         let expired = verifier.generate(json!("abc"), Duration::ZERO);
         assert_eq!(verifier.verified(&expired), None);
+        let cookie = verifier.generate_for(json!("abc"), Duration::from_secs(60), Some("cookie.a"));
+        assert_eq!(verifier.verified(&cookie), None);
+        assert_eq!(verifier.verified_for(&cookie, Some("cookie.b")), None);
+        assert_eq!(verifier.verified_for(&token, Some("cookie.a")), None);
+        assert_eq!(
+            verifier.verified_for(&cookie, Some("cookie.a")),
+            Some(json!("abc"))
+        );
     }
 
     #[test]

@@ -3,9 +3,8 @@
 //! providers' webhook deliveries (`Integrations::InboundController` and its
 //! subclasses).
 //!
-//! The OAuth routes recognise a plain bearer token only; Rails' browser
-//! session cookie is read once the browser sign-in routes are ported.
-//! Rails keeps the pending attempt in its session cookie; here the cookie
+//! The OAuth routes recognise the browser session cookie and a plain
+//! bearer token (`auth::browser_session`). Rails keeps the pending attempt in its session cookie; here the cookie
 //! holds a random handle and the attempt stays in memory, so a restart
 //! drops attempts in flight. Rails' flash notices are not set.
 //!
@@ -33,6 +32,7 @@ use uuid::Uuid;
 
 use super::connections::{self, credentials};
 use crate::auth;
+use crate::browser::{cookie, redirect};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
@@ -91,17 +91,6 @@ fn take(parts: &Parts) -> Option<Pending> {
         .filter(|p| p.started.elapsed() < PENDING_LIFETIME)
 }
 
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| value.to_string())
-}
-
 fn set_cookie(value: &str, max_age: Option<u64>) -> String {
     let secure = if crate::site::origin().starts_with("https:") {
         "; Secure"
@@ -110,14 +99,6 @@ fn set_cookie(value: &str, max_age: Option<u64>) -> String {
     };
     let age = max_age.map_or(String::new(), |s| format!("; Max-Age={s}"));
     format!("{COOKIE}={value}; Path=/integrations; HttpOnly; SameSite=Lax{age}{secure}")
-}
-
-fn redirect(location: &str) -> Response {
-    let mut response = StatusCode::FOUND.into_response();
-    if let Ok(value) = HeaderValue::from_str(location) {
-        response.headers_mut().insert(header::LOCATION, value);
-    }
-    response
 }
 
 /// The last value of `key` in the query string, as `params[key]` reads it.

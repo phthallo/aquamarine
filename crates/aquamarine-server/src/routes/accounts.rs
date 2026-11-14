@@ -59,54 +59,16 @@ async fn create_profile(
         ));
     }
     let name = params.text("name");
-    let timezone = params.text("timezone");
-    let timezone = if zones::known(&timezone) {
-        timezone
-    } else {
-        "UTC".to_string()
-    };
-    let mut errors = Vec::new();
-    if params::blank(&name) {
-        errors.push("Name can't be blank".to_string());
-    }
-    if name.chars().count() > 80 {
-        errors.push("Name is too long (maximum is 80 characters)".to_string());
-    }
-    if !zones::valid(&timezone) {
-        errors.push("Timezone is not included in the list".to_string());
-    }
-    if !errors.is_empty() {
-        return Err(params::invalid(&errors));
-    }
     let mut tx = state.pool.begin().await?;
-    let now = time::now();
-    let user: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (identity_id, name, timezone, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $4) RETURNING id",
+    let user = set_up(
+        &mut tx,
+        ctx.session.identity_id,
+        &ctx.email_address,
+        &name,
+        &params.text("timezone"),
     )
-    .bind(ctx.session.identity_id)
-    .bind(&name)
-    .bind(&timezone)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await?;
-    create_account(&mut tx, &format!("{name}'s workspace"), &timezone, user).await?;
-    let invitations: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id, account_id FROM invitations \
-         WHERE accepted_at IS NULL AND email_address = $1 ORDER BY id",
-    )
-    .bind(&ctx.email_address)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (invitation, account) in invitations {
-        add_member(&mut tx, account, user, MEMBER).await?;
-        let now = time::now();
-        sqlx::query("UPDATE invitations SET accepted_at = $2, updated_at = $2 WHERE id = $1")
-            .bind(invitation)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-    }
+    .await?
+    .map_err(|errors| params::invalid(&errors))?;
     let accounts = accounts_of(&mut tx, &user.to_string()).await?;
     tx.commit().await?;
     let body = Profile {
@@ -133,24 +95,91 @@ async fn create(
         .bind(user.id)
         .fetch_one(&mut *tx)
         .await?;
-    let account = create_account(&mut tx, &params.text("name"), &timezone, user.id).await?;
+    let account = create_account(&mut tx, &params.text("name"), &timezone, user.id)
+        .await?
+        .map_err(|errors| params::invalid(&errors))?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(account)).into_response())
 }
 
-/// `Account.new(name:, timezone:).save!` and `add_member(user, role: :owner)`.
-async fn create_account(
+/// `User.set_up!` inside the caller's transaction: the user, their
+/// personal workspace, and the workspaces of invitations waiting for the
+/// email address. A timezone ActiveSupport does not know becomes UTC. The
+/// inner error is the user's validation messages.
+pub(crate) async fn set_up(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    email_address: &str,
+    name: &str,
+    timezone: &str,
+) -> Result<Result<Uuid, Vec<String>>, ApiError> {
+    let timezone = if zones::known(timezone) {
+        timezone
+    } else {
+        "UTC"
+    };
+    let mut errors = Vec::new();
+    if params::blank(name) {
+        errors.push("Name can't be blank".to_string());
+    }
+    if name.chars().count() > 80 {
+        errors.push("Name is too long (maximum is 80 characters)".to_string());
+    }
+    if !zones::valid(timezone) {
+        errors.push("Timezone is not included in the list".to_string());
+    }
+    if !errors.is_empty() {
+        return Ok(Err(errors));
+    }
+    let now = time::now();
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (identity_id, name, timezone, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $4) RETURNING id",
+    )
+    .bind(identity)
+    .bind(name)
+    .bind(timezone)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?;
+    if let Err(errors) =
+        create_account(conn, &format!("{name}'s workspace"), timezone, user).await?
+    {
+        return Ok(Err(errors));
+    }
+    let invitations: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id, account_id FROM invitations \
+         WHERE accepted_at IS NULL AND email_address = $1 ORDER BY id",
+    )
+    .bind(email_address)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (invitation, account) in invitations {
+        add_member(conn, account, user, MEMBER).await?;
+        let now = time::now();
+        sqlx::query("UPDATE invitations SET accepted_at = $2, updated_at = $2 WHERE id = $1")
+            .bind(invitation)
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(Ok(user))
+}
+
+/// `Account.new(name:, timezone:).save` and `add_member(user, role:
+/// :owner)`. The inner error is the account's validation messages.
+pub(crate) async fn create_account(
     conn: &mut PgConnection,
     name: &str,
     timezone: &str,
     owner: Uuid,
-) -> Result<AccountRef, ApiError> {
+) -> Result<Result<AccountRef, Vec<String>>, ApiError> {
     let mut stored = json!({});
     preferences::write(&mut stored, "timezone", Value::String(timezone.into()));
     let mut errors = preferences::errors(&stored);
     errors.extend(account_errors(name));
     if !errors.is_empty() {
-        return Err(params::invalid(&errors));
+        return Ok(Err(errors));
     }
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounts (name, preferences, created_at, updated_at) \
@@ -162,10 +191,10 @@ async fn create_account(
     .fetch_one(&mut *conn)
     .await?;
     add_member(conn, id, owner, OWNER).await?;
-    Ok(AccountRef {
+    Ok(Ok(AccountRef {
         id: id.to_string(),
         name: name.into(),
-    })
+    }))
 }
 
 /// `Account`'s own validations of its name, after the preferences'.

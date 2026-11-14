@@ -1,6 +1,6 @@
 //! A software WebAuthn authenticator: a real P-256 key that answers
 //! `navigator.credentials.create` the way a browser sends it, with
-//! "packed" self attestation or "none".
+//! "packed" self attestation or "none", and `navigator.credentials.get`.
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use p256::ecdsa::signature::Signer;
@@ -144,6 +144,38 @@ impl Authenticator {
                 "clientDataJSON": URL_SAFE_NO_PAD.encode(client_data),
                 "attestationObject": URL_SAFE_NO_PAD.encode(object),
                 "transports": ["usb"],
+            },
+        })
+    }
+
+    /// The `PublicKeyCredential` JSON a browser sends after `get`; the
+    /// sign count goes up by one, as a counting authenticator's does.
+    pub fn get(&mut self, challenge: &str) -> Value {
+        self.sign_count += 1;
+        let client_data = json!({
+            "type": "webauthn.get",
+            "challenge": challenge,
+            "origin": ORIGIN,
+            "crossOrigin": false,
+        })
+        .to_string();
+        let mut auth_data = Sha256::digest(RP_ID.as_bytes()).to_vec();
+        auth_data.push(UP | UV);
+        auth_data.extend_from_slice(&self.sign_count.to_be_bytes());
+        let mut signed = auth_data.clone();
+        signed.extend_from_slice(&Sha256::digest(client_data.as_bytes()));
+        let signature: Signature = self.key.sign(&signed);
+        json!({
+            "type": "public-key",
+            "id": self.credential_id(),
+            "rawId": self.credential_id(),
+            "authenticatorAttachment": "cross-platform",
+            "clientExtensionResults": {},
+            "response": {
+                "clientDataJSON": URL_SAFE_NO_PAD.encode(client_data),
+                "authenticatorData": URL_SAFE_NO_PAD.encode(auth_data),
+                "signature": URL_SAFE_NO_PAD.encode(signature.to_der().as_bytes()),
+                "userHandle": null,
             },
         })
     }

@@ -394,7 +394,6 @@ fn registration_state(core: &WebauthnCore, challenge: &[u8]) -> Result<Registrat
 
 /// `WebAuthn::Credential.from_get(credential).verify(challenge, public_key:,
 /// sign_count:)`: the authenticator's new sign count.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn authenticate(
     rp: &RelyingParty,
     credential: &Value,

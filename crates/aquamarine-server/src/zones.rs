@@ -69,6 +69,49 @@ pub fn known(name: &str) -> bool {
     MAPPING.iter().any(|(rails, _)| *rails == name) || name.parse::<chrono_tz::Tz>().is_ok()
 }
 
+/// `timezone_options`: one `(label, IANA name)` per IANA zone in
+/// `ActiveSupport::TimeZone.all` order (standard offset, then name),
+/// labelled with the zone named after the city, else the first one.
+pub fn options() -> Vec<(String, &'static str)> {
+    use chrono::TimeZone;
+    use chrono_tz::OffsetComponents;
+
+    let now = chrono::Utc::now().naive_utc();
+    let mut zones: Vec<(i64, &'static str, &'static str)> = MAPPING
+        .iter()
+        .map(|(name, iana)| {
+            let offset = iana.parse::<chrono_tz::Tz>().map_or(0, |tz| {
+                tz.offset_from_utc_datetime(&now)
+                    .base_utc_offset()
+                    .num_seconds()
+            });
+            (offset, *name, *iana)
+        })
+        .collect();
+    zones.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
+    let mut identifiers: Vec<&'static str> = Vec::new();
+    for (_, _, iana) in &zones {
+        if !identifiers.contains(iana) {
+            identifiers.push(iana);
+        }
+    }
+    identifiers
+        .into_iter()
+        .map(|iana| {
+            let city = iana.rsplit('/').next().unwrap_or(iana).replace('_', " ");
+            let group = || zones.iter().filter(|z| z.2 == iana);
+            let (offset, name, _) = group()
+                .find(|z| z.1 == city)
+                .or_else(|| group().next())
+                .expect("each identifier came from a zone");
+            let sign = if *offset < 0 { '-' } else { '+' };
+            let minutes = offset.abs() / 60;
+            let label = format!("(GMT{sign}{:02}:{:02}) {name}", minutes / 60, minutes % 60);
+            (label, iana)
+        })
+        .collect()
+}
+
 /// The IANA zone for an ActiveSupport name, or the name itself.
 pub fn iana(name: &str) -> &str {
     MAPPING

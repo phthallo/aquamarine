@@ -9,7 +9,7 @@ use crate::{ApiError, AppState, preferences};
 
 /// The JSON or form body merged with the query string, the query winning
 /// as in `ActionDispatch::Http::Parameters#parameters`. Form keys ending in
-/// `[]` become arrays; other bracketed keys are dropped.
+/// `[]` become arrays and `name[field]` an object; deeper keys are dropped.
 pub struct Params(pub Map<String, Value>);
 
 impl FromRequest<AppState> for Params {
@@ -66,6 +66,17 @@ fn form(bytes: &[u8]) -> Map<String, Value> {
                 .or_insert_with(|| Value::Array(vec![]));
             if let Value::Array(items) = entry {
                 items.push(Value::String(value.into_owned()));
+            }
+        } else if let Some((name, field)) = key
+            .strip_suffix(']')
+            .and_then(|k| k.split_once('['))
+            .filter(|(name, field)| !name.is_empty() && !field.contains(['[', ']']))
+        {
+            if !params.get(name).is_some_and(Value::is_object) {
+                params.insert(name.to_string(), Value::Object(Map::new()));
+            }
+            if let Some(Value::Object(fields)) = params.get_mut(name) {
+                fields.insert(field.to_string(), Value::String(value.into_owned()));
             }
         } else if !key.contains('[') {
             params.insert(key.into_owned(), Value::String(value.into_owned()));
@@ -201,13 +212,17 @@ pub fn number(value: &Value) -> Option<f64> {
 /// `ActiveRecord::RecordInvalid` as the API renders it: the full messages
 /// joined with `to_sentence`.
 pub fn invalid(messages: &[String]) -> ApiError {
-    let sentence = match messages {
+    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, sentence(messages))
+}
+
+/// `Array#to_sentence`.
+pub fn sentence(messages: &[String]) -> String {
+    match messages {
         [] => String::new(),
         [one] => one.clone(),
         [first, second] => format!("{first} and {second}"),
         [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
-    };
-    ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, sentence)
+    }
 }
 
 #[cfg(test)]
@@ -227,7 +242,6 @@ mod tests {
         assert!(!present(&json!("  ")));
         assert!(!present(&json!(false)));
     }
-
     #[test]
     fn errors_join_into_one_sentence() {
         let one = |n: usize| (1..=n).map(|i| format!("E{i}")).collect::<Vec<_>>();
