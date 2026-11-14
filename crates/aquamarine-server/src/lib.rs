@@ -46,7 +46,7 @@ pub struct AppState {
 
 pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
     let api = Router::new()
-        .route("/me", get(routes::me))
+        .route("/me", get(routes::me).patch(routes::update_me))
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())

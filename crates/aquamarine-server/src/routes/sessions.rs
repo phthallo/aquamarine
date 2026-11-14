@@ -5,11 +5,13 @@
 use std::time::Duration;
 
 use aquamarine_core::api::AccountRef;
-use aquamarine_core::api::session::{GithubWebStarted, SignInPending, SignedIn, UserRef};
+use aquamarine_core::api::session::{
+    GithubWebStarted, Server, SignInMethods, SignInPending, SignedIn, UserRef,
+};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::TimeDelta;
 use regex::Regex;
@@ -31,6 +33,7 @@ impl Controller for SessionsController {
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/server", get(server))
         .route("/session", post(create).delete(destroy))
         .route("/session/code", post(code))
         .route("/session/github/device", post(github_device))
@@ -83,6 +86,20 @@ pub(crate) fn mail_configured() -> bool {
 
 pub(crate) const MAIL_NOT_SET_UP: &str = "Emailed codes are not set up on this server.";
 pub(crate) const EMAIL_INVALID: &str = "That email address does not look right.";
+
+/// `GET /server` (`Api::V1::ServersController`), which needs no token: the
+/// sign-in methods this deployment offers.
+async fn server() -> Json<Server> {
+    let github = github::credentials().is_some();
+    Json(Server {
+        name: "Aquamarine".into(),
+        origin: crate::site::origin(),
+        sign_in: SignInMethods {
+            github,
+            email: mail_configured() && !github,
+        },
+    })
+}
 
 /// `POST /session/code`: emails a sign-in code, making the identity for a
 /// new address.

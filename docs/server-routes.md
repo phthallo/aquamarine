@@ -70,12 +70,11 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   and times are not compared. Each case also makes explicit value assertions.
 
 Current results are recounted at each full run, not per unit; each unit's
-section lists its own cases. At the last count (3c50873) Rust passed 166 of
-175 cases and Rails passed 174 of 174, with `focus/finished-webhook` skipped
-as Rust only. Rust failed `auth/server` and `workspace/me-update` (unit 1),
-`ai/runs`, `ai/actions`, `ai/refuses-scoped-tokens` and `ai/needs-ai-on`
-(unit 16), and `extensions/files`, `keys/encryption-pages` and
-`keys/encryption-refusals` (unit 19), all on routes not yet ported.
+section lists its own cases. At the last count (dc8a00b with `GET /server`
+and `PATCH /me`) Rust passed 199 of 199 cases and Rails passed 195 of 195,
+with `focus/finished-webhook`, `settings/connections-settings-must-be-an-object`,
+`signin/csrf-is-checked` and `ai/run-against-a-local-model` skipped as Rust
+only. Neither server failed a case.
 
 ## Side effects to port with the routes
 
@@ -123,9 +122,9 @@ rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
 `auth/key-token-reaches-only-records`.
 
 - [x] GET /up
-- [ ] GET /api/v1/server
+- [x] GET /api/v1/server
 - [x] GET /api/v1/me
-- [ ] PATCH /api/v1/me
+- [x] PATCH /api/v1/me
 
 ### Unit 2: API sign-in, profile, accounts and onboarding
 

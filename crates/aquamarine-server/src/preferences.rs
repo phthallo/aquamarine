@@ -85,6 +85,29 @@ fn defaults() -> [(&'static str, Value); 35] {
     ]
 }
 
+/// How a request may send a preference: a scalar, a list of scalars, or a
+/// hash.
+#[derive(Clone, Copy)]
+pub(crate) enum Shape {
+    Scalar,
+    List,
+    Hash,
+}
+
+/// Every preference name with its shape, in `DEFAULTS` order.
+pub(crate) fn shapes() -> impl Iterator<Item = (&'static str, Shape)> {
+    defaults().into_iter().map(|(key, _)| {
+        let shape = if LISTS.contains(&key) {
+            Shape::List
+        } else if HASHES.iter().any(|(name, _)| *name == key) {
+            Shape::Hash
+        } else {
+            Shape::Scalar
+        };
+        (key, shape)
+    })
+}
+
 /// Every preference, stored or default, keyed by name.
 pub fn all(stored: &Value) -> Map<String, Value> {
     defaults()

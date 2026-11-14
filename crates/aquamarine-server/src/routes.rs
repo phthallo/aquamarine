@@ -5,10 +5,13 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use serde_json::{Map, Value};
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 
 use crate::auth::{Controller, Ctx, Rule};
-use crate::{ApiError, AppState, preferences};
+use crate::changes::Changes;
+use crate::params::Params;
+use crate::preferences::{self, Shape};
+use crate::{ApiError, AppState};
 
 pub mod accounts;
 pub mod ai;
@@ -66,12 +69,57 @@ pub async fn me(
     ctx: Ctx<MeController>,
     State(state): State<AppState>,
 ) -> Result<Json<Me>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let prefs = ctx.account.preferences.clone();
+    Ok(Json(me_payload(&mut conn, ctx, &prefs).await?))
+}
+
+/// `PATCH /me`: every preference the web settings edit. Hash preferences
+/// pass through whole and the cast trims them.
+pub async fn update_me(
+    ctx: Ctx<MeController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Me>, ApiError> {
+    let account = ctx.account.id;
+    let raw = onboarding::preference_params(&params);
+    let mut tx = state.pool.begin().await?;
+    let before = onboarding::load(&mut tx, account).await?;
+    let mut after = before.clone();
+    for (key, shape) in preferences::shapes() {
+        let Some(value) = raw.get(key) else { continue };
+        let permitted = match shape {
+            Shape::Scalar => onboarding::scalar(value),
+            Shape::List => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(onboarding::scalar)),
+            Shape::Hash => value.is_object(),
+        };
+        if permitted {
+            preferences::write(&mut after.preferences, key, value.clone());
+        }
+    }
+    let mut changes = Changes::new(account);
+    onboarding::save(&mut tx, &mut changes, account, &before, &after, true).await?;
+    let events = changes.save(&mut tx).await?;
+    let body = me_payload(&mut tx, ctx, &after.preferences).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(body))
+}
+
+/// `MeController#payload`, with the account's preferences as saved.
+async fn me_payload(
+    conn: &mut PgConnection,
+    ctx: Ctx<MeController>,
+    prefs: &Value,
+) -> Result<Me, ApiError> {
     let accounts = sqlx::query(
         "SELECT a.id, a.name FROM accounts a JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 ORDER BY m.created_at, a.id",
     )
     .bind(ctx.user.id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *conn)
     .await?
     .iter()
     .map(|row| {
@@ -84,7 +132,7 @@ pub async fn me(
     let cursor: Option<i64> =
         sqlx::query_scalar("SELECT max(id) FROM changes WHERE account_id = $1")
             .bind(ctx.account.id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *conn)
             .await?;
     // Gray is the default, so only the tags given a colour are listed.
     let mut tag_colors = Map::new();
@@ -92,13 +140,13 @@ pub async fn me(
         let rows =
             sqlx::query("SELECT name, color FROM tags WHERE account_id = $1 AND color <> 'gray'")
                 .bind(ctx.account.id)
-                .fetch_all(&state.pool)
+                .fetch_all(&mut *conn)
                 .await?;
         for row in rows {
             tag_colors.insert(row.try_get("name")?, Value::String(row.try_get("color")?));
         }
     }
-    Ok(Json(Me {
+    Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
             name: ctx.user.name,
@@ -109,10 +157,10 @@ pub async fn me(
             id: ctx.account.id.to_string(),
             name: ctx.account.name,
             onboarded: ctx.account.onboarded_at.is_some(),
-            preferences: preferences::all(&ctx.account.preferences),
+            preferences: preferences::all(prefs),
         },
         accounts,
         cursor: cursor.unwrap_or(0),
         tag_colors,
-    }))
+    })
 }

@@ -39,16 +39,16 @@ const WORKDAY: &[&str] = &[
 const LOOK: &[&str] = &["theme", "font", "theme_tokens", "theme_style"];
 const STEPS: &[&str] = &["workday", "look", "first"];
 
-/// The columns onboarding changes.
+/// The account columns onboarding and `PATCH /me` change.
 #[derive(Clone, PartialEq)]
-struct Stored {
+pub(super) struct Stored {
     name: String,
-    preferences: Value,
+    pub(super) preferences: Value,
     onboarded_at: Option<NaiveDateTime>,
     onboarding_step: Option<String>,
 }
 
-async fn load(conn: &mut PgConnection, account: Uuid) -> Result<Stored, ApiError> {
+pub(super) async fn load(conn: &mut PgConnection, account: Uuid) -> Result<Stored, ApiError> {
     let (name, preferences, onboarded_at, onboarding_step) = sqlx::query_as(
         "SELECT name, preferences, onboarded_at, onboarding_step FROM accounts WHERE id = $1 FOR UPDATE",
     )
@@ -187,7 +187,7 @@ async fn update(
 }
 
 /// `params.fetch(:preferences, {})`.
-fn preference_params(params: &Params) -> Map<String, Value> {
+pub(super) fn preference_params(params: &Params) -> Map<String, Value> {
     match params.get("preferences") {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
@@ -195,7 +195,7 @@ fn preference_params(params: &Params) -> Map<String, Value> {
 }
 
 /// A value `permit` lets through for a scalar key.
-fn scalar(value: &Value) -> bool {
+pub(super) fn scalar(value: &Value) -> bool {
     !matches!(value, Value::Array(_) | Value::Object(_))
 }
 
@@ -217,7 +217,7 @@ fn project_names(params: &Params) -> Vec<String> {
 /// Validates and writes the account when `validate` (`update!`) or when a
 /// column changed (`save! if changed?`); logs the change clients refetch
 /// `/me` for.
-async fn save(
+pub(super) async fn save(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account: Uuid,
