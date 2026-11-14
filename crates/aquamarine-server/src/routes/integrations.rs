@@ -40,6 +40,11 @@ pub mod oauth;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/integrations/mcp/start", get(super::ai::oauth::start))
+        .route(
+            "/integrations/mcp/callback",
+            get(super::ai::oauth::callback),
+        )
         .route("/integrations/{provider}/start", get(start))
         .route("/integrations/{provider}/callback", get(callback))
         .route("/integrations/slack/events", post(slack_event))
@@ -141,7 +146,7 @@ async fn browser_user(parts: &Parts, state: &AppState) -> Result<Result<Uuid, Re
     }
 }
 
-async fn member(state: &AppState, user: Uuid, account: Uuid) -> Result<bool, ApiError> {
+pub(crate) async fn member(state: &AppState, user: Uuid, account: Uuid) -> Result<bool, ApiError> {
     let found: Option<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM accounts a JOIN memberships m ON m.account_id = a.id \
          WHERE m.user_id = $1 AND a.id = $2",
@@ -153,7 +158,7 @@ async fn member(state: &AppState, user: Uuid, account: Uuid) -> Result<bool, Api
     Ok(found.is_some())
 }
 
-fn app_path(account: Uuid) -> String {
+pub(crate) fn app_path(account: Uuid) -> String {
     format!("/{account}/app")
 }
 

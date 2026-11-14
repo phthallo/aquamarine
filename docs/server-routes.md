@@ -75,8 +75,8 @@ Mail cases read what each server wrote instead of sending: set
 unit 25 for both servers' settings).
 
 Current results are recounted at each full run, not per unit; each unit's
-section lists its own cases. At the last count (unit 25 on e1498e3) Rust
-passed 215 of 215 cases and Rails passed 210 of 210, with
+section lists its own cases. At the last count (unit 26 on 98575d7) Rust
+passed 216 of 216 cases and Rails passed 211 of 211, with
 `focus/finished-webhook`, `settings/connections-settings-must-be-an-object`,
 `signin/csrf-is-checked`, `published/password-tries-are-limited` and
 `ai/run-against-a-local-model` skipped as Rust only. Neither server failed a
@@ -544,12 +544,14 @@ tables. Differences from Rails:
 
 ### Unit 15: AI MCP servers and MCP OAuth
 
-Cases: `ai/servers`, `ai/server-refresh`, `ai/server-refusals`. Saving a
-server URL runs `OutboundUrl.problem` (DNS lookup). `refresh` connects to the
-remote MCP server through `Ai::RemoteSession` to list its tools. `sign_in`
-only builds a start URL. The two out-of-API routes start and finish the MCP
-OAuth flow (`MCP::Client::OAuth::Flow`) with outbound HTTP to the remote
-server, then refresh its tools. They have no case.
+Cases: `ai/servers`, `ai/server-refresh`, `ai/server-refusals`,
+`ai/server-oauth-sign-in`. Saving a server URL runs `OutboundUrl.problem`
+(DNS lookup). `refresh` connects to the remote MCP server through
+`Ai::RemoteSession` to list its tools. `sign_in` only builds a start URL. The
+two out-of-API routes start and finish the MCP OAuth flow
+(`MCP::Client::OAuth::Flow`) with outbound HTTP to the remote server, then
+refresh its tools. `ai/server-oauth-sign-in` runs both against a stub MCP and
+authorization server on 127.0.0.1:3960.
 
 - [x] GET /api/v1/ai/servers
 - [x] POST /api/v1/ai/servers
@@ -557,8 +559,8 @@ server, then refresh its tools. They have no case.
 - [x] DELETE /api/v1/ai/servers/:id
 - [x] POST /api/v1/ai/servers/:id/refresh
 - [x] POST /api/v1/ai/servers/:id/sign_in
-- [ ] GET /integrations/mcp/start (out of API)
-- [ ] GET /integrations/mcp/callback (out of API)
+- [x] GET /integrations/mcp/start (out of API)
+- [x] GET /integrations/mcp/callback (out of API)
 
 `routes/ai/mcp.rs` is the mcp gem's client as `Ai::RemoteSession` uses it:
 `server/discover` first, then the `initialize` handshake when the server does
@@ -567,27 +569,38 @@ event-stream answers, the gem's error messages and 4 MiB limit, through
 `outbound.rs` with the 30 s and 10 s timeouts. `ai/server-refresh` points it
 at the listener on 127.0.0.1:3989.
 
+`routes/ai/oauth.rs` is the mcp gem's `MCP::Client::OAuth::Flow` (`run!` and
+`finish!`) with `Integrations::McpController` around it. Start checks the
+signed-in browser user against the token, keeps `{server_id, account_id,
+state}` in the Rails session cookie and saves the pending authorization
+encrypted in `oauth_pending`; the callback must come from the same browser
+with the same state, takes the pending entry under `SELECT ... FOR UPDATE`,
+saves the tokens and refreshes the tools. The code, verifier, state, client
+secret and tokens are never logged or put in an error.
+
 Deferred:
 
-- `/integrations/mcp/start` and `/callback` need the browser's signed-in
-  user, which `browser.rs` (unit 21) now reads. Without that check, a start
-  link sent to another user would put their tokens on the sender's server.
-  Porting them also means porting the OAuth
-  flow: discovery, client registration, PKCE, the pending authorization in
-  `oauth_pending`, the token exchange and refresh.
 - When a server refuses a stored OAuth token (401, or 403 with
   `insufficient_scope`), Rails refreshes the token, or starts a new
   authorization and saves its pending state and any registered client.
-  Rust answers "{name} needs you to sign in again." without either, so the
-  refresh and those writes wait for the OAuth flow.
+  Rust answers "{name} needs you to sign in again." without either; the
+  user signs in again through start and callback.
+- Web unit W8 changes Rails so the callback sends the browser back to
+  `/:account/app/settings/...` when the flow started in the web app. Rust
+  redirects to `/:account/app` as trunk does now; mirror W8's redirect once
+  it merges.
 
 Differences from Rails:
 
 - The `sign_in` token is this server's own: base64url JSON of the server,
   user, workspace and expiry, "--", and an HMAC-SHA256 under a key derived
   from `SECRET_KEY_BASE` with the salt "mcp_oauth_start". Rails uses a
-  `MessageVerifier` instead. The start route must verify this format when
-  it is ported.
+  `MessageVerifier` instead, so a token from one server does not start a
+  sign-in on the other.
+- Transport failures in `last_error` read "timed out" or "could not connect"
+  instead of the Faraday class name, JSON parse errors have Rust's wording,
+  and a failed token request names the URL without its userinfo, query and
+  fragment.
 - The start URL's host comes from the `Host` header and the scheme from
   `X-Forwarded-Proto`; `X-Forwarded-Host` is not read.
 - A null or "" `enabled` changes nothing instead of failing with a 500.

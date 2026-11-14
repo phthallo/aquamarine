@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("ai/servers", servers),
     case("ai/server-refresh", server_refresh),
     case("ai/server-refusals", server_refusals),
+    case("ai/server-oauth-sign-in", server_oauth_sign_in),
     case("ai/runs", runs),
     case("ai/actions", actions),
     case("ai/refuses-scoped-tokens", scoped),
@@ -485,6 +486,165 @@ fn server_refusals(env: &Env) -> Outcome {
         .refused(404, "not found")
 }
 
+/// The MCP server and its authorization server on one local port.
+const OAUTH_STUB: u16 = 3960;
+const STUB_PRM: &str = r#"{"resource":"http://127.0.0.1:3960/mcp","authorization_servers":["http://127.0.0.1:3960/auth"],"scopes_supported":["notes.read"]}"#;
+const STUB_AS: &str = r#"{"issuer":"http://127.0.0.1:3960/auth","authorization_endpoint":"http://127.0.0.1:3960/auth/authorize","token_endpoint":"http://127.0.0.1:3960/auth/token","registration_endpoint":"http://127.0.0.1:3960/auth/register","code_challenge_methods_supported":["S256"],"scopes_supported":["notes.read","offline_access"]}"#;
+const STUB_CLIENT: &str = r#"{"client_id":"registered-client"}"#;
+const STUB_TOKENS: &str = r#"{"access_token":"contract-access","token_type":"Bearer","refresh_token":"contract-refresh"}"#;
+
+fn oauth_stub(request: &super::settings::Delivery, _: usize) -> (u16, &'static str) {
+    let line = request.head.lines().next().unwrap_or("");
+    match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
+        ["GET", "/.well-known/oauth-protected-resource/mcp"] => (200, STUB_PRM),
+        ["GET", "/.well-known/oauth-authorization-server/auth"] => (200, STUB_AS),
+        ["POST", "/auth/register"] => (201, STUB_CLIENT),
+        ["POST", "/auth/token"] => (200, STUB_TOKENS),
+        ["POST", "/mcp"] => (200, MCP_ANSWER),
+        _ => (404, "{}"),
+    }
+}
+
+/// OAuth sign-in to an MCP server: the start discovers the authorization
+/// server, registers a client and sends the browser there with PKCE; the
+/// callback, from the browser that started it and with its state, trades
+/// the code for tokens and lists the tools with them. A callback with no
+/// matching attempt changes nothing.
+fn server_oauth_sign_in(env: &Env) -> Outcome {
+    use super::integrations::{Jar, browse, location, query_param, redirects_to_path};
+    use base64::Engine;
+    use sha2::Digest;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(OAUTH_STUB, requests.clone(), stop.clone(), oauth_stub)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Wiki", "url": "http://127.0.0.1:3960/mcp", "auth_kind": "oauth" }),
+        )?;
+        let url = ws.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+
+        let mut jar = Jar::default();
+        let started = browse(&ws, &mut jar, path)?;
+        let target = location(&started)?.to_string();
+        if !target.starts_with("http://127.0.0.1:3960/auth/authorize?") {
+            return Err("start should send the browser to the authorization endpoint".into());
+        }
+        for (key, value) in [
+            ("response_type", "code"),
+            ("client_id", "registered-client"),
+            (
+                "redirect_uri",
+                "http%3A%2F%2Flocalhost%3A3000%2Fintegrations%2Fmcp%2Fcallback",
+            ),
+            ("code_challenge_method", "S256"),
+            ("scope", "notes.read+offline_access"),
+            ("resource", "http%3A%2F%2F127.0.0.1%3A3960%2Fmcp"),
+        ] {
+            if query_param(&target, key).as_deref() != Some(value) {
+                return Err(format!("the authorize URL's {key} is wrong"));
+            }
+        }
+        let state = query_param(&target, "state").ok_or("no state")?;
+        let challenge = query_param(&target, "code_challenge").ok_or("no code_challenge")?;
+        if state.len() != 43 || challenge.len() != 43 {
+            return Err("the state and the challenge should be 32 bytes in base64url".into());
+        }
+
+        let mut stranger = Jar::default();
+        let unmatched = browse(
+            &ws,
+            &mut stranger,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&unmatched, "/accounts")?;
+
+        let finished = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&finished, &format!("/{}/app", ws.account_id))?;
+        let listed = ws.get("/ai/servers")?;
+        listed.same("/0/status", json!("ready"))?;
+        listed.same("/0/tools/0/name", json!("search"))?;
+        let replayed = browse(
+            &ws,
+            &mut jar,
+            &format!("/integrations/mcp/callback?code=contract-code&state={state}"),
+        )?;
+        redirects_to_path(&replayed, "/accounts")?;
+
+        let requests = requests.lock().unwrap();
+        let sent = |method_path: &str| {
+            requests
+                .iter()
+                .filter(|r| r.head.starts_with(method_path))
+                .collect::<Vec<_>>()
+        };
+        let registration: Value = serde_json::from_str(
+            &sent("POST /auth/register ")
+                .first()
+                .ok_or("no client registration")?
+                .body,
+        )
+        .map_err(|e| e.to_string())?;
+        if registration["redirect_uris"]
+            != json!(["http://localhost:3000/integrations/mcp/callback"])
+            || registration["token_endpoint_auth_method"] != json!("none")
+        {
+            return Err(
+                "the registration does not describe a public client with the callback".into(),
+            );
+        }
+        let token_requests = sent("POST /auth/token ");
+        let [exchange] = token_requests.as_slice() else {
+            return Err(format!(
+                "expected one token request, got {}",
+                token_requests.len()
+            ));
+        };
+        let form: std::collections::HashMap<String, String> = exchange
+            .body
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let verifier = form.get("code_verifier").ok_or("no code_verifier")?;
+        let derived = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(verifier.as_bytes()));
+        if derived != challenge
+            || form.get("grant_type").map(String::as_str) != Some("authorization_code")
+            || form.get("code").map(String::as_str) != Some("contract-code")
+            || form.get("client_id").map(String::as_str) != Some("registered-client")
+        {
+            return Err(
+                "the code exchange does not carry the code, client and PKCE verifier".into(),
+            );
+        }
+        let calls = sent("POST /mcp ");
+        if calls.is_empty()
+            || calls
+                .iter()
+                .any(|r| r.header("authorization") != Some("Bearer contract-access"))
+        {
+            return Err("the tool listing should use the access token".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
 /// A finished run and a follow-up that asks a question, written straight
 /// to the database since starting a run calls a model.
 fn conversation(ws: &Workspace) -> Result<(Uuid, Uuid), String> {
@@ -730,6 +890,19 @@ fn listen_in_turn(
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     answers: &'static [&'static str],
 ) -> Result<std::thread::JoinHandle<()>, String> {
+    listen_with(port, requests, stop, move |_, seen| {
+        (200, answers[seen.min(answers.len() - 1)])
+    })
+}
+
+/// A local listener that answers each request with `answer(request, number
+/// of requests before it)`'s status and JSON body, and keeps each request.
+fn listen_with(
+    port: u16,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answer: impl Fn(&super::settings::Delivery, usize) -> (u16, &'static str) + Send + 'static,
+) -> Result<std::thread::JoinHandle<()>, String> {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
 
@@ -772,10 +945,14 @@ fn listen_in_turn(
                 }
             };
             let mut requests = requests.lock().unwrap();
-            let json = answers[requests.len().min(answers.len() - 1)];
+            let unread = super::settings::Delivery {
+                head: String::new(),
+                body: String::new(),
+            };
+            let (status, json) = answer(request.as_ref().unwrap_or(&unread), requests.len());
             let _ = stream.write_all(
                 format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
                     json.len()
                 )
                 .as_bytes(),

@@ -450,48 +450,35 @@ async fn refresh(
         find(&mut conn, ctx.user.id, &id).await?
     };
     require_ai_enabled(&ctx.user)?;
+    let refreshed = refresh_tools(&state.pool, server.clone()).await?;
+    let mut conn = state.pool.acquire().await?;
+    let json = settings::one_server(&mut conn, server.id, ctx.zone).await?;
+    Ok(match refreshed {
+        Ok(()) => Json(json).into_response(),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(RefreshFailed {
+                error,
+                server: json,
+            }),
+        )
+            .into_response(),
+    })
+}
+
+/// `Ai::RemoteSession#refresh_tools!`: caches the tools the server lists,
+/// or saves the error as the server's last error and answers it.
+pub(super) async fn refresh_tools(
+    pool: &sqlx::PgPool,
+    server: Stored,
+) -> Result<Result<(), String>, ApiError> {
     let remote = server.clone();
     let listed = tokio::task::spawn_blocking(move || remote_tools(&remote))
         .await
         .map_err(|_| internal("the MCP refresh panicked"))?;
-    let mut conn = state.pool.acquire().await?;
     let now = time::now();
-    match listed {
-        Ok(listed) => {
-            let tools: Vec<Value> = listed.iter().take(TOOL_LIMIT).map(cached).collect();
-            let mut before = std::collections::HashMap::new();
-            for tool in server.tools.as_array().into_iter().flatten() {
-                before.insert(
-                    tool.get("name").unwrap_or(&Value::Null).to_string(),
-                    tool.get("input_schema").unwrap_or(&Value::Null),
-                );
-            }
-            let allowed: Vec<Value> = server
-                .allowed_tools
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|name| {
-                    tools.iter().any(|tool| {
-                        &tool["name"] == *name
-                            && before.get(&name.to_string()) == Some(&&tool["input_schema"])
-                    })
-                })
-                .cloned()
-                .collect();
-            sqlx::query(
-                "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = $3, \
-                 tools_refreshed_at = $4, last_error = NULL, updated_at = $4 WHERE id = $1",
-            )
-            .bind(server.id)
-            .bind(Value::Array(tools))
-            .bind(Value::Array(allowed))
-            .bind(now)
-            .execute(&mut *conn)
-            .await?;
-            let json = settings::one_server(&mut conn, server.id, ctx.zone).await?;
-            Ok(Json(json).into_response())
-        }
+    let listed = match listed {
+        Ok(listed) => listed,
         Err(error) => {
             sqlx::query(
                 "UPDATE remote_mcp_servers SET last_error = $2, updated_at = $3 WHERE id = $1",
@@ -499,22 +486,46 @@ async fn refresh(
             .bind(server.id)
             .bind(first(&error, 250))
             .bind(now)
-            .execute(&mut *conn)
+            .execute(pool)
             .await?;
-            let json = settings::one_server(&mut conn, server.id, ctx.zone).await?;
-            Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(RefreshFailed {
-                    error,
-                    server: json,
-                }),
-            )
-                .into_response())
+            return Ok(Err(error));
         }
+    };
+    let tools: Vec<Value> = listed.iter().take(TOOL_LIMIT).map(cached).collect();
+    let mut before = std::collections::HashMap::new();
+    for tool in server.tools.as_array().into_iter().flatten() {
+        before.insert(
+            tool.get("name").unwrap_or(&Value::Null).to_string(),
+            tool.get("input_schema").unwrap_or(&Value::Null),
+        );
     }
+    let allowed: Vec<Value> = server
+        .allowed_tools
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|name| {
+            tools.iter().any(|tool| {
+                &tool["name"] == *name
+                    && before.get(&name.to_string()) == Some(&&tool["input_schema"])
+            })
+        })
+        .cloned()
+        .collect();
+    sqlx::query(
+        "UPDATE remote_mcp_servers SET tools = $2, allowed_tools = $3, \
+         tools_refreshed_at = $4, last_error = NULL, updated_at = $4 WHERE id = $1",
+    )
+    .bind(server.id)
+    .bind(Value::Array(tools))
+    .bind(Value::Array(allowed))
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(Ok(()))
 }
 
-fn first(text: &str, chars: usize) -> String {
+pub(super) fn first(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
@@ -648,7 +659,7 @@ fn session<T>(
 
 /// `MCP::Client::OAuth::Discovery.secure_url?`: https, or http to a
 /// loopback host.
-fn secure_url(url: &str) -> bool {
+pub(super) fn secure_url(url: &str) -> bool {
     let Uri::Http { scheme, host, .. } = outbound::parse(url) else {
         return false;
     };
@@ -715,8 +726,6 @@ async fn sign_in(
 /// minutes. The format is this server's own: the JSON in base64url, "--",
 /// and its HMAC-SHA256 in base64url under `verifier::signing_key`.
 fn start_token(server: Uuid, user: Uuid, account: Uuid) -> String {
-    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
-    let key = KEY.get_or_init(|| verifier::signing_key("mcp_oauth_start"));
     let expires = chrono::Utc::now().timestamp() + 600;
     let payload = URL_SAFE_NO_PAD.encode(
         json!({
@@ -727,8 +736,42 @@ fn start_token(server: Uuid, user: Uuid, account: Uuid) -> String {
         })
         .to_string(),
     );
+    let signature = URL_SAFE_NO_PAD.encode(start_mac(&payload).finalize().into_bytes());
+    format!("{payload}--{signature}")
+}
+
+fn start_mac(payload: &str) -> Hmac<Sha256> {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    let key = KEY.get_or_init(|| verifier::signing_key("mcp_oauth_start"));
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
     mac.update(payload.as_bytes());
-    let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
-    format!("{payload}--{signature}")
+    mac
+}
+
+/// What a start token names, once checked.
+pub(super) struct StartToken {
+    pub(super) server_id: Uuid,
+    pub(super) user_id: Uuid,
+    pub(super) account_id: Uuid,
+}
+
+/// `McpOauth.read_token`: the token [`start_token`] signed, if the
+/// signature holds and it has not expired.
+pub(super) fn read_start_token(token: &str) -> Option<StartToken> {
+    // An unpadded base64url HMAC-SHA256 is 43 characters; base64url can
+    // itself hold "--", so the split is by length.
+    let split = token.len().checked_sub(43)?;
+    let signature = URL_SAFE_NO_PAD.decode(token.get(split..)?).ok()?;
+    let payload = token.get(..split)?.strip_suffix("--")?;
+    start_mac(payload).verify_slice(&signature).ok()?;
+    let data: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    if data.get("exp")?.as_i64()? < chrono::Utc::now().timestamp() {
+        return None;
+    }
+    let id = |key: &str| Uuid::parse_str(data.get(key)?.as_str()?).ok();
+    Some(StartToken {
+        server_id: id("server_id")?,
+        user_id: id("user_id")?,
+        account_id: id("account_id")?,
+    })
 }

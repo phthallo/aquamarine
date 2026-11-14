@@ -17,6 +17,7 @@ pub mod ask;
 pub mod endpoint;
 mod executor;
 mod mcp;
+pub(crate) mod oauth;
 pub mod providers;
 pub mod runs;
 pub mod servers;

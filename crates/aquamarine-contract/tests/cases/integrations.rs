@@ -64,7 +64,7 @@ impl Jar {
 
 /// A browser request with the workspace's token, as JSON so Rails'
 /// `allow_browser` lets a non-browser client through.
-fn browse(ws: &Workspace, jar: &mut Jar, path: &str) -> Result<Resp, String> {
+pub(super) fn browse(ws: &Workspace, jar: &mut Jar, path: &str) -> Result<Resp, String> {
     let bearer = format!("Bearer {}", ws.token);
     let cookies = jar.header();
     let resp = ws.env.call_out(
@@ -106,7 +106,7 @@ pub(super) fn redirects_to_path(resp: &Resp, path: &str) -> Outcome {
     }
 }
 
-fn query_param(url: &str, key: &str) -> Option<String> {
+pub(super) fn query_param(url: &str, key: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
     query
         .split('&')

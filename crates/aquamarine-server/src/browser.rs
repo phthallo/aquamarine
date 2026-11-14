@@ -295,6 +295,19 @@ impl Browser {
         }
     }
 
+    /// `session[key] = value` for a value that is not a string.
+    pub fn set_value(&mut self, key: &str, value: Value) {
+        self.data.insert(key.into(), value);
+        self.changed = true;
+    }
+
+    /// `session.delete(key)`, as stored.
+    pub fn take_value(&mut self, key: &str) -> Option<Value> {
+        let value = self.data.remove(key)?;
+        self.changed = true;
+        Some(value)
+    }
+
     /// `redirect_to path, alert:` or `notice:`: the flash the next page
     /// shows, replacing any the request came with.
     pub fn flash(&mut self, kind: &str, message: &str) {

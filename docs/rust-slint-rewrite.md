@@ -523,8 +523,10 @@ wasm now and for iOS once a Mac is available.
 Runs alongside Phase 4 (owner, 2026-11-13). Builds still queue one at a
 time with the Slint builds.
 
-- [ ] Contract test suite at the HTTP level, built from the kept Rails tests
+- [x] Contract test suite at the HTTP level, built from the kept Rails tests
       and run against both backends.
+      Result: `crates/aquamarine-contract`; Rust passes 216 of 216 cases and
+      Rails 211 of 211, with 5 cases Rust only (`docs/server-routes.md`).
 - [ ] Single cutover (owner, 2026-11-13; the app has no users): there are no
       shared sessions, no reverse proxy and no route-by-route move. Routes
       are built in Rust against the contract suite, and Rails is swapped out
@@ -532,22 +534,34 @@ time with the Slint builds.
       from the final Rails schema, and background jobs move to the Rust
       queue at the same time. There is no data migration, since the schema
       does not change.
-- [ ] Replacements: webauthn gem to `webauthn-rs`; mcp gem to `rmcp`;
+- [x] Replacements: webauthn gem to `webauthn-rs`; mcp gem to `rmcp`;
       solid_queue to a Postgres-backed queue; anthropic gem to plain HTTP
       (there is no official Rust SDK); Google Calendar and Slack to
       community crates.
-- [ ] Server-rendered HTML and email, ported to Rust templates: the home and
+      Result: `webauthn-rs-core`, `rmcp` for the MCP endpoint (the MCP client
+      is hand-written in `routes/ai/mcp.rs`), `queue.rs` on Postgres, and
+      plain HTTP through `ureq` for Anthropic; Google Calendar and Slack use
+      hand-written HTTP in `integrations/`, not community crates.
+- [x] Server-rendered HTML and email, ported to Rust templates: the home and
       docs pages (docs are rendered with Commonmarker today), sign-in,
       account, profile and session pages, the published page shell and its
       password form, and the three mailers (invitation, magic link, report).
-- [ ] Also port MCP OAuth (`mcp_oauth.rb`), webhooks (`ChangeBroadcaster`
+      Result: units 21 to 23 and 25 in `docs/server-routes.md`; docs render
+      with comrak, the library Commonmarker wraps.
+- [x] Also port MCP OAuth (`mcp_oauth.rb`), webhooks (`ChangeBroadcaster`
       dispatching through `WebhookDispatcher`), and GitHub device-flow
       sign-in.
+      Result: `routes/ai/oauth.rs`, `webhooks.rs` and `routes/sessions.rs`;
+      refreshing an OAuth token the MCP server refuses is still deferred
+      (unit 15 in `docs/server-routes.md`).
 - [ ] Public published pages: the core markdown parser compiled to wasm
       replaces `published.ts`. `site.ts`, the theme picker on the home and
       docs pages, stays web code and reads its themes from the kit's theme
       files.
-- [ ] Check the server performance target from Phase 0.
+- [x] Check the server performance target from Phase 0.
+      Result: release build, 13.7 MB PSS idle with the job runner and
+      30.9 MB after a full contract run, against 60 MB and 100 MB
+      (`docs/rewrite/performance-baseline.md`).
 - [ ] Remove Rails once the last route has moved.
 
 ## CI

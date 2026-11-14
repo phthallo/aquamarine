@@ -404,3 +404,12 @@ baselines in this table.
 | Server idle PSS, with the job runner | 362 MB | Under 60 MB for the axum process including its job runner |
 | Server PSS after the request load above | 547 MB | Under 100 MB |
 | Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 3.25 MiB brotli: wasm, JS glue and any font the first screen needs (owner, 2026-11-14, from the fat LTO build above; was 1.5 MiB brotli and 2 MiB gzip from `docs/rewrite/spikes/web.md`). The CI build reports the brotli size and fails over the target. |
+
+Rust server, measured 2026-11-14: the release build of
+`crates/aquamarine-server` (one process, 13 threads, job runner in process)
+against the contract database with `AQUAMARINE_ENV=test`, under
+`systemd-run --user --scope -p MemoryMax=1G`, read from
+`/proc/<pid>/smaps_rollup`. Idle 60 s after boot: RSS 16.2 MB, PSS 13.7 MB.
+Right after one full contract run (216 cases) and again 60 s later: RSS
+33.9 MB, PSS 30.9 MB. The contract run is not the Rails request load above,
+and Postgres is not included. Both server targets are met.
