@@ -123,6 +123,9 @@ pub struct App {
 impl App {
     /// Opens the window and starts reading the session from the keychain.
     pub fn new(config: Config) -> Result<App, slint::PlatformError> {
+        // Must match the installed aquamarine.desktop so Wayland and X11 docks
+        // show its name and icon. Takes effect only before the window is created.
+        slint::set_xdg_app_id("aquamarine")?;
         let window = AppWindow::new()?;
         aquamarine_kit::text::install(&window);
         fields::install(&window);

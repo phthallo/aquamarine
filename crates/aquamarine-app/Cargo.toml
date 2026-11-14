@@ -28,6 +28,40 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 # Reading Markdown zips to import and writing the Markdown export.
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# The rpm, built by packaging/build.sh, which adds the staged files as assets.
+[package.metadata.generate-rpm]
+name = "aquamarine"
+summary = "Aquamarine desktop app"
+release = "1"
+assets = []
+
+# Libraries the binary links are found automatically. These are loaded with
+# dlopen at run time, so the scan cannot see them.
+[package.metadata.generate-rpm.requires]
+# Slint's winit backend on Wayland.
+"libwayland-client.so.0()(64bit)" = ""
+"libwayland-cursor.so.0()(64bit)" = ""
+"libxkbcommon.so.0()(64bit)" = ""
+# System fonts for fallback glyphs.
+"libfontconfig.so.1()(64bit)" = ""
+# The keychain (Secret Service) and the file dialogs (XDG portal).
+"libdbus-1.so.3()(64bit)" = ""
+
+[package.metadata.generate-rpm.recommends]
+# Slint's winit backend on X11 sessions.
+"libX11.so.6()(64bit)" = ""
+"libX11-xcb.so.1()(64bit)" = ""
+"libxcb.so.1()(64bit)" = ""
+"libXcursor.so.1()(64bit)" = ""
+"libXi.so.6()(64bit)" = ""
+"libXrandr.so.2()(64bit)" = ""
+"libxkbcommon-x11.so.0()(64bit)" = ""
+# File and folder dialogs.
+xdg-desktop-portal = ""
+# A Secret Service provider holds the device key.
+"(gnome-keyring or kf6-kwallet or keepassxc)" = ""
+google-noto-color-emoji-fonts = ""
+
 [build-dependencies]
 slint-build = { version = "=1.20.0", features = ["experimental-module-builds"] }
 i-slint-compiler = "=1.20.0"
