@@ -79,6 +79,9 @@ pub struct Config {
     /// The file and folder dialogs.
     pub picker: Rc<dyn Picker>,
     pub os: Os,
+    /// The device key and pins. On desktop they are in `keychain`.
+    #[cfg(target_arch = "wasm32")]
+    pub secrets: platform::WebSecrets,
 }
 
 impl Config {
@@ -100,17 +103,17 @@ impl Config {
         }
     }
 
-    /// The web app, signed in with the session the page was served with.
-    /// The keychain lasts one page load: the server issues the token again
-    /// on every load.
+    /// The web app, signed in with the session the page was served with,
+    /// on what `stored` read from the browser. The session is never stored
+    /// in the browser: the server issues the token again on every load.
     #[cfg(target_arch = "wasm32")]
-    pub fn web(boot: Boot) -> Config {
+    pub fn web(boot: Boot, stored: platform::BrowserStorage) -> Config {
         let keychain = keychain::MemoryKeychain::default();
         if !boot.token.is_empty() {
             let session = serde_json::json!({ "token": boot.token, "account": boot.account });
             let _ = keychain.set(storage::SESSION_SLOT, &session.to_string());
         }
-        let files = Files::default();
+        let files = stored.files;
         if !boot.server.is_empty() {
             let _ = files.set(gate::SERVER_FILE, &gate::saved_server(&boot.server));
         }
@@ -123,6 +126,7 @@ impl Config {
             browser: unavailable.clone(),
             picker: unavailable,
             os: Os::current(),
+            secrets: stored.secrets,
         }
     }
 }
@@ -153,6 +157,15 @@ impl App {
         let window = AppWindow::new()?;
         aquamarine_kit::text::install(&window);
         fields::install(&window);
+        // On desktop a failed write returns its error to the store.
+        #[cfg(target_arch = "wasm32")]
+        config.files.report_errors_to({
+            let weak = window.as_weak();
+            move |message| show_keychain_error(&weak, DATA_NOT_SAVED, message)
+        });
+        let keys = AppKeys::default();
+        #[cfg(target_arch = "wasm32")]
+        keys.use_browser_secrets(config.secrets);
         let state = Rc::new(AppState {
             window: window.as_weak(),
             files: config.files.clone(),
@@ -161,7 +174,7 @@ impl App {
             browser: config.browser,
             picker: config.picker,
             folder: workspace_folder::WorkspaceFolder::new(config.files, window.as_weak()),
-            keys: AppKeys::default(),
+            keys,
             store: RefCell::new(None),
             preferences: RefCell::new(Preferences::default()),
             saved_look: RefCell::default(),
@@ -238,14 +251,7 @@ impl AppState {
             self.files.clone(),
             session,
             self.keychain.borrow().clone(),
-            move |error| {
-                let message = error.message().to_string();
-                let _ = weak.upgrade_in_event_loop(move |window| {
-                    window
-                        .global::<ShellState>()
-                        .set_keychain_error(message.into());
-                });
-            },
+            move |error| show_keychain_error(&weak, SESSION_NOT_KEPT, error.message().to_string()),
         );
         self.keys.use_keychain(self.keychain.borrow().clone());
         let store = Rc::new(Store::new(
@@ -281,6 +287,20 @@ impl AppState {
             eprintln!("aquamarine: could not start a task: {e}");
         }
     }
+}
+
+const SESSION_NOT_KEPT: &str = "This device will ask you to sign in again";
+#[cfg(target_arch = "wasm32")]
+const DATA_NOT_SAVED: &str = "This browser is not saving your data";
+
+/// The notice that this device did not keep the session or, on the web,
+/// the data.
+fn show_keychain_error(window: &slint::Weak<AppWindow>, heading: &'static str, message: String) {
+    let _ = window.upgrade_in_event_loop(move |window| {
+        let shell = window.global::<ShellState>();
+        shell.set_keychain_error_heading(heading.into());
+        shell.set_keychain_error(message.into());
+    });
 }
 
 fn apply_theme(window: &AppWindow, preferences: &Preferences, saved: &Map<String, Value>) {

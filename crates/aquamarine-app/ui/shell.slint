@@ -38,8 +38,9 @@ export global ShellState {
     in property <SyncTone> sync-tone;
     in property <bool> syncing;
     // The keychain refused to keep the session: this device signs in
-    // again next time.
+    // again next time. On the web also: the browser did not save data.
     in property <string> keychain-error;
+    in property <string> keychain-error-heading;
     // What the first open of this workspace carried over from its custom
     // CSS; cleared when the Theme tab opens.
     in property <string> css-carried;
@@ -174,7 +175,7 @@ component Content inherits KitRegion {
         if ShellState.keychain-error != "": VerticalLayout {
             padding: 12px;
             Notice {
-                heading: "This device will ask you to sign in again";
+                heading: ShellState.keychain-error-heading;
                 text: ShellState.keychain-error;
                 kind: NoticeKind.warning;
             }

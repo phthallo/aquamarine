@@ -1,6 +1,6 @@
-//! The web app's entry point (docs/web-build-plan.md): reads the boot JSON
-//! the server puts in the page, opens the app in `<canvas id="canvas">` and
-//! sizes its window to the viewport.
+//! The web app's entry point (docs/web-build-plan.md): reads what the app
+//! stored in IndexedDB and the boot JSON the server puts in the page, opens
+//! the app in `<canvas id="canvas">` and sizes its window to the viewport.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -18,7 +18,15 @@ pub fn start() {
     }));
     mark("aquamarine-start");
     Os::set_current(platform::device_os());
-    let app = App::new(Config::web(boot())).expect("the app window opens");
+    platform::spawn_local(async {
+        let stored = platform::BrowserStorage::open().await;
+        mark("aquamarine-storage-read");
+        open(Config::web(boot(), stored));
+    });
+}
+
+fn open(config: Config) {
+    let app = App::new(config).expect("the app window opens");
     mark("aquamarine-app-created");
 
     // Slint's winit backend does not resize after the scale factor changes
@@ -48,7 +56,8 @@ pub fn start() {
     on_resize.forget();
 
     // winit's event loop leaves this function by throwing, so the app must
-    // outlive it.
+    // outlive it. The throw ends the task that called `open` without
+    // running drops; the futures executor keeps running other tasks.
     let app = Box::leak(Box::new(app));
     let _ = app.window.run();
 }

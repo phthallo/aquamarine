@@ -8,6 +8,10 @@ mod desktop;
 pub use desktop::*;
 
 #[cfg(target_arch = "wasm32")]
+mod indexed_db;
+#[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
+#[cfg(any(target_arch = "wasm32", test))]
+mod write_queue;

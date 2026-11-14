@@ -1,11 +1,12 @@
 //! The web build (wasm32-unknown-unknown). The browser gives a wasm module
 //! no threads, file system or processes, so most of this answers "not
 //! available on the web" until the web implementations replace it
-//! (docs/web-build-plan.md, units W4 to W7).
+//! (docs/web-build-plan.md, units W5 to W7).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
 
 use aquamarine_core::store::{Request, Response, StorageError, Unreachable};
 use aquamarine_core::workspace_folder::{Folder, FolderError};
@@ -13,7 +14,12 @@ use aquamarine_kit::shortcuts::Os;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+pub use wasm_bindgen_futures::spawn_local;
+use web_sys::IdbDatabase;
+use zeroize::Zeroizing;
 
+use super::indexed_db;
+use super::write_queue::WriteQueue;
 use crate::api::{Backend, HttpRequest, Reply, TIMEOUT};
 use crate::browser::Browser;
 use crate::picker::{Picked, Picker};
@@ -167,27 +173,175 @@ impl Picker for Unavailable {
     }
 }
 
-/// Keeps values in memory for this page load. Clones share the values.
-#[derive(Clone, Default)]
+/// What the web app keeps in this browser, read before the app opens.
+pub struct BrowserStorage {
+    pub(crate) files: Files,
+    pub(crate) secrets: WebSecrets,
+}
+
+impl BrowserStorage {
+    /// Opens the IndexedDB database and reads every stored value. When it
+    /// cannot be opened or read, the app runs on values held in memory and
+    /// says so once it can show messages.
+    pub async fn open() -> BrowserStorage {
+        let db = match indexed_db::open().await {
+            Ok(db) => db,
+            Err(e) => {
+                return BrowserStorage {
+                    files: Files::unsaved(not_saved(&e)),
+                    secrets: WebSecrets::unavailable(not_saved(&e)),
+                };
+            }
+        };
+        let files = match indexed_db::read_files(&db).await {
+            Ok(values) => Files::stored(db.clone(), values),
+            // Writing over values that could not be read could lose them.
+            Err(e) => Files::unsaved(not_saved(&e)),
+        };
+        let secrets = match indexed_db::wrap_key(&db).await {
+            Ok(key) => WebSecrets {
+                store: Ok((db, key)),
+            },
+            Err(e) => WebSecrets::unavailable(format!(
+                "This browser cannot keep this device's keys ({e})."
+            )),
+        };
+        BrowserStorage { files, secrets }
+    }
+}
+
+fn not_saved(reason: &str) -> String {
+    format!(
+        "This browser's storage could not be used, so nothing is saved after the page closes ({reason})."
+    )
+}
+
+/// The store's values: all read from IndexedDB before the app opens,
+/// served from memory, and written back in order (`WriteQueue`). Clones
+/// share the values.
+#[derive(Clone)]
 pub struct Files {
-    values: Arc<Mutex<HashMap<String, String>>>,
+    inner: Rc<FilesInner>,
+}
+
+struct FilesInner {
+    values: RefCell<HashMap<String, String>>,
+    /// `None` when nothing is written back.
+    db: Option<IdbDatabase>,
+    queue: RefCell<WriteQueue>,
+    report: RefCell<Option<Box<dyn Fn(String)>>>,
+    /// A failure from before `report_errors_to`.
+    unreported: RefCell<Option<String>>,
 }
 
 impl Files {
+    fn new(db: Option<IdbDatabase>, values: HashMap<String, String>) -> Files {
+        Files {
+            inner: Rc::new(FilesInner {
+                values: RefCell::new(values),
+                db,
+                queue: RefCell::default(),
+                report: RefCell::default(),
+                unreported: RefCell::default(),
+            }),
+        }
+    }
+
+    fn stored(db: IdbDatabase, values: Vec<(String, String)>) -> Files {
+        Files::new(Some(db), values.into_iter().collect())
+    }
+
+    fn unsaved(reason: String) -> Files {
+        let files = Files::new(None, HashMap::new());
+        files.report(reason);
+        files
+    }
+
     pub fn get(&self, key: &str) -> Option<String> {
-        self.values.lock().unwrap().get(key).cloned()
+        self.inner.values.borrow().get(key).cloned()
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<(), StorageError> {
-        self.values
-            .lock()
-            .unwrap()
+        self.inner
+            .values
+            .borrow_mut()
             .insert(key.to_string(), value.to_string());
+        self.write_back(key, Some(value.to_string()));
         Ok(())
     }
 
     pub fn remove(&self, key: &str) {
-        self.values.lock().unwrap().remove(key);
+        self.inner.values.borrow_mut().remove(key);
+        self.write_back(key, None);
+    }
+
+    /// Where failed writes are reported from now on, starting with any
+    /// failure from before.
+    pub(crate) fn report_errors_to(&self, report: impl Fn(String) + 'static) {
+        if let Some(message) = self.inner.unreported.borrow_mut().take() {
+            report(message);
+        }
+        *self.inner.report.borrow_mut() = Some(Box::new(report));
+    }
+
+    fn report(&self, message: String) {
+        match &*self.inner.report.borrow() {
+            Some(report) => report(message),
+            None => *self.inner.unreported.borrow_mut() = Some(message),
+        }
+    }
+
+    fn write_back(&self, key: &str, value: Option<String>) {
+        if self.inner.db.is_none() {
+            return;
+        }
+        if self.inner.queue.borrow_mut().push(key, value) {
+            spawn_local(self.clone().flush());
+        }
+    }
+
+    async fn flush(self) {
+        let Some(db) = self.inner.db.clone() else {
+            return;
+        };
+        loop {
+            let batch = self.inner.queue.borrow_mut().next_batch();
+            let Some(batch) = batch else { break };
+            if let Err(e) = indexed_db::write_files(&db, &batch).await {
+                self.report(format!(
+                    "This browser did not save your latest changes ({e})."
+                ));
+            }
+        }
+    }
+}
+
+/// The device key and identity pins, sealed in IndexedDB with a key the
+/// browser never lets the page read.
+#[derive(Clone)]
+pub struct WebSecrets {
+    store: Result<(IdbDatabase, web_sys::CryptoKey), String>,
+}
+
+impl Default for WebSecrets {
+    fn default() -> Self {
+        WebSecrets::unavailable("This browser's storage is not open yet.".to_string())
+    }
+}
+
+impl WebSecrets {
+    fn unavailable(reason: String) -> WebSecrets {
+        WebSecrets { store: Err(reason) }
+    }
+
+    pub(crate) async fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let (db, key) = self.store.as_ref().map_err(Clone::clone)?;
+        indexed_db::read_secret(db, key, name).await
+    }
+
+    pub(crate) async fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let (db, key) = self.store.as_ref().map_err(Clone::clone)?;
+        indexed_db::write_secret(db, key, name, bytes).await
     }
 }
 

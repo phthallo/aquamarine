@@ -48,7 +48,7 @@ web-sys = { version = "0.3.107", features = [
   "Location", "History", "PopStateEvent", "Navigator",
   "Request", "RequestInit", "RequestMode", "Response", "Headers",
   "AbortController", "AbortSignal",
-  "Crypto", "SubtleCrypto", "CryptoKey", "AesGcmParams",
+  "Crypto", "SubtleCrypto", "CryptoKey", "AesGcmParams", "AesKeyGenParams",
   "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbOpenDbRequest",
   "IdbRequest", "IdbTransaction", "IdbTransactionMode",
   "Blob", "BlobPropertyBag", "Url", "File", "FileList", "HtmlInputElement",

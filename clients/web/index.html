@@ -15,11 +15,14 @@
 <!-- The server puts <script type="application/json" id="boot">{"server":…,"token":…,"account":…}</script> here. -->
 <script type="module">
   import init from "@ASSETS@/aquamarine_web.js";
+  // winit leaves the function that starts its event loop by throwing. That
+  // runs in a task after start() returns, so it arrives here uncaught.
+  const winitThrow = (e) => String(e).includes("Using exceptions for control flow");
+  addEventListener("error", (event) => {
+    if (winitThrow(event.error ?? event.message)) event.preventDefault();
+  });
   init({ module_or_path: "@ASSETS@/aquamarine_web_bg.wasm" }).catch((e) => {
-    // winit leaves start() by throwing once its event loop runs.
-    if (!String(e).includes("Using exceptions for control flow")) {
-      console.error(e);
-    }
+    if (!winitThrow(e)) console.error(e);
   });
 </script>
 </body>

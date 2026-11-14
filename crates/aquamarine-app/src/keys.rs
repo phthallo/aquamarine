@@ -1,6 +1,7 @@
 //! The workspace's encryption state and the collection keys this device
 //! holds. The keys themselves stay in [`AccountKeys`]; the device key and
-//! pins are kept in the system keychain, read on a thread.
+//! pins are kept in the system keychain, read on a thread, and on the web
+//! sealed in IndexedDB.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,12 +13,14 @@ use aquamarine_core::sealed::{CollectionKey, EventText, PageText};
 use aquamarine_core::store::{Encryption, Keys, Method};
 use zeroize::Zeroizing;
 
+use crate::AppStore;
 use crate::api::Api;
 use crate::keychain::Keychain;
-use crate::{AppStore, off_thread};
 
 #[derive(Clone, Default)]
 pub struct AppKeys {
+    #[cfg(target_arch = "wasm32")]
+    browser: Rc<RefCell<crate::platform::WebSecrets>>,
     pages_sealed: Rc<Cell<bool>>,
     events_sealed: Rc<Cell<bool>>,
     ring: Rc<AccountKeys>,
@@ -56,9 +59,14 @@ impl AppKeys {
     }
 
     /// Where the device key and pins are kept: the keychain the session
-    /// was read from.
+    /// was read from. On the web, `use_browser_secrets` instead.
     pub fn use_keychain(&self, keychain: Arc<dyn Keychain>) {
         *self.keychain.borrow_mut() = Some(keychain);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn use_browser_secrets(&self, secrets: crate::platform::WebSecrets) {
+        *self.browser.borrow_mut() = secrets;
     }
 
     pub fn ring(&self) -> &AccountKeys {
@@ -106,6 +114,7 @@ impl AppKeys {
         *self.account.borrow_mut() = None;
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn keychain(&self) -> Result<Arc<dyn Keychain>, String> {
         self.keychain
             .borrow()
@@ -114,13 +123,15 @@ impl AppKeys {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const NOT_ANSWERED: &str = "The system keychain did not answer. Try again.";
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Secrets for AppKeys {
     async fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let keychain = self.keychain()?;
         let name = name.to_string();
-        off_thread(move || keychain.get_secret(&name))
+        crate::off_thread(move || keychain.get_secret(&name))
             .await
             .ok_or_else(|| NOT_ANSWERED.to_string())?
             .map_err(|e| e.message().to_string())
@@ -129,10 +140,23 @@ impl Secrets for AppKeys {
     async fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let keychain = self.keychain()?;
         let (name, bytes) = (name.to_string(), Zeroizing::new(bytes.to_vec()));
-        off_thread(move || keychain.set_secret(&name, &bytes))
+        crate::off_thread(move || keychain.set_secret(&name, &bytes))
             .await
             .ok_or_else(|| NOT_ANSWERED.to_string())?
             .map_err(|e| e.message().to_string())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Secrets for AppKeys {
+    async fn read(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let secrets = self.browser.borrow().clone();
+        secrets.read(name).await
+    }
+
+    async fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let secrets = self.browser.borrow().clone();
+        secrets.write(name, bytes).await
     }
 }
 
