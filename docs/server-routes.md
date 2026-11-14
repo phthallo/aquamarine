@@ -485,22 +485,50 @@ writes record changes. Sealed records and files are in units 19 and 20.
 
 ### Unit 14: AI settings, providers and web search
 
-Cases: `ai/settings`, `ai/providers`, `ai/web-search`, `ai/needs-ai-on`,
-`ai/refuses-scoped-tokens`. Saving a provider or web search base URL runs
-`OutboundUrl.problem`, which resolves the host with `Resolv` unless private
-hosts are allowed (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`, on by default outside
-production). The two `test` routes call a third party and have no case.
+Cases: `ai/settings`, `ai/providers`, `ai/provider-and-search-tests`,
+`ai/provider-refusals-and-selection`, `ai/web-search`, `ai/web-search-keys`,
+`ai/needs-ai-on`, `ai/refuses-scoped-tokens`. Saving a provider or web search
+base URL runs `OutboundUrl.problem`, which resolves the host with `Resolv`
+unless private hosts are allowed (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`, on by
+default outside production). `ai/needs-ai-on` and `ai/refuses-scoped-tokens`
+also call routes from units 15 and 16, so they pass on Rust only once those
+are ported.
 
-- [ ] GET /api/v1/ai/settings
-- [ ] PATCH /api/v1/ai/settings
-- [ ] GET /api/v1/ai/providers
-- [ ] POST /api/v1/ai/providers
-- [ ] PATCH /api/v1/ai/providers/:id
-- [ ] DELETE /api/v1/ai/providers/:id
-- [ ] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
-- [ ] PATCH /api/v1/ai/web_search
-- [ ] DELETE /api/v1/ai/web_search
-- [ ] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
+- [x] GET /api/v1/ai/settings
+- [x] PATCH /api/v1/ai/settings
+- [x] GET /api/v1/ai/providers
+- [x] POST /api/v1/ai/providers
+- [x] PATCH /api/v1/ai/providers/:id
+- [x] DELETE /api/v1/ai/providers/:id
+- [x] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
+- [x] PATCH /api/v1/ai/web_search
+- [x] DELETE /api/v1/ai/web_search
+- [x] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
+
+`outbound.rs` holds `OutboundUrl`: the Ruby URI parse, `problem`, the blocked
+ranges and an agent pinned to the resolved addresses. Webhook delivery uses
+it too. The `test` routes send what `Ai::AnthropicClient`,
+`Ai::OpenaiClient` and `WebSearchProvider#search` send, with the same
+timeouts, no redirects, and the Anthropic client's single retry. The cases
+point them at a listener on 127.0.0.1:3989, so run Rust with
+`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` and the encryption variables above.
+No side effects are deferred: these routes write nothing outside their own
+tables. Differences from Rails:
+
+- A null `ai_enabled` or `selected` changes nothing. Rails answers 500 on the
+  NOT NULL column.
+- Deleting the selected provider selects the oldest one left without
+  validating it again. Rails' `update!` could answer 422 after the delete if
+  that provider's base URL no longer resolves.
+- An Anthropic answer that is not JSON gives
+  "{name} sent an answer that is not JSON.", as the OpenAI client does. A
+  web search answer that is JSON but not an object gives "could not be
+  read". Neither case has been seen against Rails; it most likely answers
+  500 for the second.
+- In the settings payload, an MCP tool missing `name`, `description` or
+  `read_only` shows it as null. Rails leaves the key out.
+- Lists order by `created_at, id`, so equal timestamps sort the same way
+  every time.
 
 ### Unit 15: AI MCP servers and MCP OAuth
 

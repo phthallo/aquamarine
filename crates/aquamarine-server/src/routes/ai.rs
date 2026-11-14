@@ -1,0 +1,103 @@
+//! `/ai` (`Api::V1::Ai::*`): everything here belongs to the signed-in
+//! user, not the workspace, so other members never see a user's providers,
+//! keys or servers. `ApiScope` has no rule for these controllers, so every
+//! scoped token is refused. Keys are stored with ActiveRecord encryption
+//! and only their last four characters are ever answered.
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::StatusCode;
+use serde_json::Value;
+
+use crate::{ApiError, AppState, encryption, outbound, params};
+
+pub mod providers;
+pub mod settings;
+pub mod web_search;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .merge(settings::router())
+        .merge(providers::router())
+        .merge(web_search::router())
+}
+
+/// `Api::V1::Ai::BaseController#require_ai_enabled`.
+fn require_ai_enabled(user: &crate::auth::User) -> Result<(), ApiError> {
+    if user.ai_enabled {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Turn on AI in Settings > AI first."))
+    }
+}
+
+/// An encrypted column's clear text.
+fn decrypt(stored: Option<String>) -> Result<Option<String>, ApiError> {
+    Ok(stored.map(|s| encryption::decrypt(&s)).transpose()?)
+}
+
+/// `key_hint`: "…" and the key's last four characters, for a present key.
+fn key_hint(key: Option<&str>) -> Option<String> {
+    let key = key.filter(|k| !params::blank(k))?;
+    let chars: Vec<char> = key.chars().collect();
+    let last: String = chars[chars.len().saturating_sub(4)..].iter().collect();
+    Some(format!("…{last}"))
+}
+
+/// The models' `before_validation`: a pasted request URL cut back to the
+/// base the request path is appended to, with no trailing slash, or
+/// `None` when blank.
+fn base_url(value: Option<&str>, request_path: Option<&str>) -> Option<String> {
+    let url = params::strip(value.unwrap_or(""));
+    let url = url.strip_suffix('/').unwrap_or(url);
+    let url = request_path
+        .and_then(|path| url.strip_suffix(path))
+        .unwrap_or(url);
+    let url = url.strip_suffix('/').unwrap_or(url);
+    (!params::blank(url)).then(|| url.to_string())
+}
+
+/// `base_url_is_reachable_from_here`, run off the async workers since it
+/// can resolve the host.
+async fn base_url_problem(base_url: Option<String>) -> Result<Option<String>, ApiError> {
+    let Some(url) = base_url else { return Ok(None) };
+    let problem = tokio::task::spawn_blocking(move || outbound::problem(&url))
+        .await
+        .map_err(|_| internal("the URL check panicked"))?;
+    Ok(problem.map(|p| format!("Base url {p}")))
+}
+
+/// `ActiveModel::Type::String` for a permitted parameter: `None` when it
+/// was not sent.
+fn text_param(value: Option<&Value>) -> Option<Option<String>> {
+    value.map(params::string)
+}
+
+fn internal(reason: &'static str) -> ApiError {
+    tracing::error!(reason, "ai route failed");
+    ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+/// An agent config for a user's endpoint: no redirects followed, any
+/// status answered, no proxy.
+fn http_config(timeout: Duration, open_timeout: Duration) -> ureq::config::Config {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .proxy(None)
+        .user_agent("Aquamarine")
+        .timeout_connect(Some(open_timeout))
+        .timeout_global(Some(timeout))
+        .build()
+}
+
+/// The status and body of an answer from a user's endpoint, or `None` for
+/// a transport error or timeout. The error itself is dropped unlogged: it
+/// can quote the request.
+fn answer(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Option<(u16, String)> {
+    let mut response = result.ok()?;
+    let status = response.status().as_u16();
+    let body = response.body_mut().read_to_string().ok()?;
+    Some((status, body))
+}

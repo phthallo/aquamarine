@@ -2,7 +2,7 @@
 //! once a transaction commits, each enabled webhook subscribed to an event
 //! it caused gets a signed POST, sent off the request and retried on
 //! transport errors.
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use hmac::{Hmac, Mac};
@@ -11,6 +11,7 @@ use sha2::Sha256;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
+use crate::outbound::{self, Refused};
 use crate::routes::{focus, pages, routines, tasks};
 use crate::{ApiError, time};
 
@@ -266,15 +267,11 @@ fn post(url: &str, event: &str, signature: &str, body: String) -> Sent {
         .timeout_recv_response(Some(TIMEOUT))
         .timeout_recv_body(Some(TIMEOUT))
         .build();
-    let agent = if private_hosts_allowed() {
+    let agent = if outbound::private_hosts_allowed() {
         ureq::Agent::new_with_config(config)
     } else {
         match pinned(url) {
-            Ok(addresses) => ureq::Agent::with_parts(
-                config,
-                ureq::unversioned::transport::DefaultConnector::default(),
-                Pinned(addresses),
-            ),
+            Ok(addresses) => outbound::pinned(config, addresses),
             Err(sent) => return sent,
         }
     };
@@ -293,97 +290,15 @@ fn post(url: &str, event: &str, signature: &str, body: String) -> Sent {
     }
 }
 
-/// `OutboundUrl.private_hosts_allowed?`: `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`
-/// cast as an ActiveModel boolean. Unset means production here, so off.
-fn private_hosts_allowed() -> bool {
-    std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
-        .ok()
-        .and_then(|v| crate::params::boolean(&Value::String(v)))
-        .unwrap_or(false)
-}
-
 /// `OutboundUrl.pin!`: the host's addresses, refused when any is private,
 /// for the connection to use so the name cannot resolve elsewhere later.
-fn pinned(url: &str) -> Result<Vec<SocketAddr>, Sent> {
+fn pinned(url: &str) -> Result<Vec<IpAddr>, Sent> {
     let uri: ureq::http::Uri = url.parse().map_err(|_| Sent::Fail("bad url"))?;
     let host = uri.host().ok_or(Sent::Fail("bad url"))?;
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let port = uri
-        .port_u16()
-        .unwrap_or(if uri.scheme_str() == Some("https") {
-            443
-        } else {
-            80
-        });
-    let addresses: Vec<SocketAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| Sent::Retry("host not found"))?
-        .take(16)
-        .collect();
-    if addresses.is_empty() {
-        return Err(Sent::Retry("host not found"));
-    }
-    if addresses.iter().any(|a| blocked(a.ip())) {
-        return Err(Sent::Fail("private or local address"));
-    }
-    Ok(addresses)
-}
-
-/// `OutboundUrl::BLOCKED`, with IPv4-mapped addresses read as IPv4.
-fn blocked(ip: IpAddr) -> bool {
-    const V4: &[(u32, u32)] = &[
-        (0x0000_0000, 8),
-        (0x0A00_0000, 8),
-        (0x6440_0000, 10),
-        (0x7F00_0000, 8),
-        (0xA9FE_0000, 16),
-        (0xAC10_0000, 12),
-        (0xC000_0000, 24),
-        (0xC0A8_0000, 16),
-        (0xC612_0000, 15),
-        (0xE000_0000, 3),
-    ];
-    const V6: &[(u128, u32)] = &[
-        (0, 128),
-        (1, 128),
-        (0xfc00 << 112, 7),
-        (0xfe80 << 112, 10),
-        (0xff00 << 112, 8),
-    ];
-    let ip = match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-        v4 => v4,
-    };
-    match ip {
-        IpAddr::V4(v4) => {
-            let n = u32::from(v4);
-            V4.iter()
-                .any(|&(net, len)| n >> (32 - len) == net >> (32 - len))
-        }
-        IpAddr::V6(v6) => {
-            let n = u128::from(v6);
-            V6.iter()
-                .any(|&(net, len)| n >> (128 - len) == net >> (128 - len))
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Pinned(Vec<SocketAddr>);
-
-impl ureq::unversioned::resolver::Resolver for Pinned {
-    fn resolve(
-        &self,
-        _uri: &ureq::http::Uri,
-        _config: &ureq::config::Config,
-        _timeout: ureq::unversioned::transport::NextTimeout,
-    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-        let mut out = self.empty();
-        for address in &self.0 {
-            out.push(*address);
-        }
-        Ok(out)
-    }
+    outbound::resolve(host).map_err(|refused| match refused {
+        Refused::NoAddress => Sent::Retry("host not found"),
+        Refused::Private => Sent::Fail("private or local address"),
+    })
 }
 
 #[cfg(test)]
@@ -414,36 +329,6 @@ mod tests {
                 event,
                 "{record_type} {action} {finished}"
             );
-        }
-    }
-
-    #[test]
-    fn private_addresses_are_blocked() {
-        for ip in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "100.64.0.1",
-            "169.254.169.254",
-            "172.31.255.255",
-            "192.168.1.1",
-            "198.19.0.1",
-            "0.0.0.0",
-            "::1",
-            "::",
-            "fd00::1",
-            "fe80::1",
-            "::ffff:127.0.0.1",
-            "224.0.0.1",
-        ] {
-            assert!(blocked(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "93.184.216.34",
-            "172.32.0.1",
-            "100.128.0.1",
-            "2606:4700::1111",
-        ] {
-            assert!(!blocked(ip.parse().unwrap()), "{ip}");
         }
     }
 }

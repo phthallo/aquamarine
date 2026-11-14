@@ -11,6 +11,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::{ApiError, AppState, preferences};
 
 pub mod accounts;
+pub mod ai;
 pub mod calendar;
 pub mod captures;
 pub mod export;

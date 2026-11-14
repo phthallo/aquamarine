@@ -1,7 +1,7 @@
 //! /ai: per-user settings, model providers, web search, MCP servers, runs and
-//! proposed actions. Nothing here reaches a model: starting a run and the
-//! provider and web search tests call third parties, so they have no case.
-use aquamarine_contract::{Env, Outcome, Workspace};
+//! proposed actions. Nothing here reaches a real model: starting a run has
+//! no case, and the provider and web search tests talk to a local listener.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -10,7 +10,10 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("ai/settings", settings),
     case("ai/providers", providers),
+    case("ai/provider-and-search-tests", provider_and_search_tests),
+    case("ai/provider-refusals-and-selection", provider_refusals),
     case("ai/web-search", web_search),
+    case("ai/web-search-keys", web_search_keys),
     case("ai/servers", servers),
     case("ai/runs", runs),
     case("ai/actions", actions),
@@ -109,6 +112,192 @@ fn web_search(env: &Env) -> Outcome {
     updated.same("/kind", json!("searxng"))?;
     ws.delete("/ai/web_search")?.status(204)?;
     ws.get("/ai/settings")?.same("/web_search", Value::Null)
+}
+
+/// One answer that reads as an Anthropic message, an OpenAI chat
+/// completion and a SearXNG result page, with two results that have a URL.
+const ANSWER: &str = r#"{"id":"msg_contract","type":"message","role":"assistant","model":"contract","content":[{"type":"text","text":"OK"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1},"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"results":[{"url":"https://example.com/a","title":"A","content":"a"},{"url":"https://example.com/b","title":"B","content":"b"},{"title":"No link"}]}"#;
+
+/// The provider and web search tests send the saved settings to the
+/// endpoint, with the key as a bearer token, and only once AI is on.
+fn provider_and_search_tests(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::settings::listen_answering(requests.clone(), stop.clone(), ANSWER)?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        // A pasted request URL is cut back to the base URL.
+        let openai = ws.made(
+            "POST",
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3989/v1/chat/completions/", "model": "llama3", "api_key": "sk-contract-1111" }),
+        )?;
+        if openai["base_url"] != json!("http://127.0.0.1:3989/v1") {
+            return Err(format!("openai base_url: {}", openai["base_url"]));
+        }
+        let anthropic = ws.made(
+            "POST",
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3989/v1/messages", "model": "claude-contract", "api_key": "sk-contract-2222" }),
+        )?;
+        if anthropic["base_url"] != json!("http://127.0.0.1:3989") {
+            return Err(format!("anthropic base_url: {}", anthropic["base_url"]));
+        }
+        let openai = aquamarine_contract::id_of(&openai)?;
+        let anthropic = aquamarine_contract::id_of(&anthropic)?;
+        ws.patch(
+            "/ai/web_search",
+            json!({ "kind": "searxng", "base_url": "http://127.0.0.1:3989" }),
+        )?
+        .ok()?;
+        ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?
+            .refused(403, "Turn on AI in Settings > AI first.")?;
+        ws.post("/ai/web_search/test", json!({}))?
+            .refused(403, "Turn on AI in Settings > AI first.")?;
+        ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+            .ok()?;
+        let tested = ws.post(&format!("/ai/providers/{openai}/test"), json!({}))?;
+        tested.status(200)?;
+        tested.same("", json!({ "ok": true, "reply": "OK" }))?;
+        let tested = ws.post(&format!("/ai/providers/{anthropic}/test"), json!({}))?;
+        tested.status(200)?;
+        tested.same("", json!({ "ok": true, "reply": "OK" }))?;
+        let searched = ws.post("/ai/web_search/test", json!({}))?;
+        searched.status(200)?;
+        searched.same("", json!({ "ok": true, "count": 2 }))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while requests.lock().unwrap().len() < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let requests = requests.lock().unwrap();
+        let lines: Vec<&str> = requests
+            .iter()
+            .map(|r| r.head.lines().next().unwrap_or(""))
+            .collect();
+        let [chat, messages, search] = lines.as_slice() else {
+            return Err(format!("the listener took {} requests", lines.len()));
+        };
+        if !chat.starts_with("POST /v1/chat/completions ")
+            || !messages.starts_with("POST /v1/messages ")
+            || !search.starts_with("GET /search?")
+            || !search.contains("format=json")
+        {
+            return Err(format!("requests: {lines:?}"));
+        }
+        if requests[0].header("authorization") != Some("Bearer sk-contract-1111")
+            || requests[1].header("authorization") != Some("Bearer sk-contract-2222")
+            || requests[1].header("anthropic-version").is_none()
+            || requests[2].header("authorization").is_some()
+        {
+            return Err("a test sent the wrong credentials".into());
+        }
+        let body: Value = serde_json::from_str(&requests[0].body).map_err(|e| e.to_string())?;
+        if body["model"] != json!("llama3") {
+            return Err(format!("the openai test asked for {}", body["model"]));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Invalid providers are refused with Rails' messages, selecting one
+/// deselects the rest, and another member cannot see or touch them.
+fn provider_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        "/ai/providers",
+        json!({ "kind": "gemini", "model": "bad model" }),
+    )?
+    .refused(
+        422,
+        "Name can't be blank, Kind is not included in the list, and Model is invalid",
+    )?;
+    for (url, problem) in [
+        ("ftp://127.0.0.1/v1", "must be an http or https URL"),
+        (
+            "http://user:secret@127.0.0.1:9/v1",
+            "must not contain a user name or password",
+        ),
+    ] {
+        ws.post(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": url, "model": "llama3" }),
+        )?
+        .refused(422, &format!("Base url {problem}"))?;
+    }
+    let first = ws.create(
+        "/ai/providers",
+        json!({ "name": "Claude", "kind": "anthropic", "model": "claude-contract" }),
+    )?;
+    let second = ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3", "selected": true }),
+    )?;
+    let index = ws.get("/ai/providers")?;
+    if index.pluck("", "selected") != vec![json!(false), json!(true)] {
+        return Err(format!("after selecting: {:?}", index.pluck("", "name")));
+    }
+    let (_, ana, _, token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("no user")?, 0)?;
+    let as_ana = |method: &str, path: &str| {
+        env.call(method, path, Some(&token), Some(&ws.account()), Body::None)
+    };
+    as_ana("GET", "/ai/providers")?.same("", json!([]))?;
+    for (method, path) in [
+        ("PATCH", format!("/ai/providers/{first}")),
+        ("DELETE", format!("/ai/providers/{first}")),
+        ("POST", format!("/ai/providers/{first}/test")),
+    ] {
+        as_ana(method, &path)?.refused(404, "not found")?;
+    }
+    ws.patch("/ai/providers/not-a-provider", json!({}))?
+        .refused(404, "not found")?;
+    ws.delete(&format!("/ai/providers/{second}"))?.status(204)?;
+    let index = ws.get("/ai/providers")?;
+    if index.pluck("", "id") != vec![json!(first)] || index.at("/0/selected") != &json!(true) {
+        return Err("deleting the selected provider did not select the other".into());
+    }
+    Ok(())
+}
+
+/// The web search key is write-only, kept when left blank and dropped when
+/// the kind changes.
+fn web_search_keys(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/ai/web_search/test", json!({}))?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    ws.patch("/ai/settings", json!({ "ai_enabled": true }))?
+        .ok()?;
+    ws.post("/ai/web_search/test", json!({}))?.status(404)?;
+    ws.patch("/ai/web_search", json!({}))?.refused(
+        422,
+        "Kind is not included in the list and Api key can't be blank",
+    )?;
+    ws.patch("/ai/web_search", json!({ "kind": "searxng" }))?
+        .refused(422, "Base url is required for SearXNG")?;
+    let saved = ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "brave", "api_key": "brave-contract-1234" }),
+    )?;
+    saved.same(
+        "",
+        json!({ "kind": "brave", "base_url": null, "endpoint": "https://api.search.brave.com/res/v1", "key_set": true, "key_hint": "…1234" }),
+    )?;
+    ws.patch("/ai/web_search", json!({ "api_key": "" }))?
+        .same("/key_hint", json!("…1234"))?;
+    ws.patch("/ai/web_search", json!({ "kind": "tavily" }))?
+        .refused(422, "Api key can't be blank")?;
+    let switched = ws.patch(
+        "/ai/web_search",
+        json!({ "kind": "searxng", "base_url": "http://127.0.0.1:9/search" }),
+    )?;
+    switched.same("/key_set", json!(false))?;
+    switched.same("/base_url", json!("http://127.0.0.1:9"))
 }
 
 fn servers(env: &Env) -> Outcome {

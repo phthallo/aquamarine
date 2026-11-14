@@ -14,6 +14,7 @@ pub mod auth;
 mod changes;
 mod encryption;
 mod error;
+mod outbound;
 mod params;
 mod preferences;
 mod routes;
@@ -52,6 +53,7 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::accounts::router())
         .merge(routes::onboarding::router())
         .merge(routes::keys::router())
+        .merge(routes::ai::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);

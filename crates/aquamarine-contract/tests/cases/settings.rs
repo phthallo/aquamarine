@@ -187,6 +187,15 @@ pub(super) fn listen(
     deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
+    listen_answering(deliveries, stop, "")
+}
+
+/// [`listen`], answering each request with a 200 carrying `json`.
+pub(super) fn listen_answering(
+    deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    json: &'static str,
+) -> Result<std::thread::JoinHandle<()>, String> {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
 
@@ -230,8 +239,18 @@ pub(super) fn listen(
                     });
                 }
             };
-            let _ = stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let kind = if json.is_empty() {
+                ""
+            } else {
+                "Content-Type: application/json\r\n"
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                )
+                .as_bytes(),
+            );
             if let Some(delivery) = complete {
                 deliveries.lock().unwrap().push(delivery);
             }

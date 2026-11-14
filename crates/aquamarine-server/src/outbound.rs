@@ -1,0 +1,416 @@
+//! URLs users type that the server sends requests to (Rails'
+//! `OutboundUrl`): webhooks, model providers and web search. Loopback,
+//! private and link-local addresses are refused unless
+//! `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true, and a request connects to
+//! the addresses that passed the check, so the name cannot resolve
+//! somewhere else in between.
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+
+use serde_json::Value;
+
+/// `OutboundUrl.private_hosts_allowed?`: `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`
+/// cast as an ActiveModel boolean. Unset means production here, so off.
+pub fn private_hosts_allowed() -> bool {
+    std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+        .ok()
+        .and_then(|v| crate::params::boolean(&Value::String(v)))
+        .unwrap_or(false)
+}
+
+/// How Ruby's `URI.parse` (RFC 3986 parser) reads a string.
+#[derive(Debug, PartialEq)]
+pub enum Uri<'a> {
+    /// `URI::HTTP` or `URI::HTTPS` with a host.
+    Http {
+        scheme: &'a str,
+        host: &'a str,
+        /// A non-empty user name or password.
+        userinfo: bool,
+    },
+    /// Parses, but is something else.
+    Other,
+    /// Raises `URI::InvalidURIError`.
+    Invalid,
+}
+
+pub fn parse(text: &str) -> Uri<'_> {
+    if !text.is_ascii() {
+        return Uri::Invalid;
+    }
+    if let Some((scheme, authority)) = absolute(text) {
+        let http = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+        return match authority {
+            Some((host, userinfo)) if http && !host.is_empty() => Uri::Http {
+                scheme,
+                host,
+                userinfo,
+            },
+            _ => Uri::Other,
+        };
+    }
+    if relative(text) {
+        Uri::Other
+    } else {
+        Uri::Invalid
+    }
+}
+
+/// The length of the longest run of `allowed` bytes and `%XX` escapes at
+/// the start of `s`.
+fn run(s: &str, allowed: fn(u8) -> bool) -> usize {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
+                i += 3;
+                continue;
+            }
+            break;
+        }
+        if !allowed(b[i]) {
+            break;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// `[!$&-.0-9;=A-Z_a-z~]`: unreserved and sub-delims.
+fn plain(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"!$&'()*+,-.;=_~".contains(&c)
+}
+
+fn userinfo(c: u8) -> bool {
+    plain(c) || c == b':'
+}
+
+fn segment(c: u8) -> bool {
+    plain(c) || b":@/".contains(&c)
+}
+
+fn segment_nc(c: u8) -> bool {
+    plain(c) || c == b'@'
+}
+
+fn fragment(c: u8) -> bool {
+    segment(c) || c == b'?'
+}
+
+/// `(?:\?[^#]*)?(?:#fragment)?\z`.
+fn query_and_fragment(s: &str) -> bool {
+    let s = match s.strip_prefix('?') {
+        Some(rest) => &rest[rest.find('#').unwrap_or(rest.len())..],
+        None => s,
+    };
+    match s.strip_prefix('#') {
+        Some(rest) => run(rest, fragment) == rest.len(),
+        None => s.is_empty(),
+    }
+}
+
+/// `//authority path-abempty` and what follows, answering the host and
+/// whether a non-empty userinfo came before it.
+fn authority(s: &str) -> Option<(&str, bool)> {
+    let s = s.strip_prefix("//")?;
+    let user = run(s, userinfo);
+    let (s, has_user) = match s[user..].strip_prefix('@') {
+        Some(rest) => (rest, user > 0),
+        None => (s, false),
+    };
+    let host_len = if s.starts_with('[') {
+        let end = s.find(']')?;
+        ip_literal(&s[1..end]).then_some(end + 1)?
+    } else {
+        run(s, plain)
+    };
+    let (host, mut s) = s.split_at(host_len);
+    if let Some(rest) = s.strip_prefix(':') {
+        s = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    if s.starts_with('/') {
+        s = &s[run(s, segment)..];
+    }
+    query_and_fragment(s).then_some((host, has_user))
+}
+
+fn ip_literal(inner: &str) -> bool {
+    if let Some(future) = inner.strip_prefix('v') {
+        let Some((version, rest)) = future.split_once('.') else {
+            return false;
+        };
+        return !version.is_empty()
+            && version.bytes().all(|c| c.is_ascii_hexdigit())
+            && !rest.is_empty()
+            && rest.bytes().all(userinfo);
+    }
+    inner.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
+type Authority<'a> = Option<(&'a str, bool)>;
+
+/// The scheme and (with an authority) host of an absolute URI.
+fn absolute(s: &str) -> Option<(&str, Authority<'_>)> {
+    let colon = s.find(':')?;
+    let scheme = &s[..colon];
+    let mut chars = scheme.bytes();
+    if !chars.next()?.is_ascii_alphabetic()
+        || !chars.all(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c))
+    {
+        return None;
+    }
+    let rest = &s[colon + 1..];
+    if rest.starts_with("//") {
+        return authority(rest).map(|auth| (scheme, Some(auth)));
+    }
+    query_and_fragment(&rest[run(rest, segment)..]).then_some((scheme, None))
+}
+
+fn relative(s: &str) -> bool {
+    if s.starts_with("//") {
+        return authority(s).is_some();
+    }
+    if s.starts_with('/') {
+        return query_and_fragment(&s[run(s, segment)..]);
+    }
+    let mut rest = &s[run(s, segment_nc)..];
+    if rest.len() < s.len() && rest.starts_with('/') {
+        rest = &rest[run(rest, segment)..];
+    }
+    query_and_fragment(rest)
+}
+
+/// `URI#hostname`: the host without an IPv6 literal's brackets.
+fn hostname(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
+
+/// Why a host is refused.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    NoAddress,
+    Private,
+}
+
+impl Refused {
+    /// The end of Rails' sentence, after "The URL" or the attribute name.
+    pub fn problem(&self) -> &'static str {
+        match self {
+            Refused::NoAddress => "has a host that does not resolve",
+            Refused::Private => "points at a private or local address",
+        }
+    }
+}
+
+/// `Resolv.getaddresses` for `host`, refused when there are none or any is
+/// blocked. Blocks on DNS.
+pub fn resolve(host: &str) -> Result<Vec<IpAddr>, Refused> {
+    let addresses: Vec<IpAddr> = (hostname(host), 0)
+        .to_socket_addrs()
+        .map(|found| found.take(16).map(|a| a.ip()).collect())
+        .unwrap_or_default();
+    if addresses.is_empty() {
+        return Err(Refused::NoAddress);
+    }
+    if addresses.iter().any(|ip| blocked(*ip)) {
+        return Err(Refused::Private);
+    }
+    Ok(addresses)
+}
+
+/// `OutboundUrl.problem`: what is wrong with `url` as a sentence ending, or
+/// `None` when it may be used. Blocks on DNS unless private hosts are
+/// allowed.
+pub fn problem(url: &str) -> Option<&'static str> {
+    let (scheme, host, userinfo) = match parse(url) {
+        Uri::Http {
+            scheme,
+            host,
+            userinfo,
+        } => (scheme, host, userinfo),
+        Uri::Other => return Some("must be an http or https URL"),
+        Uri::Invalid => return Some("is not a valid URL"),
+    };
+    let allowed = private_hosts_allowed();
+    if scheme.eq_ignore_ascii_case("http") && !allowed {
+        return Some("must use https");
+    }
+    if userinfo {
+        return Some("must not contain a user name or password");
+    }
+    if allowed {
+        return None;
+    }
+    resolve(host).err().map(|refused| refused.problem())
+}
+
+/// An agent for one request to `url`, after `OutboundUrl.check!` and
+/// `pin!`: refused with Rails' message, or connecting only to the checked
+/// addresses. Blocks on DNS.
+pub fn agent(url: &str, config: ureq::config::Config) -> Result<ureq::Agent, String> {
+    if let Some(problem) = problem(url) {
+        return Err(format!("The URL {problem}."));
+    }
+    if private_hosts_allowed() {
+        return Ok(ureq::Agent::new_with_config(config));
+    }
+    let Uri::Http { host, .. } = parse(url) else {
+        return Err("The URL is not a valid URL.".into());
+    };
+    let addresses = resolve(host).map_err(|r| format!("The URL {}.", r.problem()))?;
+    Ok(pinned(config, addresses))
+}
+
+pub fn pinned(config: ureq::config::Config, addresses: Vec<IpAddr>) -> ureq::Agent {
+    ureq::Agent::with_parts(
+        config,
+        ureq::unversioned::transport::DefaultConnector::default(),
+        Pinned(addresses),
+    )
+}
+
+/// `OutboundUrl::BLOCKED`, with IPv4-mapped addresses read as IPv4.
+pub fn blocked(ip: IpAddr) -> bool {
+    const V4: &[(u32, u32)] = &[
+        (0x0000_0000, 8),
+        (0x0A00_0000, 8),
+        (0x6440_0000, 10),
+        (0x7F00_0000, 8),
+        (0xA9FE_0000, 16),
+        (0xAC10_0000, 12),
+        (0xC000_0000, 24),
+        (0xC0A8_0000, 16),
+        (0xC612_0000, 15),
+        (0xE000_0000, 3),
+    ];
+    const V6: &[(u128, u32)] = &[
+        (0, 128),
+        (1, 128),
+        (0xfc00 << 112, 7),
+        (0xfe80 << 112, 10),
+        (0xff00 << 112, 8),
+    ];
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            let n = u32::from(v4);
+            V4.iter()
+                .any(|&(net, len)| n >> (32 - len) == net >> (32 - len))
+        }
+        IpAddr::V6(v6) => {
+            let n = u128::from(v6);
+            V6.iter()
+                .any(|&(net, len)| n >> (128 - len) == net >> (128 - len))
+        }
+    }
+}
+
+/// Answers the checked addresses, on the request's port.
+#[derive(Debug)]
+struct Pinned(Vec<IpAddr>);
+
+impl ureq::unversioned::resolver::Resolver for Pinned {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        _config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let port = uri
+            .port_u16()
+            .unwrap_or(if uri.scheme_str() == Some("https") {
+                443
+            } else {
+                80
+            });
+        let mut out = self.empty();
+        for ip in &self.0 {
+            out.push(SocketAddr::new(*ip, port));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Expected readings are Ruby 3.4's `URI.parse` on the same strings.
+    #[test]
+    fn urls_parse_like_ruby() {
+        let http = |host, userinfo| Uri::Http {
+            scheme: "",
+            host,
+            userinfo,
+        };
+        let cases = [
+            (
+                "https://hooks.example.com/aq",
+                http("hooks.example.com", false),
+            ),
+            (
+                "HTTP://example.com:8080/a/b?x=1 2#top",
+                http("example.com", false),
+            ),
+            ("http://user:pw@[::1]:3989/hook", http("[::1]", true)),
+            ("http://@example.com", http("example.com", false)),
+            ("http://exa_mple.com", http("exa_mple.com", false)),
+            ("http:///path", Uri::Other),
+            ("http://", Uri::Other),
+            ("ftp://example.com", Uri::Other),
+            ("example.com/hook", Uri::Other),
+            ("", Uri::Other),
+            ("mailto:a@b.c", Uri::Other),
+            ("http://exa mple.com", Uri::Invalid),
+            ("http://example.com/%zz", Uri::Invalid),
+            ("http://[::1/hook", Uri::Invalid),
+            ("http://exämple.com", Uri::Invalid),
+            ("not a url", Uri::Invalid),
+            ("http://[v1.x]/", http("[v1.x]", false)),
+            ("http://[V1.x]/", Uri::Invalid),
+            ("//host/x", Uri::Other),
+        ];
+        for (text, expected) in cases {
+            let got = match parse(text) {
+                Uri::Http { host, userinfo, .. } => http(host, userinfo),
+                other => other,
+            };
+            assert_eq!(got, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn private_addresses_are_blocked() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "100.64.0.1",
+            "169.254.169.254",
+            "172.31.255.255",
+            "192.168.1.1",
+            "198.19.0.1",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "224.0.0.1",
+        ] {
+            assert!(blocked(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "93.184.216.34",
+            "172.32.0.1",
+            "100.128.0.1",
+            "2606:4700::1111",
+        ] {
+            assert!(!blocked(ip.parse().unwrap()), "{ip}");
+        }
+    }
+}

@@ -1,0 +1,547 @@
+//! `/ai/providers` (`Api::V1::Ai::ProvidersController`): the model
+//! endpoints a user set up: Anthropic, or anything that speaks the OpenAI
+//! chat completions API. The key never leaves the server.
+use std::time::Duration;
+
+use aquamarine_core::api::ai::{Provider, TestResult};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::{
+    answer, base_url, base_url_problem, decrypt, http_config, internal, key_hint,
+    require_ai_enabled, text_param,
+};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, encryption, outbound, time};
+
+pub struct ProvidersController;
+
+impl Controller for ProvidersController {
+    const PATH: &'static str = "ai/providers";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/ai/providers", get(index).post(create))
+        .route(
+            "/ai/providers/{id}",
+            patch(update).put(update).delete(destroy),
+        )
+        .route("/ai/providers/{id}/test", post(test))
+}
+
+const KINDS: &[&str] = &["anthropic", "openai"];
+
+/// `AiProvider::DEFAULT_BASE_URLS`.
+fn default_base_url(kind: &str) -> &'static str {
+    if kind == "anthropic" {
+        "https://api.anthropic.com"
+    } else {
+        "https://api.openai.com/v1"
+    }
+}
+
+/// `AiProvider::REQUEST_PATHS`: what the clients append to the base URL.
+fn request_path(kind: &str) -> Option<&'static str> {
+    match kind {
+        "anthropic" => Some("/v1/messages"),
+        "openai" => Some("/chat/completions"),
+        _ => None,
+    }
+}
+
+const COLUMNS: &str = "id, name, kind, base_url, model, api_key, selected, created_at";
+
+/// A provider as stored, or as a request left it before validation. Holds
+/// the clear key, so it has no `Debug`.
+#[derive(Clone)]
+struct Stored {
+    id: Uuid,
+    name: Option<String>,
+    kind: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
+    api_key: Option<String>,
+    selected: bool,
+    created_at: NaiveDateTime,
+}
+
+impl Stored {
+    fn from(row: &PgRow) -> Result<Self, ApiError> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            kind: row.try_get("kind")?,
+            base_url: row.try_get("base_url")?,
+            model: row.try_get("model")?,
+            api_key: decrypt(row.try_get("api_key")?)?,
+            selected: row.try_get("selected")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+
+    fn kind(&self) -> &str {
+        self.kind.as_deref().unwrap_or("")
+    }
+
+    /// `params.permit(:name, :kind, :base_url, :model, :api_key, :selected)`,
+    /// assigned, then `before_validation`. The caller decides about the key.
+    fn assign(&mut self, params: &Params) {
+        for (key, field) in [
+            ("name", &mut self.name),
+            ("kind", &mut self.kind),
+            ("base_url", &mut self.base_url),
+            ("model", &mut self.model),
+        ] {
+            if let Some(value) = text_param(params.scalar(key)) {
+                *field = value;
+            }
+        }
+        // A null or "" casts to nil, which the NOT NULL column refuses with
+        // a 500 in Rails; here it changes nothing.
+        if let Some(selected) = params.scalar("selected").and_then(params::boolean) {
+            self.selected = selected;
+        }
+    }
+
+    /// `AiProvider`'s validations, in the order Rails runs them.
+    async fn validate(&mut self) -> Result<(), ApiError> {
+        self.base_url = base_url(self.base_url.as_deref(), request_path(self.kind()));
+        let mut errors = Vec::new();
+        let name = self.name.as_deref().unwrap_or("");
+        if params::blank(name) {
+            errors.push("Name can't be blank".to_string());
+        }
+        if name.chars().count() > 80 {
+            errors.push("Name is too long (maximum is 80 characters)".to_string());
+        }
+        if !KINDS.contains(&self.kind()) {
+            errors.push("Kind is not included in the list".to_string());
+        }
+        let model = self.model.as_deref().unwrap_or("");
+        if params::blank(model) {
+            errors.push("Model can't be blank".to_string());
+        }
+        if model.chars().count() > 120 {
+            errors.push("Model is too long (maximum is 120 characters)".to_string());
+        }
+        if model.is_empty()
+            || !model
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.:/@-".contains(&c))
+        {
+            errors.push("Model is invalid".to_string());
+        }
+        if self.api_key.as_deref().unwrap_or("").chars().count() > 2_000 {
+            errors.push("Api key is too long (maximum is 2000 characters)".to_string());
+        }
+        if let Some(problem) = base_url_problem(self.base_url.clone()).await? {
+            errors.push(problem);
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    fn endpoint(&self) -> String {
+        self.base_url
+            .clone()
+            .unwrap_or_else(|| default_base_url(self.kind()).into())
+    }
+
+    fn json(&self, zone: Tz) -> Provider {
+        Provider {
+            id: self.id.to_string(),
+            name: self.name.clone().unwrap_or_default(),
+            kind: self.kind().into(),
+            base_url: self.base_url.clone(),
+            endpoint: self.endpoint(),
+            model: self.model.clone().unwrap_or_default(),
+            selected: self.selected,
+            key_set: self.api_key.as_deref().is_some_and(|k| !params::blank(k)),
+            key_hint: key_hint(self.api_key.as_deref()),
+            created_at: time::json(self.created_at, zone),
+        }
+    }
+}
+
+/// The user's providers, oldest first (`ordered`).
+pub(super) async fn all(
+    conn: &mut PgConnection,
+    user: Uuid,
+    zone: Tz,
+) -> Result<Vec<Provider>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_providers WHERE user_id = $1 ORDER BY created_at, id"
+    ))
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter()
+        .map(|row| Ok(Stored::from(row)?.json(zone)))
+        .collect()
+}
+
+async fn find(conn: &mut PgConnection, user: Uuid, id: &str) -> Result<Stored, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM ai_providers WHERE user_id = $1 AND id = $2"
+    ))
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Stored::from(&row)
+}
+
+/// `after_save :deselect_others`, when the save selected this provider.
+async fn deselect_others(conn: &mut PgConnection, user: Uuid, id: Uuid) -> Result<(), ApiError> {
+    sqlx::query("UPDATE ai_providers SET selected = false WHERE user_id = $1 AND id <> $2")
+        .bind(user)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+async fn index(
+    ctx: Ctx<ProvidersController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Provider>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(all(&mut conn, ctx.user.id, ctx.zone).await?))
+}
+
+/// `POST /ai/providers`. The user's first provider is selected.
+async fn create(
+    ctx: Ctx<ProvidersController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Provider>), ApiError> {
+    let now = time::now();
+    let mut provider = Stored {
+        id: Uuid::nil(),
+        name: None,
+        kind: None,
+        base_url: None,
+        model: None,
+        api_key: text_param(params.scalar("api_key")).flatten(),
+        selected: false,
+        created_at: now,
+    };
+    provider.assign(&params);
+    let mut tx = state.pool.begin().await?;
+    let any: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM ai_providers WHERE user_id = $1)")
+            .bind(ctx.user.id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !any {
+        provider.selected = true;
+    }
+    provider.validate().await?;
+    let key = provider
+        .api_key
+        .as_deref()
+        .map(encryption::encrypt)
+        .transpose()?;
+    provider.id = sqlx::query_scalar(
+        "INSERT INTO ai_providers (user_id, name, kind, base_url, model, api_key, selected, \
+         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id",
+    )
+    .bind(ctx.user.id)
+    .bind(&provider.name)
+    .bind(&provider.kind)
+    .bind(&provider.base_url)
+    .bind(&provider.model)
+    .bind(key)
+    .bind(provider.selected)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    if provider.selected {
+        deselect_others(&mut tx, ctx.user.id, provider.id).await?;
+    }
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(provider.json(ctx.zone))))
+}
+
+/// `PATCH` and `PUT /ai/providers/:id`. A blank `api_key` leaves the saved
+/// key alone; `clear_key` removes it.
+async fn update(
+    ctx: Ctx<ProvidersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Provider>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let before = find(&mut tx, ctx.user.id, &id).await?;
+    let mut provider = before.clone();
+    provider.assign(&params);
+    if let Some(key) = params.scalar("api_key")
+        && params::present(key)
+    {
+        provider.api_key = params::string(key);
+    }
+    if params.get("clear_key").and_then(params::boolean) == Some(true) {
+        provider.api_key = None;
+    }
+    provider.validate().await?;
+    let key_changed = provider.api_key != before.api_key;
+    let changed = key_changed
+        || provider.name != before.name
+        || provider.kind != before.kind
+        || provider.base_url != before.base_url
+        || provider.model != before.model
+        || provider.selected != before.selected;
+    if changed {
+        let key = match &provider.api_key {
+            Some(key) if key_changed => Some(encryption::encrypt(key)?),
+            _ => None,
+        };
+        sqlx::query(
+            "UPDATE ai_providers SET name = $2, kind = $3, base_url = $4, model = $5, \
+             api_key = CASE WHEN $6 THEN $7 ELSE api_key END, selected = $8, updated_at = $9 \
+             WHERE id = $1",
+        )
+        .bind(provider.id)
+        .bind(&provider.name)
+        .bind(&provider.kind)
+        .bind(&provider.base_url)
+        .bind(&provider.model)
+        .bind(key_changed)
+        .bind(key)
+        .bind(provider.selected)
+        .bind(time::now())
+        .execute(&mut *tx)
+        .await?;
+        if provider.selected && !before.selected {
+            deselect_others(&mut tx, ctx.user.id, provider.id).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(provider.json(ctx.zone)))
+}
+
+/// `DELETE /ai/providers/:id`. Deleting the selected provider selects the
+/// oldest one left.
+async fn destroy(
+    ctx: Ctx<ProvidersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let provider = find(&mut tx, ctx.user.id, &id).await?;
+    sqlx::query("DELETE FROM ai_providers WHERE id = $1")
+        .bind(provider.id)
+        .execute(&mut *tx)
+        .await?;
+    if provider.selected {
+        let next: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM ai_providers WHERE user_id = $1 ORDER BY created_at, id LIMIT 1",
+        )
+        .bind(ctx.user.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(next) = next {
+            sqlx::query("UPDATE ai_providers SET selected = true, updated_at = $2 WHERE id = $1")
+                .bind(next)
+                .bind(time::now())
+                .execute(&mut *tx)
+                .await?;
+            deselect_others(&mut tx, ctx.user.id, next).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /ai/providers/:id/test`: one short request with the saved
+/// settings, so a wrong key, model or base URL shows up in settings rather
+/// than on the first real question.
+async fn test(
+    ctx: Ctx<ProvidersController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<TestResult>), ApiError> {
+    let provider = {
+        let mut conn = state.pool.acquire().await?;
+        find(&mut conn, ctx.user.id, &id).await?
+    };
+    require_ai_enabled(&ctx.user)?;
+    let result = tokio::task::spawn_blocking(move || ping(&provider))
+        .await
+        .map_err(|_| internal("the provider test panicked"))?;
+    Ok(match result {
+        Ok(reply) => (
+            StatusCode::OK,
+            Json(TestResult {
+                ok: true,
+                reply: Some(reply.chars().take(100).collect()),
+                count: None,
+                error: None,
+            }),
+        ),
+        Err(error) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(TestResult {
+                ok: false,
+                reply: None,
+                count: None,
+                error: Some(error),
+            }),
+        ),
+    })
+}
+
+const SYSTEM: &str = "Reply with the single word OK.";
+const MAX_TOKENS: u32 = 16;
+const TIMEOUT: Duration = Duration::from_secs(120);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The reply text, or an `Ai::ProviderError` message.
+fn ping(provider: &Stored) -> Result<String, String> {
+    if provider.kind() == "anthropic" {
+        anthropic(provider)
+    } else {
+        openai(provider)
+    }
+}
+
+/// `Ai::AnthropicClient#turn` through the Messages API, as the anthropic
+/// gem sends it: the key as a bearer token (none when blank), one retry on
+/// a transport error, 408, 409, 429 or 5xx, and no redirects.
+fn anthropic(provider: &Stored) -> Result<String, String> {
+    let name = provider.name.as_deref().unwrap_or("");
+    let model = provider.model.as_deref().unwrap_or("");
+    let url = format!("{}/v1/messages", provider.endpoint());
+    let body = json!({
+        "model": model,
+        "max_tokens": MAX_TOKENS,
+        "system": SYSTEM,
+        "messages": [{ "role": "user", "content": "ping" }],
+    })
+    .to_string();
+    let mut attempt = 0;
+    let (status, text) = loop {
+        let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
+        let mut request = agent
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("anthropic-version", "2026-10-21");
+        if let Some(key) = provider.api_key.as_deref().filter(|k| !k.is_empty()) {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        let got = answer(request.send(body.as_str()));
+        let retry = match &got {
+            None => true,
+            Some((status, _)) => matches!(*status, 408 | 409 | 429 | 500..),
+        };
+        if retry && attempt == 0 {
+            attempt += 1;
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+        break got.ok_or_else(|| format!("Could not reach {name}."))?;
+    };
+    match status {
+        200..=299 => {}
+        300..=399 => {
+            return Err("The endpoint answered with a redirect, which is not followed.".into());
+        }
+        401 | 403 => {
+            return Err(format!(
+                "{name} rejected the key. Check it in Settings > AI."
+            ));
+        }
+        404 => return Err(format!("{name} does not know the model {model}.")),
+        429 => {
+            return Err(format!(
+                "{name} is rate limiting requests. Try again in a minute."
+            ));
+        }
+        status => return Err(format!("{name} returned an error ({status}).")),
+    }
+    let message: Value = serde_json::from_str(&text)
+        .map_err(|_| format!("{name} sent an answer that is not JSON."))?;
+    if message.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+        return Err("The model declined to do that.".into());
+    }
+    Ok(message
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .map(|block| params::to_s(block.get("text").unwrap_or(&Value::Null)))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// `Ai::OpenaiClient#turn`: chat completions with the key as a bearer
+/// token when one is set.
+fn openai(provider: &Stored) -> Result<String, String> {
+    let name = provider.name.as_deref().unwrap_or("");
+    let model = provider.model.as_deref().unwrap_or("");
+    let url = format!("{}/chat/completions", provider.endpoint());
+    let body = json!({
+        "model": model,
+        "max_tokens": MAX_TOKENS,
+        "messages": [
+            { "role": "system", "content": SYSTEM },
+            { "role": "user", "content": "ping" },
+        ],
+    })
+    .to_string();
+    let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
+    let mut request = agent.post(&url).header("Content-Type", "application/json");
+    if let Some(key) = provider.api_key.as_deref().filter(|k| !params::blank(k)) {
+        request = request.header("Authorization", &format!("Bearer {key}"));
+    }
+    let (status, text) =
+        answer(request.send(body.as_str())).ok_or_else(|| format!("Could not reach {name}."))?;
+    match status {
+        200..=299 => {}
+        401 | 403 => {
+            return Err(format!(
+                "{name} rejected the key. Check it in Settings > AI."
+            ));
+        }
+        404 => {
+            return Err(format!(
+                "{name} does not know the model {model}, or the base URL is wrong."
+            ));
+        }
+        429 => {
+            return Err(format!(
+                "{name} is rate limiting requests. Try again in a minute."
+            ));
+        }
+        status => return Err(format!("{name} returned an error ({status}).")),
+    }
+    let answer: Value = serde_json::from_str(&text)
+        .map_err(|_| format!("{name} sent an answer that is not JSON."))?;
+    let choice = answer
+        .pointer("/choices/0")
+        .filter(|c| !c.is_null())
+        .ok_or_else(|| format!("{name} sent an empty answer."))?;
+    Ok(choice
+        .pointer("/message/content")
+        .map(params::to_s)
+        .unwrap_or_default())
+}

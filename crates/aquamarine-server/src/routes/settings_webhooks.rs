@@ -12,6 +12,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
+use crate::outbound::{self, Uri};
 use crate::params::{self, Params};
 use crate::webhooks::EVENTS;
 use crate::{ApiError, AppState, time};
@@ -93,8 +94,8 @@ impl Stored {
         if url.chars().count() > 2000 {
             errors.push("Url is too long (maximum is 2000 characters)".to_string());
         }
-        match ruby_uri(url) {
-            Uri::Http => {}
+        match outbound::parse(url) {
+            Uri::Http { .. } => {}
             Uri::Other => errors.push("Url must start with http:// or https://".to_string()),
             Uri::Invalid => errors.push("Url is not a valid address".to_string()),
         }
@@ -135,158 +136,6 @@ impl Stored {
             secret: None,
         }
     }
-}
-
-/// How Ruby's `URI.parse` (RFC 3986 parser) reads a string.
-#[derive(Debug, PartialEq)]
-enum Uri {
-    /// `URI::HTTP` or `URI::HTTPS` with a host.
-    Http,
-    /// Parses, but is something else.
-    Other,
-    /// Raises `URI::InvalidURIError`.
-    Invalid,
-}
-
-fn ruby_uri(text: &str) -> Uri {
-    if !text.is_ascii() {
-        return Uri::Invalid;
-    }
-    if let Some((scheme, host)) = absolute(text) {
-        let http = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
-        return if http && host.is_some_and(|h| !h.is_empty()) {
-            Uri::Http
-        } else {
-            Uri::Other
-        };
-    }
-    if relative(text) {
-        Uri::Other
-    } else {
-        Uri::Invalid
-    }
-}
-
-/// The length of the longest run of `allowed` bytes and `%XX` escapes at
-/// the start of `s`.
-fn run(s: &str, allowed: fn(u8) -> bool) -> usize {
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            if i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() {
-                i += 3;
-                continue;
-            }
-            break;
-        }
-        if !allowed(b[i]) {
-            break;
-        }
-        i += 1;
-    }
-    i
-}
-
-/// `[!$&-.0-9;=A-Z_a-z~]`: unreserved and sub-delims.
-fn plain(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"!$&'()*+,-.;=_~".contains(&c)
-}
-
-fn userinfo(c: u8) -> bool {
-    plain(c) || c == b':'
-}
-
-fn segment(c: u8) -> bool {
-    plain(c) || b":@/".contains(&c)
-}
-
-fn segment_nc(c: u8) -> bool {
-    plain(c) || c == b'@'
-}
-
-fn fragment(c: u8) -> bool {
-    segment(c) || c == b'?'
-}
-
-/// `(?:\?[^#]*)?(?:#fragment)?\z`.
-fn query_and_fragment(s: &str) -> bool {
-    let s = match s.strip_prefix('?') {
-        Some(rest) => &rest[rest.find('#').unwrap_or(rest.len())..],
-        None => s,
-    };
-    match s.strip_prefix('#') {
-        Some(rest) => run(rest, fragment) == rest.len(),
-        None => s.is_empty(),
-    }
-}
-
-/// `//authority path-abempty` and what follows, answering the host.
-fn authority(s: &str) -> Option<&str> {
-    let s = s.strip_prefix("//")?;
-    let user = run(s, userinfo);
-    let s = match s[user..].strip_prefix('@') {
-        Some(rest) => rest,
-        None => s,
-    };
-    let host_len = if s.starts_with('[') {
-        let end = s.find(']')?;
-        ip_literal(&s[1..end]).then_some(end + 1)?
-    } else {
-        run(s, plain)
-    };
-    let (host, mut s) = s.split_at(host_len);
-    if let Some(rest) = s.strip_prefix(':') {
-        s = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-    }
-    if s.starts_with('/') {
-        s = &s[run(s, segment)..];
-    }
-    query_and_fragment(s).then_some(host)
-}
-
-fn ip_literal(inner: &str) -> bool {
-    if let Some(future) = inner.strip_prefix('v') {
-        let Some((version, rest)) = future.split_once('.') else {
-            return false;
-        };
-        return !version.is_empty()
-            && version.bytes().all(|c| c.is_ascii_hexdigit())
-            && !rest.is_empty()
-            && rest.bytes().all(userinfo);
-    }
-    inner.parse::<std::net::Ipv6Addr>().is_ok()
-}
-
-/// The scheme and (with an authority) host of an absolute URI.
-fn absolute(s: &str) -> Option<(&str, Option<&str>)> {
-    let colon = s.find(':')?;
-    let scheme = &s[..colon];
-    let mut chars = scheme.bytes();
-    if !chars.next()?.is_ascii_alphabetic()
-        || !chars.all(|c| c.is_ascii_alphanumeric() || b"+-.".contains(&c))
-    {
-        return None;
-    }
-    let rest = &s[colon + 1..];
-    if rest.starts_with("//") {
-        return authority(rest).map(|host| (scheme, Some(host)));
-    }
-    query_and_fragment(&rest[run(rest, segment)..]).then_some((scheme, None))
-}
-
-fn relative(s: &str) -> bool {
-    if s.starts_with("//") {
-        return authority(s).is_some();
-    }
-    if s.starts_with('/') {
-        return query_and_fragment(&s[run(s, segment)..]);
-    }
-    let mut rest = &s[run(s, segment_nc)..];
-    if rest.len() < s.len() && rest.starts_with('/') {
-        rest = &rest[run(rest, segment)..];
-    }
-    query_and_fragment(rest)
 }
 
 /// `has_secure_token`: 24 base58 characters.
@@ -420,37 +269,4 @@ async fn destroy(
         .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Expected readings are Ruby 3.4's `URI.parse` on the same strings.
-    #[test]
-    fn urls_parse_like_ruby() {
-        let cases = [
-            ("https://hooks.example.com/aq", Uri::Http),
-            ("HTTP://example.com:8080/a/b?x=1 2#top", Uri::Http),
-            ("http://user:pw@[::1]:3989/hook", Uri::Http),
-            ("http://exa_mple.com", Uri::Http),
-            ("http:///path", Uri::Other),
-            ("http://", Uri::Other),
-            ("ftp://example.com", Uri::Other),
-            ("example.com/hook", Uri::Other),
-            ("", Uri::Other),
-            ("mailto:a@b.c", Uri::Other),
-            ("http://exa mple.com", Uri::Invalid),
-            ("http://example.com/%zz", Uri::Invalid),
-            ("http://[::1/hook", Uri::Invalid),
-            ("http://exämple.com", Uri::Invalid),
-            ("not a url", Uri::Invalid),
-            ("http://[v1.x]/", Uri::Http),
-            ("http://[V1.x]/", Uri::Invalid),
-            ("//host/x", Uri::Other),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(ruby_uri(text), expected, "{text}");
-        }
-    }
 }
