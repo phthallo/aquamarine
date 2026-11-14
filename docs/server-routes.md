@@ -970,15 +970,61 @@ Differences from Rails:
 
 Public, no sign-in. The custom domain routes apply only when the request host
 is a verified publishing domain (`PublishingDomain` constraint) and take
-precedence over the rest. No cases.
+precedence over the rest.
 
-- [ ] GET /p/:slug
-- [ ] POST /p/:slug (password unlock)
-- [ ] GET /domains/tls_allowed (asked by the TLS proxy)
-- [ ] GET / on a verified custom domain
-- [ ] GET /:slug on a verified custom domain
-- [ ] POST /:slug on a verified custom domain
-- [ ] ANY /*path on a verified custom domain
+Cases: `published/page`, `published/password`,
+`published/password-tries-are-limited` (Rust only: Rails' test cache drops
+`rate_limit` counts), `published/addresses`, `published/custom-domain`,
+`published/tls-allowed`. Pages are compared by status, security headers, the
+content security policy and its nonce, `X-Robots-Tag`, redirects, the unlock
+cookie's flags, the head's title and meta tags, the noscript copy and the
+embedded publication JSON, not by whole markup. A custom domain is reached
+with a `Host` header against 127.0.0.1.
+
+- [x] GET /p/:slug
+- [x] POST /p/:slug (password unlock)
+- [x] GET /domains/tls_allowed (asked by the TLS proxy)
+- [x] GET / on a verified custom domain
+- [x] GET /:slug on a verified custom domain
+- [x] POST /:slug on a verified custom domain
+- [x] ANY /*path on a verified custom domain
+
+`routes/published.rs` holds the routes and the `custom_domain` middleware,
+which wraps the whole site so a verified host's requests are routed to the
+domain's own router before this server's routes see them; `/up` and a `/`
+that is not a GET pass through, as no route in the constraint block takes
+them. `Publication#view` (links resolved against live publications,
+properties and counts) is in `routes/pages/publications.rs`. The unlock
+cookie is a Rails 8.1 encrypted cookie (`browser.rs`, same key and envelope
+as the session), so with a shared `SECRET_KEY_BASE` a cookie either server
+sets should open the page on the other.
+
+Differences from Rails:
+
+- The host is the `Host` header without its port; `X-Forwarded-Host` is not
+  read.
+- CSRF is checked on the unlock form in every environment, so the form
+  carries `authenticity_token` and the response sets the session cookie.
+  Rails' test environment does neither.
+- The unlock rate limit (10 tries in 5 minutes per address and publication)
+  is counted in memory, like the other limits on this server.
+- The shell is read per request from `$AQUAMARINE_CLIENT_DIST/published.html`
+  (default `clients/app/dist`, relative to the working directory). Without
+  it the page and the password form answer 503, as in Rails.
+- A slug with a format suffix (`/p/notes.html`) shows the page; a segment
+  with two dots on the main host is this server's JSON 404, not Rails'
+  404 page. Rails would also read the suffix as the response format.
+- A stored password digest bcrypt cannot read answers 500, as
+  `BCrypt::Errors::InvalidHash` does.
+- The status pages use the public layout's undigested asset links (as in
+  units 21 and 22), with no `Link` preload header.
+- `POST /` on a verified domain falls through to this server's routes, whose
+  answer is the JSON 404.
+- Not tested: DNS verification and certificates. The TLS proxy's check
+  (`tls_allowed`) is tested; serving a domain over https is not.
+- Not tested: an unlock cookie set by one server opening the page on the
+  other. That needs both servers on the same `SECRET_KEY_BASE`, and the
+  contract runs give Rails its test secret and Rust its fallback one.
 
 ### Unit 24: MCP endpoint (out of API)
 

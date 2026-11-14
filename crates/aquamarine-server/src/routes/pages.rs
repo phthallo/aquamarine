@@ -1162,12 +1162,16 @@ struct Publication {
 
 /// A publication as `Publication.guard!` lists it.
 pub(crate) fn link(title: &str, slug: &str, host: Option<&str>) -> Value {
+    json!({ "title": title, "path": path(slug, host), "url": url(slug, host) })
+}
+
+/// `Publication#url`.
+fn url(slug: &str, host: Option<&str>) -> String {
     let path = path(slug, host);
-    let url = match host {
+    match host {
         Some(host) => format!("https://{host}{path}"),
         None => format!("{}{path}", site::origin()),
-    };
-    json!({ "title": title, "path": path, "url": url })
+    }
 }
 
 async fn publication_of(

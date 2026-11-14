@@ -125,7 +125,7 @@ impl Throttle {
     }
 }
 
-type RateKey = (&'static str, Option<IpAddr>);
+type RateKey = (&'static str, Option<IpAddr>, Option<Uuid>);
 
 /// Rails' `rate_limit`: requests counted per limit name and address in a
 /// window that opens with the first one (`cache.increment` with
@@ -144,9 +144,24 @@ impl RateLimits {
         to: u32,
         within: Duration,
     ) -> bool {
+        self.exceeded_for(name, ip, None, to, within)
+    }
+
+    /// [`Self::exceeded`], counted per address and record, as a `by:` of
+    /// `"#{ip}:#{record.id}"` does.
+    pub fn exceeded_for(
+        &self,
+        name: &'static str,
+        ip: Option<IpAddr>,
+        record: Option<Uuid>,
+        to: u32,
+        within: Duration,
+    ) -> bool {
         let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
-        counts.retain(|(limit, _), (_, since)| *limit != name || since.elapsed() < within);
-        let entry = counts.entry((name, ip)).or_insert((0, Instant::now()));
+        counts.retain(|(limit, _, _), (_, since)| *limit != name || since.elapsed() < within);
+        let entry = counts
+            .entry((name, ip, record))
+            .or_insert((0, Instant::now()));
         entry.0 += 1;
         entry.0 > to
     }

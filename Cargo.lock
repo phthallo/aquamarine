@@ -328,6 +328,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower-http",
+ "tower-service",
  "tracing",
  "tracing-subscriber",
  "ureq",

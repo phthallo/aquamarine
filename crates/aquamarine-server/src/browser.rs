@@ -111,10 +111,18 @@ fn session_cipher() -> &'static Aes256Gcm {
     })
 }
 
-/// The session `ActionDispatch::Session::CookieStore` wrote:
-/// `base64(ciphertext)--base64(iv)--base64(tag)` around
-/// `{"_rails":{"data":...,"pur":"cookie._aquamarine_session"}}`.
+/// The session `ActionDispatch::Session::CookieStore` wrote.
 fn open_session(value: &str) -> Option<Map<String, Value>> {
+    match open_encrypted(value, SESSION_COOKIE)? {
+        Value::Object(data) => Some(data),
+        _ => None,
+    }
+}
+
+/// `cookies.encrypted[name]`: `base64(ciphertext)--base64(iv)--base64(tag)`
+/// around `{"_rails":{"data":...,"exp":...,"pur":"cookie.<name>"}}`. An
+/// expired or misdirected value reads as unset.
+fn open_encrypted(value: &str, name: &str) -> Option<Value> {
     let mut fields = value.split("--").map(|f| STANDARD.decode(f).ok());
     let (Some(Some(mut sealed)), Some(Some(iv)), Some(Some(tag)), None) =
         (fields.next(), fields.next(), fields.next(), fields.next())
@@ -136,7 +144,7 @@ fn open_session(value: &str) -> Option<Map<String, Value>> {
         .ok()?;
     let message: Value = serde_json::from_slice(&clear).ok()?;
     let envelope = message.get("_rails")?;
-    if envelope.get("pur").and_then(Value::as_str) != Some(&format!("cookie.{SESSION_COOKIE}")) {
+    if envelope.get("pur").and_then(Value::as_str) != Some(&format!("cookie.{name}")) {
         return None;
     }
     let expired = envelope
@@ -147,17 +155,20 @@ fn open_session(value: &str) -> Option<Map<String, Value>> {
     if expired {
         return None;
     }
-    match envelope.get("data") {
-        Some(Value::Object(data)) => Some(data.clone()),
-        _ => None,
-    }
+    envelope.get("data").cloned()
 }
 
 fn seal_session(data: &Map<String, Value>) -> String {
-    let message = json!({ "_rails": {
-        "data": data,
-        "pur": format!("cookie.{SESSION_COOKIE}"),
-    } });
+    seal_encrypted(&Value::Object(data.clone()), SESSION_COOKIE, None)
+}
+
+/// The value `cookies.encrypted[name] = { value:, expires: }` writes.
+fn seal_encrypted(data: &Value, name: &str, expires: Option<chrono::DateTime<Utc>>) -> String {
+    let mut envelope = json!({ "data": data, "pur": format!("cookie.{name}") });
+    if let Some(at) = expires {
+        envelope["exp"] = json!(at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string());
+    }
+    let message = json!({ "_rails": envelope });
     let mut iv = [0u8; IV_LEN];
     getrandom::getrandom(&mut iv).expect("the system random source failed");
     let mut sealed = session_cipher()
@@ -200,10 +211,29 @@ impl FromRequestParts<AppState> for Browser {
         let signed_in = auth::browser_session(parts, state)
             .await
             .map_err(IntoResponse::into_response)?;
+        Ok(Self::build(parts, signed_in))
+    }
+}
+
+/// A request to a page anyone may see and that never signs in
+/// (`ActionController::Base`): the Rails session and cookies, no sign-in
+/// lookup.
+pub struct Visitor(pub Browser);
+
+impl<S: Send + Sync> FromRequestParts<S> for Visitor {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(Browser::build(parts, None)))
+    }
+}
+
+impl Browser {
+    fn build(parts: &Parts, signed_in: Option<Session>) -> Self {
         let data = cookie(&parts.headers, SESSION_COOKIE)
             .and_then(|value| open_session(&value))
             .unwrap_or_default();
-        Ok(Self {
+        Self {
             signed_in,
             ip: auth::remote_ip(parts),
             user_agent: parts
@@ -220,11 +250,30 @@ impl FromRequestParts<AppState> for Browser {
                 .uri
                 .path_and_query()
                 .map_or_else(|| parts.uri.path().to_string(), |p| p.to_string()),
-        })
+        }
     }
-}
 
-impl Browser {
+    /// `cookies.encrypted[name]`.
+    pub fn encrypted_cookie(&self, name: &str) -> Option<Value> {
+        open_encrypted(&cookie(&self.headers, name)?, name)
+    }
+
+    /// `cookies.encrypted[name] = { value:, expires:, path:, httponly: true,
+    /// same_site: :lax, secure: request.ssl? }`.
+    pub fn set_encrypted_cookie(&mut self, name: &str, value: &Value, path: &str, for_: Duration) {
+        let at = Utc::now() + for_;
+        let secure = if self.base_url().starts_with("https:") {
+            "; Secure"
+        } else {
+            ""
+        };
+        self.set_cookies.push(format!(
+            "{name}={}; Path={path}; Expires={}; HttpOnly; SameSite=Lax{secure}",
+            escape(&seal_encrypted(value, name, Some(at))),
+            at.format("%a, %d %b %Y %H:%M:%S GMT"),
+        ));
+    }
+
     /// `session[key]` as a string, if it is one.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.data.get(key).and_then(Value::as_str)
@@ -438,7 +487,22 @@ impl Browser {
     /// A page in the public layout (layouts/public.html.erb), with the
     /// flash it uses up and the CSRF meta tags.
     pub fn page(&mut self, title: &str, width: Option<&str>, body: &str) -> String {
+        self.public_page(&format!("{title} · Aquamarine"), width, body, None)
+    }
+
+    /// [`Self::page`] with `title` as the whole `<title>`, and the
+    /// `csp_meta_tag` of a page whose policy has a script nonce.
+    pub fn public_page(
+        &mut self,
+        title: &str,
+        width: Option<&str>,
+        body: &str,
+        nonce: Option<&str>,
+    ) -> String {
         let token = self.csrf_token();
+        let nonce = nonce
+            .map(|n| format!("\n    <meta name=\"csp-nonce\" content=\"{n}\" />"))
+            .unwrap_or_default();
         let flashes: String = self
             .take_flashes()
             .iter()
@@ -455,11 +519,11 @@ impl Browser {
             r#"<!DOCTYPE html>
 <html lang="en" data-theme="system" data-accent="blue" data-font="sans">
   <head>
-    <title>{title} · Aquamarine</title>
+    <title>{title}</title>
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <meta name="csrf-param" content="authenticity_token" />
-<meta name="csrf-token" content="{token}" />
+<meta name="csrf-token" content="{token}" />{nonce}
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/assets/app.css" />
     <script src="/assets/public.js" defer="defer"></script>

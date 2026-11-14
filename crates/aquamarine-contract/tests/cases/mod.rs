@@ -10,6 +10,7 @@ mod integrations;
 mod keys;
 mod pages;
 mod projects;
+mod published;
 mod routines;
 mod sealed;
 mod settings;
@@ -59,6 +60,7 @@ pub fn all() -> Vec<Case> {
         integrations::CASES,
         signin::CASES,
         site::CASES,
+        published::CASES,
         ai::CASES,
         keys::CASES,
         sealed::CASES,

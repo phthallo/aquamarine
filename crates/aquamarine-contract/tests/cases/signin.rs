@@ -142,7 +142,7 @@ fn cookie_flags(resp: &Resp, name: &str) -> Result<Vec<String>, String> {
     Ok(flags)
 }
 
-fn flags_are(resp: &Resp, name: &str, expected: &[&str]) -> Outcome {
+pub(super) fn flags_are(resp: &Resp, name: &str, expected: &[&str]) -> Outcome {
     let flags = cookie_flags(resp, name)?;
     if flags == expected {
         Ok(())

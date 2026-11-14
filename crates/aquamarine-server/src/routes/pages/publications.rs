@@ -93,26 +93,26 @@ fn display_defaults() -> Map<String, Value> {
 
 /// A publication row with its domain's host.
 #[derive(Clone, PartialEq)]
-struct Stored {
-    id: Uuid,
+pub(crate) struct Stored {
+    pub(crate) id: Uuid,
     account_id: Uuid,
     page_id: Option<Uuid>,
-    slug: String,
+    pub(crate) slug: String,
     author_user_id: Option<Uuid>,
     author_name: String,
-    title: String,
+    pub(crate) title: String,
     body: String,
     link_targets: Value,
     linked_page_ids: Vec<Uuid>,
-    look: Value,
+    pub(crate) look: Value,
     display: Value,
     edited_at: NaiveDateTime,
-    published_at: NaiveDateTime,
-    password_digest: Option<String>,
-    password_version: i32,
-    expires_at: Option<NaiveDateTime>,
+    pub(crate) published_at: NaiveDateTime,
+    pub(crate) password_digest: Option<String>,
+    pub(crate) password_version: i32,
+    pub(crate) expires_at: Option<NaiveDateTime>,
     taken_down_at: Option<NaiveDateTime>,
-    takedown_reason: Option<String>,
+    pub(crate) takedown_reason: Option<String>,
     created_at: NaiveDateTime,
     updated_at: NaiveDateTime,
     domain_id: Option<Uuid>,
@@ -209,11 +209,25 @@ impl Publication {
         super::link(&self.row.title, &self.row.slug, self.row.host.as_deref())
     }
 
-    fn host(&self) -> &str {
+    /// The stored record, read only.
+    pub(crate) fn row(&self) -> &Stored {
+        &self.row
+    }
+
+    /// `Publication#host`: "" is this server's own host.
+    pub(crate) fn host(&self) -> &str {
         self.row.host.as_deref().unwrap_or("")
     }
 
-    fn protected(&self) -> bool {
+    pub(crate) fn path(&self) -> String {
+        super::path(&self.row.slug, self.row.host.as_deref())
+    }
+
+    pub(crate) fn url(&self) -> String {
+        super::url(&self.row.slug, self.row.host.as_deref())
+    }
+
+    pub(crate) fn protected(&self) -> bool {
         self.row
             .password_digest
             .as_deref()
@@ -590,6 +604,147 @@ impl Publication {
         self.row.edited_at = page.updated_at;
         self.row.published_at = time::now();
         Ok(())
+    }
+}
+
+/// `Publication::LINK`, which `view` reads link text with.
+static LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(!?)\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]").unwrap());
+
+/// Each wikilink as its text: the alias, or the title when the alias is
+/// blank.
+fn link_text(text: &str) -> String {
+    LINK.replace_all(text, |caps: &regex::Captures| {
+        let alias = caps.get(3).map(|m| params::strip(m.as_str()));
+        match alias.filter(|a| !params::blank(a)) {
+            Some(alias) => alias.to_string(),
+            None => params::strip(&caps[2]).to_string(),
+        }
+    })
+    .into_owned()
+}
+
+impl Publication {
+    /// `Publication#view`: what the public page renders, the snapshot with
+    /// each link resolved against the publications live now, so a private
+    /// page's title never leaves the server.
+    pub(crate) async fn view(&self, conn: &mut PgConnection) -> Result<Value, ApiError> {
+        let row = &self.row;
+        // Links to pages on another host need the whole URL.
+        let mut hrefs: HashMap<Uuid, String> = HashMap::new();
+        for linked in sqlx::query(
+            "SELECT p.page_id, p.domain_id, p.slug, d.host FROM publications p \
+             LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+             WHERE p.page_id = ANY($1) AND p.taken_down_at IS NULL \
+             AND (p.expires_at IS NULL OR p.expires_at > $2)",
+        )
+        .bind(&row.linked_page_ids)
+        .bind(time::now())
+        .fetch_all(&mut *conn)
+        .await?
+        {
+            let domain: Option<Uuid> = linked.try_get("domain_id")?;
+            let slug: String = linked.try_get("slug")?;
+            let host: Option<String> = linked.try_get("host")?;
+            let href = if domain == row.domain_id {
+                super::path(&slug, host.as_deref())
+            } else {
+                super::url(&slug, host.as_deref())
+            };
+            hrefs.insert(linked.try_get("page_id")?, href);
+        }
+        let body = publish::view(&row.body, |link| match row.link_targets.get(link.key()) {
+            Some(Value::String(id)) => publish::Target::Note {
+                href: Uuid::parse_str(id)
+                    .ok()
+                    .and_then(|id| hrefs.get(&id).cloned()),
+            },
+            _ => publish::Target::Missing,
+        });
+        let shows = |key: &str| {
+            row.display
+                .get(key)
+                .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
+        };
+        let at = |key: &str, at: NaiveDateTime| shows(key).then(|| time::json(at, Tz::UTC));
+        let properties = if shows("properties") {
+            let mut out = Map::new();
+            if let Some(Yaml::Map(pairs)) = text::properties(&row.body) {
+                for (key, value) in pairs {
+                    let value = match value {
+                        Yaml::Seq(items) => {
+                            json!(
+                                items
+                                    .iter()
+                                    .map(|i| link_text(&i.to_ruby_s()))
+                                    .collect::<Vec<_>>()
+                            )
+                        }
+                        other => json!(link_text(&other.to_ruby_s())),
+                    };
+                    out.insert(key.to_ruby_s(), value);
+                }
+            }
+            Value::Object(out)
+        } else {
+            Value::Null
+        };
+        let counts = if shows("counts") {
+            // Counted as visitors read it, so a hidden title's length stays
+            // hidden.
+            let read = link_text(text::without_frontmatter(&row.body));
+            let words = read
+                .split([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
+                .filter(|w| !params::blank(w))
+                .count();
+            let backlinks: i64 = match row.page_id {
+                Some(page) => {
+                    sqlx::query_scalar(
+                        "SELECT count(*) FROM publications WHERE taken_down_at IS NULL \
+                         AND (expires_at IS NULL OR expires_at > $1) AND id <> $2 \
+                         AND $3 = ANY(linked_page_ids)",
+                    )
+                    .bind(time::now())
+                    .bind(row.id)
+                    .bind(page)
+                    .fetch_one(&mut *conn)
+                    .await?
+                }
+                None => 0,
+            };
+            json!({ "words": words, "characters": read.chars().count(), "backlinks": backlinks })
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "title": row.title,
+            "body": body,
+            "look": row.look,
+            "display": row.display,
+            "author": shows("author").then_some(&row.author_name),
+            "edited_at": at("edited", row.edited_at),
+            "published_at": at("published", row.published_at),
+            "properties": properties,
+            "counts": counts,
+        }))
+    }
+}
+
+impl Publication {
+    /// `Publication#authenticate_password`, off the runtime. A digest bcrypt
+    /// cannot read fails the request, as `BCrypt::Errors::InvalidHash` does.
+    pub(crate) async fn authenticate(&self, password: String) -> Result<bool, ApiError> {
+        let Some(stored) = self.row.password_digest.clone() else {
+            return Ok(false);
+        };
+        let failed = || {
+            tracing::error!("a publication password could not be checked");
+            ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+        };
+        tokio::task::spawn_blocking(move || bcrypt::verify(password, &stored))
+            .await
+            .map_err(|_| failed())?
+            .map_err(|_| failed())
     }
 }
 
@@ -975,6 +1130,22 @@ async fn load(
 
 async fn of_page(conn: &mut PgConnection, page: Uuid) -> Result<Option<Publication>, ApiError> {
     Ok(load(conn, "p.page_id = $1", page).await?.pop())
+}
+
+/// `PublishedSlug.find_by(host:, slug:)`: `None` when no one holds the
+/// address, `Some(None)` when it is held for a publication since deleted.
+pub(crate) async fn held_by(
+    conn: &mut PgConnection,
+    host: &str,
+    slug: &str,
+) -> Result<Option<Option<Publication>>, ApiError> {
+    let Some(held) = held_slug(conn, host, slug).await? else {
+        return Ok(None);
+    };
+    let Some(id) = held.publication_id else {
+        return Ok(Some(None));
+    };
+    Ok(Some(load(conn, "p.id = $1", id).await?.pop()))
 }
 
 /// A domain's publications (`PublishingDomain#publications`).

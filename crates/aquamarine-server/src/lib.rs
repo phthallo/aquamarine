@@ -77,24 +77,34 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);
-    Router::new()
+    let state = AppState {
+        pool,
+        throttle: Arc::default(),
+        rate_limits: Arc::default(),
+        at_rest,
+    };
+    let site = Router::new()
         .route("/up", get(routes::health))
         .merge(routes::integrations::router())
         .merge(routes::sign_in::router())
         .merge(routes::docs::router())
         .merge(routes::home::router())
+        .merge(routes::published::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)
+        .with_state(state.clone());
+    // A verified domain's requests are routed before this server's own
+    // routes see them, so the domain check wraps the whole site.
+    Router::new()
+        .fallback_service(site)
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            routes::published::custom_domain,
+        ))
         // Method and path only: a query string can carry a token.
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
             tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
         }))
-        .with_state(AppState {
-            pool,
-            throttle: Arc::default(),
-            rate_limits: Arc::default(),
-            at_rest,
-        })
 }
 
 /// Settings from the environment. `DATABASE_URL` holds a password, so this
