@@ -218,12 +218,23 @@ component Content inherits KitRegion {
 }
 
 export component Shell {
+    // A full-window overlay, such as onboarding, is over the shell. Hidden,
+    // the shell takes no pointer input or focus and leaves the
+    // accessibility tree.
+    in property <bool> covered;
     property <bool> narrow: root.width < 768px;
     property <length> footer-height: 36px;
     property <length> top-bar-height: 52px;
     property <int> drawer-close-requests: ShellState.drawer-close-requests;
     property <int> notifications-requests: NotificationsState.open-requests;
 
+    visible: !root.covered;
+
+    changed covered => {
+        if !root.covered {
+            keys.focus();
+        }
+    }
     changed drawer-close-requests => {
         drawer.close();
     }
@@ -236,7 +247,7 @@ export component Shell {
 
     // Holds focus when nothing inside does, so the shell's shortcuts work
     // as soon as it opens.
-    ShortcutScope {
+    keys := ShortcutScope {
         scope: ShellState.scope;
         init => {
             self.focus();

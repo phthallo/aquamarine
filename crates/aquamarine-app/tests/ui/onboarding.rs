@@ -13,8 +13,9 @@ use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
+use slint::platform::Key;
 
-use crate::common::{self, FakeServer, TempDir, match_references, signed_in_with, wait_until};
+use crate::common::{self, FakeServer, TempDir, key, match_references, signed_in_with, wait_until};
 
 fn recorded(name: &str) -> Value {
     let path = format!(
@@ -86,14 +87,10 @@ fn state(app: &Live<App>) -> OnboardingState<'_> {
     app.component.window.global::<OnboardingState>()
 }
 
-/// The overlay comes after the shell in the window's tree, so the last
-/// match is its control and not one of the shell's ("New folder" is also a
-/// page tree button).
 fn press(app: &Live<App>, label: &str, role: AccessibleRole) {
     app.render(State::Default, DESKTOP, 1.0).unwrap();
     ElementHandle::find_by_accessible_label(&app.component.window, label)
-        .filter(|e| e.accessible_role() == Some(role) && e.size().height > 0.0)
-        .last()
+        .find(|e| e.accessible_role() == Some(role) && e.size().height > 0.0)
         .unwrap_or_else(|| panic!("no {role:?} {label:?}"))
         .invoke_accessible_default_action();
     aquamarine_kit_render::run_pending().unwrap();
@@ -178,6 +175,36 @@ fn onboarding_resumes_at_the_recorded_step_and_a_refusal_keeps_it() {
         sent(&server),
         [json!({ "step": "first", "projects": [], "starter": true })]
     );
+}
+
+/// The shell is out of reach while onboarding shows: its page tree
+/// button "New folder" is not in the tree, and Tab goes round the six
+/// controls of "First projects" and back to "Project 1".
+#[test]
+fn onboarding_keeps_the_shell_out_of_reach() {
+    let (_dir, _server, app) = opened("onboarding-modal", server("first", accepted()));
+    let window = &app.component.window;
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "New folder")
+            .all(|e| e.accessible_role() != Some(AccessibleRole::Button)),
+        "a shell button is reachable behind onboarding"
+    );
+
+    let project = || {
+        ElementHandle::find_by_accessible_label(window, "Project 1")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::TextInput))
+            .unwrap()
+            .accessible_value()
+            .unwrap()
+    };
+    key(window, Key::Tab);
+    key(window, "a");
+    assert_eq!(project(), "a");
+    for _ in 0..6 {
+        key(window, Key::Tab);
+    }
+    key(window, "b");
+    assert_eq!(project(), "b", "Tab came back round to Project 1");
 }
 
 #[test]
