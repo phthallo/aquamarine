@@ -1,9 +1,9 @@
 {
   "id": "people",
   "name": "People",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "minAppVersion": "0.1.0",
-  "description": "A People tab for the people in your life: photos, ways to reach them, how you met, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
+  "description": "A People tab for the people in your life: ways to reach them, how you met, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
   "author": "Aquamarine",
   "scopes": ["write:tasks", "read:calendar", "write:calendar"],
   "main": "main.js",
