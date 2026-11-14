@@ -20,22 +20,22 @@ pub const CASES: &[Case] = &[
 
 const EXTENSION: &str = "aquamarine";
 
-fn secret() -> SecretKey {
+pub(super) fn secret() -> SecretKey {
     SecretKey::random(&mut OsRng)
 }
 
-fn public() -> String {
+pub(super) fn public() -> String {
     crypto::public_key_of(&secret())
 }
 
 /// A well-formed encrypted value under a throwaway key.
-fn blob() -> Result<String, String> {
+pub(super) fn blob() -> Result<String, String> {
     crypto::encrypt(crypto::random::<32>().as_ref(), b"contract", "contract")
         .map_err(|e| e.to_string())
 }
 
 /// A session with a registered public key.
-struct Device {
+pub(super) struct Device {
     token: String,
     id: Uuid,
     public_key: String,
@@ -61,7 +61,7 @@ fn session_id(env: &Env, token: &str) -> Result<Uuid, String> {
     env.insert(sqlx::query("SELECT id FROM sessions WHERE token = $1").bind(token.to_string()))
 }
 
-fn device(env: &Env, ws: &Workspace, token: String) -> Result<Device, String> {
+pub(super) fn device(env: &Env, ws: &Workspace, token: String) -> Result<Device, String> {
     let id = session_id(env, &token)?;
     let public_key = public();
     call(
@@ -81,9 +81,9 @@ fn device(env: &Env, ws: &Workspace, token: String) -> Result<Device, String> {
 }
 
 /// An account key and its private signing half.
-struct Account {
-    key: IdentityKey,
-    signing: SecretKey,
+pub(super) struct Account {
+    pub(super) key: IdentityKey,
+    pub(super) signing: SecretKey,
 }
 
 fn new_key(identity: Uuid, version: u32) -> Account {
@@ -139,7 +139,11 @@ fn recovery_grant() -> Result<Value, String> {
 }
 
 /// A first account key sent from `device`, with its stored id once made.
-fn create_key(env: &Env, ws: &Workspace, device: &Device) -> Result<(Resp, Account), String> {
+pub(super) fn create_key(
+    env: &Env,
+    ws: &Workspace,
+    device: &Device,
+) -> Result<(Resp, Account), String> {
     let mut account = new_key(ws.identity_id, 1);
     account.key.recovery_check = Some(blob()?);
     let resp = call(
@@ -183,7 +187,7 @@ fn member_key(env: &Env, workspace: Uuid) -> Result<Account, String> {
 }
 
 /// A collection key wrapped to `holder` and signed by `signer`.
-fn key_grant(
+pub(super) fn key_grant(
     workspace: Uuid,
     holder: &IdentityKey,
     signer: &Account,
@@ -214,7 +218,7 @@ fn key_grant(
 }
 
 /// Stores a grant as the extension's install would have.
-fn seed_key(env: &Env, grant: &Value, signer: &IdentityKey) -> Result<Uuid, String> {
+pub(super) fn seed_key(env: &Env, grant: &Value, signer: &IdentityKey) -> Result<Uuid, String> {
     let text = |field: &str| grant[field].as_str().unwrap_or_default().to_string();
     let uuid = |text: String| Uuid::parse_str(&text).map_err(|e| e.to_string());
     env.insert(
@@ -237,7 +241,7 @@ fn seed_key(env: &Env, grant: &Value, signer: &IdentityKey) -> Result<Uuid, Stri
 
 /// The extension installed with `encrypted` collections and their key
 /// versions.
-fn install(env: &Env, workspace: Uuid, encrypted: Value) -> Outcome {
+pub(super) fn install(env: &Env, workspace: Uuid, encrypted: Value) -> Outcome {
     env.exec(
         sqlx::query(
             "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \

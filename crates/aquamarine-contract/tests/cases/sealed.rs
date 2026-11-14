@@ -1,0 +1,662 @@
+//! Sealed pages, calendar events and extension records: a device sends
+//! ciphertexts it sealed itself, and an aqm_ token that carries keys has the
+//! server open and seal them. Collection keys are generated per run; each
+//! case opens what the server stored with the same key.
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
+use aquamarine_core::{crypto, messages};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::keys::{self, Account};
+use super::{Case, case, extensions};
+
+pub const CASES: &[Case] = &[
+    case("sealed/pages-from-a-device", pages),
+    case("sealed/calendar-events-from-a-device", calendar_events),
+    case("sealed/key-token-create", key_token_create),
+    case("sealed/key-token-opens-and-seals", key_token_ring),
+];
+
+const CORE: &str = "aquamarine";
+
+/// A workspace whose pages and calendar events are end-to-end encrypted
+/// under key 1, with Kim's desktop holding both keys.
+struct Sealed<'a> {
+    ws: Workspace<'a>,
+    kim: Account,
+    pages: Vec<u8>,
+    events: Vec<u8>,
+}
+
+fn sealed_workspace(env: &Env) -> Result<Sealed<'_>, String> {
+    let ws = env.workspace()?;
+    let desktop = keys::device(env, &ws, ws.token.clone())?;
+    let (resp, kim) = keys::create_key(env, &ws, &desktop)?;
+    resp.status(201)?;
+    keys::install(
+        env,
+        ws.account_id,
+        json!({ "pages": 1, "calendar_events": 1 }),
+    )?;
+    for collection in ["pages", "calendar_events"] {
+        let grant = keys::key_grant(ws.account_id, &kim.key, &kim, collection, 1)?;
+        keys::seed_key(env, &grant, &kim.key)?;
+    }
+    Ok(Sealed {
+        ws,
+        kim,
+        pages: crypto::random::<32>().to_vec(),
+        events: crypto::random::<32>().to_vec(),
+    })
+}
+
+fn aad(ws: &Workspace, extension: &str, collection: &str, id: &str) -> String {
+    messages::record_aad(&ws.account(), extension, collection, id, 1)
+}
+
+/// `fields` sealed for a record as a device seals it.
+fn seal(
+    key: &[u8],
+    ws: &Workspace,
+    collection: &str,
+    id: &str,
+    fields: Value,
+) -> Result<String, String> {
+    crypto::encrypt(
+        key,
+        fields.to_string().as_bytes(),
+        &aad(ws, CORE, collection, id),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// What a stored ciphertext holds, opened as a device opens it.
+fn open(
+    key: &[u8],
+    ws: &Workspace,
+    (extension, collection): (&str, &str),
+    record: &Value,
+) -> Result<Value, String> {
+    let id = record["id"].as_str().ok_or("no id")?;
+    let ciphertext = record["ciphertext"]
+        .as_str()
+        .ok_or_else(|| format!("{id}: no ciphertext"))?;
+    let clear = crypto::decrypt(key, ciphertext, &aad(ws, extension, collection, id))
+        .map_err(|_| format!("{id}: the ciphertext does not open with the collection key"))?;
+    serde_json::from_slice(&clear).map_err(|e| e.to_string())
+}
+
+fn expect_open(
+    key: &[u8],
+    ws: &Workspace,
+    place: (&str, &str),
+    record: &Value,
+    field: &str,
+    expected: Value,
+) -> Outcome {
+    let fields = open(key, ws, place, record)?;
+    if fields[field] != expected {
+        return Err(format!(
+            "sealed {field}: expected {expected}, got {}",
+            fields[field]
+        ));
+    }
+    Ok(())
+}
+
+fn pages(env: &Env) -> Outcome {
+    let plain = env.workspace()?;
+    let id = Uuid::new_v4().to_string();
+    plain
+        .post(
+            "/pages",
+            json!({ "id": id, "ciphertext": keys::blob()?, "key_version": 1 }),
+        )?
+        .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+
+    let Sealed { ws, pages: key, .. } = sealed_workspace(env)?;
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "pages",
+        &id,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    // Rails renders a 400 as its debug page, so only the status is compared.
+    ws.post(
+        "/pages",
+        json!({ "id": "diary", "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(400)?;
+    ws.post(
+        "/pages",
+        json!({ "id": id, "title": "Diary", "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(400)?;
+    ws.post(
+        "/pages",
+        json!({ "id": id, "ciphertext": ciphertext, "key_version": 2 }),
+    )?
+    .refused(422, "Key version must be 1, the current key")?;
+    let resp = ws.post(
+        "/pages",
+        json!({ "id": id, "kind": "page", "ciphertext": ciphertext, "key_version": 1,
+                "tag_names": "private", "category": "", "date": null }),
+    )?;
+    env.expect(&resp, "pages_create_sealed")?;
+    resp.same("/id", json!(id))?;
+    resp.same("/ciphertext", json!(ciphertext))?;
+    resp.same("/title", Value::Null)?;
+    resp.same("/tags", json!(["private"]))?;
+
+    let page = format!("/pages/{id}");
+    let resealed = seal(
+        &key,
+        &ws,
+        "pages",
+        &id,
+        json!({ "title": "Diary", "body": "Day two" }),
+    )?;
+    let resp = ws.patch(
+        &page,
+        json!({ "ciphertext": resealed, "key_version": 1, "tag_names": "friends" }),
+    )?;
+    env.expect(&resp, "pages_update_sealed")?;
+    resp.same("/ciphertext", json!(resealed))?;
+    let resp = ws.get(&page)?;
+    env.expect(&resp, "pages_show_sealed")?;
+    resp.same("/ciphertext", json!(resealed))?;
+    resp.same("/body", Value::Null)?;
+
+    env.expect(
+        &ws.patch(&page, json!({ "title": "Plain title" }))?,
+        "pages_update_locked",
+    )?;
+    ws.patch(&page, json!({ "title": "Plain title" }))?
+        .same("/locked", json!(true))?;
+    let resp = ws.post(&format!("{page}/duplicate"), json!({}))?;
+    env.expect(&resp, "pages_duplicate_locked")?;
+    resp.refused(
+        403,
+        "this page is end-to-end encrypted; copy it on a device that holds the key",
+    )?;
+
+    let changes = ws.get("/changes")?;
+    changes.status(200)?;
+    let record = changes
+        .at("/changes")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|c| c["record_id"] == json!(id))
+        .map(|c| c["record"].clone())
+        .ok_or("changes: no change for the sealed page")?;
+    if record["title"] != Value::Null || record["ciphertext"] != json!(resealed) {
+        return Err("changes: the sealed page is not as a request without its key sees it".into());
+    }
+
+    let ideas = Uuid::new_v4().to_string();
+    let ideas_sealed = seal(
+        &key,
+        &ws,
+        "pages",
+        &ideas,
+        json!({ "title": "Ideas", "body": "" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": ideas, "ciphertext": ideas_sealed, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let resp = ws.post(
+        &format!("/pages/{ideas}/publication/check"),
+        json!({ "title": "Ideas", "body": "Grow beans, see [[Diary]]",
+                "link_targets": { "diary": id } }),
+    )?;
+    env.expect(&resp, "publication_check_sealed")?;
+    resp.same(
+        "/items",
+        json!([{ "kind": "link", "title": "Diary", "reason": "private", "blocking": true }]),
+    )?;
+
+    // A title left in the column from before the page was sealed.
+    env.exec(
+        sqlx::query("UPDATE pages SET title = 'Old title' WHERE id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?),
+    )?;
+    let resp = ws.get(&page)?;
+    env.expect(&resp, "pages_show_legacy")?;
+    resp.same("/title", json!("Old title"))
+}
+
+fn calendar_events(env: &Env) -> Outcome {
+    let Sealed {
+        ws, events: key, ..
+    } = sealed_workspace(env)?;
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "calendar_events",
+        &id,
+        json!({ "title": "Dinner", "location": "Home", "meeting_url": "", "record_refs": "" }),
+    )?;
+    let times = json!({ "starts_at": "2026-11-12T18:00:00Z", "ends_at": "2026-11-12T19:00:00Z" });
+    let with = |extra: Value| {
+        let mut body = times.clone();
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            body[k] = v.clone();
+        }
+        body
+    };
+    ws.post(
+        "/calendar_events",
+        with(json!({ "id": "dinner", "ciphertext": ciphertext, "key_version": 1 })),
+    )?
+    .status(400)?;
+    ws.post(
+        "/calendar_events",
+        with(json!({ "id": id, "location": "Home", "ciphertext": ciphertext, "key_version": 1 })),
+    )?
+    .status(400)?;
+    let resp = ws.post(
+        "/calendar_events",
+        with(json!({ "id": id, "ciphertext": ciphertext, "key_version": 1 })),
+    )?;
+    env.expect(&resp, "calendar_events_create_sealed")?;
+    resp.same("/id", json!(id))?;
+    resp.same("/ciphertext", json!(ciphertext))?;
+    resp.same("/title", Value::Null)?;
+
+    let event = format!("/calendar_events/{id}");
+    let resealed = seal(
+        &key,
+        &ws,
+        "calendar_events",
+        &id,
+        json!({ "title": "Dinner", "location": "Cafe", "meeting_url": "", "record_refs": "" }),
+    )?;
+    let resp = ws.patch(
+        &event,
+        json!({ "ciphertext": resealed, "key_version": 1, "all_day": false, "tag_names": "friends" }),
+    )?;
+    env.expect(&resp, "calendar_events_update_sealed")?;
+    resp.same("/ciphertext", json!(resealed))?;
+    resp.same("/tags", json!(["friends"]))?;
+    ws.patch(&event, json!({ "location": "Park" }))?.refused(
+        403,
+        "calendar events are end-to-end encrypted, and this request does not carry their key",
+    )?;
+    ws.patch(&event, json!({ "ciphertext": resealed, "key_version": 3 }))?
+        .refused(422, "Key version must be 1, the current key")?;
+
+    // Refs left in the column from before the event was sealed.
+    let refs = "people/7f73f511-80dc-46ee-b740-81f42efa8db7";
+    env.exec(
+        sqlx::query("UPDATE calendar_events SET record_refs = $2 WHERE id = $1")
+            .bind(Uuid::parse_str(&id).map_err(|e| e.to_string())?)
+            .bind(refs),
+    )?;
+    let resp = ws.get(&event)?;
+    env.expect(&resp, "calendar_events_show_legacy")?;
+    resp.same("/record_refs", json!(refs))?;
+    resp.same("/location", Value::Null)
+}
+
+/// A key token's parts, made on the device: the secret never leaves it.
+struct Token {
+    secret: Vec<u8>,
+    body: Value,
+}
+
+/// `POST /settings/devices` for a token that holds each of `held`
+/// (extension, collection, key) at version 1.
+fn new_token(
+    ws: &Workspace,
+    kim: &Account,
+    scopes: &[&str],
+    held: &[(&str, &str, &[u8])],
+) -> Token {
+    let secret = crypto::random::<32>().to_vec();
+    let private = keys::secret();
+    let public_key = crypto::public_key_of(&private);
+    let token_key = crypto::token_key(&secret, &public_key);
+    let encrypted_private_key = crypto::encrypt(
+        token_key.as_ref(),
+        &crypto::pkcs8(&private),
+        &messages::token_aad(&public_key),
+    )
+    .unwrap_or_default();
+    let grants: Vec<Value> = held
+        .iter()
+        .map(|(extension, collection, key)| {
+            let aad = messages::collection_grant_aad(&public_key, extension, collection, 1);
+            let (ephemeral, wrapped) = crypto::wrap(key, &public_key, &aad).unwrap_or_default();
+            json!({ "extension_id": extension, "collection": collection, "key_version": 1,
+                    "ephemeral_public_key": ephemeral, "wrapped_key": wrapped })
+        })
+        .collect();
+    let expires_at = (chrono::Utc::now() + chrono::Duration::days(30))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    let certificate = crypto::sign(
+        &kim.signing,
+        &messages::key_token(&ws.account(), &public_key),
+    );
+    let body = json!({
+        "name": "Claude",
+        "scopes": scopes,
+        "key_token": {
+            "secret_digest": crypto::sha256_hex(&secret),
+            "public_key": public_key,
+            "encrypted_private_key": encrypted_private_key,
+            "expires_at": expires_at,
+            "certificate": certificate,
+            "signer_id": kim.key.id,
+            "grants": grants,
+        },
+    });
+    Token { secret, body }
+}
+
+impl Token {
+    fn send(&self, ws: &Workspace) -> Result<Resp, String> {
+        ws.post("/settings/devices", self.body.clone())
+    }
+
+    fn with(&self, pointer: &str, value: Value) -> Token {
+        let mut body = self.body.clone();
+        if let Some(slot) = body.pointer_mut(pointer) {
+            *slot = value;
+        }
+        Token {
+            secret: self.secret.clone(),
+            body,
+        }
+    }
+
+    fn header(&self, made: &Resp) -> Result<String, String> {
+        let id = made.at("/id").as_str().ok_or("no session id")?;
+        Ok(format!("aqm_{id}.{}", URL_SAFE_NO_PAD.encode(&self.secret)))
+    }
+}
+
+fn key_token_create(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages: key,
+        ..
+    } = sealed_workspace(env)?;
+    let token = new_token(
+        &ws,
+        &kim,
+        &["read:notes", "write:notes"],
+        &[(CORE, "pages", key.as_slice())],
+    );
+    token
+        .with("/scopes", json!(["write:notes"]))
+        .send(&ws)?
+        .refused(422, "a token that carries keys needs a read scope")?;
+    token
+        .with("/key_token/grants", json!([]))
+        .send(&ws)?
+        .refused(422, "a token that carries keys needs at least one key")?;
+    token
+        .with("/key_token/grants", json!(["pages"]))
+        .send(&ws)?
+        .refused(422, "each grant must be an object")?;
+    token
+        .with("/key_token/certificate", json!(keys::blob()?))
+        .send(&ws)?
+        .refused(
+            422,
+            "Token certificate does not verify with your account key",
+        )?;
+    token
+        .with("/key_token/secret_digest", json!("abc"))
+        .send(&ws)?
+        .refused(422, "Secret digest must be a SHA-256 hex digest")?;
+    token
+        .with("/scopes", json!(["read:notes", "read:tasks"]))
+        .send(&ws)?
+        .refused(
+            422,
+            "Scopes must be from read:extensions, write:extensions, read:notes, write:notes, \
+             read:calendar, write:calendar, with at least one read scope, for a token that carries keys",
+        )?;
+    let made = token.send(&ws)?;
+    env.expect(&made, "settings_devices_create_key_token")?;
+    made.same("/carries_keys", json!(true))?;
+    made.same(
+        "/collection_keys",
+        json!([{ "extension_id": CORE, "collection": "pages", "key_version": 1 }]),
+    )?;
+    made.same("/token_signer_id", json!(kim.key.id))?;
+    if made.body.get("token").is_some() {
+        return Err("a token that carries keys is built on the device, not answered".into());
+    }
+    let header = token.header(&made)?;
+    env.call(
+        "GET",
+        "/pages",
+        Some(&header),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(200)?;
+    env.call(
+        "GET",
+        "/calendar_events?tag=x",
+        Some(&header),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(403)
+}
+
+/// The token opens what devices sealed and seals what it writes, so a
+/// device holding the key opens it again.
+fn key_token_ring(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages: pages_key,
+        events: events_key,
+    } = sealed_workspace(env)?;
+    extensions::install(&ws, "people")?;
+    let lee = ws.create(
+        "/extensions/people/records/people",
+        json!({ "data": { "name": "Lee" } }),
+    )?;
+    let people_key = crypto::random::<32>().to_vec();
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let mut grant = keys::key_grant(ws.account_id, &kim.key, &kim, "people", 1)?;
+    grant["extension_id"] = json!("people");
+    keys::seed_key(env, &grant, &kim.key)?;
+    // Lee's record was written before the collection was sealed.
+    let sealed_lee = crypto::encrypt(
+        &people_key,
+        json!({ "name": "Lee" }).to_string().as_bytes(),
+        &aad(&ws, "people", "people", &lee),
+    )
+    .map_err(|e| e.to_string())?;
+    env.exec(
+        sqlx::query("UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = 1 WHERE id = $1")
+            .bind(Uuid::parse_str(&lee).map_err(|e| e.to_string())?)
+            .bind(sealed_lee),
+    )?;
+
+    let token = new_token(
+        &ws,
+        &kim,
+        &[
+            "read:notes",
+            "write:notes",
+            "read:calendar",
+            "write:calendar",
+            "read:extensions",
+            "write:extensions",
+        ],
+        &[
+            (CORE, "pages", pages_key.as_slice()),
+            (CORE, "calendar_events", events_key.as_slice()),
+            ("people", "people", people_key.as_slice()),
+        ],
+    );
+    let made = token.send(&ws)?;
+    made.status(201)?;
+    let header = token.header(&made)?;
+    let call = |method: &str, path: &str, body: Value| {
+        let body = if body.is_null() {
+            Body::None
+        } else {
+            Body::Json(&body)
+        };
+        env.call(method, path, Some(&header), Some(&ws.account()), body)
+    };
+
+    // A page a device sealed opens for the token.
+    let diary = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &pages_key,
+        &ws,
+        "pages",
+        &diary,
+        json!({ "title": "Diary", "body": "Dear diary" }),
+    )?;
+    ws.post(
+        "/pages",
+        json!({ "id": diary, "ciphertext": ciphertext, "key_version": 1 }),
+    )?
+    .status(201)?;
+    let resp = call("GET", &format!("/pages/{diary}"), Value::Null)?;
+    resp.same("/title", json!("Diary"))?;
+    resp.same("/body", json!("Dear diary"))?;
+    if resp.body.get("ciphertext").is_some() {
+        return Err("an opened page still shows its ciphertext".into());
+    }
+    let listed = call("GET", "/pages", Value::Null)?;
+    if !listed.pluck("", "title").contains(&json!("Diary")) {
+        return Err("GET /pages: the sealed page is not opened".into());
+    }
+
+    // What the token writes is sealed, and opens on the device.
+    let resp = call(
+        "POST",
+        "/pages",
+        json!({ "title": "Plan", "body": "Grow beans" }),
+    )?;
+    resp.status(201)?;
+    resp.same("/title", json!("Plan"))?;
+    let plan = resp.at("/id").as_str().ok_or("no page id")?.to_string();
+    let stored = ws.get(&format!("/pages/{plan}"))?;
+    stored.same("/title", Value::Null)?;
+    stored.same("/key_version", json!(1))?;
+    expect_open(
+        &pages_key,
+        &ws,
+        (CORE, "pages"),
+        &stored.body,
+        "title",
+        json!("Plan"),
+    )?;
+    expect_open(
+        &pages_key,
+        &ws,
+        (CORE, "pages"),
+        &stored.body,
+        "body",
+        json!("Grow beans"),
+    )?;
+    call(
+        "PATCH",
+        &format!("/pages/{diary}"),
+        json!({ "body": "Day two" }),
+    )?
+    .same("/body", json!("Day two"))?;
+    let stored = ws.get(&format!("/pages/{diary}"))?;
+    expect_open(
+        &pages_key,
+        &ws,
+        (CORE, "pages"),
+        &stored.body,
+        "body",
+        json!("Day two"),
+    )?;
+    expect_open(
+        &pages_key,
+        &ws,
+        (CORE, "pages"),
+        &stored.body,
+        "title",
+        json!("Diary"),
+    )?;
+
+    // Calendar events.
+    let resp = call(
+        "POST",
+        "/calendar_events",
+        json!({ "title": "Dinner", "location": "Home",
+                "starts_at": "2026-11-12T18:00:00Z", "ends_at": "2026-11-12T19:00:00Z" }),
+    )?;
+    resp.status(201)?;
+    resp.same("/location", json!("Home"))?;
+    let dinner = resp.at("/id").as_str().ok_or("no event id")?.to_string();
+    let stored = ws.get(&format!("/calendar_events/{dinner}"))?;
+    stored.same("/title", Value::Null)?;
+    let place = (CORE, "calendar_events");
+    expect_open(
+        &events_key,
+        &ws,
+        place,
+        &stored.body,
+        "title",
+        json!("Dinner"),
+    )?;
+    expect_open(
+        &events_key,
+        &ws,
+        place,
+        &stored.body,
+        "location",
+        json!("Home"),
+    )?;
+    call("GET", &format!("/calendar_events/{dinner}"), Value::Null)?
+        .same("/title", json!("Dinner"))?;
+
+    // Extension records.
+    let people = "/extensions/people/records/people";
+    call("GET", &format!("{people}/{lee}"), Value::Null)?
+        .same("/data", json!({ "name": "Lee" }))?;
+    let resp = call("POST", people, json!({ "data": { "name": "Mo" } }))?;
+    resp.status(201)?;
+    resp.same("/data", json!({ "name": "Mo" }))?;
+    let stored = ws.get(&format!(
+        "{people}/{}",
+        resp.at("/id").as_str().ok_or("no record id")?
+    ))?;
+    stored.same("/key_version", json!(1))?;
+    expect_open(
+        &people_key,
+        &ws,
+        ("people", "people"),
+        &stored.body,
+        "name",
+        json!("Mo"),
+    )?;
+    extensions::install(&ws, "recipes")?;
+    call("GET", "/extensions/recipes/records/recipes", Value::Null)?.refused(
+        403,
+        "this token does not carry the key for recipes's recipes",
+    )
+}

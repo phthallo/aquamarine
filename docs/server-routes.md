@@ -770,13 +770,47 @@ calendar event that is synced to a connected calendar.
 
 ### Unit 20: Sealed variants of earlier routes (crypto)
 
-No new routes. Re-run units 6, 7, 8, 10, 13 and 3 with the sealed fixtures
-listed under "Not yet covered by contract cases".
+No new routes. Cases: `sealed/pages-from-a-device`,
+`sealed/calendar-events-from-a-device`, `sealed/key-token-create`,
+`sealed/key-token-opens-and-seals`. They cover `pages_create_sealed`,
+`pages_update_sealed`, `pages_show_sealed`, `pages_update_locked`,
+`pages_duplicate_locked`, `pages_show_legacy`, `publication_check_sealed`,
+`changes_index_sealed`, `calendar_events_create_sealed`,
+`calendar_events_update_sealed`, `calendar_events_show_legacy` and
+`settings_devices_create_key_token`.
 
-- [ ] Sealed page, calendar event, change feed, publication check and
+A device seals pages and calendar events itself and sends `ciphertext` and
+`key_version`. The server stores and returns them as sent and checks only
+that the version is the current key and the value is well formed. A request
+without the key that would change a sealed field is refused as locked.
+
+A key token (`aqm_<id>.<secret>`, made by `POST /settings/devices` with
+`key_token`) carries collection keys wrapped to its own key pair. Only for
+such a token does the server open and seal pages, calendar events and
+extension records, in memory and for that request only. The secret and the
+opened keys are never stored, logged or returned.
+
+Rust differs:
+
+- A grant the token secret cannot unwrap counts as not held, so the request
+  is refused as locked. Rails would answer 500.
+- A bad `id` or a plain field sent with `ciphertext` answers the generic
+  400 body; Rails renders its debug page. Cases compare the status only.
+- A `key_version` outside the integer range answers 400.
+- Ids of new extension records and calendar events are made in Rust (UUID
+  v4) before sealing, as the id is part of what is sealed.
+- Sealed JSON lists fields in sorted key order.
+- Calendar events sealed on the server hold `""` for an empty location or
+  meeting URL, where Rails seals `null`. Both open to an empty field.
+- Publications and the workspace folder export never open sealed pages.
+
+- [x] Sealed page, calendar event, change feed, publication check and
       extension record fixtures pass on both backends
-- [ ] Sealed update, locked page and legacy show fixtures pass on both
+- [x] Sealed update, locked page and legacy show fixtures pass on both
       backends
+
+Side effects not yet ported: none beyond unit 10's `Integrations::PushJob`
+for calendar event writes, which sealed writes share.
 
 ### Unit 21: Browser sign-in, profile and accounts (out of API)
 

@@ -17,6 +17,9 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use aquamarine_core::{crypto, messages};
+
+use super::keys;
 use crate::auth::{ALL_SCOPES, Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
@@ -200,7 +203,14 @@ async fn create(
         Some(_) => Some(ctx.account.id),
     };
     if params.has("key_token") {
-        return create_key_token(&ctx, &state).await;
+        let device = create_key_token(&ctx, &state, &details, &params, scopes).await?;
+        return Ok((
+            StatusCode::CREATED,
+            Json(NewSession {
+                session: device,
+                token: None,
+            }),
+        ));
     }
     if let Some(scopes) = &scopes
         && !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str()))
@@ -244,36 +254,218 @@ async fn create(
     ))
 }
 
-/// `create_key_token`'s refusals. Making the token stores wrapped
-/// collection keys and checks a certificate against the account key, which
-/// come with the identity key routes.
+/// `create_key_token`: a token that carries collection keys. The device
+/// made its secret, key pair and wrapped keys; the server keeps the
+/// secret's digest, the public key, the private key encrypted under the
+/// secret and the wrapped keys, and answers the session the device builds
+/// the token from.
 async fn create_key_token(
     ctx: &Ctx<DevicesController>,
     state: &AppState,
-) -> Result<(StatusCode, Json<NewSession>), ApiError> {
+    details: &RequestDetails,
+    params: &Params,
+    scopes: Option<Vec<String>>,
+) -> Result<Session, ApiError> {
     if !ctx.session.full() {
         return Err(ApiError::forbidden(
             "only the app's own sessions can make a token that carries keys",
         ));
     }
-    let full_grant: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM identity_key_grants WHERE session_id = $2 \
-         AND wrapped_signing_key IS NOT NULL AND identity_key_id = \
-         (SELECT id FROM identity_keys WHERE identity_id = $1 AND retired_at IS NULL ORDER BY id LIMIT 1))",
-    )
-    .bind(ctx.session.identity_id)
-    .bind(ctx.session.id)
-    .fetch_one(&state.pool)
-    .await?;
-    if !full_grant {
+    let mut tx = state.pool.begin().await?;
+    let identity = ctx.session.identity_id;
+    let signer = keys::current_key(&mut tx, identity).await?;
+    let full = match &signer {
+        Some(key) => keys::full_grant(&mut tx, key.id, ctx.session.id).await?,
+        None => false,
+    };
+    if !full {
         return Err(ApiError::forbidden(
             "only a desktop device that holds the whole account key can make a token that carries keys",
         ));
     }
-    Err(ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "this server cannot make a token that carries keys yet",
+    let key = params.require("key_token")?;
+    let field = |name: &str| key.get(name).filter(|v| !v.is_null());
+    let grants = match field("grants") {
+        Some(Value::Object(_)) => vec![key["grants"].clone()],
+        other => keys::array(other),
+    };
+    if !scopes
+        .as_ref()
+        .is_some_and(|s| s.iter().any(|s| s.starts_with("read:")))
+    {
+        return Err(keys::refuse("a token that carries keys needs a read scope"));
+    }
+    if grants.is_empty() {
+        return Err(keys::refuse(
+            "a token that carries keys needs at least one key",
+        ));
+    }
+    if !grants.iter().all(Value::is_object) {
+        return Err(keys::refuse("each grant must be an object"));
+    }
+    let text = |name: &str| field(name).and_then(params::string);
+    let secret_digest = text("secret_digest");
+    let public_key = text("public_key");
+    let encrypted_private_key = text("encrypted_private_key");
+    let certificate = text("certificate");
+    let signer_id = field("signer_id")
+        .map(params::to_s)
+        .and_then(|s| Uuid::parse_str(&s).ok());
+    let expires_at = field("expires_at")
+        .map(params::to_s)
+        .and_then(|t| time::parse_time(&t, Tz::UTC));
+    let scopes = scopes.unwrap_or_default();
+    let mut errors = Vec::new();
+    if !scopes.iter().all(|s| ALL_SCOPES.contains(&s.as_str())) {
+        errors.push(format!("Scopes must be from {}", ALL_SCOPES.join(", ")));
+    }
+    let blank = |s: &Option<String>| s.as_deref().is_none_or(params::blank);
+    if blank(&secret_digest) {
+        // Without a digest it is no key token, and only the grants refuse it.
+        if !blank(&public_key) && !public_key_ok(public_key.as_deref()) {
+            errors.push("Public key is not a P-256 public key".into());
+        }
+    } else {
+        let digest = secret_digest.as_deref().unwrap_or_default();
+        if !(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())) {
+            errors.push("Secret digest must be a SHA-256 hex digest".into());
+        }
+        if !(scopes.iter().any(|s| s.starts_with("read:"))
+            && scopes
+                .iter()
+                .all(|s| KEY_TOKEN_SCOPES.contains(&s.as_str())))
+        {
+            errors.push(format!(
+                "Scopes must be from {}, with at least one read scope, for a token that carries keys",
+                KEY_TOKEN_SCOPES.join(", ")
+            ));
+        }
+        if !public_key_ok(public_key.as_deref()) {
+            errors.push("Public key is not a P-256 public key".into());
+        }
+        if !crypto::well_formed(encrypted_private_key.as_deref().unwrap_or_default()) {
+            errors.push("Encrypted private key is not an encrypted value".into());
+        }
+        let now = time::now();
+        match expires_at {
+            None => errors.push("Expires at is required for a token that carries keys".into()),
+            Some(at) if at <= now || at > now + chrono::Duration::days(366) => {
+                errors.push("Expires at must be within the next 365 days".into())
+            }
+            Some(_) => {}
+        }
+        let signing_key: Option<String> = match signer_id {
+            Some(id) => {
+                sqlx::query_scalar(
+                    "SELECT signing_public_key FROM identity_keys WHERE id = $1 \
+                     AND identity_id = $2 AND retired_at IS NULL",
+                )
+                .bind(id)
+                .bind(identity)
+                .fetch_optional(&mut *tx)
+                .await?
+            }
+            None => None,
+        };
+        let message = messages::key_token(
+            &ctx.account.id.to_string(),
+            public_key.as_deref().unwrap_or_default(),
+        );
+        let certified = signing_key.is_some_and(|signing| {
+            certificate
+                .as_deref()
+                .is_some_and(|c| crypto::verify(&signing, c, &message))
+        });
+        if !certified {
+            errors.push("Token certificate does not verify with your account key".into());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let name = params
+        .get("name")
+        .filter(|v| params::present(v))
+        .and_then(params::string)
+        .unwrap_or_else(|| "MCP client".into());
+    let token = token::secure_token(TOKEN_LENGTH)?;
+    let now = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
+         account_id, secret_digest, public_key, encrypted_private_key, expires_at, \
+         token_certificate, token_signer_id, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
+         RETURNING {COLUMNS}"
     ))
+    .bind(identity)
+    .bind(&token)
+    .bind(&name)
+    .bind(&details.user_agent)
+    .bind(&details.ip_address)
+    .bind(&scopes)
+    .bind(ctx.account.id)
+    .bind(&secret_digest)
+    .bind(&public_key)
+    .bind(&encrypted_private_key)
+    .bind(expires_at)
+    .bind(&certificate)
+    .bind(signer_id)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let device: Uuid = row.try_get("id")?;
+    let raws: Vec<Value> = grants
+        .into_iter()
+        .map(|mut grant| {
+            grant["session_id"] = Value::String(device.to_string());
+            grant
+        })
+        .collect();
+    keys::Grants {
+        account: ctx.account.id,
+        identity,
+        granter: Some(ctx.session.id),
+        signer: signer.as_ref(),
+        tokens: &[],
+    }
+    .add(&mut tx, &raws)
+    .await?;
+    let held = sqlx::query(
+        "SELECT extension_id, collection, key_version FROM collection_keys \
+         WHERE session_id = $1 AND account_id = $2 ORDER BY created_at, id",
+    )
+    .bind(device)
+    .bind(ctx.account.id)
+    .fetch_all(&mut *tx)
+    .await?
+    .iter()
+    .map(|row| {
+        Ok(HeldKey {
+            extension_id: row.try_get("extension_id")?,
+            collection: row.try_get("collection")?,
+            key_version: u32::try_from(row.try_get::<i32, _>("key_version")?).unwrap_or(0),
+        })
+    })
+    .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let mut held = HashMap::from([(device, held)]);
+    let session = serialize(&row, ctx.session.id, &mut held, ctx.zone)?;
+    tx.commit().await?;
+    Ok(session)
+}
+
+/// `Session::KEY_TOKEN_SCOPES`.
+const KEY_TOKEN_SCOPES: &[&str] = &[
+    "read:extensions",
+    "write:extensions",
+    "read:notes",
+    "write:notes",
+    "read:calendar",
+    "write:calendar",
+];
+
+/// `CollectionCrypto.public_key?`.
+fn public_key_ok(text: Option<&str>) -> bool {
+    text.is_some_and(|t| crypto::public_key(t).is_ok())
 }
 
 /// The session making the request signs out through `DELETE /session`.

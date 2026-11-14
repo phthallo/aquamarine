@@ -3,9 +3,10 @@
 //! Writes log changes; the Google Calendar push Rails enqueues from the
 //! same callbacks is not ported yet (see docs/server-routes.md).
 //!
-//! Sealed events are listed and shown as a request without their key sees
-//! them. Writing a ciphertext and opening sealed events with a
-//! key-carrying token are unit 20.
+//! A sealed event (`Sealed`, see `super::sealed`) is opened for an aqm_
+//! token that carries the calendar events key, which also seals what it
+//! writes; any other request sees blanks and the ciphertext, and may send a
+//! ciphertext a device sealed in place of the text fields.
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -17,10 +18,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::pages::{like_escape, locked, sealing};
+use super::pages::{like_escape, locked};
+use super::sealed;
 use super::tasks::{self, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
+use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, preferences, tags, time};
 
@@ -82,6 +85,18 @@ struct Event {
     recurrence: Option<String>,
     /// The refs joined with commas, as the column holds them.
     record_refs: String,
+    /// The sealed fields' columns of an event the request opened, whose
+    /// fields then hold the opened text.
+    stored: Option<Text>,
+}
+
+/// The fields `Sealed` keeps in the ciphertext.
+#[derive(Clone, PartialEq)]
+struct Text {
+    title: Option<String>,
+    location: Option<String>,
+    meeting_url: Option<String>,
+    record_refs: String,
 }
 
 impl Event {
@@ -103,6 +118,7 @@ impl Event {
             record_id: row.try_get("record_id")?,
             recurrence: row.try_get("recurrence")?,
             record_refs: row.try_get("record_refs")?,
+            stored: None,
         })
     }
 
@@ -125,6 +141,7 @@ impl Event {
             record_id: None,
             recurrence: None,
             record_refs: String::new(),
+            stored: None,
         }
     }
 
@@ -132,6 +149,62 @@ impl Event {
         self.ciphertext
             .as_deref()
             .is_some_and(|c| !params::blank(c))
+    }
+
+    fn readable(&self) -> bool {
+        !self.sealed() || self.stored.is_some()
+    }
+
+    /// `sealable?`: events from Google stay plain.
+    fn sealable(&self) -> bool {
+        self.source == "aquamarine"
+    }
+
+    fn text(&self) -> Text {
+        Text {
+            title: self.title.clone(),
+            location: self.location.clone(),
+            meeting_url: self.meeting_url.clone(),
+            record_refs: self.record_refs.clone(),
+        }
+    }
+
+    fn set_text(&mut self, text: Text) {
+        self.title = text.title;
+        self.location = text.location;
+        self.meeting_url = text.meeting_url;
+        self.record_refs = text.record_refs;
+    }
+
+    /// `open_sealed`: a field the ciphertext does not hold keeps its column.
+    fn open(&mut self, keys: Option<&Keys>) {
+        let Some(fields) =
+            sealed::open(keys, self.id, self.key_version, self.ciphertext.as_deref())
+        else {
+            return;
+        };
+        self.stored = Some(self.text());
+        for (name, field) in [
+            ("title", &mut self.title),
+            ("location", &mut self.location),
+            ("meeting_url", &mut self.meeting_url),
+        ] {
+            if let Some(value) = sealed::field(&fields, name) {
+                *field = Some(value);
+            }
+        }
+        if let Some(refs) = sealed::field(&fields, "record_refs") {
+            self.record_refs = refs;
+        }
+    }
+
+    /// The row as its columns hold it.
+    fn columns(&self) -> Event {
+        let mut row = self.clone();
+        if let Some(text) = row.stored.take() {
+            row.set_text(text);
+        }
+        row
     }
 
     /// `ref_list`: Ruby's `split(",")`, which drops trailing empty parts.
@@ -163,7 +236,7 @@ impl Event {
             "record_refs": self.ref_list(),
         });
         // A sealed field the request cannot open is null, never blank.
-        if self.sealed() {
+        if !self.readable() {
             let presence = |s: Option<&str>| s.filter(|s| !params::blank(s)).map(str::to_string);
             out["title"] = json!(presence(self.title.as_deref()));
             out["location"] = json!(presence(self.location.as_deref()));
@@ -301,18 +374,22 @@ impl Event {
     }
 }
 
-/// `Sealed`'s message when a request without the key changes a sealed field.
-const LOCKED: &str =
-    "calendar events are end-to-end encrypted, and this request does not carry their key";
+/// The collection calendar events are sealed under.
+const SEALED: &str = "calendar_events";
+const SEALED_FIELDS: &[&str] = &["title", "location", "meeting_url", "record_refs"];
 
 /// `save!` with `Taggable` and `Sealed` callbacks; `before` is `None` for a
-/// new event. Logs the change and answers the saved event.
+/// new event, and `client_sealed` when a device sent the text sealed.
+/// Logs the change and answers the saved event, opened with `keys`.
+#[allow(clippy::too_many_arguments)]
 async fn save(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account: Uuid,
+    keys: Option<&Keys>,
     before: Option<&Event>,
     event: Event,
+    client_sealed: bool,
     tag_names: Option<String>,
 ) -> Result<Event, ApiError> {
     // Tags are made when assigned, before the save runs its checks.
@@ -322,11 +399,18 @@ async fn save(
         }
         None => None,
     };
-    if event.sealed_field_changed(before)
-        && (event.sealed()
-            || (event.source == "aquamarine" && sealing(conn, account, "calendar_events").await?))
-    {
-        return Err(locked(LOCKED));
+    let current = sealed::current_version(conn, account, SEALED).await?;
+    let sealing = event.sealable() && current.is_some();
+    let sealed_field_changed = event.sealed_field_changed(before);
+    // `require_key_for_sealed_change`; `seal_fields` then seals the text
+    // under the current key.
+    let mut seal_under = None;
+    if !client_sealed && sealed_field_changed && (event.sealed() || sealing) {
+        let version = current.and_then(|v| i32::try_from(v).ok());
+        if !keys.is_some_and(|keys| keys.holds(version)) {
+            return Err(locked(&sealed::locked_message(SEALED)));
+        }
+        seal_under = version.filter(|_| sealing);
     }
     if let (Some(before), Some(ids)) = (before, &tag_ids) {
         if tags::repeats(ids) {
@@ -334,10 +418,97 @@ async fn save(
         }
         tags::replace(conn, account, "CalendarEvent", before.id, ids).await?;
     }
+    if client_sealed {
+        let problem = if event.sealable() {
+            sealed::ciphertext_problem(
+                SEALED,
+                current,
+                event.ciphertext.as_deref().unwrap_or_default(),
+                event.key_version.unwrap_or_default(),
+            )?
+        } else {
+            sealed::ciphertext_problem(SEALED, None, "", 0)?
+        };
+        if let Some(problem) = problem {
+            return Err(params::invalid(&[problem]));
+        }
+    }
     event.validate()?;
     if before.is_none() && tag_ids.as_deref().is_some_and(tags::repeats) {
         return Err(params::invalid(&["Taggings is invalid".to_string()]));
     }
+    // What the columns get: the text sealed, or an event this request
+    // opened keeps its stored columns.
+    let mut row = event.columns();
+    if let Some(version) = seal_under {
+        let refs = event.record_refs.as_str();
+        let empty = String::new();
+        let text = [
+            ("title", event.title.as_ref().unwrap_or(&empty).as_str()),
+            (
+                "location",
+                event.location.as_ref().unwrap_or(&empty).as_str(),
+            ),
+            (
+                "meeting_url",
+                event.meeting_url.as_ref().unwrap_or(&empty).as_str(),
+            ),
+            ("record_refs", refs),
+        ];
+        row.ciphertext = Some(sealed::seal(keys, SEALED, event.id, version, &text)?);
+        row.key_version = Some(version);
+        row.set_text(Text {
+            title: Some(String::new()),
+            location: Some(String::new()),
+            meeting_url: Some(String::new()),
+            record_refs: String::new(),
+        });
+    }
+    let before_columns = before.map(Event::columns);
+    let key_changed = match &before_columns {
+        Some(before) => {
+            before.ciphertext != row.ciphertext || before.key_version != row.key_version
+        }
+        None => row.ciphertext.is_some() || row.key_version.is_some(),
+    };
+    if row.sealable() && (key_changed || sealed_field_changed) {
+        let blank = |s: &Option<String>| s.as_deref().is_none_or(str::is_empty);
+        let plain = blank(&row.title)
+            && blank(&row.location)
+            && blank(&row.meeting_url)
+            && row.record_refs.is_empty();
+        sealed::match_current_key(
+            conn,
+            account,
+            SEALED,
+            row.ciphertext.as_deref(),
+            row.key_version,
+            plain,
+        )
+        .await?;
+    }
+    let mut saved = write(
+        conn,
+        changes,
+        account,
+        before_columns.as_ref(),
+        row,
+        tag_ids,
+    )
+    .await?;
+    saved.open(keys);
+    Ok(saved)
+}
+
+/// The insert or update `save!` runs, as the columns hold the event.
+async fn write(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    before: Option<&Event>,
+    event: Event,
+    tag_ids: Option<Vec<Uuid>>,
+) -> Result<Event, ApiError> {
     // Columns that cannot hold null; the database refuses them in Rails.
     let (Some(title), Some(starts_at), Some(ends_at), Some(all_day)) =
         (&event.title, event.starts_at, event.ends_at, event.all_day)
@@ -351,11 +522,11 @@ async fn save(
     let saved = match before {
         None => {
             let row = sqlx::query(&format!(
-                "INSERT INTO calendar_events (account_id, task_id, title, starts_at, ends_at, all_day, \
-                 location, meeting_url, source, extension_id, record_id, recurrence, record_refs, \
-                 created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14) \
-                 RETURNING {COLUMNS}"
+                "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
+                 all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
+                 record_refs, ciphertext, key_version, created_at, updated_at) \
+                 VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
+                 $14, $14) RETURNING {COLUMNS}"
             ))
             .bind(account)
             .bind(event.task_id)
@@ -371,6 +542,9 @@ async fn save(
             .bind(&event.recurrence)
             .bind(&event.record_refs)
             .bind(now)
+            .bind(event.id)
+            .bind(&event.ciphertext)
+            .bind(event.key_version)
             .fetch_one(&mut *conn)
             .await?;
             let saved = Event::from_row(&row)?;
@@ -394,7 +568,8 @@ async fn save(
             let row = sqlx::query(&format!(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
-                 updated_at = $11 WHERE id = $1 RETURNING {COLUMNS}"
+                 updated_at = $11, ciphertext = $12, key_version = $13 WHERE id = $1 \
+                 RETURNING {COLUMNS}"
             ))
             .bind(event.id)
             .bind(title)
@@ -407,6 +582,8 @@ async fn save(
             .bind(&event.record_id)
             .bind(&event.record_refs)
             .bind(now)
+            .bind(&event.ciphertext)
+            .bind(event.key_version)
             .fetch_one(&mut *conn)
             .await?;
             Event::from_row(&row)?
@@ -469,15 +646,27 @@ fn uuid_text(text: &str) -> Option<Uuid> {
     well_formed.then(|| Uuid::parse_str(text).ok()).flatten()
 }
 
-/// Writing a ciphertext is the end-to-end encryption unit (20).
-fn refuse_sealed(params: &Params) -> Result<(), ApiError> {
-    if params.present("ciphertext") {
-        return Err(ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "sealed calendar events are not served by this server yet",
-        ));
-    }
-    Ok(())
+/// The calendar events keys the request's aqm_ token carries.
+async fn ring(conn: &mut PgConnection, ctx: &EventCtx) -> Result<Option<Keys>, ApiError> {
+    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+}
+
+/// `assign_sealed`: a ciphertext a device sealed replaces the text fields.
+/// Answers whether the request sent one.
+fn assign_sealed(event: &mut Event, params: &Params) -> Result<bool, ApiError> {
+    let Some((ciphertext, version)) = sealed::client_ciphertext(params, SEALED_FIELDS)? else {
+        return Ok(false);
+    };
+    event.ciphertext = Some(ciphertext);
+    event.key_version = Some(version);
+    event.stored = None;
+    event.set_text(Text {
+        title: Some(String::new()),
+        location: Some(String::new()),
+        meeting_url: Some(String::new()),
+        record_refs: String::new(),
+    });
+    Ok(true)
 }
 
 /// `GET /calendar_events`: an extension's events (its token's, or the
@@ -548,9 +737,10 @@ async fn index(
         .fetch_all(&mut *conn)
         .await?
     };
-    Ok(Json(
-        serialize_all(&mut conn, &events(&found)?, ctx.zone).await?,
-    ))
+    let mut found = events(&found)?;
+    let keys = ring(&mut conn, &ctx).await?;
+    found.iter_mut().for_each(|e| e.open(keys.as_ref()));
+    Ok(Json(serialize_all(&mut conn, &found, ctx.zone).await?))
 }
 
 async fn show(
@@ -559,7 +749,9 @@ async fn show(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let event = find(&mut conn, &ctx, &id).await?;
+    let keys = ring(&mut conn, &ctx).await?;
+    let mut event = find(&mut conn, &ctx, &id).await?;
+    event.open(keys.as_ref());
     Ok(Json(serialize(&mut conn, &event, ctx.zone).await?))
 }
 
@@ -570,7 +762,6 @@ async fn create(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    refuse_sealed(&params)?;
     let account = ctx.account.id;
     let mut event = Event::new();
     let tag_names = event.assign(&params, ctx.zone);
@@ -584,9 +775,26 @@ async fn create(
         .get("record_id")
         .filter(|v| params::present(v))
         .and_then(params::string);
+    event.id = if params.present("ciphertext") {
+        sealed::client_id(&params)?
+    } else {
+        Uuid::new_v4()
+    };
+    let client_sealed = assign_sealed(&mut event, &params)?;
     let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
     let mut changes = Changes::new(account);
-    let event = save(&mut tx, &mut changes, account, None, event, tag_names).await?;
+    let event = save(
+        &mut tx,
+        &mut changes,
+        account,
+        keys.as_ref(),
+        None,
+        event,
+        client_sealed,
+        tag_names,
+    )
+    .await?;
     let body = serialize(&mut tx, &event, ctx.zone).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
@@ -603,8 +811,9 @@ async fn update(
 ) -> Result<Json<Value>, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let before = find(&mut tx, &ctx, &id).await?;
-    refuse_sealed(&params)?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let mut before = find(&mut tx, &ctx, &id).await?;
+    before.open(keys.as_ref());
     let mut event = before.clone();
     let tag_names = event.assign(&params, ctx.zone);
     if params.has("record_id") {
@@ -613,13 +822,16 @@ async fn update(
             .filter(|v| params::present(v))
             .and_then(params::string);
     }
+    let client_sealed = assign_sealed(&mut event, &params)?;
     let mut changes = Changes::new(account);
     let event = save(
         &mut tx,
         &mut changes,
         account,
+        keys.as_ref(),
         Some(&before),
         event,
+        client_sealed,
         tag_names,
     )
     .await?;

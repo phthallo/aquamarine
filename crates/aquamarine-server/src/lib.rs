@@ -17,6 +17,7 @@ mod dns;
 mod encryption;
 mod error;
 mod json_schema;
+mod key_ring;
 mod outbound;
 mod params;
 mod preferences;

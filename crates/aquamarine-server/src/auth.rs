@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::key_ring::TokenSecret;
 use crate::{ApiError, AppState, preferences, time};
 
 /// `ApiScope::READ`, in `ApiScope::FAMILIES` order.
@@ -162,9 +163,15 @@ pub struct Session {
     created_at: NaiveDateTime,
     last_used_at: Option<NaiveDateTime>,
     last_used_ip: Option<String>,
+    /// An aqm_ token's secret, which opens the keys it carries.
+    secret: Option<TokenSecret>,
 }
 
 impl Session {
+    pub(crate) fn token_secret(&self) -> Option<&TokenSecret> {
+        self.secret.as_ref()
+    }
+
     pub fn kind(&self) -> &str {
         &self.kind
     }
@@ -472,6 +479,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
+        secret: None,
     })
 }
 
@@ -515,7 +523,7 @@ async fn resume_key_token(
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else { return Ok(None) };
-    let session = session_from(&row)?;
+    let mut session = session_from(&row)?;
     let now = Utc::now().naive_utc();
     if !session.key_token() || session.expired(now) {
         return Ok(None);
@@ -523,13 +531,15 @@ async fn resume_key_token(
     let Ok(secret) = URL_SAFE_NO_PAD.decode(encoded) else {
         return Ok(None);
     };
-    let digest = hex(&Sha256::digest(&secret));
+    let secret = TokenSecret::new(secret);
+    let digest = hex(&Sha256::digest(secret.bytes()));
     if !constant_time_eq(
         digest.as_bytes(),
         session.secret_digest.as_deref().unwrap_or("").as_bytes(),
     ) {
         return Ok(None);
     }
+    session.secret = Some(secret);
     mark_used(pool, &session, ip, now).await?;
     Ok(Some(session))
 }

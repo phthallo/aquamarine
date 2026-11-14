@@ -50,6 +50,9 @@ const SECRET_KEYS: &[&str] = &[
     "client_secret",
     "signing_secret",
     "verifier",
+    "ciphertext",
+    "encrypted_private_key",
+    "secret_digest",
 ];
 
 pub struct Env {

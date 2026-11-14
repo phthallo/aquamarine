@@ -605,7 +605,7 @@ pub async fn import_notes(
                 if page.body != body {
                     let mut save = Save::update(page.clone());
                     save.page.body = body;
-                    page = save.run(conn, account, changes).await?;
+                    page = save.run(conn, account, changes, None).await?;
                 }
                 counts.updated += 1;
                 page
@@ -616,7 +616,7 @@ pub async fn import_notes(
                 page.body = body;
                 page.parent_id = parent;
                 counts.created += 1;
-                Save::create(page).run(conn, account, changes).await?
+                Save::create(page).run(conn, account, changes, None).await?
             }
         };
         imported.push(page);
@@ -656,7 +656,10 @@ async fn folder(
     page.title = name.chars().take(200).collect();
     page.parent_id = parent;
     page.kind = "folder".into();
-    Ok(Save::create(page).run(conn, account, changes).await?.id)
+    Ok(Save::create(page)
+        .run(conn, account, changes, None)
+        .await?
+        .id)
 }
 
 #[cfg(test)]

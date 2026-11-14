@@ -11,6 +11,7 @@ mod keys;
 mod pages;
 mod projects;
 mod routines;
+mod sealed;
 mod settings;
 mod tasks;
 mod workspace;
@@ -56,6 +57,7 @@ pub fn all() -> Vec<Case> {
         integrations::CASES,
         ai::CASES,
         keys::CASES,
+        sealed::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

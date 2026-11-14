@@ -2,9 +2,10 @@
 //! model serve them: notes, folders and sections, the daily note, archive
 //! and restore with the page's publication, favourites and duplicates.
 //!
-//! Sealed pages are listed and shown as a request without their key sees
-//! them. Writing a sealed body (`ciphertext`) and opening sealed pages with
-//! a key-carrying token are unit 20 in docs/server-routes.md.
+//! A sealed page (`Sealed`, see `super::sealed`) is shown with its title and
+//! body to an aqm_ token that carries the pages key, which also seals what
+//! it writes; any other request sees blanks and the ciphertext, and may
+//! send a ciphertext a device sealed in place of the title and body.
 use std::collections::HashMap;
 
 use aquamarine_core::markdown::publish;
@@ -20,8 +21,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::sealed;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
+use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
@@ -84,6 +87,9 @@ struct PageRow {
     ciphertext: Option<String>,
     key_version: Option<i32>,
     record_refs: Vec<String>,
+    /// The title and body columns of a sealed page the request opened,
+    /// whose `title` and `body` then hold the opened text.
+    stored: Option<(String, String)>,
 }
 
 impl PageRow {
@@ -107,6 +113,7 @@ impl PageRow {
             ciphertext: row.try_get("ciphertext")?,
             key_version: row.try_get("key_version")?,
             record_refs: row.try_get("record_refs")?,
+            stored: None,
         })
     }
 
@@ -131,6 +138,7 @@ impl PageRow {
             ciphertext: None,
             key_version: None,
             record_refs: Vec::new(),
+            stored: None,
         }
     }
 
@@ -140,9 +148,34 @@ impl PageRow {
             .is_some_and(|c| !params::blank(c))
     }
 
-    /// No request here holds a key, so only a plain page is readable.
     fn readable(&self) -> bool {
-        !self.sealed()
+        !self.sealed() || self.stored.is_some()
+    }
+
+    /// `open_sealed`: a field the ciphertext does not hold keeps its column.
+    fn open(&mut self, keys: Option<&Keys>) {
+        let Some(fields) =
+            sealed::open(keys, self.id, self.key_version, self.ciphertext.as_deref())
+        else {
+            return;
+        };
+        self.stored = Some((self.title.clone(), self.body.clone()));
+        if let Some(title) = sealed::field(&fields, "title") {
+            self.title = title;
+        }
+        if let Some(body) = sealed::field(&fields, "body") {
+            self.body = body;
+        }
+    }
+
+    /// The row as its columns hold it.
+    fn columns(&self) -> PageRow {
+        let mut row = self.clone();
+        if let Some((title, body)) = row.stored.take() {
+            row.title = title;
+            row.body = body;
+        }
+        row
     }
 
     fn container(&self) -> bool {
@@ -292,7 +325,7 @@ async fn serialize_all(
                 "publication": publication,
             });
             let map = out.as_object_mut().expect("an object");
-            if page.sealed() {
+            if !page.readable() {
                 // A sealed field the request cannot open is null, never blank.
                 let presence = |s: &str| (!params::blank(s)).then(|| s.to_string());
                 map.insert("title".into(), json!(presence(&page.title)));
@@ -328,6 +361,8 @@ struct Save {
     /// A null or out-of-range value sent for a column that cannot hold it,
     /// which the database refuses once the model's validations pass.
     unstorable: bool,
+    /// A device sent the title and body sealed (`assign_ciphertext`).
+    client_sealed: bool,
 }
 
 impl Save {
@@ -337,6 +372,7 @@ impl Save {
             before: None,
             tag_names: None,
             unstorable: false,
+            client_sealed: false,
         }
     }
 
@@ -346,7 +382,38 @@ impl Save {
             page,
             tag_names: None,
             unstorable: false,
+            client_sealed: false,
         }
+    }
+
+    /// `assign_sealed` and `Page#assign_sealed_body`: the device parsed the
+    /// body before sealing it and sends what the derived columns hold.
+    fn assign_sealed(&mut self, params: &Params) -> Result<(), ApiError> {
+        let Some((ciphertext, version)) = sealed::client_ciphertext(params, &["title", "body"])?
+        else {
+            return Ok(());
+        };
+        self.client_sealed = true;
+        let page = &mut self.page;
+        page.title.clear();
+        page.body.clear();
+        page.stored = None;
+        page.ciphertext = Some(ciphertext);
+        page.key_version = Some(version);
+        page.link_titles.clear();
+        page.aliases.clear();
+        let presence = |key: &str| {
+            params
+                .get(key)
+                .map(params::to_s)
+                .filter(|s| !params::blank(s))
+        };
+        page.category = presence("category");
+        page.note_date = presence("date");
+        if let Some(names) = params.get("tag_names").filter(|v| !v.is_null()) {
+            self.tag_names = Some(params::to_s(names));
+        }
+        Ok(())
     }
 
     /// `page_params` (and `kind` on create) assigned to the page.
@@ -414,16 +481,24 @@ impl Save {
         conn: &mut PgConnection,
         account: Uuid,
         changes: &mut Changes,
+        keys: Option<&Keys>,
     ) -> Result<PageRow, ApiError> {
         let stamp = time::now();
+        let current = sealed::current_version(conn, account, SEALED).await?;
+        let sealing = current.is_some();
         let sealed_field_changed = match &self.before {
             Some(before) => before.title != self.page.title || before.body != self.page.body,
             None => !self.page.title.is_empty() || !self.page.body.is_empty(),
         };
-        if sealed_field_changed && (self.page.sealed() || sealing(conn, account, "pages").await?) {
-            return Err(locked(
-                "pages are end-to-end encrypted, and this request does not carry their key",
-            ));
+        // `require_key_for_sealed_change`; `seal_fields` then seals the text
+        // under the current key.
+        let mut seal_under = None;
+        if !self.client_sealed && sealed_field_changed && (self.page.sealed() || sealing) {
+            let version = current.and_then(|v| i32::try_from(v).ok());
+            if !keys.is_some_and(|keys| keys.holds(version)) {
+                return Err(locked(&sealed::locked_message(SEALED)));
+            }
+            seal_under = version;
         }
         let mut tag_ids: Option<Vec<Uuid>> = None;
         if let Some(names) = &self.tag_names {
@@ -434,12 +509,17 @@ impl Save {
             Some(before) => before.body != self.page.body,
             None => !self.page.body.is_empty(),
         };
-        if body_changed {
+        if body_changed && !self.client_sealed {
+            // Links and aliases name other notes, so a sealed page keeps none.
             let parsed = text::parse(&self.page.body);
-            self.page.link_titles = parsed.link_titles;
+            self.page.link_titles = if sealing {
+                Vec::new()
+            } else {
+                parsed.link_titles
+            };
             self.page.category = parsed.category;
             self.page.note_date = parsed.note_date;
-            self.page.aliases = parsed.aliases;
+            self.page.aliases = if sealing { Vec::new() } else { parsed.aliases };
             if !parsed.tag_names.is_empty() {
                 let mut ids = match tag_ids.take() {
                     Some(ids) => ids,
@@ -448,13 +528,27 @@ impl Save {
                 ids.extend(tags::find_or_create(conn, changes, account, &parsed.tag_names).await?);
                 tag_ids = Some(unique(ids));
             }
-            self.page.record_refs = if self.page.sealed() {
+        }
+        let ciphertext_changed = match &self.before {
+            Some(before) => before.ciphertext != self.page.ciphertext,
+            None => self.page.ciphertext.is_some(),
+        };
+        if body_changed || ciphertext_changed {
+            self.page.record_refs = if self.page.sealed() || sealing {
                 Vec::new()
             } else {
                 text::record_refs(&self.page.body)
             };
         }
-        let errors = validate(conn, &self.page).await?;
+        let mut errors = Vec::new();
+        if self.client_sealed {
+            let ciphertext = self.page.ciphertext.as_deref().unwrap_or_default();
+            let version = self.page.key_version.unwrap_or_default();
+            errors.extend(sealed::ciphertext_problem(
+                SEALED, current, ciphertext, version,
+            )?);
+        }
+        errors.extend(validate(conn, &self.page).await?);
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
@@ -464,37 +558,71 @@ impl Save {
                 "internal error",
             ));
         }
-        let page = &mut self.page;
-        match &self.before {
+        let page = &self.page;
+        // What the columns get: the text sealed, or a page this request
+        // opened keeps its stored columns.
+        let mut row = page.columns();
+        if let Some(version) = seal_under {
+            let text = [("title", page.title.as_str()), ("body", page.body.as_str())];
+            row.ciphertext = Some(sealed::seal(keys, SEALED, page.id, version, &text)?);
+            row.key_version = Some(version);
+            row.title.clear();
+            row.body.clear();
+        }
+        let before_columns = self.before.as_ref().map(PageRow::columns);
+        let key_changed = match &before_columns {
+            Some(before) => {
+                before.ciphertext != row.ciphertext || before.key_version != row.key_version
+            }
+            None => row.ciphertext.is_some() || row.key_version.is_some(),
+        };
+        if key_changed || sealed_field_changed {
+            let plain = row.title.is_empty() && row.body.is_empty();
+            sealed::match_current_key(
+                conn,
+                account,
+                SEALED,
+                row.ciphertext.as_deref(),
+                row.key_version,
+                plain,
+            )
+            .await?;
+        }
+        match &before_columns {
             None => {
-                page.updated_at = stamp;
-                insert(conn, account, page, stamp).await?;
-                changes.created("Page", page.id);
+                row.updated_at = stamp;
+                insert(conn, account, &row, stamp).await?;
+                changes.created("Page", row.id);
             }
             Some(before) => {
                 let mut compare = before.clone();
-                compare.updated_at = page.updated_at;
-                if compare != *page {
-                    page.updated_at = stamp;
-                    update_row(conn, page).await?;
+                compare.updated_at = row.updated_at;
+                if compare != row {
+                    row.updated_at = stamp;
+                    update_row(conn, &row).await?;
                 }
                 // Rails records an update even when nothing changed.
-                changes.updated("Page", page.id);
+                changes.updated("Page", row.id);
             }
         }
         if let Some(ids) = tag_ids {
-            tags::replace(conn, account, "Page", page.id, &ids).await?;
+            tags::replace(conn, account, "Page", row.id, &ids).await?;
         }
         let links_changed = match &self.before {
             Some(before) => before.body != page.body || before.link_titles != page.link_titles,
             None => body_changed || !page.link_titles.is_empty(),
         };
         if links_changed {
-            refresh_links(conn, account, page, stamp).await?;
+            refresh_links(conn, account, &row, stamp).await?;
         }
-        reload(conn, page.id).await
+        let mut saved = reload(conn, row.id).await?;
+        saved.open(keys);
+        Ok(saved)
     }
 }
+
+/// The collection pages are sealed under.
+const SEALED: &str = "pages";
 
 fn unique(ids: Vec<Uuid>) -> Vec<Uuid> {
     let mut out = Vec::with_capacity(ids.len());
@@ -512,25 +640,6 @@ pub(crate) fn locked(message: &str) -> ApiError {
         StatusCode::FORBIDDEN,
         json!({ "error": message, "locked": true }),
     )
-}
-
-/// Whether the workspace keeps new and changed rows of a built-in
-/// collection (`pages`, `calendar_events`) sealed.
-pub(crate) async fn sealing(
-    conn: &mut PgConnection,
-    account: Uuid,
-    collection: &str,
-) -> Result<bool, ApiError> {
-    let version: Option<Value> = sqlx::query_scalar(
-        "SELECT encrypted_collections -> $2::text FROM extension_installs \
-         WHERE account_id = $1 AND extension_id = 'aquamarine'",
-    )
-    .bind(account)
-    .bind(collection)
-    .fetch_optional(&mut *conn)
-    .await?
-    .flatten();
-    Ok(version.is_some_and(|v| !v.is_null()))
 }
 
 /// `Page`'s validations, in the order Rails runs them.
@@ -592,8 +701,9 @@ async fn insert(
     sqlx::query(
         "INSERT INTO pages (id, account_id, parent_id, title, body, icon, template, favorite, \
          position, archived_at, aliases, kind, link_titles, category, note_date, record_refs, \
-         created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17)",
+         ciphertext, key_version, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $18, \
+         $19, $17, $17)",
     )
     .bind(page.id)
     .bind(account)
@@ -612,6 +722,8 @@ async fn insert(
     .bind(&page.note_date)
     .bind(&page.record_refs)
     .bind(stamp)
+    .bind(&page.ciphertext)
+    .bind(page.key_version)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -621,7 +733,8 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
     sqlx::query(
         "UPDATE pages SET parent_id = $2, title = $3, body = $4, icon = $5, template = $6, \
          favorite = $7, position = $8, archived_at = $9, aliases = $10, link_titles = $11, \
-         category = $12, note_date = $13, record_refs = $14, updated_at = $15 WHERE id = $1",
+         category = $12, note_date = $13, record_refs = $14, updated_at = $15, ciphertext = $16, \
+         key_version = $17 WHERE id = $1",
     )
     .bind(page.id)
     .bind(page.parent_id)
@@ -638,6 +751,8 @@ async fn update_row(conn: &mut PgConnection, page: &PageRow) -> Result<(), ApiEr
     .bind(&page.note_date)
     .bind(&page.record_refs)
     .bind(page.updated_at)
+    .bind(&page.ciphertext)
+    .bind(page.key_version)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -793,12 +908,31 @@ async fn index(
         );
         rows
     };
-    let pages = rows
+    let mut pages = rows
         .iter()
         .map(PageRow::from_row)
         .collect::<Result<Vec<_>, _>>()?;
+    let keys = ring(&mut conn, &ctx).await?;
+    pages.iter_mut().for_each(|p| p.open(keys.as_ref()));
     let out = serialize_all(&mut conn, &pages, ctx.zone, true).await?;
     Ok(json_response(StatusCode::OK, Value::Array(out)))
+}
+
+/// The pages keys the request's aqm_ token carries.
+async fn ring(conn: &mut PgConnection, ctx: &PageCtx) -> Result<Option<Keys>, ApiError> {
+    sealed::keys(conn, &ctx.session, ctx.account.id, SEALED).await
+}
+
+/// `set_page`, opening a sealed page with the request's keys.
+async fn find_opened(
+    conn: &mut PgConnection,
+    ctx: &PageCtx,
+    keys: Option<&Keys>,
+    id: &str,
+) -> Result<PageRow, ApiError> {
+    let mut page = find(conn, ctx.account.id, id).await?;
+    page.open(keys);
+    Ok(page)
 }
 
 /// `sanitize_sql_like`.
@@ -819,35 +953,32 @@ async fn show(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let page = find(&mut conn, ctx.account.id, &id).await?;
+    let keys = ring(&mut conn, &ctx).await?;
+    let page = find_opened(&mut conn, &ctx, keys.as_ref(), &id).await?;
     let out = serialize(&mut conn, &page, ctx.zone).await?;
     Ok(json_response(StatusCode::OK, out))
 }
 
-/// Writing a sealed body is the end-to-end encryption unit (20).
-fn refuse_sealed(params: &Params) -> Result<(), ApiError> {
-    if params.present("ciphertext") {
-        return Err(ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "sealed pages are not served by this server yet",
-        ));
-    }
-    Ok(())
-}
-
-/// `POST /pages`; `kind` is fixed when the page is made.
+/// `POST /pages`; `kind` is fixed when the page is made. A device sending
+/// a ciphertext picks the page's `id`.
 async fn create(
     ctx: PageCtx,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Response, ApiError> {
-    refuse_sealed(&params)?;
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
+    let keys = ring(&mut tx, &ctx).await?;
     let mut changes = Changes::new(account);
     let mut save = Save::create(PageRow::new());
     save.assign(&mut tx, account, &params, true).await?;
-    let page = save.run(&mut tx, account, &mut changes).await?;
+    if params.present("ciphertext") {
+        save.page.id = sealed::client_id(&params)?;
+    }
+    save.assign_sealed(&params)?;
+    let page = save
+        .run(&mut tx, account, &mut changes, keys.as_ref())
+        .await?;
     let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
@@ -870,7 +1001,10 @@ pub(crate) async fn create_page(
     page.icon = Some(icon.into());
     page.body = body.into();
     page.template = template;
-    Ok(Save::create(page).run(conn, account, changes).await?.id)
+    Ok(Save::create(page)
+        .run(conn, account, changes, None)
+        .await?
+        .id)
 }
 
 /// `PATCH` and `PUT /pages/:id`.
@@ -882,17 +1016,60 @@ async fn update(
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let page = find(&mut tx, account, &id).await?;
-    refuse_sealed(&params)?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
     let mut changes = Changes::new(account);
     let mut save = Save::update(page);
     save.assign(&mut tx, account, &params, false).await?;
-    let page = save.run(&mut tx, account, &mut changes).await?;
+    save.assign_sealed(&params)?;
+    let page = save
+        .run(&mut tx, account, &mut changes, keys.as_ref())
+        .await?;
     let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
+}
+
+/// `Page.titled`: the first active page matching `filter` titled `title`.
+/// Sealed titles are compared once opened, which needs the request's keys.
+async fn titled(
+    conn: &mut PgConnection,
+    account: Uuid,
+    keys: Option<&Keys>,
+    filter: &str,
+    title: &str,
+) -> Result<Option<PageRow>, ApiError> {
+    let scope = format!("FROM pages WHERE account_id = $1 AND archived_at IS NULL {filter}");
+    let row = sqlx::query(&format!("SELECT {COLUMNS} {scope} AND title = $2 LIMIT 1"))
+        .bind(account)
+        .bind(title)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if let Some(row) = row {
+        let mut page = PageRow::from_row(&row)?;
+        page.open(keys);
+        return Ok(Some(page));
+    }
+    if keys.is_none() {
+        return Ok(None);
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} {scope} AND ciphertext IS NOT NULL AND ciphertext <> '' \
+         ORDER BY created_at"
+    ))
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &rows {
+        let mut page = PageRow::from_row(row)?;
+        page.open(keys);
+        if page.title == title {
+            return Ok(Some(page));
+        }
+    }
+    Ok(None)
 }
 
 /// `GET /pages/daily`: today's note in the workspace's zone, under "Daily
@@ -902,46 +1079,47 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
     let day = time::today(ctx.zone);
     let title = day.format("%Y-%m-%d").to_string();
     let mut tx = state.pool.begin().await?;
-    let titled = |filter: &str| {
-        format!(
-            "SELECT {COLUMNS} FROM pages WHERE account_id = $1 AND archived_at IS NULL {filter} \
-             AND title = $2 LIMIT 1"
-        )
-    };
-    let existing = sqlx::query(&titled("AND kind = 'page' AND template = false"))
-        .bind(account)
-        .bind(&title)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let existing = titled(
+        &mut tx,
+        account,
+        keys,
+        "AND kind = 'page' AND template = false",
+        &title,
+    )
+    .await?;
     let mut changes = Changes::new(account);
     let (page, created) = match existing {
-        Some(row) => (PageRow::from_row(&row)?, false),
+        Some(page) => (page, false),
         None => {
-            let folder = sqlx::query(&titled(
+            let folder = titled(
+                &mut tx,
+                account,
+                keys,
                 "AND parent_id IS NULL AND template = false AND kind IN ('page', 'folder')",
-            ))
-            .bind(account)
-            .bind(DAILY_FOLDER)
-            .fetch_optional(&mut *tx)
+                DAILY_FOLDER,
+            )
             .await?;
             let folder = match folder {
-                Some(row) => PageRow::from_row(&row)?,
+                Some(folder) => folder,
                 None => {
                     let mut page = PageRow::new();
                     page.title = DAILY_FOLDER.into();
                     page.kind = "folder".into();
                     Save::create(page)
-                        .run(&mut tx, account, &mut changes)
+                        .run(&mut tx, account, &mut changes, keys)
                         .await?
                 }
             };
-            let template = sqlx::query(&titled("AND template = true"))
-                .bind(account)
-                .bind(DAILY_TEMPLATE)
-                .fetch_optional(&mut *tx)
-                .await?
-                .map(|row| PageRow::from_row(&row))
-                .transpose()?;
+            let template = titled(
+                &mut tx,
+                account,
+                keys,
+                "AND template = true",
+                DAILY_TEMPLATE,
+            )
+            .await?;
             let mut page = PageRow::new();
             page.body = template
                 .map(|t| t.rendered_body(&title, day))
@@ -949,7 +1127,7 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
             page.title = title;
             page.parent_id = Some(folder.id);
             let page = Save::create(page)
-                .run(&mut tx, account, &mut changes)
+                .run(&mut tx, account, &mut changes, keys)
                 .await?;
             (page, true)
         }
@@ -1055,11 +1233,12 @@ async fn set(
     account: Uuid,
     changes: &mut Changes,
     page: PageRow,
+    keys: Option<&Keys>,
     change: impl FnOnce(&mut PageRow),
 ) -> Result<PageRow, ApiError> {
     let mut save = Save::update(page);
     change(&mut save.page);
-    save.run(conn, account, changes).await
+    save.run(conn, account, changes, keys).await
 }
 
 /// `POST /pages/:id/archive`. What a folder or section held moves up to
@@ -1073,7 +1252,9 @@ async fn archive(
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let page = find(&mut tx, account, &id).await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let page = find_opened(&mut tx, &ctx, keys, &id).await?;
     let publication = publication_of(&mut tx, page.id).await?;
     let confirmed = params
         .get("confirm_takedown")
@@ -1097,14 +1278,14 @@ async fn archive(
         for child in &children {
             let child = PageRow::from_row(child)?;
             let parent = page.parent_id;
-            set(&mut tx, account, &mut changes, child, |c| {
+            set(&mut tx, account, &mut changes, child, keys, |c| {
                 c.parent_id = parent
             })
             .await?;
         }
     }
     let stamp = time::now();
-    let page = set(&mut tx, account, &mut changes, page, |p| {
+    let page = set(&mut tx, account, &mut changes, page, keys, |p| {
         p.archived_at = Some(stamp)
     })
     .await?;
@@ -1144,9 +1325,10 @@ async fn restore(
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let page = find(&mut tx, account, &id).await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
     let mut changes = Changes::new(account);
-    let page = set(&mut tx, account, &mut changes, page, |p| {
+    let page = set(&mut tx, account, &mut changes, page, keys.as_ref(), |p| {
         p.archived_at = None
     })
     .await?;
@@ -1197,9 +1379,10 @@ async fn favorite(
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let page = find(&mut tx, account, &id).await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
     let mut changes = Changes::new(account);
-    let page = set(&mut tx, account, &mut changes, page, |p| {
+    let page = set(&mut tx, account, &mut changes, page, keys.as_ref(), |p| {
         p.favorite = !p.favorite
     })
     .await?;
@@ -1219,7 +1402,9 @@ async fn duplicate(
 ) -> Result<Response, ApiError> {
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
-    let original = find(&mut tx, account, &id).await?;
+    let keys = ring(&mut tx, &ctx).await?;
+    let keys = keys.as_ref();
+    let original = find_opened(&mut tx, &ctx, keys, &id).await?;
     if !original.readable() {
         return Err(locked(
             "this page is end-to-end encrypted; copy it on a device that holds the key",
@@ -1238,11 +1423,14 @@ async fn duplicate(
     // Rails creates the copy and fills its body in two commits, so each
     // logs its own change.
     let mut changes = Changes::new(account);
-    let copy = save.run(&mut tx, account, &mut changes).await?;
+    let copy = save.run(&mut tx, account, &mut changes, keys).await?;
     let mut events = changes.save(&mut tx).await?;
     let rendered = original.rendered_body(original.display_title(), time::today(ctx.zone));
     let mut changes = Changes::new(account);
-    let copy = set(&mut tx, account, &mut changes, copy, |c| c.body = rendered).await?;
+    let copy = set(&mut tx, account, &mut changes, copy, keys, |c| {
+        c.body = rendered
+    })
+    .await?;
     events.extend(changes.save(&mut tx).await?);
     let out = serialize(&mut tx, &copy, ctx.zone).await?;
     tx.commit().await?;

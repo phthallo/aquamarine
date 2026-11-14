@@ -3,9 +3,9 @@
 //! at rest, so filters and searches run here after decrypting, not in SQL.
 //!
 //! A client without an end-to-end encrypted collection's key gets and sends
-//! `ciphertext` and `key_version` instead of `data`. Serving such a
-//! collection's data to a token that carries its key needs the collection
-//! crypto, which is not ported yet.
+//! `ciphertext` and `key_version` instead of `data`. A token that carries
+//! the key reads and writes `data`, which is sealed under the collection's
+//! current key on save.
 use std::collections::HashMap;
 
 use axum::extract::{FromRequestParts, Path, State};
@@ -27,6 +27,7 @@ use super::extensions::{self, Install};
 use crate::auth::{Controller, Ctx, Rule, read_verb};
 use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
+use crate::key_ring::Keys;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, at_rest, preferences, time};
 
@@ -71,6 +72,23 @@ struct Access {
     install: Install,
     collection: String,
     id: Option<String>,
+    /// The collection's keys an aqm_ token carries.
+    keys: Option<Keys>,
+}
+
+impl Access {
+    /// The current key version when the request can seal data under it.
+    fn sealing_version(&self) -> Option<i32> {
+        let current = self
+            .install
+            .key_version(&self.collection)
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok());
+        self.keys
+            .as_ref()
+            .filter(|keys| keys.holds(current))
+            .and(current)
+    }
 }
 
 impl FromRequestParts<AppState> for Access {
@@ -96,31 +114,32 @@ impl FromRequestParts<AppState> for Access {
             .filter(|i| !i.core() && i.collection(&collection))
             .ok_or_else(ApiError::not_found)?;
 
-        if ctx.session.key_token() {
-            let holds = install.encrypted(&collection)
-                && sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS (SELECT 1 FROM collection_keys WHERE session_id = $1 \
-                     AND extension_id = $2 AND collection = $3 AND key_version = $4)",
-                )
-                .bind(ctx.session.id)
-                .bind(&extension_id)
-                .bind(&collection)
-                .bind(install.key_version(&collection).and_then(Value::as_i64))
-                .fetch_one(&mut *conn)
-                .await?;
-            return Err(ApiError::forbidden(if holds {
-                "this server cannot yet open end-to-end encrypted records with a token's keys"
-                    .to_string()
-            } else {
-                format!("this token does not carry the key for {extension_id}'s {collection}")
-            }));
-        }
-        Ok(Self {
+        let keys = Keys::load(
+            &mut conn,
+            &ctx.session,
+            ctx.account.id,
+            &extension_id,
+            &collection,
+        )
+        .await?;
+        let access = Self {
             ctx,
             install,
             collection,
             id: segments.remove("id"),
-        })
+            keys,
+        };
+        // A token that carries keys reaches only the collections it has
+        // the current key for.
+        if access.keys.is_some()
+            && !(access.install.encrypted(&access.collection) && access.sealing_version().is_some())
+        {
+            return Err(ApiError::forbidden(format!(
+                "this token does not carry the key for {extension_id}'s {}",
+                access.collection
+            )));
+        }
+        Ok(access)
     }
 }
 
@@ -211,16 +230,32 @@ impl Record {
         })
     }
 
-    /// Whether the request can read the record's data: no request here
-    /// holds a collection key, so only a record without ciphertext.
-    fn readable(&self) -> bool {
-        self.ciphertext.as_deref().is_none_or(str::is_empty)
+    fn sealed(&self) -> bool {
+        self.ciphertext.as_deref().is_some_and(|c| !c.is_empty())
     }
 
-    /// `payload`: the data, decrypted at rest.
+    /// Whether the request can read the record's data: a plain record, or
+    /// one sealed under a key the request's token carries.
+    fn readable(&self, access: &Access) -> bool {
+        !self.sealed()
+            || access
+                .keys
+                .as_ref()
+                .is_some_and(|keys| keys.holds(self.key_version))
+    }
+
+    /// `payload`: the data, decrypted at rest or opened with the token's key.
     fn payload(&self, access: &Access, key: &at_rest::Key) -> Result<Value, ApiError> {
-        if !self.readable() {
-            return Err(locked(access));
+        if self.sealed() {
+            let clear = match (&access.keys, &self.ciphertext) {
+                (Some(keys), Some(ciphertext)) => keys.open(self.id, self.key_version, ciphertext),
+                _ => None,
+            };
+            let Some(clear) = clear else {
+                return Err(locked(access));
+            };
+            return serde_json::from_str(&clear)
+                .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"));
         }
         let Some(stored) = self.data.as_deref().filter(|d| !d.is_empty()) else {
             return Ok(Value::Object(Map::new()));
@@ -244,7 +279,7 @@ impl Record {
             "created_at": time::json(self.created_at, zone),
             "updated_at": time::json(self.updated_at, zone),
         });
-        if self.readable() {
+        if self.readable(access) {
             json["data"] = self.payload(access, key)?;
         } else {
             json["ciphertext"] = json!(self.ciphertext);
@@ -346,8 +381,8 @@ async fn index(
         None
     };
     let query = params.get("query").filter(|q| params::present(q));
-    let encrypted = access.install.encrypted(&access.collection);
-    if encrypted && (filter.is_some() || query.is_some()) {
+    let ciphertext_only = access.install.encrypted(&access.collection) && access.keys.is_none();
+    if ciphertext_only && (filter.is_some() || query.is_some()) {
         return Err(unprocessable(
             "an end-to-end encrypted collection is searched on the device",
         ));
@@ -495,7 +530,7 @@ fn ciphertext_problems(access: &Access, ciphertext: &str, key_version: i64) -> O
 
 /// `CollectionCrypto.well_formed?`: "v1.", a 12-byte IV and a body longer
 /// than the 16-byte tag, each in URL-safe Base64.
-fn well_formed(value: &str) -> bool {
+pub(crate) fn well_formed(value: &str) -> bool {
     let decode = |text: &str| {
         let mut text = text.to_string();
         if !text.ends_with('=') && !text.len().is_multiple_of(4) {
@@ -592,6 +627,25 @@ fn sealed(params: &Params) -> (String, i64) {
     (ciphertext, key_version)
 }
 
+/// `require_key_for_payload`: data for an end-to-end encrypted collection
+/// is sealed under its current key, which the request must carry. Answers
+/// that key version, or `None` for a plain collection.
+fn sealing(access: &Access) -> Result<Option<i32>, ApiError> {
+    if !access.install.encrypted(&access.collection) {
+        return Ok(None);
+    }
+    access
+        .sealing_version()
+        .map(Some)
+        .ok_or_else(|| locked(access))
+}
+
+/// `encrypt_payload`.
+fn seal(access: &Access, id: Uuid, version: i32, payload: &str) -> Result<String, ApiError> {
+    let keys = access.keys.as_ref().ok_or_else(|| locked(access))?;
+    keys.seal(id, version, payload)
+}
+
 fn key_version_column(version: i64) -> Result<i32, ApiError> {
     i32::try_from(version)
         .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error"))
@@ -640,25 +694,36 @@ async fn create(
         })?
     } else {
         let payload = data(&params)?;
-        if access.install.encrypted(&access.collection) {
-            return Err(locked(&access));
-        }
+        let sealing = sealing(&access)?;
         let mut errors = data_problems(&access, &payload);
         errors.extend(room_problem(&mut tx, &access).await?);
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
-        match_current_key(&mut tx, &access, None).await?;
+        let id = Uuid::new_v4();
+        let payload = Value::Object(payload).to_string();
+        let (data, ciphertext, key_version) = match sealing {
+            Some(version) => (
+                None,
+                Some(seal(&access, id, version, &payload)?),
+                Some(version),
+            ),
+            None => (Some(state.at_rest.encrypt(&payload)), None, None),
+        };
+        match_current_key(&mut tx, &access, key_version.map(i64::from)).await?;
         let now = time::now();
-        let stored = state.at_rest.encrypt(&Value::Object(payload).to_string());
         sqlx::query(&format!(
-            "INSERT INTO extension_records (account_id, extension_id, collection, data, \
-             created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5) RETURNING {COLUMNS}"
+            "INSERT INTO extension_records (id, account_id, extension_id, collection, data, \
+             ciphertext, key_version, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING {COLUMNS}"
         ))
+        .bind(id)
         .bind(access.ctx.account.id)
         .bind(&access.install.extension_id)
         .bind(&access.collection)
-        .bind(stored)
+        .bind(data)
+        .bind(ciphertext)
+        .bind(key_version)
         .bind(now)
         .fetch_one(&mut *tx)
         .await?
@@ -719,15 +784,29 @@ async fn update(
         };
         payload.extend(data(&params)?);
         payload.retain(|_, v| !v.is_null());
-        if access.install.encrypted(&access.collection) {
-            return Err(locked(&access));
-        }
+        let sealing = sealing(&access)?;
         let errors = data_problems(&access, &payload);
         if !errors.is_empty() {
             return Err(params::invalid(&errors));
         }
         let payload = Value::Object(payload);
-        if payload == before {
+        if let Some(version) = sealing {
+            // Sealed data is saved again under a fresh IV, changed or not.
+            let ciphertext = seal(&access, record.id, version, &payload.to_string())?;
+            match_current_key(&mut tx, &access, Some(i64::from(version))).await?;
+            Some(
+                sqlx::query(&format!(
+                    "UPDATE extension_records SET data = NULL, ciphertext = $2, key_version = $3, \
+                     updated_at = $4 WHERE id = $1 RETURNING {COLUMNS}"
+                ))
+                .bind(record.id)
+                .bind(ciphertext)
+                .bind(version)
+                .bind(now)
+                .fetch_one(&mut *tx)
+                .await?,
+            )
+        } else if payload == before {
             None
         } else {
             match_current_key(&mut tx, &access, None).await?;
