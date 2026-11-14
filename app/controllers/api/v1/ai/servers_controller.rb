@@ -37,7 +37,7 @@ class Api::V1::Ai::ServersController < Api::V1::Ai::BaseController
   # it in a browser signed in as the same user.
   def sign_in
     return render(json: { error: "This server does not use OAuth." }, status: :unprocessable_entity) unless @server.auth_kind == "oauth"
-    render json: { url: integrations_mcp_start_url(token: McpOauth.token_for(@server, account)) }
+    render json: { url: integrations_mcp_start_url(token: McpOauth.token_for(@server, account, web: Current.session.web_app?)) }
   end
 
   private

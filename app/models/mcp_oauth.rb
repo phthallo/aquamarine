@@ -5,9 +5,10 @@ module McpOauth
 
   module_function
 
-  def token_for(server, account)
+  # `web` marks a sign-in the web app started; see OauthStart.token_for.
+  def token_for(server, account, web: false)
     Rails.application.message_verifier(PURPOSE).generate(
-      { "server_id" => server.id, "user_id" => server.user_id, "account_id" => account.id }, expires_in: 10.minutes
+      { "server_id" => server.id, "user_id" => server.user_id, "account_id" => account.id, "web" => web }, expires_in: 10.minutes
     )
   end
 

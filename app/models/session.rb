@@ -8,6 +8,8 @@ class Session < ApplicationRecord
   KEY_TOKEN_SCOPES = %w[read:extensions write:extensions read:notes write:notes read:calendar write:calendar].freeze
   # The only API controllers a key-carrying token reaches, besides /mcp.
   KEY_TOKEN_CONTROLLERS = %w[api/v1/extension_records api/v1/pages api/v1/calendar_events].freeze
+  # The device session /:account_id/app hands the web app.
+  WEB_APP_NAME = "Web app"
 
   belongs_to :identity
   # Set on scoped tokens: they work in that workspace only.
@@ -63,6 +65,10 @@ class Session < ApplicationRecord
 
   def key_token?
     secret_digest.present?
+  end
+
+  def web_app?
+    kind == "device" && name == WEB_APP_NAME
   end
 
   def expired?

@@ -5,7 +5,12 @@ class SessionsController < ApplicationController
 
   layout "public"
 
+  # The web app sends its address along when its session ends, so signing in
+  # goes back to the same screen.
+  WEB_APP_PATH = %r{\A/[A-Za-z0-9_-]+/app(?:/[A-Za-z0-9\-_.!~*'()%/]*)?\z}
+
   def new
+    session[:return_to] = params[:return_to] if web_app_path?(params[:return_to])
     redirect_to after_sign_in_path if authenticated?
   end
 
@@ -25,5 +30,14 @@ class SessionsController < ApplicationController
   def destroy
     terminate_session
     redirect_to new_session_path
+  end
+
+  private
+
+  # A path inside some workspace's web app on this server, with no dot
+  # segments (encoded or not) that would resolve outside it.
+  def web_app_path?(path)
+    path.is_a?(String) && WEB_APP_PATH.match?(path) &&
+      path.split("/").none? { |segment| %w[. ..].include?(CGI.unescape(segment)) }
   end
 end

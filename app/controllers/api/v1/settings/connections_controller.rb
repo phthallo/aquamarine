@@ -14,7 +14,7 @@ class Api::V1::Settings::ConnectionsController < Api::V1::BaseController
       return render json: { error: "#{Integrations.describe(provider)[:name]} is not configured on this server." }, status: :unprocessable_entity
     end
 
-    token = OauthStart.token_for(provider, account, Current.user)
+    token = OauthStart.token_for(provider, account, Current.user, web: Current.session.web_app?)
     render json: { url: integrations_start_url(provider: provider, token: token) }
   end
 

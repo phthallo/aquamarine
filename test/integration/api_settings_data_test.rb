@@ -114,6 +114,21 @@ class ApiSettingsDataTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a connection the web app started returns to its Integrations settings, one from another device to the app" do
+    web_app = @identity.sessions.devices.create!(name: Session::WEB_APP_NAME).token
+    with_provider(:todoist) do
+      sign_in_as(@identity)
+      [ [ { "Authorization" => "Bearer #{web_app}", "Accept" => "application/json" }, "/#{@account.id}/app/settings/integrations" ],
+        [ @headers, account_app_path(@account) ] ].each do |headers, back|
+        post api_v1_settings_connections_path, headers: headers.merge("X-Aquamarine-Account" => @account.id), params: { provider: "todoist" }
+        get json["url"]
+        state = Rack::Utils.parse_query(URI(response.location).query)["state"]
+        get integrations_callback_path(provider: "todoist", error: "access_denied", state: state)
+        assert_redirected_to back
+      end
+    end
+  end
+
   test "a start link for another user or a stale token is refused" do
     other_identity, = create_workspace("other@aquamarine.test")
     token = OauthStart.token_for("todoist", @account, @user)

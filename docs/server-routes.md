@@ -913,6 +913,14 @@ current nav link and in-docs links resolving to an id, not by markup.
 - [x] GET /:account_id
 - [x] GET /:account_id/start
 - [ ] GET /:account_id/app (web unit W10 ports it)
+- [ ] GET /:account_id/app/*path (W10; same page, for reloads and deep links)
+- [ ] GET /app-assets/* (W10; the Slint build's hashed files, `.br`/`.gz` for wasm, JS and fonts)
+
+W8 also changed Rails in ways W10 has to match: `GET /session/new` keeps a
+`return_to` that is a path inside some workspace's web app; a bearer token
+wins over the `session_token` cookie when a request has both; and an OAuth
+or MCP sign-in started with the "Web app" device token returns to
+`/:account_id/app/settings/integrations` or `/settings/ai`.
 
 `routes/home.rs` holds the site layout (`SiteController`'s nonce policy,
 header and theme script), the home page and the start redirects; the home

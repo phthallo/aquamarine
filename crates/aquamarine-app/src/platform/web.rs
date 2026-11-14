@@ -182,9 +182,13 @@ fn go_to(url: &str) -> Result<(), String> {
 const BROWSER_SESSION_PATH: &str = "/session";
 
 /// Leaves the app for the sign-in page of `server`, after it ended this
-/// page's session.
+/// page's session. The server sends the browser back to this page's
+/// address after sign-in.
 pub(crate) fn leave_for_sign_in(server: &str) {
-    if let Err(e) = go_to(&format!("{server}{BROWSER_SESSION_PATH}/new")) {
+    let back = pathname()
+        .map(|path| format!("?return_to={}", js_sys::encode_uri_component(&path)))
+        .unwrap_or_default();
+    if let Err(e) = go_to(&format!("{server}{BROWSER_SESSION_PATH}/new{back}")) {
         web_sys::console::error_1(&e.into());
     }
 }

@@ -34,8 +34,10 @@ module Authentication
     resume_session || request_authentication
   end
 
+  # A request's own token wins over the browser's cookie: the web app sends
+  # both, and its device session is the one that tells it apart.
   def resume_session
-    session_record = Session.resume(cookies.signed[:session_token]) || resume_bearer
+    session_record = resume_bearer || Session.resume(cookies.signed[:session_token])
     return false unless session_record
 
     Current.session = session_record

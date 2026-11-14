@@ -16,6 +16,6 @@ class Integrations::StartsController < ApplicationController
       return redirect_to account_app_path(account), alert: "#{Integrations.describe(provider)[:name]} is not configured on this server."
     end
 
-    start_oauth(provider, account)
+    start_oauth(provider, account, web: pending["web"] == true)
   end
 end

@@ -83,6 +83,26 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
     assert_equal account_app_path(account), session[:return_to]
   end
 
+  test "the web app's address passed to the sign-in page is where sign-in returns" do
+    identity, _, account = create_workspace("deep@aquamarine.test")
+    deep_link = "/#{account.id}/app/page/ab%20c"
+    get new_session_path(return_to: deep_link)
+    link = identity.magic_links.create!
+    post session_magic_link_path, params: { code: link.code }
+    assert_redirected_to deep_link
+
+    get new_session_path(return_to: "/#{account.id}/app/today")
+    assert_redirected_to "/#{account.id}/app/today", "a signed-in browser goes straight back"
+  end
+
+  test "a return address outside the web app is ignored" do
+    [ "https://evil.example/#{SecureRandom.uuid}/app", "//evil.example/x/app", "/\\evil.example/x/app",
+      "/x/app/../../accounts", "/x/app/%2e%2e/%2E./accounts", "/x/apps", "/accounts", "/x/app?next=//evil.example" ].each do |target|
+      get new_session_path(return_to: target)
+      assert_nil session[:return_to], target
+    end
+  end
+
   test "passkey sign in" do
     identity, _, account = create_workspace("key@aquamarine.test")
     client = WebAuthn::FakeClient.new(Aquamarine.origin)

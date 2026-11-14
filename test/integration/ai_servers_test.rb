@@ -147,6 +147,21 @@ class AiServersTest < ActionDispatch::IntegrationTest
     assert_equal "ready", json.sole["status"]
   end
 
+  test "an OAuth sign-in the web app started returns to its AI settings" do
+    stub_oauth_server
+    stub_request(:any, MCP_URL).to_rack(FakeServer.new(header: [ "Authorization", "Bearer access-123" ]))
+    server = @user.remote_mcp_servers.create!(name: "Notion", url: MCP_URL, auth_kind: "oauth")
+    web_app = @identity.sessions.devices.create!(name: Session::WEB_APP_NAME).token
+
+    sign_in_as(@identity)
+    post sign_in_api_v1_ai_server_path(server), headers: { "Authorization" => "Bearer #{web_app}", "X-Aquamarine-Account" => @account.id }
+    get json["url"]
+    state = Rack::Utils.parse_query(URI.parse(response.location).query)["state"]
+    get integrations_mcp_callback_path(code: "the-code", state: state)
+    assert_redirected_to "/#{@account.id}/app/settings/ai"
+    assert server.reload.authorized?
+  end
+
   test "a user who has not turned AI on cannot reach their servers" do
     @user.update!(ai_enabled: false)
     server = @user.remote_mcp_servers.create!(name: "GitHub", url: MCP_URL)

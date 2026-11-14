@@ -59,6 +59,12 @@ module Aquamarine
     }
   end
 
+  # Which build /:account_id/app serves: "solid" (clients/app/dist) or
+  # "slint" (clients/web/dist).
+  def self.web_client
+    ENV["AQUAMARINE_WEB_CLIENT"] == "slint" ? "slint" : "solid"
+  end
+
   def self.provider_configured?(name)
     provider(name).present?
   end

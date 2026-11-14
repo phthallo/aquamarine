@@ -52,6 +52,8 @@ Rails.application.routes.draw do
     get "/", to: "starts#show", as: :root
     get "start", to: "starts#show", as: :start
     get "app", to: "app#show", as: :app
+    # Reloads and deep links; the client reads the route from the address.
+    get "app/*path", to: "app#show", as: :app_route, format: false
   end
 
   namespace :api do
