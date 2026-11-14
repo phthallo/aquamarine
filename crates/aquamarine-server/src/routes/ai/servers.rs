@@ -712,9 +712,11 @@ async fn sign_in(
         .into_response());
     }
     let (server_id, user_id, account_id) = (server.id, ctx.user.id, ctx.account.id);
-    let token = tokio::task::spawn_blocking(move || start_token(server_id, user_id, account_id))
-        .await
-        .map_err(|_| internal("signing the start token panicked"))?;
+    let web = ctx.session.web_app();
+    let token =
+        tokio::task::spawn_blocking(move || start_token(server_id, user_id, account_id, web))
+            .await
+            .map_err(|_| internal("signing the start token panicked"))?;
     let url = format!(
         "{}/integrations/mcp/start?token={token}",
         site::request_origin(&headers)
@@ -722,16 +724,18 @@ async fn sign_in(
     Ok(Json(SignIn { url }).into_response())
 }
 
-/// `McpOauth.token_for`: the server, user and workspace, valid for ten
-/// minutes. The format is this server's own: the JSON in base64url, "--",
-/// and its HMAC-SHA256 in base64url under `verifier::signing_key`.
-fn start_token(server: Uuid, user: Uuid, account: Uuid) -> String {
+/// `McpOauth.token_for`: the server, user and workspace, and whether the web
+/// app started the sign-in, valid for ten minutes. The format is this
+/// server's own: the JSON in base64url, "--", and its HMAC-SHA256 in
+/// base64url under `verifier::signing_key`.
+fn start_token(server: Uuid, user: Uuid, account: Uuid, web: bool) -> String {
     let expires = chrono::Utc::now().timestamp() + 600;
     let payload = URL_SAFE_NO_PAD.encode(
         json!({
             "server_id": server.to_string(),
             "user_id": user.to_string(),
             "account_id": account.to_string(),
+            "web": web,
             "exp": expires,
         })
         .to_string(),
@@ -753,6 +757,8 @@ pub(super) struct StartToken {
     pub(super) server_id: Uuid,
     pub(super) user_id: Uuid,
     pub(super) account_id: Uuid,
+    /// The callback goes back to the web app's AI settings.
+    pub(super) web: bool,
 }
 
 /// `McpOauth.read_token`: the token [`start_token`] signed, if the
@@ -773,5 +779,6 @@ pub(super) fn read_start_token(token: &str) -> Option<StartToken> {
         server_id: id("server_id")?,
         user_id: id("user_id")?,
         account_id: id("account_id")?,
+        web: data.get("web") == Some(&Value::Bool(true)),
     })
 }

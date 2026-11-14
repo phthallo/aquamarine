@@ -282,7 +282,12 @@ async fn create(
             provider.name
         )));
     }
-    let token = start_token(provider.key, ctx.account.id, ctx.user.id);
+    let token = start_token(
+        provider.key,
+        ctx.account.id,
+        ctx.user.id,
+        ctx.session.web_app(),
+    );
     Ok(Json(Redirect {
         url: format!(
             "{}/integrations/{}/start?token={token}",
@@ -403,14 +408,16 @@ fn start_mac(payload: &str) -> String {
 }
 
 /// `OauthStart.token_for`: names the provider, workspace and user for ten
-/// minutes. Made of hex, digits and the provider key only, so it never
-/// contains "aqm_", which the start route would refuse in a query.
-fn start_token(provider: &str, account: Uuid, user: Uuid) -> String {
+/// minutes, and whether the web app started the flow. Made of hex, digits
+/// and the provider key only, so it never contains "aqm_", which the start
+/// route would refuse in a query.
+fn start_token(provider: &str, account: Uuid, user: Uuid, web: bool) -> String {
     let expires = Utc::now().timestamp() + START_LIFETIME.as_secs() as i64;
     let payload = format!(
-        "{provider}.{}.{}.{expires}",
+        "{provider}.{}.{}.{expires}.{}",
         account.simple(),
-        user.simple()
+        user.simple(),
+        u8::from(web)
     );
     let mac = start_mac(&payload);
     format!("{payload}.{mac}")
@@ -420,6 +427,8 @@ pub(crate) struct StartToken {
     pub provider: String,
     pub account_id: Uuid,
     pub user_id: Uuid,
+    /// The callback goes back to the web app's Integrations settings.
+    pub web: bool,
 }
 
 /// `OauthStart.read_token`: `None` for a token this process did not sign
@@ -430,8 +439,13 @@ pub(crate) fn read_start_token(token: &str) -> Option<StartToken> {
         return None;
     }
     let mut parts = payload.split('.');
-    let (provider, account, user, expires) =
-        (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let (provider, account, user, expires, web) = (
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    );
     if parts.next().is_some() || expires.parse::<i64>().ok()? <= Utc::now().timestamp() {
         return None;
     }
@@ -439,5 +453,6 @@ pub(crate) fn read_start_token(token: &str) -> Option<StartToken> {
         provider: provider.into(),
         account_id: Uuid::parse_str(account).ok()?,
         user_id: Uuid::parse_str(user).ok()?,
+        web: web == "1",
     })
 }

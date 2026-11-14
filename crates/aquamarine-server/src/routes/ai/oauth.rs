@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::servers::{self, first, secure_url};
 use super::{decrypt, http_config, internal, mcp};
 use crate::browser::{Browser, redirect};
-use crate::routes::integrations::{app_path, member};
+use crate::routes::integrations::{app_path, member, web_app_path};
 use crate::{ApiError, AppState, auth, encryption, params, site, time};
 
 /// `Provider::DEFAULT_PENDING_AUTHORIZATION_MAX_AGE`, in seconds.
@@ -45,6 +45,7 @@ pub(crate) async fn start(
             Err(response) => return Ok(response),
         };
         let token = servers::read_start_token(&query(raw.as_deref(), "token").unwrap_or_default());
+        let web = token.as_ref().is_some_and(|t| t.web);
         let (server, account) = match &token {
             Some(token) if token.user_id == user.id => (
                 owned_server(&state.pool, user.id, Some(token.server_id)).await?,
@@ -68,6 +69,7 @@ pub(crate) async fn start(
                         "server_id": server.id.to_string(),
                         "account_id": account.to_string(),
                         "state": started.state,
+                        "web": web,
                     }),
                 );
                 Ok(redirect(&started.url))
@@ -83,7 +85,7 @@ pub(crate) async fn start(
                     "alert",
                     &format!("{} sign-in could not start.", server.name),
                 );
-                Ok(redirect(&app_path(account)))
+                Ok(redirect(&back_to_app(account, web)))
             }
         }
     }
@@ -146,10 +148,21 @@ pub(crate) async fn callback(
                 b.flash("alert", &format!("Signing in to {} failed.", server.name));
             }
         }
-        Ok(redirect(&app_path(account)))
+        let web = pending.get("web") == Some(&Value::Bool(true));
+        Ok(redirect(&back_to_app(account, web)))
     }
     .await;
     b.finish(r)
+}
+
+/// Where a sign-in ends: the web app's AI settings when the web app started
+/// it, else the app.
+fn back_to_app(account: Uuid, web: bool) -> String {
+    if web {
+        web_app_path(account, "settings/ai")
+    } else {
+        app_path(account)
+    }
 }
 
 /// `require_authentication` and `require_profile`.

@@ -576,7 +576,9 @@ state}` in the Rails session cookie and saves the pending authorization
 encrypted in `oauth_pending`; the callback must come from the same browser
 with the same state, takes the pending entry under `SELECT ... FOR UPDATE`,
 saves the tokens and refreshes the tools. The code, verifier, state, client
-secret and tokens are never logged or put in an error.
+secret and tokens are never logged or put in an error. A sign-in started
+with the "Web app" device token returns to `/:account_id/app/settings/ai`,
+as in Rails after web unit W8; any other returns to `/:account_id/app`.
 
 Deferred:
 
@@ -585,10 +587,6 @@ Deferred:
   authorization and saves its pending state and any registered client.
   Rust answers "{name} needs you to sign in again." without either; the
   user signs in again through start and callback.
-- Web unit W8 changes Rails so the callback sends the browser back to
-  `/:account/app/settings/...` when the flow started in the web app. Rust
-  redirects to `/:account/app` as trunk does now; mirror W8's redirect once
-  it merges.
 
 Differences from Rails:
 
@@ -712,7 +710,9 @@ because those revoke even when the provider is not configured.
 webhooks, and `routes/integrations/oauth.rs` holds the authorize URL, the
 code exchange and revoke. These requests go through `outbound::agent` with
 no redirects. Tokens are stored through `encryption.rs`. Signatures are
-compared in constant time, as Rails compares them.
+compared in constant time, as Rails compares them. A connection started
+with the "Web app" device token returns to
+`/:account_id/app/settings/integrations`, as in Rails after web unit W8.
 
 `Integrations::SyncJob` (after `sync` and a connected callback),
 `Integrations::ProcessInboundEventJob` (for each new inbound delivery,
@@ -727,9 +727,9 @@ Not covered by a case (they would call a provider):
 
 Differences from Rails:
 
-- The browser routes accept the signed `session_token` cookie or a plain
-  bearer token, but a signed-out browser is not sent to sign in and back:
-  `return_to` is not stored. Flash messages are not set, and
+- The browser routes accept a plain bearer token or the signed
+  `session_token` cookie, the token first, but a signed-out browser is not
+  sent to sign in and back: `return_to` is not stored. Flash messages are not set, and
   `allow_browser` is not applied.
 - The pending OAuth attempt (state, PKCE verifier, workspace, user) lives in
   server memory behind an `aquamarine_oauth` cookie, for an hour, not in the
@@ -916,24 +916,35 @@ Differences from Rails:
 
 Server-rendered HTML. Docs are rendered from Markdown with Commonmarker.
 
-Cases: `site/home`, `site/docs`, `site/start`. Pages are compared by status,
-the security headers and content security policy, the title, the `h1`, the
-current nav link and in-docs links resolving to an id, not by markup.
+Cases: `site/home`, `site/docs`, `site/start`, `site/web-app`,
+`site/web-app-assets`, `signin/return-to-the-web-app`. Pages are compared by
+status, the security headers and content security policy, the title, the
+`h1`, the current nav link and in-docs links resolving to an id, not by
+markup. The web app cases need both servers started with
+`AQUAMARINE_WEB_CLIENT=slint` and a Slint build in `clients/web/dist`.
 
 - [x] GET /
 - [x] GET /docs
 - [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
 - [x] GET /:account_id
 - [x] GET /:account_id/start
-- [ ] GET /:account_id/app (web unit W10 ports it)
-- [ ] GET /:account_id/app/*path (W10; same page, for reloads and deep links)
-- [ ] GET /app-assets/* (W10; the Slint build's hashed files, `.br`/`.gz` for wasm, JS and fonts)
+- [x] GET /:account_id/app (web unit W10). Result: the Slint page with the boot JSON, a "Web app" device token made once per identity, the nonce policy and `no-store`.
+- [x] GET /:account_id/app/*path (W10). Result: the same page, for reloads and deep links.
+- [x] GET /app-assets/* (W10). Result: the build's hashed files, `.br` or `.gz` for wasm, JS and TTF when accepted, cached for a year.
 
-W8 also changed Rails in ways W10 has to match: `GET /session/new` keeps a
-`return_to` that is a path inside some workspace's web app; a bearer token
-wins over the `session_token` cookie when a request has both; and an OAuth
-or MCP sign-in started with the "Web app" device token returns to
-`/:account_id/app/settings/integrations` or `/settings/ai`.
+W10 also matches the rest of W8: `GET /session/new` keeps a `return_to`
+that is a path inside some workspace's web app (checked with Rails' pattern
+and no `.` or `..` segment, escaped or not); a bearer token wins over the
+`session_token` cookie when a request has both, and a bad one falls back to
+the cookie; and an OAuth or MCP sign-in started with the "Web app" device
+token returns to `/:account_id/app/settings/integrations` or `/settings/ai`.
+
+`routes/web_app.rs` holds the page and the asset files. The page is read per
+request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/web/dist`,
+relative to the working directory) and served only when
+`AQUAMARINE_WEB_CLIENT=slint`; otherwise the route is this server's 404, as
+the Solid client is not ported. A missing build, or one with no module
+script, answers 503.
 
 `routes/home.rs` holds the site layout (`SiteController`'s nonce policy,
 header and theme script), the home page and the start redirects; the home
@@ -959,6 +970,12 @@ Differences from Rails:
   id that redirects to `/accounts`.
 - An account id with a format suffix, such as `/<id>.json`, is looked up as
   given and redirects to `/accounts`; Rails reads the suffix as the format.
+  `/<id>/app.json` is this server's 404.
+- The web app page always carries the `csrf-token` meta tag; Rails' test
+  environment leaves it out.
+- `/app-assets` answers no range requests, and a path with an empty, `.` or
+  `..` segment is this server's 404; Rails passes those on to the routes.
+  An `If-Modified-Since` equal to the file's time answers 304, as in Rails.
 
 ### Unit 23: Published pages and custom domains (out of API)
 

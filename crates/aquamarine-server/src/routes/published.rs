@@ -420,7 +420,7 @@ fn shell(page: &str, data: &Value, head: &str, content: &str) -> String {
 
 /// `ERB::Util.json_escape`, over JSON whose strings ActiveSupport already
 /// wrote with `<`, `>` and `&` escaped.
-fn json_escape(json: &str) -> String {
+pub(super) fn json_escape(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
         match c {

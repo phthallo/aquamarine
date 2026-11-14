@@ -47,6 +47,7 @@ pub mod settings_webhooks;
 pub mod sign_in;
 pub mod tasks;
 pub mod views;
+pub mod web_app;
 
 /// Rails' `/up`: the process answers.
 pub async fn health() -> StatusCode {

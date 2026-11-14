@@ -3,8 +3,8 @@
 //! providers' webhook deliveries (`Integrations::InboundController` and its
 //! subclasses).
 //!
-//! The OAuth routes recognise the browser session cookie and a plain
-//! bearer token (`auth::browser_session`). Rails keeps the pending attempt in its session cookie; here the cookie
+//! The OAuth routes recognise a plain bearer token, else the browser
+//! session cookie (`auth::browser_session`). Rails keeps the pending attempt in its session cookie; here the cookie
 //! holds a random handle and the attempt stays in memory, so a restart
 //! drops attempts in flight. Rails' flash notices are not set.
 //!
@@ -65,6 +65,8 @@ struct Pending {
     account_id: Uuid,
     user_id: Uuid,
     verifier: String,
+    /// The web app started it, so the callback lands on its settings.
+    web: bool,
     started: Instant,
 }
 
@@ -162,6 +164,11 @@ pub(crate) fn app_path(account: Uuid) -> String {
     format!("/{account}/app")
 }
 
+/// `account_app_route_path(account, path:)`: a screen of the web app.
+pub(crate) fn web_app_path(account: Uuid, path: &str) -> String {
+    format!("/{account}/app/{path}")
+}
+
 /// `GET /integrations/:provider/start?token=`: checks the token a client
 /// got from `POST /settings/connections` and sends the browser to the
 /// provider.
@@ -196,6 +203,7 @@ async fn start(
         account_id: account,
         user_id: user,
         verifier: auth::random_urlsafe(48),
+        web: token.web,
         started: Instant::now(),
     };
     let url = oauth::authorize_url(known.key, &credentials, &attempt.state, &attempt.verifier);
@@ -246,7 +254,11 @@ async fn finish(
     if !matches {
         return Ok(redirect("/accounts"));
     }
-    let app = app_path(attempt.account_id);
+    let app = if attempt.web {
+        web_app_path(attempt.account_id, "settings/integrations")
+    } else {
+        app_path(attempt.account_id)
+    };
     if query(parts, "error").is_some_and(|e| !params::blank(&e)) {
         return Ok(redirect(&app));
     }

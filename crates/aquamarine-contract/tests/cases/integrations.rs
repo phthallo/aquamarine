@@ -115,6 +115,28 @@ pub(super) fn query_param(url: &str, key: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
+/// The workspace as the web app reaches it: with the "Web app" device token
+/// `/:account_id/app` hands out.
+pub(super) fn web_app_device<'e>(ws: &Workspace<'e>) -> Result<Workspace<'e>, String> {
+    let token = format!("web{}", Uuid::new_v4().simple());
+    ws.env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, created_at, updated_at) \
+             VALUES ($1, $2, 'device', 'Web app', now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(token.clone()),
+    )?;
+    Ok(Workspace {
+        env: ws.env,
+        account_id: ws.account_id,
+        identity_id: ws.identity_id,
+        user_id: ws.user_id,
+        email: ws.email.clone(),
+        token,
+    })
+}
+
 /// Starts connecting Slack: the path of the start URL the API answers,
 /// then the browser's redirect to Slack.
 fn start(ws: &Workspace, jar: &mut Jar) -> Result<String, String> {
@@ -203,6 +225,19 @@ fn oauth(env: &Env) -> Outcome {
     if none != 0 {
         return Err("a declined connection should store nothing".into());
     }
+
+    // A flow the web app started lands on its Integrations settings.
+    let web = web_app_device(&ws)?;
+    let state = start(&web, &mut jar)?;
+    let declined = browse(
+        &web,
+        &mut jar,
+        &format!("/integrations/slack/callback?error=access_denied&state={state}"),
+    )?;
+    redirects_to_path(
+        &declined,
+        &format!("/{}/app/settings/integrations", ws.account_id),
+    )?;
 
     // A start token is bound to its provider and user, and signed.
     let created = ws.post("/settings/connections", json!({ "provider": "slack" }))?;

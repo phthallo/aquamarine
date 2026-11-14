@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::accounts;
 use super::sessions::{self, github};
-use crate::browser::{Browser, esc, html, redirect};
+use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
 use crate::{ApiError, AppState, auth, time, token, zones};
@@ -94,8 +94,31 @@ fn query(key: &str, value: &str) -> String {
         .finish()
 }
 
-/// `GET /session/new`.
-async fn new(mut b: Browser) -> Response {
+/// `SessionsController::WEB_APP_PATH`: a path inside some workspace's web
+/// app on this server.
+fn web_app_path(path: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::Regex::new(r"\A/[A-Za-z0-9_-]+/app(?:/[A-Za-z0-9\-_.!~*'()%/]*)?\z")
+            .expect("a valid pattern")
+    });
+    // No dot segment, encoded or not, that would resolve outside it.
+    pattern.is_match(path)
+        && path
+            .split('/')
+            .all(|segment| !matches!(&browser::unescape(segment)[..], b"." | b".."))
+}
+
+/// `GET /session/new`. The web app sends its address along when its
+/// session ends, so signing in goes back to the same screen.
+async fn new(mut b: Browser, RawQuery(raw): RawQuery) -> Response {
+    let return_to = form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+        .filter(|(key, _)| key == "return_to")
+        .last()
+        .map(|(_, value)| value.into_owned());
+    if let Some(path) = return_to.filter(|p| web_app_path(p)) {
+        b.set("return_to", path);
+    }
     let r = async {
         if b.signed_in.is_some() {
             return Ok(redirect(&b.after_sign_in_path()));

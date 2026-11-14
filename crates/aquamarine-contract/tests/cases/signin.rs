@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
     case("signin/magic-link-profile-and-workspaces", magic_link),
     case("signin/github-without-credentials", github),
     case("signin/passkey", passkey),
+    case("signin/return-to-the-web-app", return_to_web_app),
     rust_only("signin/csrf-is-checked", csrf),
 ];
 
@@ -405,6 +406,74 @@ fn passkey(env: &Env) -> Outcome {
 }
 
 /// Rails checks these too outside its test environment.
+/// `GET /session/new?return_to=` keeps a path inside a workspace's web app,
+/// so signing in goes back to it; anything else signs in to the workspace
+/// list. A bearer token is checked before the session cookie.
+fn return_to_web_app(env: &Env) -> Outcome {
+    let (identity, user, _, _) = env.identity("signin", Some("Ana"))?;
+    let account = env.account("Ana's workspace", user.ok_or("a user")?)?;
+    let code = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO magic_links (identity_id, code, purpose, expires_at, created_at, updated_at) \
+             VALUES ($1, $2, 'sign_in', now() + interval '10 minutes', now(), now())",
+        )
+        .bind(identity)
+        .bind(code.clone()),
+    )?;
+    let settings = format!("/{account}/app/settings/ai");
+    let mut browser = Browser::new(env);
+    page(&browser.get(&format!("/session/new?return_to={}", encode(&settings)))?)?;
+    let signed_in = browser.form("POST", "/session/magic_link", &format!("code={code}"))?;
+    redirect_to(&signed_in, &settings)?;
+
+    // Signed in already, the page goes straight to a path it keeps.
+    for kept in [
+        format!("/{account}/app"),
+        format!("/{account}/app/today/a%20b"),
+    ] {
+        let resp = browser.get(&format!("/session/new?return_to={}", encode(&kept)))?;
+        redirect_to(&resp, &kept)?;
+    }
+    for refused in [
+        "//evil.example/x/app".to_string(),
+        "https://evil.example/x/app".to_string(),
+        format!("/{account}/apps"),
+        format!("/{account}/app?x=1"),
+        format!("/{account}/app/../accounts/new"),
+        format!("/{account}/app/%2e%2E/accounts/new"),
+        format!("/{account}/app/.%2e"),
+        format!("/{account}/app/today\nx"),
+    ] {
+        let resp = browser.get(&format!("/session/new?return_to={}", encode(&refused)))?;
+        redirect_to(&resp, "/accounts")
+            .map_err(|e| format!("return_to {refused:?} was kept: {e}"))?;
+    }
+
+    // A bearer token wins over the cookie; a bad one falls back to it.
+    let start = format!("/{account}/start");
+    let app = format!("/{account}/app");
+    redirect_to(&browser.get(&start)?, &app)?;
+    let stranger = env.workspace()?;
+    browser.bearer = Some(stranger.token.clone());
+    redirect_to(&browser.get(&start)?, "/accounts")?;
+    browser.bearer = Some("not-a-token".into());
+    redirect_to(&browser.get(&start)?, &app)
+}
+
+/// A query value, percent-encoded.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 fn csrf(env: &Env) -> Outcome {
     let mut browser = Browser::new(env);
     page(&browser.get("/session/new")?)?;

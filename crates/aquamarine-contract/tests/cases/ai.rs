@@ -583,6 +583,23 @@ fn server_oauth_sign_in(env: &Env) -> Outcome {
         )?;
         redirects_to_path(&replayed, "/accounts")?;
 
+        // A sign-in the web app started lands on its AI settings.
+        let web = super::integrations::web_app_device(&ws)?;
+        let url = web.post(&format!("/ai/servers/{id}/sign_in"), json!({}))?;
+        let url = url.at("/url").as_str().ok_or("no sign-in url")?.to_string();
+        let path = &url[url
+            .find("/integrations/mcp/start?")
+            .ok_or("not the start route")?..];
+        let mut web_jar = Jar::default();
+        let started = browse(&web, &mut web_jar, path)?;
+        let state = query_param(location(&started)?, "state").ok_or("no state")?;
+        let declined = browse(
+            &web,
+            &mut web_jar,
+            &format!("/integrations/mcp/callback?error=access_denied&state={state}"),
+        )?;
+        redirects_to_path(&declined, &format!("/{}/app/settings/ai", ws.account_id))?;
+
         let requests = requests.lock().unwrap();
         let sent = |method_path: &str| {
             requests

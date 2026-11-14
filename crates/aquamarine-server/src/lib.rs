@@ -95,6 +95,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .merge(routes::sign_in::router())
         .merge(routes::docs::router())
         .merge(routes::home::router())
+        .merge(routes::web_app::router())
         .merge(routes::published::router())
         .merge(routes::ai::endpoint::router())
         .nest("/api/v1", api)

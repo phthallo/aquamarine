@@ -48,7 +48,7 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// `Rack::Utils.unescape`.
-fn unescape(value: &str) -> Vec<u8> {
+pub(crate) fn unescape(value: &str) -> Vec<u8> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

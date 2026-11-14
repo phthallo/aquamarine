@@ -67,6 +67,9 @@ pub const ALL_SCOPES: &[&str] = &[
 ];
 
 pub(crate) const BROWSER_LIFETIME: TimeDelta = TimeDelta::days(30);
+/// `Session::WEB_APP_NAME`: the device session `/:account_id/app` hands the
+/// web app.
+pub(crate) const WEB_APP_NAME: &str = "Web app";
 const MARK_USED_EVERY: TimeDelta = TimeDelta::minutes(10);
 
 /// What a scoped token needs for one verb of a controller (`ApiScope::RULES`).
@@ -171,6 +174,7 @@ pub struct Session {
     pub id: Uuid,
     pub identity_id: Uuid,
     kind: String,
+    name: Option<String>,
     scopes: Option<Vec<String>>,
     account_id: Option<Uuid>,
     extension_id: Option<String>,
@@ -190,6 +194,11 @@ impl Session {
 
     pub fn kind(&self) -> &str {
         &self.kind
+    }
+
+    /// `web_app?`: the device session the web app was handed.
+    pub fn web_app(&self) -> bool {
+        self.kind == "device" && self.name.as_deref() == Some(WEB_APP_NAME)
     }
 
     /// `token_extension_id`: the extension an extension's own token acts as.
@@ -343,27 +352,30 @@ impl FromRequestParts<AppState> for Visitor {
 }
 
 /// `Authentication#resume_session` for the browser controllers under
-/// `ApplicationController`: the signed `session_token` cookie, else a plain
-/// bearer token. An aqm_ token is ignored there without being counted, as
-/// Rails does.
+/// `ApplicationController`: a plain bearer token, else the signed
+/// `session_token` cookie. The web app sends both, and its own device
+/// session is the one that marks its requests. An aqm_ token is ignored
+/// there without being counted, as Rails does.
 pub(crate) async fn browser_session(
     parts: &Parts,
     state: &AppState,
 ) -> Result<Option<Session>, ApiError> {
     let ip = remote_ip(parts).map(|ip| ip.to_string());
-    if let Some(token) = crate::browser::signed_session_token(&parts.headers)
-        && let Some(session) = resume(&state.pool, &token, ip.as_deref()).await?
-    {
-        return Ok(Some(session));
-    }
-    let token = parts
+    let bearer = parts
         .headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| !t.is_empty() && !t.starts_with("aqm_"));
-    let Some(token) = token else { return Ok(None) };
-    resume(&state.pool, token, ip.as_deref()).await
+    if let Some(token) = bearer
+        && let Some(session) = resume(&state.pool, token, ip.as_deref()).await?
+    {
+        return Ok(Some(session));
+    }
+    let Some(token) = crate::browser::signed_session_token(&parts.headers) else {
+        return Ok(None);
+    };
+    resume(&state.pool, &token, ip.as_deref()).await
 }
 
 /// [`browser_session`]'s user: `Some(user)` for a signed-in request, the
@@ -492,7 +504,7 @@ pub(crate) async fn authenticate(
     }
 }
 
-const SESSION_COLUMNS: &str = "id, identity_id, kind, scopes, account_id, extension_id, secret_digest, expires_at, \
+const SESSION_COLUMNS: &str = "id, identity_id, kind, name, scopes, account_id, extension_id, secret_digest, expires_at, \
                                created_at, last_used_at, last_used_ip FROM sessions";
 
 fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
@@ -500,6 +512,7 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         id: row.try_get("id")?,
         identity_id: row.try_get("identity_id")?,
         kind: row.try_get("kind")?,
+        name: row.try_get("name")?,
         scopes: row.try_get("scopes")?,
         account_id: row.try_get("account_id")?,
         extension_id: row.try_get("extension_id")?,
