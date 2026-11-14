@@ -218,19 +218,33 @@ Cases: `tasks/captures-create`, `tasks/parse`, `workspace/changes-index`,
 Cases: `pages/index`, `pages/index-by-reference`, `pages/create`,
 `pages/create-folder`, `pages/daily`, `pages/update`,
 `pages/favorite-archive-restore`, `pages/duplicate`,
-`pages/archive-published-needs-confirmation`. Writes record changes, and an
-update enqueues `DeliverWebhookJob` for `page.updated`. Sealed and locked
-page variants are in unit 20.
+`pages/archive-published-needs-confirmation`, `pages/create-invalid`,
+`pages/show`, `pages/update-frontmatter`, `pages/links-and-changes`,
+`pages/duplicate-template`, `pages/index-offset`,
+`pages/archive-folder-moves-children`, `pages/archive-takes-publication-down`.
+`pages/archive-published-needs-confirmation` also needs unit 8's
+`PUT /pages/:id/publication` for its setup. Writes record changes, and an update
+enqueues `DeliverWebhookJob` for `page.updated`. Sealed and locked page
+variants are in unit 20: until then a request carrying `ciphertext` answers
+501.
 
-- [ ] GET /api/v1/pages/daily
-- [ ] GET /api/v1/pages
-- [ ] GET /api/v1/pages/:id
-- [ ] POST /api/v1/pages
-- [ ] PATCH /api/v1/pages/:id
-- [ ] POST /api/v1/pages/:id/archive
-- [ ] POST /api/v1/pages/:id/restore
-- [ ] POST /api/v1/pages/:id/favorite
-- [ ] POST /api/v1/pages/:id/duplicate
+- [x] GET /api/v1/pages/daily
+- [x] GET /api/v1/pages
+- [x] GET /api/v1/pages/:id
+- [x] POST /api/v1/pages
+- [x] PATCH and PUT /api/v1/pages/:id
+- [x] POST /api/v1/pages/:id/archive
+- [x] POST /api/v1/pages/:id/restore
+- [x] POST /api/v1/pages/:id/favorite
+- [x] POST /api/v1/pages/:id/duplicate
+
+Side effects not yet ported:
+
+- `DeliverWebhookJob` for `page.updated`, which Rails enqueues for every page
+  "updated" change row: update, archive (and each child it moves), restore,
+  favorite, the body fill on duplicate, and the publication takedown or
+  revival on archive and restore. Creates send no webhook. The change rows
+  themselves are written.
 
 ### Unit 8: Publications and publishing domains (API)
 

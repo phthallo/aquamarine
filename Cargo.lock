@@ -247,6 +247,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "form_urlencoded",
+ "regex",
  "serde_json",
  "sha2",
  "sqlx",

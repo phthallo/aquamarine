@@ -10,6 +10,7 @@ use sqlx::Row;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::{ApiError, AppState, preferences};
 
+pub mod pages;
 pub mod projects;
 pub mod tasks;
 
