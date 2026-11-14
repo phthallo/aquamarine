@@ -4,13 +4,23 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::time;
+use crate::webhooks::{self, Events};
 
 /// The changes one transaction makes, saved with it. Like Rails' commit
 /// callbacks, a record written more than once in the transaction gets one
 /// row: "created" if it was new, "deleted" if it went, else "updated".
 pub struct Changes {
     account_id: Uuid,
-    entries: Vec<(&'static str, Uuid, &'static str)>,
+    entries: Vec<Entry>,
+}
+
+struct Entry {
+    record_type: &'static str,
+    id: Uuid,
+    action: &'static str,
+    /// Whether the record's last save finished it, which the commit
+    /// callback reads from that save alone.
+    finished: bool,
 }
 
 impl Changes {
@@ -22,44 +32,67 @@ impl Changes {
     }
 
     pub fn created(&mut self, record_type: &'static str, id: Uuid) {
-        self.note(record_type, id, "created");
+        self.note(record_type, id, "created", false);
     }
 
     pub fn updated(&mut self, record_type: &'static str, id: Uuid) {
-        self.note(record_type, id, "updated");
+        self.note(record_type, id, "updated", false);
+    }
+
+    /// An update that finished the record: a task's status moving to done,
+    /// a routine run or focus session ending.
+    pub fn finished(&mut self, record_type: &'static str, id: Uuid) {
+        self.note(record_type, id, "updated", true);
     }
 
     pub fn deleted(&mut self, record_type: &'static str, id: Uuid) {
-        self.note(record_type, id, "deleted");
+        self.note(record_type, id, "deleted", false);
     }
 
-    fn note(&mut self, record_type: &'static str, id: Uuid, action: &'static str) {
+    fn note(&mut self, record_type: &'static str, id: Uuid, action: &'static str, finished: bool) {
         match self
             .entries
             .iter_mut()
-            .find(|(t, i, _)| *t == record_type && *i == id)
+            .find(|e| e.record_type == record_type && e.id == id)
         {
-            Some(entry) if action == "deleted" => entry.2 = action,
-            Some(_) => {}
-            None => self.entries.push((record_type, id, action)),
+            Some(entry) => {
+                if action == "deleted" {
+                    entry.action = action;
+                }
+                entry.finished = finished;
+            }
+            None => self.entries.push(Entry {
+                record_type,
+                id,
+                action,
+                finished,
+            }),
         }
     }
 
-    pub async fn save(self, conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    /// Writes the rows and answers the webhook events they cause, which
+    /// the caller sends once the transaction commits.
+    pub async fn save(self, conn: &mut PgConnection) -> Result<Events, sqlx::Error> {
         let now = time::now();
-        for (record_type, id, action) in self.entries {
+        let mut events = Events::new(self.account_id);
+        for entry in self.entries {
             sqlx::query(
                 "INSERT INTO changes (account_id, record_type, record_id, action, created_at) \
                  VALUES ($1, $2, $3, $4, $5)",
             )
             .bind(self.account_id)
-            .bind(record_type)
-            .bind(id)
-            .bind(action)
+            .bind(entry.record_type)
+            .bind(entry.id)
+            .bind(entry.action)
             .bind(now)
             .execute(&mut *conn)
             .await?;
+            if let Some(event) =
+                webhooks::event_name(entry.record_type, entry.action, entry.finished)
+            {
+                events.push(event, entry.record_type, entry.id);
+            }
         }
-        Ok(())
+        Ok(events)
     }
 }

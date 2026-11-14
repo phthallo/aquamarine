@@ -15,8 +15,12 @@ pub const CASES: &[Case] = &[
     case("settings/webhooks", webhooks),
     case("settings/members-and-invitations", members),
     case("settings/passkeys", passkeys),
+    case("settings/webhooks-refusals", webhook_refusals),
+    case("settings/webhooks-delivery", webhook_delivery),
     case("settings/ask", ask),
+    case("settings/ask-key-kept-and-cleared", ask_key),
     case("settings/tags", tags),
+    case("settings/tags-rename-and-refusals", tag_rename),
     case("settings/import", import),
     case("settings/export", export),
     case("settings/connections", connections),
@@ -93,6 +97,254 @@ fn webhooks(env: &Env) -> Outcome {
     Ok(())
 }
 
+fn webhook_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post(
+        "/settings/webhooks",
+        json!({ "url": "ftp://hooks.example.com", "events": ["task.deleted"] }),
+    )?
+    .refused(
+        422,
+        "Url must start with http:// or https:// and Events contains an unknown event",
+    )?;
+    ws.post(
+        "/settings/webhooks",
+        json!({ "url": "http://hooks example.com" }),
+    )?
+    .refused(422, "Url is not a valid address")?;
+    ws.post("/settings/webhooks", json!({}))?.refused(
+        422,
+        "Url can't be blank and Url must start with http:// or https://",
+    )?;
+    let id = ws.create(
+        "/settings/webhooks",
+        json!({ "url": "https://hooks.example.com/aq" }),
+    )?;
+    let put = ws.put(
+        &format!("/settings/webhooks/{id}"),
+        json!({ "events": ["routine_run.finished", "focus_session.finished"] }),
+    )?;
+    put.status(200)?;
+    put.same(
+        "/events",
+        json!(["routine_run.finished", "focus_session.finished"]),
+    )?;
+    if put.body.get("secret").is_some() {
+        return Err("the secret came back after create".into());
+    }
+    ws.patch(&format!("/settings/webhooks/{}", Uuid::new_v4()), json!({}))?
+        .refused(404, "not found")
+}
+
+/// One request the delivery case's listener took.
+struct Delivery {
+    head: String,
+    body: String,
+}
+
+impl Delivery {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then_some(value.trim())
+        })
+    }
+}
+
+/// Port 3989 on loopback, taking requests until `stop` is set and
+/// answering each with an empty 200.
+fn listen(
+    deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:3989")
+        .map_err(|e| format!("cannot listen on 127.0.0.1:3989: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            let complete = loop {
+                let Ok(n) = stream.read(&mut buf) else {
+                    break None;
+                };
+                if n == 0 {
+                    break None;
+                }
+                data.extend_from_slice(&buf[..n]);
+                let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&data[..end]).to_string();
+                let length = Delivery {
+                    head: head.clone(),
+                    body: String::new(),
+                }
+                .header("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    let body = String::from_utf8_lossy(&data[end + 4..end + 4 + length]);
+                    break Some(Delivery {
+                        head,
+                        body: body.to_string(),
+                    });
+                }
+            };
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            if let Some(delivery) = complete {
+                deliveries.lock().unwrap().push(delivery);
+            }
+        }
+    }))
+}
+
+/// A task created and then completed reaches a local webhook as
+/// task.created and task.completed, signed with the webhook's secret.
+fn webhook_delivery(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let deliveries = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen(deliveries.clone(), stop.clone())?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        let hook = ws.made(
+            "POST",
+            "/settings/webhooks",
+            json!({
+                "url": "http://127.0.0.1:3989/hook",
+                "events": ["task.created", "task.completed", "page.updated"],
+            }),
+        )?;
+        let hook_id = aquamarine_contract::id_of(&hook)?;
+        let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        let task = ws.create("/tasks", json!({ "title": "Water the beans" }))?;
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?
+            .ok()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while deliveries.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let mut events = Vec::new();
+        for delivery in deliveries.lock().unwrap().iter() {
+            events.push(check_delivery(delivery, &secret, &ws.account(), &task)?);
+        }
+        events.sort();
+        if events != ["task.completed", "task.created"] {
+            return Err(format!("webhook events: {events:?}"));
+        }
+        while std::time::Instant::now() < deadline {
+            let index = ws.get("/settings/webhooks")?;
+            let hooks = index.at("").as_array().cloned().unwrap_or_default();
+            let hook = hooks
+                .iter()
+                .find(|h| h["id"] == json!(hook_id))
+                .ok_or("the webhook is gone")?;
+            if hook["last_status"] == json!(200) && hook["last_delivered_at"].is_string() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err("last_status never became 200".into())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Checks one delivery against Rails' payload, headers and signature, and
+/// answers its event.
+fn check_delivery(
+    delivery: &Delivery,
+    secret: &str,
+    account: &str,
+    task: &str,
+) -> Result<String, String> {
+    use hmac::{Hmac, Mac};
+
+    if !delivery.head.starts_with("POST /hook HTTP/1.1") {
+        return Err(format!("request line: {:?}", delivery.head.lines().next()));
+    }
+    if delivery.header("content-type") != Some("application/json") {
+        return Err(format!(
+            "content type: {:?}",
+            delivery.header("content-type")
+        ));
+    }
+    let mut mac =
+        Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
+    mac.update(delivery.body.as_bytes());
+    let expected: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if delivery.header("x-aquamarine-signature") != Some(&format!("sha256={expected}")) {
+        return Err("the signature does not match the body".into());
+    }
+    let payload: Value =
+        serde_json::from_str(&delivery.body).map_err(|e| format!("payload: {e}"))?;
+    let keys: Vec<&String> = payload
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    let mut expected_keys = [
+        "account_id",
+        "event",
+        "record",
+        "record_id",
+        "record_type",
+        "sent_at",
+    ];
+    expected_keys.sort();
+    if keys != expected_keys {
+        return Err(format!("payload keys: {keys:?}"));
+    }
+    let event = payload["event"].as_str().unwrap_or_default().to_string();
+    if delivery.header("x-aquamarine-event") != Some(event.as_str()) {
+        return Err(format!(
+            "event header {:?} for {event}",
+            delivery.header("x-aquamarine-event")
+        ));
+    }
+    let sent_at = payload["sent_at"].as_str().unwrap_or_default();
+    if chrono::NaiveDateTime::parse_from_str(sent_at, "%Y-%m-%dT%H:%M:%SZ").is_err() {
+        return Err(format!("sent_at: {sent_at}"));
+    }
+    let record = &payload["record"];
+    let pairs = [
+        (&payload["account_id"], account),
+        (&payload["record_type"], "Task"),
+        (&payload["record_id"], task),
+        (&record["id"], task),
+        (&record["title"], "Water the beans"),
+    ];
+    for (got, want) in pairs {
+        if got != want {
+            return Err(format!("{event}: {got} is not {want}"));
+        }
+    }
+    if event == "task.completed" && record["status"] != "done" {
+        return Err(format!("task.completed status: {}", record["status"]));
+    }
+    Ok(event)
+}
+
 fn members(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let (_, ana, _, _) = env.identity("ana", Some("Ana"))?;
@@ -167,6 +419,29 @@ fn ask(env: &Env) -> Outcome {
     Ok(())
 }
 
+fn ask_key(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/settings/ask", json!({ "ai_api_key": "sk-first-9876" }))?
+        .ok()?;
+    let kept = ws.put(
+        "/settings/ask",
+        json!({ "ai_api_key": "", "ai_enabled": "1" }),
+    )?;
+    kept.same("/key_hint", json!("…9876"))?;
+    kept.same("/ai_enabled", json!(true))?;
+    let cleared = ws.patch(
+        "/settings/ask",
+        json!({ "ai_api_key": "sk-ignored-0000", "clear_key": "true" }),
+    )?;
+    cleared.same("/key_set", json!(false))?;
+    cleared.same("/key_hint", Value::Null)?;
+    ws.patch("/settings/ask", json!({ "ai_model": "claude opus!" }))?
+        .refused(422, "Ai model is invalid")?;
+    ws.patch("/settings/ask", json!({ "ai_model": "m".repeat(81) }))?
+        .refused(422, "Ai model is too long (maximum is 80 characters)")?;
+    ws.get("/settings/ask")?.same("/key_set", json!(false))
+}
+
 fn tags(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create(
@@ -202,6 +477,46 @@ fn tags(env: &Env) -> Outcome {
         return Err(format!("tags: {names:?}"));
     }
     Ok(())
+}
+
+fn tag_rename(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Sow seeds", "tags": ["garden", "beans"] }),
+    )?;
+    let index = ws.get("/settings/tags")?;
+    let id = |name: &str| {
+        index
+            .at("")
+            .as_array()
+            .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+            .and_then(|t| t["id"].as_str())
+            .map(str::to_string)
+            .ok_or(format!("no {name} tag"))
+    };
+    let (garden, beans) = (id("garden")?, id("beans")?);
+    let renamed = ws.put(
+        &format!("/settings/tags/{garden}"),
+        json!({ "name": "  Herb Garden " }),
+    )?;
+    renamed.status(200)?;
+    renamed.same("/name", json!("herb-garden"))?;
+    renamed.same("/uses", json!(1))?;
+    let beans_path = format!("/settings/tags/{beans}");
+    ws.patch(&beans_path, json!({ "name": "HERB garden" }))?
+        .refused(422, "Name has already been taken")?;
+    ws.patch(&beans_path, json!({ "name": " " }))?
+        .refused(422, "Name can't be blank")?;
+    ws.patch(&beans_path, json!({ "name": "b".repeat(41) }))?
+        .refused(422, "Name is too long (maximum is 40 characters)")?;
+    ws.patch(&beans_path, json!({ "color": "orange" }))?
+        .refused(422, "Color is not included in the list")?;
+    ws.patch(
+        &format!("/settings/tags/{}", Uuid::new_v4()),
+        json!({ "color": "blue" }),
+    )?
+    .refused(404, "not found")
 }
 
 fn import(env: &Env) -> Outcome {

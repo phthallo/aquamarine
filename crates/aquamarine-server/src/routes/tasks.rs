@@ -519,7 +519,11 @@ async fn save(
     task.prepare();
     task.validate()?;
     task.before_save(Some(&before.f));
-    changes.updated("Task", task.id);
+    if task.done() && task.f.status != before.f.status {
+        changes.finished("Task", task.id);
+    } else {
+        changes.updated("Task", task.id);
+    }
     if task.f == before.f {
         return Ok(task);
     }
@@ -720,6 +724,36 @@ async fn one(conn: &mut PgConnection, ws: &Ws, task: &Stored) -> Result<Task, sq
         .remove(0))
 }
 
+/// The task as a webhook payload carries it, in UTC; `None` once deleted.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let preferences: Value = sqlx::query_scalar("SELECT preferences FROM accounts WHERE id = $1")
+        .bind(account_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let ws = Ws {
+        account_id,
+        zone: Tz::UTC,
+        default_minutes: preferences::get(&preferences, "default_task_minutes")
+            .as_i64()
+            .unwrap_or(30),
+    };
+    let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM tasks WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let task = one(conn, &ws, &Stored::from(&row)?).await?;
+    Ok(Some(
+        serde_json::to_string(&task).expect("a task serializes"),
+    ))
+}
+
 /// The local day `date` in `zone`, as `scheduled_on` bounds it: midnight to
 /// the last microsecond.
 fn day_range(date: NaiveDate, zone: Tz) -> (NaiveDateTime, NaiveDateTime) {
@@ -820,8 +854,9 @@ async fn create(
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(body)))
 }
 
@@ -840,8 +875,9 @@ async fn update(
     let tag_names = task.assign(&params, &mut tx, &ws).await?;
     let task = save(&mut tx, &mut changes, &ws, &before, task, tag_names).await?;
     let body = one(&mut tx, &ws, &task).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(body))
 }
 
@@ -855,8 +891,9 @@ async fn destroy(
     let task = find(&mut tx, &ws, &id).await?;
     let mut changes = Changes::new(ws.account_id);
     destroy_task(&mut tx, &mut changes, task.id).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -897,8 +934,9 @@ async fn act(
         }
     };
     let body = one(&mut tx, &ws, &task).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(body))
 }
 
@@ -1006,8 +1044,9 @@ async fn reorder(
         }
         save(&mut tx, &mut changes, &ws, &current, task, None).await?;
     }
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1047,8 +1086,9 @@ async fn autoplan(
         to,
     )
     .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(json!({
         "date": from.to_string(),
         "from": from.to_string(),

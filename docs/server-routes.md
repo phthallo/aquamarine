@@ -56,11 +56,12 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
   and times are not compared. Each case also makes explicit value assertions.
 
-Current results: Rails passes 105 of 105. Rust passes 33 of 105: the
+Current results: Rails passes 122 of 122. Rust passes 66 of 122: the
 `auth` cases that need only `GET /me`, `/projects` and `/tasks`,
 `workspace/me-show`, `workspace/me-tag-colors-need-read-tags`, every
-`projects/` case and every `tasks/` case except `tasks/captures-create` and
-`tasks/parse` (unit 6).
+`projects/` and `routines/` case, every `tasks/` case except
+`tasks/captures-create` and `tasks/parse` (unit 6), every `pages/` case
+except the publication ones (unit 8), and the unit 11 `settings/` cases.
 
 ## Side effects to port with the routes
 
@@ -80,7 +81,11 @@ Callbacks that fire when a record is written, whichever route writes it:
   (`task.created`, `task.updated`, `task.completed`) and Page
   (`page.updated`) map to an event name, so only those enqueue
   `DeliverWebhookJob`, which posts to the webhook URL with Faraday and
-  retries up to 4 times. Webhook routes themselves send nothing.
+  retries up to 4 times. Webhook routes themselves send nothing. In Rust,
+  `Changes::save` returns the events for the rows it wrote and the route
+  sends them after commit; `crates/aquamarine-server/src/webhooks.rs`
+  delivers them (see unit 11). Rust also sends `routine_run.finished` and
+  `focus_session.finished`, which Rails never does.
 - Provider push. `Synced` (Task, Project, CalendarEvent) enqueues
   `Integrations::PushJob` after commit, only when the workspace has a
   connected provider. It calls Todoist, Slack or Google.
@@ -190,10 +195,6 @@ and enqueue `Integrations::PushJob` when a provider is connected.
 
 Side effects not yet ported:
 
-- `DeliverWebhookJob` (`WebhookDispatcher`) for `task.created`,
-  `task.updated` and `task.completed`, including the next occurrence a
-  recurring task makes on completion and tasks moved by reorder or
-  autoplan. Deleting a task sends no event.
 - `Integrations::PushJob` (`Synced`) after each task create, update and
   destroy when the workspace has a connected provider, and for each
   calendar event a task destroy removes.
@@ -238,14 +239,6 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 - [x] POST /api/v1/pages/:id/favorite
 - [x] POST /api/v1/pages/:id/duplicate
 
-Side effects not yet ported:
-
-- `DeliverWebhookJob` for `page.updated`, which Rails enqueues for every page
-  "updated" change row: update, archive (and each child it moves), restore,
-  favorite, the body fill on duplicate, and the publication takedown or
-  revival on archive and restore. Creates send no webhook. The change rows
-  themselves are written.
-
 ### Unit 8: Publications and publishing domains (API)
 
 Cases: `pages/publication-check`, `pages/publication-publish-show-update`,
@@ -280,7 +273,9 @@ Cases: `routines/create`, `routines/refused`, `routines/update`,
 record changes; step runs do not. Rails sends no webhook for them because
 `RoutineRun` is not in `ChangeBroadcaster::STREAMED`, so
 `routine_run.finished` never fires although webhooks can subscribe to it.
-That is a bug the Rust port fixes rather than copies.
+That is a bug the Rust port fixes rather than copies: Rust sends it whenever
+a run is saved as finished (`advance` past the last step, or `advance` on a
+run with no current step). Abandoning sends nothing.
 
 - [x] GET /api/v1/routines
 - [x] GET /api/v1/routines/:id
@@ -295,14 +290,6 @@ That is a bug the Rust port fixes rather than copies.
 - [x] POST /api/v1/routines/:routine_id/runs/:id/defer
 - [x] POST /api/v1/routines/:routine_id/runs/:id/abandon
 
-Side effects not yet ported:
-
-- `DeliverWebhookJob` for `routine_run.finished`, which Rails never sends.
-  The Rust webhook dispatch must send it whenever a run is saved as
-  finished: `advance` past the last step, or `advance` on a run with no
-  current step (Rails' `complete_current!` finishes any such run, even an
-  abandoned or finished one). Abandoning sends nothing.
-
 ### Unit 10: Calendar, focus sessions and notifications
 
 Cases: `calendar/show`, `calendar/events-index-by-extension`,
@@ -313,6 +300,13 @@ Cases: `calendar/show`, `calendar/events-index-by-extension`,
 Calendar event writes record changes and enqueue `Integrations::PushJob`
 (Google Calendar) when connected. Focus sessions and notifications record
 changes only.
+
+Rails never sends `focus_session.finished` (FocusSession is not in
+`ChangeBroadcaster::STREAMED`). The Rust port fixes this: when a save sets
+`ended_at`, call `changes.finished("FocusSession", id)` instead of
+`changes.updated`, then send the events `Changes::save` returns after commit.
+`webhooks::event_name` already maps it; `webhooks.rs` needs a record
+serializer for FocusSession (the payload's `record` is `null` until then).
 
 - [ ] GET /api/v1/calendar
 - [ ] GET /api/v1/calendar_events
@@ -331,19 +325,51 @@ changes only.
 
 ### Unit 11: Tags, webhooks and Ask settings
 
-Cases: `settings/tags`, `settings/webhooks`, `settings/ask`. Webhook routes
-only store the webhook; delivery happens from the record callbacks described
-above.
+Cases: `settings/tags`, `settings/tags-rename-and-refusals`,
+`settings/webhooks`, `settings/webhooks-refusals`,
+`settings/webhooks-delivery`, `settings/ask`,
+`settings/ask-key-kept-and-cleared`. Webhook routes only store the webhook;
+delivery happens from the record callbacks described above.
 
-- [ ] GET /api/v1/settings/tags
-- [ ] PATCH /api/v1/settings/tags/:id
-- [ ] DELETE /api/v1/settings/tags/:id
-- [ ] GET /api/v1/settings/webhooks
-- [ ] POST /api/v1/settings/webhooks
-- [ ] PATCH /api/v1/settings/webhooks/:id
-- [ ] DELETE /api/v1/settings/webhooks/:id
-- [ ] GET /api/v1/settings/ask
-- [ ] PATCH /api/v1/settings/ask
+- [x] GET /api/v1/settings/tags
+- [x] PATCH and PUT /api/v1/settings/tags/:id
+- [x] DELETE /api/v1/settings/tags/:id
+- [x] GET /api/v1/settings/webhooks
+- [x] POST /api/v1/settings/webhooks
+- [x] PATCH and PUT /api/v1/settings/webhooks/:id
+- [x] DELETE /api/v1/settings/webhooks/:id
+- [x] GET /api/v1/settings/ask
+- [x] PATCH and PUT /api/v1/settings/ask
+
+Delivery (`webhooks.rs`) matches `DeliverWebhookJob`: the same body, key
+order, `Content-Type`, `X-Aquamarine-Event` and
+`X-Aquamarine-Signature: sha256=<hex HMAC-SHA256 of the body>`, no
+redirects followed, 60 second timeouts, and up to 4 attempts on transport
+errors with `polynomially_longer` waits. The record is read when the attempt
+runs and `last_delivered_at` and `last_status` are saved after any answer.
+Differences from Rails:
+
+- Deliveries are tokio tasks, so a restart loses the ones still pending.
+- Rails posts webhooks to any address. Rust applies `OutboundUrl`'s blocked
+  ranges and pins the resolved addresses, unless
+  `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` is true.
+- The User-Agent is `Aquamarine`, and no proxy is used.
+
+`settings/webhooks-delivery` listens on 127.0.0.1:3989. Rails' test
+environment uses the `:test` job adapter, so run Rails with
+`RUBYOPT=-r<file>`, where the file holds:
+
+```
+require "active_support/lazy_load_hooks"
+ActiveSupport.on_load(:after_initialize) { DeliverWebhookJob.queue_adapter = :async }
+```
+
+Run Rust with `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` for that case, and with
+`AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
+`AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` set to
+`aquamarine-test-key-not-for-production` (Rails' test fallback) for the
+`settings/ask` cases. The Ask key is read and written with
+ActiveRecord encryption (`encryption.rs`).
 
 ### Unit 12: Members, invitations, export and import
 

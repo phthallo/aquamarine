@@ -12,12 +12,14 @@ use tower_http::trace::TraceLayer;
 
 pub mod auth;
 mod changes;
+mod encryption;
 mod error;
 mod params;
 mod preferences;
 mod routes;
 mod tags;
 mod time;
+mod webhooks;
 mod zones;
 
 pub use error::ApiError;
@@ -35,6 +37,9 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
         .merge(routes::routines::router())
+        .merge(routes::settings_tags::router())
+        .merge(routes::settings_webhooks::router())
+        .merge(routes::settings_ask::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);

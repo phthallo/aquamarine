@@ -293,8 +293,9 @@ async fn create(
     let project = Stored::from(&row)?;
     let mut changes = Changes::new(ctx.account.id);
     changes.created("Project", project.id);
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
 }
 
@@ -311,8 +312,9 @@ async fn update(
     project.assign(&params, &mut tx, ctx.account.id).await?;
     let mut changes = Changes::new(ctx.account.id);
     let project = save(&mut tx, &mut changes, &before, project).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(project.json(ctx.zone)))
 }
 
@@ -334,8 +336,9 @@ async fn destroy(
         .await?;
     let mut changes = Changes::new(ctx.account.id);
     changes.deleted("Project", project.id);
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -367,8 +370,9 @@ async fn set_archived(
     project.archived_at = archived_at;
     let mut changes = Changes::new(ctx.account.id);
     let project = save(&mut tx, &mut changes, &before, project).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(project.json(ctx.zone)))
 }
 
@@ -402,8 +406,9 @@ async fn reorder(
         project.position = i32::try_from(position).unwrap_or(i32::MAX);
         save(&mut tx, &mut changes, &before, project).await?;
     }
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 

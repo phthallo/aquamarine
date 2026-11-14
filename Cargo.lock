@@ -169,6 +169,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "hmac",
  "serde_json",
  "sha2",
  "sqlx",
@@ -252,12 +253,16 @@ dependencies = [
 name = "aquamarine-server"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "aquamarine-core",
  "axum",
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "flate2",
  "form_urlencoded",
+ "getrandom 0.2.17",
+ "hmac",
  "regex",
  "serde_json",
  "sha2",
@@ -266,6 +271,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "uuid",
 ]
 

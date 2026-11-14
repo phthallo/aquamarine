@@ -844,10 +844,11 @@ async fn create(
         &edits,
     )
     .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let routine = find(&mut tx, ctx.account.id, &id.to_string()).await?;
     let json = one(&mut tx, ctx.zone, &routine).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(json)))
 }
 
@@ -874,10 +875,11 @@ async fn update(
         &edits,
     )
     .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let routine = find(&mut tx, ctx.account.id, &id).await?;
     let json = one(&mut tx, ctx.zone, &routine).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(json))
 }
 
@@ -919,8 +921,9 @@ async fn destroy(
         .bind(routine.id)
         .execute(&mut *tx)
         .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -960,10 +963,11 @@ async fn set_archived(
         &[],
     )
     .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let routine = find(&mut tx, ctx.account.id, &id).await?;
     let json = one(&mut tx, ctx.zone, &routine).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(json))
 }
 
@@ -1106,6 +1110,22 @@ fn current(run: &Run, steps: &[StepRun]) -> Option<usize> {
     }
 }
 
+/// The run as a webhook payload carries it, in UTC; `None` once deleted.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let found: Option<Uuid> = sqlx::query_scalar("SELECT id FROM routine_runs WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if found.is_none() {
+        return Ok(None);
+    }
+    let run = run_json(conn, Tz::UTC, id).await?;
+    Ok(Some(serde_json::to_string(&run).expect("a run serializes")))
+}
+
 /// The run as the API answers it.
 async fn run_json(conn: &mut PgConnection, zone: Tz, run_id: Uuid) -> Result<RunJson, ApiError> {
     let row = sqlx::query(&format!(
@@ -1182,18 +1202,15 @@ async fn start_run(
     } else {
         None
     };
+    let mut changes = Changes::new(ctx.account.id);
     let run_id = match running_run(&mut tx, routine.id).await? {
         Some(run_id) => run_id,
-        None => {
-            let mut changes = Changes::new(ctx.account.id);
-            let run_id =
-                start(&mut tx, &mut changes, ctx.account.id, routine.id, finish_by).await?;
-            changes.save(&mut tx).await?;
-            run_id
-        }
+        None => start(&mut tx, &mut changes, ctx.account.id, routine.id, finish_by).await?,
     };
+    let events = changes.save(&mut tx).await?;
     let json = run_json(&mut tx, ctx.zone, run_id).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok((StatusCode::CREATED, Json(json)))
 }
 
@@ -1281,9 +1298,10 @@ async fn act(
         Action::Defer => defer_current(&mut tx, &run).await?,
         Action::Abandon => abandon_run(&mut tx, &mut changes, &run).await?,
     }
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let json = run_json(&mut tx, ctx.zone, run.id).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(Json(json))
 }
 
@@ -1435,7 +1453,7 @@ async fn finish(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    changes.updated("RoutineRun", run_id);
+    changes.finished("RoutineRun", run_id);
     Ok(())
 }
 

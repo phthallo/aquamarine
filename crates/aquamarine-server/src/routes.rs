@@ -13,6 +13,9 @@ use crate::{ApiError, AppState, preferences};
 pub mod pages;
 pub mod projects;
 pub mod routines;
+pub mod settings_ask;
+pub mod settings_tags;
+pub mod settings_webhooks;
 pub mod tasks;
 
 /// Rails' `/up`: the process answers.

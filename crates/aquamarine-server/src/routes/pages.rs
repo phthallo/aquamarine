@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::{self, Params};
+use crate::params::{self, Params, boolean};
+use crate::webhooks::Events;
 use crate::{ApiError, AppState, tags, time};
 
 mod text;
@@ -306,21 +307,6 @@ async fn serialize(conn: &mut PgConnection, page: &PageRow, zone: Tz) -> Result<
     Ok(serialize_all(conn, std::slice::from_ref(page), zone, false)
         .await?
         .remove(0))
-}
-
-/// ActiveModel's boolean cast; `None` for null and "".
-fn boolean(value: &Value) -> Option<bool> {
-    match value {
-        Value::Null => None,
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => Some(n.as_f64() != Some(0.0)),
-        Value::String(s) if s.is_empty() => None,
-        Value::String(s) => Some(!matches!(
-            s.as_str(),
-            "0" | "f" | "F" | "false" | "FALSE" | "off" | "OFF"
-        )),
-        _ => Some(true),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -706,11 +692,26 @@ async fn refresh_links(
 
 /// `Tracked#announce_change`, which a publication's commit sends for its
 /// page after the page's own change row.
-async fn announce(conn: &mut PgConnection, account: Uuid, page: Uuid) -> Result<(), ApiError> {
+async fn announce(conn: &mut PgConnection, account: Uuid, page: Uuid) -> Result<Events, ApiError> {
     let mut changes = Changes::new(account);
     changes.updated("Page", page);
-    changes.save(conn).await?;
-    Ok(())
+    Ok(changes.save(conn).await?)
+}
+
+/// The page as a webhook payload carries it, in UTC; `None` once deleted.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let Some(row) = sqlx::query(&format!("SELECT {COLUMNS} FROM pages WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let page = serialize(conn, &PageRow::from_row(&row)?, Tz::UTC).await?;
+    Ok(Some(page.to_string()))
 }
 
 // ---------------------------------------------------------------------------
@@ -834,9 +835,10 @@ async fn create(
     let mut save = Save::create(PageRow::new());
     save.assign(&mut tx, account, &params, true).await?;
     let page = save.run(&mut tx, account, &mut changes).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::CREATED, out))
 }
 
@@ -855,9 +857,10 @@ async fn update(
     let mut save = Save::update(page);
     save.assign(&mut tx, account, &params, false).await?;
     let page = save.run(&mut tx, account, &mut changes).await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
 
@@ -920,9 +923,10 @@ async fn daily(ctx: PageCtx, State(state): State<AppState>) -> Result<Response, 
             (page, true)
         }
     };
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let mut out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     out["created"] = json!(created);
     let status = if created {
         StatusCode::CREATED
@@ -1088,7 +1092,7 @@ async fn archive(
         p.archived_at = Some(stamp)
     })
     .await?;
-    changes.save(&mut tx).await?;
+    let mut events = changes.save(&mut tx).await?;
     if let Some(publication) = publication
         && publication.taken_down_at.is_none()
     {
@@ -1107,10 +1111,11 @@ async fn archive(
         .bind(stamp)
         .execute(&mut *tx)
         .await?;
-        announce(&mut tx, account, page.id).await?;
+        events.extend(announce(&mut tx, account, page.id).await?);
     }
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
 
@@ -1129,7 +1134,7 @@ async fn restore(
         p.archived_at = None
     })
     .await?;
-    changes.save(&mut tx).await?;
+    let mut events = changes.save(&mut tx).await?;
     if let Some(publication) = publication_of(&mut tx, page.id).await?
         && publication.takedown_reason.as_deref() == Some("archived")
     {
@@ -1159,11 +1164,12 @@ async fn restore(
             .bind(stamp)
             .execute(&mut *tx)
             .await?;
-            announce(&mut tx, account, page.id).await?;
+            events.extend(announce(&mut tx, account, page.id).await?);
         }
     }
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
 
@@ -1181,9 +1187,10 @@ async fn favorite(
         p.favorite = !p.favorite
     })
     .await?;
-    changes.save(&mut tx).await?;
+    let events = changes.save(&mut tx).await?;
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
 
@@ -1216,12 +1223,13 @@ async fn duplicate(
     // logs its own change.
     let mut changes = Changes::new(account);
     let copy = save.run(&mut tx, account, &mut changes).await?;
-    changes.save(&mut tx).await?;
+    let mut events = changes.save(&mut tx).await?;
     let rendered = original.rendered_body(original.display_title(), time::today(ctx.zone));
     let mut changes = Changes::new(account);
     let copy = set(&mut tx, account, &mut changes, copy, |c| c.body = rendered).await?;
-    changes.save(&mut tx).await?;
+    events.extend(changes.save(&mut tx).await?);
     let out = serialize(&mut tx, &copy, ctx.zone).await?;
     tx.commit().await?;
+    events.send(&state.pool);
     Ok(json_response(StatusCode::CREATED, out))
 }

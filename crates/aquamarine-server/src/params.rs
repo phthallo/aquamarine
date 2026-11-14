@@ -158,6 +158,22 @@ pub fn integer(value: &Value) -> Option<i64> {
     }
 }
 
+/// What a boolean column holds for a value (`ActiveModel::Type::Boolean`);
+/// `None` for null and "".
+pub fn boolean(value: &Value) -> Option<bool> {
+    match value {
+        Value::Null => None,
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => Some(n.as_f64() != Some(0.0)),
+        Value::String(s) if s.is_empty() => None,
+        Value::String(s) => Some(!matches!(
+            s.as_str(),
+            "0" | "f" | "F" | "false" | "FALSE" | "off" | "OFF"
+        )),
+        _ => Some(true),
+    }
+}
+
 /// The number `validates numericality:` reads from the value as sent, or
 /// `None` when it is not one.
 pub fn number(value: &Value) -> Option<f64> {
