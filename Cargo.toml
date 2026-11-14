@@ -12,6 +12,16 @@ publish = false
 # Fewer codegen units per crate keeps the build within the machine's memory.
 codegen-units = 4
 
+# The web build (script/web-build.sh). Fat LTO peaks at 6.4 GB in one rustc,
+# inside rcheck's 10 GB (docs/rewrite/performance-baseline.md). panic=abort
+# is not set because wasm32-unknown-unknown already aborts on panic.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 16
+debug = 0
+
 # Slint master at 8579142 (2026-11-12, last green CI run), for compile-time
 # fixes not yet released. The crate manifests require its version, =1.20.0.
 [patch.crates-io]

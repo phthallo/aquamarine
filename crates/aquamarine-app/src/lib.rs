@@ -8,7 +8,10 @@ pub mod api;
 pub mod browser;
 mod capture;
 mod drops;
+#[cfg(not(target_arch = "wasm32"))]
 mod extensions;
+#[cfg(target_arch = "wasm32")]
+use platform::extensions;
 pub mod fields;
 mod gate;
 pub mod keychain;
@@ -19,6 +22,7 @@ mod notifications;
 mod onboarding;
 mod palette;
 pub mod picker;
+pub mod platform;
 mod publish;
 pub mod route;
 mod screens;
@@ -44,34 +48,22 @@ use aquamarine_kit::theme::{self, Accent, Density, Panels, Preferences, SchemePr
 use serde_json::{Map, Value};
 use slint::ComponentHandle;
 
-use crate::api::{Api, Backend, Http};
-use crate::browser::{Browser, SystemBrowser};
-use crate::keychain::{Keychain, SystemKeychain};
+use crate::api::{Api, Backend};
+use crate::browser::Browser;
+use crate::keychain::Keychain;
 use crate::keys::AppKeys;
-use crate::picker::{Picker, SystemPicker};
+use crate::picker::Picker;
 use crate::storage::{AppStorage, Files};
 
-pub type AppStore = Store<AppStorage, Api, AppKeys, SystemClock>;
+pub(crate) use crate::platform::off_thread;
 
-/// Runs blocking `call` on a thread, so the window stays responsive while
-/// it waits. `None` when the thread panicked.
-pub(crate) async fn off_thread<R: Send + 'static>(
-    call: impl FnOnce() -> R + Send + 'static,
-) -> Option<R> {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(call());
-    });
-    rx.await.ok()
-}
+pub type AppStore = Store<AppStorage, Api, AppKeys, SystemClock>;
 
 pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now_ms(&self) -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64)
+        platform::now_ms()
     }
 }
 
@@ -90,27 +82,18 @@ pub struct Config {
 impl Config {
     /// This device: the system keychain, HTTP, and the data folder of the
     /// app identifier `app.aquamarine.desktop`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn system() -> Config {
         Config {
-            data_dir: data_dir().join("app.aquamarine.desktop").join("store"),
-            backend: Rc::new(Http::new()),
-            keychain: Arc::new(SystemKeychain),
-            browser: Rc::new(SystemBrowser),
-            picker: Rc::new(SystemPicker),
+            data_dir: platform::data_dir()
+                .join("app.aquamarine.desktop")
+                .join("store"),
+            backend: Rc::new(platform::Http::new()),
+            keychain: Arc::new(platform::SystemKeychain),
+            browser: Rc::new(platform::SystemBrowser),
+            picker: Rc::new(platform::SystemPicker),
             os: Os::current(),
         }
-    }
-}
-
-fn data_dir() -> PathBuf {
-    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let home = env("HOME").unwrap_or_default();
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support")
-    } else if cfg!(windows) {
-        env("APPDATA").unwrap_or(home)
-    } else {
-        env("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"))
     }
 }
 
@@ -194,6 +177,7 @@ pub(crate) struct AppState {
     gate: RefCell<gate::Gate>,
     shell: shell::Shell,
     onboarding: onboarding::Onboarding,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     extensions: extensions::Extensions,
 }
 

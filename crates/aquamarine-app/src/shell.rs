@@ -316,6 +316,7 @@ fn open_pages(state: &Rc<AppState>, window: &AppWindow) {
 
 impl Shell {
     /// What the main view shows.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn route(&self) -> Route {
         self.route.borrow().clone()
     }

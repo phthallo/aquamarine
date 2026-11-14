@@ -197,6 +197,7 @@ dependencies = [
  "i-slint-compiler",
  "i-slint-core",
  "image",
+ "js-sys",
  "keyring",
  "rfd",
  "serde",
@@ -204,6 +205,9 @@ dependencies = [
  "slint",
  "slint-build",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "zeroize",
  "zip",
 ]
@@ -330,6 +334,18 @@ dependencies = [
  "uuid",
  "webauthn-rs-core",
  "zip",
+]
+
+[[package]]
+name = "aquamarine-web"
+version = "0.1.0"
+dependencies = [
+ "aquamarine-app",
+ "aquamarine-kit",
+ "serde_json",
+ "slint",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

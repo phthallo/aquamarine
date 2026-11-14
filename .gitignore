@@ -19,6 +19,7 @@
 .env.*
 !.env.example
 /clients/extension/dist
+/clients/web/dist
 /screenshots/*.png
 /.claude/worktrees
 /target

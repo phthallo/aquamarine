@@ -267,6 +267,7 @@ fn set_tray(state: &AppState) {
 }
 
 /// An extension started, stopped, or drew a widget again.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn extensions_changed(state: &Rc<AppState>) {
     set_tray(state);
     render(state);

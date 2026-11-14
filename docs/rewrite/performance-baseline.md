@@ -292,6 +292,103 @@ presses a second for 5 s (150 presses), with the virtual keyboard.
   affects the whole machine.
 - The server was not measured again; the 2026-11-11 table above stands.
 
+### Web build (measured 2026-11-13)
+
+Unit W2 of `docs/web-build-plan.md`: the whole `aquamarine-app` built for
+wasm32 by `script/web-build.sh` (profile `web`: `opt-level = "z"`, no LTO,
+16 codegen units, one cargo job), then wasm-bindgen 0.2.130 and binaryen
+133 `wasm-opt -Oz`. Slint master 85791422 (1.20.0), Rust 1.95.0. Built
+once with FemtoVG (WebGL) and once with the software renderer (2D canvas);
+everything else the same. The web backends are still stubs (W3 to W7), so
+the page shows the gate's "Connect to your server" step. No start fonts are
+loaded yet (W7). KiB = 1024 bytes, gzip `-9`, brotli `-q 11`.
+
+| | FemtoVG | Software |
+|---|---|---|
+| wasm, raw / gzip / brotli | 15481.8 / 5220.6 / 3534.4 KiB | 15542.6 / 5206.0 / 3503.9 KiB |
+| JS glue, raw / gzip / brotli | 98.5 / 14.1 / 11.9 KiB | 67.4 / 10.5 / 8.9 KiB |
+| **Total, raw / gzip / brotli** | **15580.3 / 5234.7 / 3546.4 KiB** | **15610.0 / 5216.5 / 3512.8 KiB** |
+| wasm before `wasm-opt` | 34304.8 KiB | 34319.2 KiB |
+| Build wall time | 17 min 48 s (every dependency built for the profile, then 1 min 18 s of wasm-bindgen, wasm-opt and compression) | 11 min 49 s (Slint crates and the app rebuilt; dependencies reused) |
+| Build peak RSS (`/usr/bin/time -v`, largest process) | 6.45 GiB | 6.35 GiB |
+| First frame, median of 5 (ms from navigation start) | 493 (runs: 640, 734, 433, 459, 493) | 322 (runs: 324, 329, 320, 322, 318) |
+| wasm fetched, median | 110 ms | 106 ms |
+| Rust `start()` entered, median | 248 ms | 257 ms |
+| App window created, median | 273 ms | 262 ms |
+| wasm fetched to first frame | 383 ms | 216 ms |
+
+First frame: five fresh headless Firefox 151 launches each (empty profile,
+1280 x 800 viewport), served from 127.0.0.1 with brotli, with a fake boot
+JSON and a dummy token. FemtoVG's frame is Slint's `AfterRendering`
+notifier; the software renderer has no notifier, so the page marks the
+first `putImageData` on the canvas, which is when that frame is drawn. Both
+renders were checked by screenshot. FemtoVG's extra time is the WebGL
+context and its first frame's setup; the spike saw the same (its first frame
+came 85 ms after `start()`, here 245 ms).
+
+- The size target (1.5 MiB brotli, 2 MiB gzip) is missed by 2.3x brotli
+  and 2.6x gzip, inside the plan's estimate (2.5 to 4.5 MiB brotli). The
+  renderer barely matters: FemtoVG adds 33 KiB brotli. The app's own
+  generated code is most of the module (the spike's floor with Slint,
+  FemtoVG and Inter was 1002 KiB brotli).
+- Build memory fits: 6.45 GiB against rcheck's 10 GB cap, so thin LTO can
+  be tried as the next size lever.
+- First frame from wasm download: software 216 ms meets the spike's
+  300 ms target; FemtoVG 383 ms misses it.
+
+### Web build: owner decisions and size levers (2026-11-14)
+
+The owner chose the software renderer, and a size target of about 3 MiB
+brotli for now, to be set from the LTO measurement below: the measured
+result rounded up to the next 0.25 MiB. FemtoVG is no longer built for the
+web. Each build below is the software renderer through the rcheck web
+variant, one cargo job, on top of `feat/rust-slint` at 5395b7f.
+
+| `[profile.web]` | Total raw / gzip / brotli | wasm before `wasm-opt` | Wall time | Peak RSS |
+|---|---|---|---|---|
+| No LTO (2026-11-13, above) | 15610.0 / 5216.5 / 3512.8 KiB | 34319.2 KiB | 11 min 49 s | 6.35 GiB |
+| `lto = "thin"` | 15047.8 / 5028.3 / 3442.7 KiB | 31879.6 KiB | 17 min 24 s | 6.35 GiB |
+| thin + `panic = "abort"` | 15049.3 / 5028.6 / 3445.4 KiB | 31881.8 KiB | 14 min 57 s | 6.36 GiB |
+| **`lto = "fat"`** | **14007.5 / 4813.1 / 3251.4 KiB** | 22353.1 KiB | 17 min 8 s | 6.35 GiB |
+
+- `panic = "abort"` changes nothing: wasm32-unknown-unknown already aborts
+  on panic (`rustc --print cfg`). The 2.7 KiB difference is the scale
+  factor fix below, which landed in that build. The profile does not set it.
+- Fat LTO saves 261 KiB brotli (7.4%) against no LTO, and its peak memory
+  is the same as without LTO, so the web profile now uses it. The peak is
+  the largest single process, from `/usr/bin/time -v`.
+- Size target: 3251.4 KiB is 3.18 MiB brotli, so the target is **3.25 MiB
+  brotli** for the first screen (wasm and JS glue; W7 adds the start fonts
+  to the same budget). gzip, for clients without brotli, is 4.70 MiB.
+
+First frame and frame cost on the fat LTO build, same method as above
+(five fresh headless Firefox 151 launches, medians). The 2x case sets
+Firefox's `layout.css.devPixelsPerPx` to 2, so the canvas really is
+2560 x 1600 device pixels; Puppeteer's `deviceScaleFactor` emulation was
+not used, because Firefox then reports devicePixelRatio 2 but sizes the
+canvas at 1x. "Frame CPU" is the main-thread time of one animation frame
+callback (layout, rasterization and `putImageData`), measured by wrapping
+`requestAnimationFrame`. "Full redraw" is the median of ten viewport
+resizes by one pixel, each of which repaints the whole window.
+
+| Viewport | Device pixels | First frame | wasm fetched to first frame | First frame CPU | Full redraw CPU |
+|---|---|---|---|---|---|
+| 1280 x 800, 1x | 1.0 M | 329 ms | 212 ms | 32 ms | 31 ms |
+| 1280 x 800, 2x | 4.1 M | 484 ms | 371 ms | 112 ms | 114 ms |
+| 2560 x 1440, 1x | 3.7 M | 421 ms | 311 ms | 102 ms | 101 ms |
+
+- A full repaint costs about 28 ms per million device pixels, so on a 2x
+  laptop or a 1440p screen it takes 100 to 115 ms, under 10 frames per
+  second for anything that repaints the whole window (resizing, switching
+  screens). Small changes repaint only their region: the caret blink
+  covers 379 x 41 pixels at 1x.
+- The 300 ms first-frame target (from wasm downloaded) holds at 1x only.
+- Slint's winit backend did not resize the window after the scale factor
+  changed at creation, so at devicePixelRatio 2 the software renderer got a
+  buffer half the window's size and panicked on the first frame.
+  `crates/aquamarine-web` now sets the scale factor before sizing the
+  window, and installs a panic hook that logs the message to the console.
+
 ## Targets
 
 The targets are checked at the end of every later phase, against the
@@ -306,4 +403,4 @@ baselines in this table.
 | Scrolling 500 tasks, Down held at 30 per second | p90 40 to 69 ms press to frame, longest gap 166 to 667 ms, no blank rows seen | Focus reaches row 500; press to next changed frame p90 under 33 ms; no gap between changed frames over 50 ms; no blank rows |
 | Server idle PSS, with the job runner | 362 MB | Under 60 MB for the axum process including its job runner |
 | Server PSS after the request load above | 547 MB | Under 100 MB |
-| Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 1.5 MiB brotli and at most 2 MiB gzip: wasm, JS glue and any font the first screen needs (from `docs/rewrite/spikes/web.md`). The CI build reports the brotli size and fails over the target. |
+| Web app, download for the first screen | 604 KiB gzipped (SolidJS) | At most 3.25 MiB brotli: wasm, JS glue and any font the first screen needs (owner, 2026-11-14, from the fat LTO build above; was 1.5 MiB brotli and 2 MiB gzip from `docs/rewrite/spikes/web.md`). The CI build reports the brotli size and fails over the target. |

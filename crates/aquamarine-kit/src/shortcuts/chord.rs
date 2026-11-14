@@ -2,6 +2,7 @@
 //! resolved to the physical keys of one.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use slint::platform::Key as SlintKey;
 
@@ -19,7 +20,9 @@ impl Os {
     /// The platform this build runs on. iOS and iPadOS keyboards use the
     /// macOS modifiers; Android and other systems use the Linux ones.
     pub fn current() -> Os {
-        if cfg!(target_vendor = "apple") {
+        if let Some(os) = CURRENT.get() {
+            *os
+        } else if cfg!(target_vendor = "apple") {
             Os::Mac
         } else if cfg!(target_os = "windows") {
             Os::Windows
@@ -27,7 +30,16 @@ impl Os {
             Os::Linux
         }
     }
+
+    /// Makes `current` return `os`, for a build whose target does not name
+    /// the platform: the web build reads it from the browser. Only the
+    /// first call counts.
+    pub fn set_current(os: Os) {
+        let _ = CURRENT.set(os);
+    }
 }
+
+static CURRENT: OnceLock<Os> = OnceLock::new();
 
 /// Physical modifiers. `meta` is Command on macOS, the Windows key on
 /// Windows and Super on Linux.

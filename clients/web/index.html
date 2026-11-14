@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Aquamarine</title>
+<link rel="preload" href="@ASSETS@/aquamarine_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  #canvas { display: block; outline: none; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<!-- The server puts <script type="application/json" id="boot">{"server":…,"token":…,"account":…}</script> here. -->
+<script type="module">
+  import init from "@ASSETS@/aquamarine_web.js";
+  init({ module_or_path: "@ASSETS@/aquamarine_web_bg.wasm" }).catch((e) => {
+    // winit leaves start() by throwing once its event loop runs.
+    if (!String(e).includes("Using exceptions for control flow")) {
+      console.error(e);
+    }
+  });
+</script>
+</body>
+</html>

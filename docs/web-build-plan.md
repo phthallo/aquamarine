@@ -7,6 +7,18 @@ here was built. File and line references are to `feat/rust-slint` at
 (`~/.cache/aquamarine-cargo/registry/src/index.crates.io-*/`). The wasm
 spike (`docs/rewrite/spikes/web.md`) is the baseline for anything measured.
 
+## Decisions after W2 (owner, 2026-11-14)
+
+- Renderer: the software renderer (softbuffer into a 2D canvas) is the only
+  web renderer. FemtoVG is not built for the web. It drew its first frame
+  167 ms later than software and saved no size.
+- Size target: at most 3.25 MiB brotli for the first screen. That is the
+  fat LTO build's 3.18 MiB rounded up to the next 0.25 MiB
+  (`docs/rewrite/performance-baseline.md`, "Web build: owner decisions and
+  size levers"). It replaces the 1.5 MiB brotli and 2 MiB gzip target.
+- `[profile.web]` uses fat LTO: it peaks at 6.4 GB, the same as without
+  LTO, and saves 261 KiB brotli.
+
 ## 1. What does not compile or run on wasm32-unknown-unknown
 
 `aquamarine-core` already builds for wasm32 (rewrite doc, Phase 2) and needs
@@ -25,7 +37,7 @@ compile and then break.
 
 | Line | Dependency | On wasm | Web replacement |
 |---|---|---|---|
-| 12 | `slint` with `backend-winit`, `renderer-software`, `software-renderer-systemfonts` | Compiles. Software renderer draws through softbuffer into a 2D canvas, CPU raster on the main thread. No system fonts on the web. | `backend-winit` + `renderer-femtovg` (WebGL), as in the spike. Keep software as a measured alternative (unit W2). |
+| 12 | `slint` with `backend-winit`, `renderer-software`, `software-renderer-systemfonts` | Compiles. Software renderer draws through softbuffer into a 2D canvas, CPU raster on the main thread. No system fonts on the web. | `backend-winit` + `renderer-software`, without system fonts (decided after W2, see the top). |
 | 16 | `ureq 3` (default `rustls` + `ring`) | `ring` needs clang with a wasm32 C target; `std::net` sockets fail at run time. | `fetch` through `web-sys` + `wasm-bindgen-futures`. |
 | 19 | `chrono` `clock` | `Utc::now()` calls `SystemTime::now()` and panics (chrono `src/offset/utc.rs:95-99`); `Local` is fixed at UTC (`src/offset/local/mod.rs:33-57`). | Add chrono feature `wasmbind` on wasm: `Utc::now` reads `js_sys::Date`, `Local` uses the browser's offset. No code change. |
 | 21 | `keyring 3` | Compiles: every native store is behind a target cfg, so only the mock in-memory store is left. Silent data loss on reload. | Not built on wasm. IndexedDB + WebCrypto (below). |
@@ -109,7 +121,7 @@ keyring = { version = "3", features = [...] }
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-slint = { version = "=1.18.1", default-features = false, features = ["renderer-femtovg"] }
+slint = { version = "=1.18.1", default-features = false, features = ["renderer-software"] }
 chrono = { version = "0.4.45", default-features = false, features = ["wasmbind"] }
 wasm-bindgen = "=0.2.130"        # must equal the wasm-bindgen CLI
 wasm-bindgen-futures = "0.4.80"
@@ -183,7 +195,7 @@ Code:
   1. `wasm-opt -Oz` (spike: 1191 to 990 KiB brotli, -17%).
   2. `opt-level = "z"` vs `"s"`: measure both; `z` sometimes loses on
      generated code.
-  3. Thin LTO, if it fits in memory (below). Fat LTO is out.
+  3. LTO. Measured: thin -70 KiB brotli, fat -261 KiB, both at 6.4 GB.
   4. Fewer `if`/`for` sub-components in the UI. The live-preview spike found
      185 empty-root generated components (8.6 MB of Rust). This is the UI
      refactor already judged not worth it during the rewrite.
@@ -199,8 +211,8 @@ Code:
   - `CARGO_BUILD_JOBS=1` for the web build, so rustc gets one jobserver
     token and optimizes one codegen unit at a time.
   - `codegen-units = 16` (more, smaller LLVM modules). Do not use 1.
-  - `lto = false` first. Thin LTO only if W2 shows headroom. Fat LTO puts
-    the whole program in one LLVM module and will not fit in 10 GB.
+  - LTO: expected not to fit, but fat LTO peaked at 6.4 GB, the same as
+    without LTO, and is now used.
   - `opt-level = "z"`/`"s"` inline less than `3`, which also lowers memory.
   - `CARGO_INCREMENTAL=0`, `debug = 0`.
 - Separate target dir (`~/.cache/aquamarine-targets/web`). With `--target`,
@@ -221,10 +233,10 @@ Code:
   needed on web, leave it.
 - `SLINT_STYLE`: no Qt, so `fluent` on both targets; set it explicitly in
   `build.rs` only if the targets ever differ.
-- Renderer: FemtoVG (WebGL) vs software (softbuffer 2D canvas). FemtoVG is
-  what the spike measured. Software would match the desktop renders exactly
-  and drop glow/femtovg from the wasm, but it rasterizes on the main thread.
-  W2 builds both and compares size and keystroke latency on a note.
+- Renderer: software (softbuffer 2D canvas), decided after W2. It matches
+  the desktop renders and drops glow/femtovg from the wasm, but it
+  rasterizes on the main thread: a full repaint takes about 110 ms on a 2x
+  or 1440p screen.
 - Tools: wasm-bindgen CLI `0.2.130` (must equal the crate in `Cargo.lock`),
   binaryen `wasm-opt` 133. No wasm-pack; it adds nothing over the two CLIs
   and wants its own wasm-bindgen download.

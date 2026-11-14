@@ -9,24 +9,52 @@ publish.workspace = true
 [dependencies]
 aquamarine-core = { path = "../aquamarine-core" }
 aquamarine-kit = { path = "../aquamarine-kit" }
-aquamarine-ext = { path = "../aquamarine-ext" }
-slint = { version = "=1.20.0", default-features = false, features = ["compat-1-2", "std", "unstable-fontique-012", "backend-winit", "renderer-software", "software-renderer-systemfonts"] }
+slint = { version = "=1.20.0", default-features = false, features = ["compat-1-2", "std", "unstable-fontique-012", "backend-winit"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 futures-channel = "0.3.34"
-ureq = "3"
 # The device's date and time zone, for "today" and local clock times. Slint
 # already builds it.
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-# The system keychain, with the Tauri app's backends.
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # Clears the device key and recovery code from memory once dropped.
 zeroize = "1.9.1"
+# Reading Markdown zips to import and writing the Markdown export.
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# Target sections instead of a "web" feature, so `cargo check --workspace`
+# never unifies web features into the desktop build.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# QuickJS is C and needs a libc, which wasm32-unknown-unknown lacks.
+aquamarine-ext = { path = "../aquamarine-ext" }
+slint = { version = "=1.20.0", default-features = false, features = ["renderer-software", "software-renderer-systemfonts"] }
+ureq = "3"
+# The system keychain, with the Tauri app's backends.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 # System file and folder dialogs. On Linux, the XDG desktop portal through
 # libdbus loaded at run time, so no GTK and it works on Wayland.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
-# Reading Markdown zips to import and writing the Markdown export.
-zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Draws into a 2D canvas; no WebGL needed. No system fonts on the web.
+slint = { version = "=1.20.0", default-features = false, features = ["renderer-software"] }
+# `Utc::now` and `Local` from the browser's clock and time zone.
+chrono = { version = "0.4.45", default-features = false, features = ["wasmbind"] }
+# Must equal the wasm-bindgen CLI that script/web-build.sh runs.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = [
+  "Window", "Document", "Element", "HtmlCanvasElement", "HtmlAnchorElement",
+  "Location", "History", "PopStateEvent", "Navigator",
+  "Request", "RequestInit", "RequestMode", "Response", "Headers",
+  "AbortController", "AbortSignal",
+  "Crypto", "SubtleCrypto", "CryptoKey", "AesGcmParams",
+  "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbOpenDbRequest",
+  "IdbRequest", "IdbTransaction", "IdbTransactionMode",
+  "Blob", "BlobPropertyBag", "Url", "File", "FileList", "HtmlInputElement",
+] }
+# Picks files in the browser; no folders and no paths there.
+rfd = { version = "0.18", default-features = false }
 
 # The rpm, built by packaging/build.sh, which adds the staged files as assets.
 [package.metadata.generate-rpm]

@@ -16,8 +16,9 @@ use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::keychain::{KeychainError, MemoryKeychain};
+use crate::platform::device_timezone;
 use crate::storage::SESSION_SLOT;
-use crate::{AppState, AppWindow, GateState, GateStep, shell};
+use crate::{AppState, AppWindow, GateState, GateStep, off_thread, shell};
 
 /// The device name the server lists for this app's tokens.
 const DEVICE_NAME: &str = "Desktop app";
@@ -152,13 +153,10 @@ pub(crate) fn start(state: &Rc<AppState>) {
             }
         });
     let keychain = state.keychain.borrow().clone();
-    let (tx, rx) = futures_channel::oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(keychain.get(SESSION_SLOT));
-    });
+    let read = off_thread(move || keychain.get(SESSION_SLOT));
     let state = state.clone();
     state.clone().spawn(async move {
-        let read = rx.await.unwrap_or(Ok(None));
+        let read = read.await.unwrap_or(Ok(None));
         state.gate.borrow().hint.stop();
         session_read(&state, read);
     });
@@ -514,24 +512,6 @@ pub(crate) fn sign_out(state: &Rc<AppState>) {
     state.gate.borrow_mut().token.clear();
     state.keys.forget();
     sign_in_step(state);
-}
-
-/// The IANA name of this device's timezone, or "UTC".
-fn device_timezone() -> String {
-    if let Ok(tz) = std::env::var("TZ")
-        && tz.contains('/')
-    {
-        return tz.trim_start_matches(':').to_string();
-    }
-    std::fs::read_link("/etc/localtime")
-        .ok()
-        .and_then(|target| {
-            let target = target.to_string_lossy().into_owned();
-            target
-                .split_once("zoneinfo/")
-                .map(|(_, name)| name.to_string())
-        })
-        .unwrap_or_else(|| "UTC".to_string())
 }
 
 #[cfg(test)]

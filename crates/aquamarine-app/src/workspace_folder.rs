@@ -12,11 +12,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use aquamarine_core::store::Clock;
+use aquamarine_core::workspace_folder as wf;
 use aquamarine_core::workspace_folder::files::file_name;
-use aquamarine_core::workspace_folder::{self as wf, Folder, FolderError};
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::platform::DiskFolder;
 use crate::storage::Files;
 use crate::{AppStore, AppWindow, FolderState, SystemClock};
 
@@ -257,113 +258,5 @@ fn shown(path: &Path) -> String {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
-    }
-}
-
-/// The core's `Folder` over a directory on disk. Each call runs on a
-/// thread, so a large folder does not freeze the window; the core awaits
-/// one call at a time, so they never overlap.
-pub(crate) struct DiskFolder {
-    pub root: PathBuf,
-}
-
-fn error(e: std::io::Error) -> FolderError {
-    FolderError(e.to_string())
-}
-
-/// Runs `call` on a thread; only paths and text cross over.
-async fn on_thread<R: Send + 'static>(
-    call: impl FnOnce() -> std::io::Result<R> + Send + 'static,
-) -> Result<R, FolderError> {
-    crate::off_thread(call)
-        .await
-        .unwrap_or_else(|| Err(std::io::Error::other("The folder thread stopped.")))
-        .map_err(error)
-}
-
-impl DiskFolder {
-    fn at(&self, path: &str) -> PathBuf {
-        path.split('/')
-            .filter(|p| !p.is_empty())
-            .fold(self.root.clone(), |at, p| at.join(p))
-    }
-}
-
-fn list_into(dir: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // Hidden entries are never notes; `.git` alone can be large.
-        if name.starts_with('.') {
-            continue;
-        }
-        let path = format!("{prefix}{name}");
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            list_into(&entry.path(), &format!("{path}/"), out)?;
-        } else if kind.is_file() {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-impl Folder for DiskFolder {
-    async fn list(&self) -> Result<Vec<String>, FolderError> {
-        let root = self.root.clone();
-        on_thread(move || {
-            let mut out = Vec::new();
-            if root.is_dir() {
-                list_into(&root, "", &mut out)?;
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    async fn read(&self, path: &str) -> Result<Option<String>, FolderError> {
-        let at = self.at(path);
-        on_thread(move || match std::fs::read(at) {
-            Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        })
-        .await
-    }
-
-    async fn write(&self, path: &str, text: &str) -> Result<(), FolderError> {
-        let (at, root, text) = (self.at(path), self.root.clone(), text.to_string());
-        on_thread(move || {
-            let dir = at.parent().unwrap_or(&root);
-            std::fs::create_dir_all(dir)?;
-            let name = at.file_name().unwrap_or_default().to_string_lossy();
-            let partial = dir.join(format!(".{name}.partial"));
-            std::fs::write(&partial, text)?;
-            std::fs::rename(&partial, &at)
-        })
-        .await
-    }
-
-    async fn rename(&self, from: &str, to: &str) -> Result<(), FolderError> {
-        let (from, to) = (self.at(from), self.at(to));
-        on_thread(move || {
-            if let Some(dir) = to.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            match std::fs::rename(from, to) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            }
-        })
-        .await
-    }
-
-    async fn remove(&self, path: &str) -> Result<(), FolderError> {
-        let at = self.at(path);
-        on_thread(move || match std::fs::remove_file(at) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        })
-        .await
     }
 }
