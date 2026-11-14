@@ -17,6 +17,7 @@ pub mod accounts;
 pub mod ai;
 pub mod calendar;
 pub mod captures;
+pub mod community;
 pub mod connections;
 pub mod docs;
 pub mod export;

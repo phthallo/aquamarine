@@ -931,6 +931,17 @@ markup. The web app cases need both servers started with
 - [x] GET /:account_id/app (web unit W10). Result: the Slint page with the boot JSON, a "Web app" device token made once per identity, the nonce policy and `no-store`.
 - [x] GET /:account_id/app/*path (W10). Result: the same page, for reloads and deep links.
 - [x] GET /app-assets/* (W10). Result: the build's hashed files, `.br` or `.gz` for wasm, JS and TTF when accepted, cached for a year.
+- [x] GET /extensions/* (case `extensions/community-index`). Result: the community extension index, manifests and main files from `community/`, with Rails' static types, `Last-Modified`, per-environment `Cache-Control` and `Access-Control-Allow-Origin: *`.
+
+`routes/community.rs` serves `/extensions/*` from `$AQUAMARINE_COMMUNITY_DIR`
+(default `community`, relative to the working directory), which Rails serves
+as static files through the `public/extensions` link. Cache-Control is
+`public, max-age=3600` in test, a year in production and absent in
+development, as `config.public_file_server.headers` sets it. A path with an
+empty, `.` or `..` segment is this server's 404; Rails resolves dot segments
+inside `public/` and serves the file. Range requests and the CORS preflight
+are not answered, and `/extensions/<name>` never falls through to the
+`/:account_id` routes.
 
 W10 also matches the rest of W8: `GET /session/new` keeps a `return_to`
 that is a path inside some workspace's web app (checked with Rails' pattern

@@ -1,6 +1,6 @@
 //! /extensions, their plain records and their files. Turning on encryption
 //! is in `keys`.
-use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use serde_json::{Value, json};
 
 use super::{Case, case};
@@ -18,6 +18,7 @@ pub const CASES: &[Case] = &[
     case("extensions/records-search", records_search),
     case("extensions/records-sealed", records_sealed),
     case("extensions/files", files),
+    case("extensions/community-index", community_index),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -497,4 +498,57 @@ fn files(env: &Env) -> Outcome {
     ws.delete(&path)?.status(204)?;
     ws.get(&path)?.refused(404, "not found")?;
     ws.delete(&path)?.refused(404, "not found")
+}
+
+/// `/extensions/*`, read without credentials as the app installs from the
+/// community index: the index, then an entry's manifest.json and main file
+/// under the entry's `url`. Nothing outside `community/` is reachable.
+fn community_index(env: &Env) -> Outcome {
+    let fetch = |path: &str| env.call_out("GET", path, &[("Origin", "http://other.test")], None);
+    let served = |resp: &Resp, content_type: &str| -> Outcome {
+        resp.status(200)?;
+        let expected = [
+            ("content-type", content_type),
+            ("cache-control", "public, max-age=3600"),
+            ("access-control-allow-origin", "*"),
+        ];
+        for (name, value) in expected {
+            if resp.header(name) != Some(value) {
+                return Err(format!("{}: {name} is {:?}", resp.path, resp.header(name)));
+            }
+        }
+        let length = resp.header("content-length").and_then(|l| l.parse().ok());
+        if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
+            return Err(format!("{}: no length or last-modified", resp.path));
+        }
+        Ok(())
+    };
+
+    let index = fetch("/extensions/index.json")?;
+    served(&index, "application/json")?;
+    let entry = index
+        .body
+        .as_array()
+        .and_then(|entries| entries.iter().find(|e| e["id"] == "word-count"))
+        .ok_or_else(|| format!("the index has no word-count entry: {}", index.body))?;
+    let folder = format!("/extensions/{}", entry["url"].as_str().unwrap_or_default());
+
+    let manifest = fetch(&format!("{folder}manifest.json"))?;
+    served(&manifest, "application/json")?;
+    manifest.same("/id", json!("word-count"))?;
+    let main = manifest.at("/main").as_str().unwrap_or_default();
+    let code = fetch(&format!("{folder}{main}"))?;
+    served(&code, "text/javascript")?;
+    let on_disk = format!(
+        "{}/../../community/word-count/{main}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    if std::fs::read(&on_disk).map_err(|e| format!("{on_disk}: {e}"))? != code.bytes {
+        return Err(format!("{}: not the file in community/", code.path));
+    }
+
+    fetch("/extensions/word-count/missing.js")?.status(404)?;
+    // community/../Gemfile exists, so these fail only at the traversal guard.
+    fetch("/extensions/%2e%2e/Gemfile")?.status(404)?;
+    fetch("/extensions/..%2fGemfile")?.status(404)
 }

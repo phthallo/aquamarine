@@ -177,7 +177,7 @@ fn policy(page: &str, nonce: &str) -> String {
 
 /// `Rack::Mime.mime_type` for the files a build holds; anything else is
 /// plain text, as Rails answers.
-fn content_type(path: &str) -> &'static str {
+pub(super) fn content_type(path: &str) -> &'static str {
     let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "wasm" => "application/wasm",
@@ -219,11 +219,7 @@ fn accepts(headers: &HeaderMap, encoding: &str) -> bool {
 /// `GET /app-assets/*path`: a file of the build, as its `.br` or `.gz` copy
 /// when the browser takes one.
 async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
-    // Path segments only: nothing that leaves the assets directory.
-    let safe = path
-        .split('/')
-        .all(|segment| !matches!(segment, "" | "." | "..") && !segment.contains(['\\', '\0']));
-    if !safe {
+    if !safe_path(&path) {
         return ApiError::not_found().into_response();
     }
     let file = dist().join("app-assets").join(&path);
@@ -245,12 +241,44 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
     let Some((file, encoding)) = chosen.or_else(|| file.is_file().then_some((file, None))) else {
         return ApiError::not_found().into_response();
     };
-    let Ok(opened) = tokio::fs::File::open(&file).await else {
+    let mut response = send_file(&file, &headers, content_type).await;
+    if response.status() != StatusCode::OK {
+        return response;
+    }
+    let out = response.headers_mut();
+    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(ASSET_CACHE));
+    if vary {
+        out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    }
+    if let Some(encoding) = encoding {
+        out.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
+    }
+    response
+}
+
+/// Path segments only: nothing that leaves the directory it is joined to.
+pub(super) fn safe_path(path: &str) -> bool {
+    path.split('/')
+        .all(|segment| !matches!(segment, "" | "." | "..") && !segment.contains(['\\', '\0']))
+}
+
+/// A static file as `ActionDispatch::Static` sends it: its body, type,
+/// length and `Last-Modified`, or 304 when `If-Modified-Since` equals that
+/// time. A file that cannot be opened is this server's 404.
+pub(super) async fn send_file(
+    file: &std::path::Path,
+    request: &HeaderMap,
+    content_type: &'static str,
+) -> Response {
+    let Ok(opened) = tokio::fs::File::open(file).await else {
         return ApiError::not_found().into_response();
     };
     let Ok(metadata) = opened.metadata().await else {
         return ApiError::not_found().into_response();
     };
+    if !metadata.is_file() {
+        return ApiError::not_found().into_response();
+    }
     let modified = metadata
         .modified()
         .map(|at| {
@@ -259,7 +287,7 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
                 .to_string()
         })
         .unwrap_or_default();
-    let since = headers
+    let since = request
         .get(header::IF_MODIFIED_SINCE)
         .and_then(|v| v.to_str().ok());
     if !modified.is_empty() && since == Some(modified.as_str()) {
@@ -271,13 +299,6 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
         out.insert(header::LAST_MODIFIED, value);
     }
     out.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(ASSET_CACHE));
-    if vary {
-        out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
-    }
-    if let Some(encoding) = encoding {
-        out.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
-    }
     out.insert(header::CONTENT_LENGTH, HeaderValue::from(metadata.len()));
     response
 }
