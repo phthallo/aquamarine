@@ -377,7 +377,7 @@ pub(crate) fn context(state: &Rc<AppState>) -> Option<Context> {
     })
 }
 
-fn workspace_changed(state: &AppState) {
+fn workspace_changed(state: &Rc<AppState>) {
     let Some(store) = state.store() else { return };
     carry_custom_css(state, &store);
     let Some(me) = store.me() else {
@@ -390,7 +390,7 @@ fn workspace_changed(state: &AppState) {
 /// The first time this device opens a workspace, carries the custom CSS
 /// the web client ran over to theme preferences and says what did not
 /// carry over (docs/rust-slint-rewrite.md, Themes). The CSS is kept.
-fn carry_custom_css(state: &AppState, store: &AppStore) {
+fn carry_custom_css(state: &Rc<AppState>, store: &Rc<AppStore>) {
     let (Some(account), Some(me)) = (store.account(), store.me()) else {
         return;
     };
@@ -414,6 +414,11 @@ fn carry_custom_css(state: &AppState, store: &AppStore) {
     if changed {
         store.write(Write::Preferences {
             preferences: changes,
+        });
+        let (state, store) = (state.clone(), store.clone());
+        state.clone().spawn(async move {
+            store.flush().await;
+            deliver(&state, false);
         });
     }
     let mut text = match carry.skipped.len() {

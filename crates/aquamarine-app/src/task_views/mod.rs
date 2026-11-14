@@ -222,6 +222,7 @@ impl Views {
                 cx.store.write(Write::Preferences {
                     preferences: Map::from_iter([("task_filter".to_string(), filter.clone())]),
                 });
+                send(&cx);
             });
     }
 
@@ -229,6 +230,7 @@ impl Views {
         self.cx.store.write(Write::Preferences {
             preferences: Map::from_iter([(key.to_string(), value)]),
         });
+        send(&self.cx);
     }
 
     fn added(&self, index: i32) {
@@ -475,6 +477,11 @@ fn apply(cx: &Context, writes: Vec<Write>) {
         cx.store.write(write);
     }
     (cx.changed)();
+    send(cx);
+}
+
+/// Sends the queued writes, then shows what the server answered.
+fn send(cx: &Context) {
     let store = cx.store.clone();
     let changed = cx.changed.clone();
     if let Err(e) = slint::spawn_local(async move {
