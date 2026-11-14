@@ -13,7 +13,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
@@ -879,6 +879,28 @@ pub(crate) async fn create_event(
         event.task_id = task_id;
     }
     let event = save(conn, changes, account, None, None, event, false, tag_names).await?;
+    Ok(serialize(conn, &event, zone).await?)
+}
+
+/// `McpWorkspace#create_sealed_event`: an event whose text the app sealed
+/// under `id`; `params` holds no sealed field.
+pub(crate) async fn create_sealed_event(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account: Uuid,
+    zone: Tz,
+    params: &Params,
+    (id, ciphertext, key_version): (Uuid, String, i32),
+) -> Result<Value, ApiError> {
+    let mut event = Event::new();
+    let tag_names = event.assign(params, zone);
+    event.id = id;
+    let sealed = Params(Map::from_iter([
+        ("ciphertext".to_string(), Value::String(ciphertext)),
+        ("key_version".to_string(), Value::from(key_version)),
+    ]));
+    assign_sealed(&mut event, &sealed)?;
+    let event = save(conn, changes, account, None, None, event, true, tag_names).await?;
     Ok(serialize(conn, &event, zone).await?)
 }
 

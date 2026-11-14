@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::executor::{self, Failure};
 use super::require_ai_enabled;
+use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::sealed;
@@ -42,9 +43,6 @@ const COLUMNS: &str = "a.id, a.ai_run_id, a.user_id, a.remote_mcp_server_id, a.t
     a.summary, a.status, a.result, a.undo, a.error, a.applied_at, a.client, a.created_at, \
     s.name AS server_name";
 const FROM: &str = "ai_actions a LEFT JOIN remote_mcp_servers s ON s.id = a.remote_mcp_server_id";
-
-/// `CalendarEvent.sealed_fields`: what `forget_sealed_text!` drops.
-const SEALED_EVENT_FIELDS: &[&str] = &["title", "location", "meeting_url"];
 
 pub(super) struct Action {
     pub(super) id: Uuid,
@@ -178,11 +176,11 @@ async fn index(
 }
 
 /// `sealed_event`: an event the app encrypted when accepting it. Answers
-/// whether one was sent. Rails raises `ActionController::BadRequest`, whose
+/// it, if one was sent. Rails raises `ActionController::BadRequest`, whose
 /// own message is not rendered.
-fn sealed_event(params: &Params) -> Result<bool, ApiError> {
+fn sealed_event(params: &Params) -> Result<Option<SealedEvent>, ApiError> {
     let Some(sealed) = params.get("sealed").filter(|s| !s.is_null()) else {
-        return Ok(false);
+        return Ok(None);
     };
     let field = |key: &str| sealed.get(key).map(params::to_s).unwrap_or_default();
     let id = field("id");
@@ -195,12 +193,23 @@ fn sealed_event(params: &Params) -> Result<bool, ApiError> {
     if !uuid || blank("ciphertext") || blank("key_version") {
         return Err(params::bad_request());
     }
-    Ok(true)
+    // `assign_ciphertext` stores `version.to_i`; a value past an int column
+    // fails the save, which Rails answers with a server error.
+    let key_version = sealed
+        .get("key_version")
+        .map(crate::preferences::integer)
+        .unwrap_or_default();
+    Ok(Some(SealedEvent {
+        id: Uuid::parse_str(&id).map_err(|_| params::bad_request())?,
+        ciphertext: field("ciphertext"),
+        key_version: i32::try_from(key_version)
+            .map_err(|_| super::internal("key_version out of range"))?,
+    }))
 }
 
 enum Step {
     /// The sealed event is checked once the action is found.
-    Apply(Result<bool, ApiError>),
+    Apply(Result<Option<SealedEvent>, ApiError>),
     Reject,
     Undo,
 }
@@ -310,7 +319,10 @@ pub(super) async fn set_status(
 }
 
 /// `forget_sealed_text!`.
-async fn forget_sealed_text(conn: &mut PgConnection, action: &Action) -> Result<(), sqlx::Error> {
+pub(super) async fn forget_sealed_text(
+    conn: &mut PgConnection,
+    action: &Action,
+) -> Result<(), sqlx::Error> {
     let mut arguments = action.arguments.as_object().cloned().unwrap_or_default();
     for field in SEALED_EVENT_FIELDS {
         arguments.remove(*field);

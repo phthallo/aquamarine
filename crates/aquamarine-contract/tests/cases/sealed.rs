@@ -15,6 +15,7 @@ use super::{Case, case, extensions};
 pub const CASES: &[Case] = &[
     case("sealed/pages-from-a-device", pages),
     case("sealed/calendar-events-from-a-device", calendar_events),
+    case("sealed/ai-event-accepted-in-the-app", ai_event),
     case("sealed/key-token-create", key_token_create),
     case("sealed/key-token-opens-and-seals", key_token_ring),
 ];
@@ -304,6 +305,70 @@ fn calendar_events(env: &Env) -> Outcome {
     env.expect(&resp, "calendar_events_show_legacy")?;
     resp.same("/record_refs", json!(refs))?;
     resp.same("/location", Value::Null)
+}
+
+/// The assistant's events_create on an encrypted calendar: accepted without
+/// the app's ciphertext it stays proposed; accepted with it, the event keeps
+/// the ciphertext and the change forgets the event's text.
+fn ai_event(env: &Env) -> Outcome {
+    let Sealed {
+        ws, events: key, ..
+    } = sealed_workspace(env)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    let run = Uuid::new_v4();
+    env.exec(
+        sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'Add dinner', 'Proposed.', 'done', now(), now())")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id),
+    )?;
+    let action = env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, 'events_create', $4, 'Create event Dinner', now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(json!({
+                "title": "Dinner", "location": "Home", "starts_at": "2026-11-12T18:00:00Z",
+                "ends_at": "2026-11-12T19:00:00Z", "tags": ["friends"],
+            })),
+    )?;
+    let apply = format!("/ai/actions/{action}/apply");
+    let refused = ws.post(&apply, json!({}))?;
+    refused.refused(
+        409,
+        "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
+    )?;
+    refused.same("/action/status", json!("proposed"))?;
+
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = seal(
+        &key,
+        &ws,
+        "calendar_events",
+        &id,
+        json!({ "title": "Dinner", "location": "Home", "meeting_url": "", "record_refs": "" }),
+    )?;
+    let applied = ws.post(
+        &apply,
+        json!({ "sealed": { "id": id, "ciphertext": ciphertext, "key_version": 1 } }),
+    )?;
+    applied.status(200)?;
+    applied.same("/status", json!("applied"))?;
+    applied.same("/summary", json!("Create event (end-to-end encrypted)"))?;
+    applied.same("/result", json!({ "id": id }))?;
+    if applied.at("/arguments").get("title").is_some()
+        || applied.at("/arguments").get("location").is_some()
+    {
+        return Err("the applied change still holds the event's text".into());
+    }
+    let event = ws.get(&format!("/calendar_events/{id}"))?;
+    event.same("/ciphertext", json!(ciphertext))?;
+    event.same("/title", Value::Null)?;
+    event.same("/tags", json!(["friends"]))?;
+    if event.at("/starts_at").is_null() {
+        return Err("the event lost its times".into());
+    }
+    Ok(())
 }
 
 /// A key token's parts, made on the device: the secret never leaves it.

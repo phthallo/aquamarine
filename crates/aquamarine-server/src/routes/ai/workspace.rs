@@ -324,6 +324,76 @@ pub(super) async fn run(
     reply(result(conn, ws, writes, name, args).await)
 }
 
+/// An event's id, ciphertext and key version, sealed by the app when the
+/// user accepted an events_create on an encrypted calendar.
+pub(super) struct SealedEvent {
+    pub(super) id: Uuid,
+    pub(super) ciphertext: String,
+    pub(super) key_version: i32,
+}
+
+/// `CalendarEvent.sealed_fields`.
+pub(super) const SEALED_EVENT_FIELDS: &[&str] =
+    &["title", "location", "meeting_url", "record_refs"];
+
+/// `run(name, args, sealed:)` of an events_create: the event keeps its
+/// times and tags, and its text is the app's ciphertext.
+pub(super) async fn create_sealed_event(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    writes: &mut Writes,
+    args: &Map<String, Value>,
+    sealed: &SealedEvent,
+) -> Result<Reply, ApiError> {
+    let mut args = args.clone();
+    for field in SEALED_EVENT_FIELDS {
+        args.remove(*field);
+    }
+    let created = async {
+        let params = event_params(ws, &args)?;
+        calendar::create_sealed_event(
+            conn,
+            &mut writes.changes,
+            ws.account_id,
+            ws.zone,
+            &params,
+            (sealed.id, sealed.ciphertext.clone(), sealed.key_version),
+        )
+        .await
+    };
+    reply(created.await)
+}
+
+/// `event_attrs`.
+fn event_params(ws: &Ws, args: &Map<String, Value>) -> Result<Params, ApiError> {
+    let mut attrs = Map::new();
+    for key in ["title", "all_day", "location", "meeting_url"] {
+        if let Some(value) = args.get(key) {
+            attrs.insert(key.into(), value.clone());
+        }
+    }
+    for key in ["starts_at", "ends_at"] {
+        if present(args, key) {
+            let value = text(args, key);
+            if time::parse_time(&value, ws.zone).is_none() {
+                return Err(refused(&format!("{key} is not a time")));
+            }
+            attrs.insert(key.into(), Value::String(value));
+        }
+    }
+    if args.contains_key("tags") {
+        attrs.insert("tag_names".into(), tag_names(args));
+    }
+    if args.contains_key("record_refs") {
+        let refs = array(args.get("record_refs"))
+            .iter()
+            .map(|r| Value::String(params::to_s(r)))
+            .collect();
+        attrs.insert("record_refs".into(), Value::Array(refs));
+    }
+    Ok(Params(attrs))
+}
+
 /// A tool's result as its answer, or a 4xx refusal as its failure. The
 /// API's `locked` flag is left out, as `ExtensionRecord::Locked` has none.
 pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> {
@@ -623,32 +693,7 @@ async fn result(
             Value::Array(calendar::occurring_json(conn, account, start, end, ws.zone, 500).await?)
         }
         "events_create" | "events_update" => {
-            let mut attrs = Map::new();
-            for key in ["title", "all_day", "location", "meeting_url"] {
-                if let Some(value) = args.get(key) {
-                    attrs.insert(key.into(), value.clone());
-                }
-            }
-            for key in ["starts_at", "ends_at"] {
-                if present(args, key) {
-                    let value = text(args, key);
-                    if time::parse_time(&value, ws.zone).is_none() {
-                        return Err(refused(&format!("{key} is not a time")));
-                    }
-                    attrs.insert(key.into(), Value::String(value));
-                }
-            }
-            if args.contains_key("tags") {
-                attrs.insert("tag_names".into(), tag_names(args));
-            }
-            if args.contains_key("record_refs") {
-                let refs = array(args.get("record_refs"))
-                    .iter()
-                    .map(|r| Value::String(params::to_s(r)))
-                    .collect();
-                attrs.insert("record_refs".into(), Value::Array(refs));
-            }
-            let params = Params(attrs);
+            let params = event_params(ws, args)?;
             if name == "events_create" {
                 calendar::create_event(conn, &mut writes.changes, account, ws.zone, &params, None)
                     .await?

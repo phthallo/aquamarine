@@ -9,9 +9,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::actions::Action;
+use super::actions::{Action, forget_sealed_text};
 use super::toolbox::{RESULT_LIMIT, workspace_tool};
-use super::workspace::{self, Writes};
+use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
 use crate::changes::Changes;
 use crate::params::{self, Params};
@@ -44,13 +44,13 @@ fn refused(message: &str) -> Failure {
     Failure::Refused(message.into())
 }
 
-/// `apply!`. `sealed`: the app sent the event text of an events_create
-/// encrypted.
+/// `apply!`. `sealed`: the event text of an events_create, encrypted by
+/// the app.
 pub(super) async fn apply(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-    sealed: bool,
+    sealed: Option<SealedEvent>,
 ) -> Result<Events, Failure> {
     if action.status != "proposed" {
         return Err(Failure::Refused(format!(
@@ -73,7 +73,7 @@ pub(super) async fn apply_for_client(
     action: &Action,
     ws: &Ws,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
-    apply_workspace(conn, action, ws, false).await
+    apply_workspace(conn, action, ws, None).await
 }
 
 /// `McpWorkspace#call_encrypted`: a write run without the undo snapshot,
@@ -110,7 +110,7 @@ async fn apply_workspace(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-    sealed: bool,
+    sealed: Option<SealedEvent>,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
     let account = ws.account_id;
     let name = action.tool.as_str();
@@ -118,29 +118,41 @@ async fn apply_workspace(
         return Err(Failure::Refused(format!("Unknown tool {name}.")));
     };
     let args = tool.sent_args(&action.arguments);
-    if name == "events_create" {
-        if sealed {
-            return Err(Failure::Api(ApiError::new(
-                StatusCode::NOT_IMPLEMENTED,
-                "sealed calendar events are not served by this server yet",
-            )));
-        }
-        // This server holds no key ring, so an encrypted calendar always
-        // needs the app to encrypt the event.
-        if sealed::current_version(conn, account, "calendar_events")
+    let sealed = sealed.filter(|_| name == "events_create");
+    // This server holds no key ring, so an encrypted calendar always needs
+    // the app to encrypt the event.
+    if name == "events_create"
+        && sealed.is_none()
+        && sealed::current_version(conn, account, "calendar_events")
             .await?
             .is_some()
-        {
-            return Err(refused(
-                "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
-            ));
-        }
+    {
+        return Err(refused(
+            "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
+        ));
     }
+    let done = apply_logged(conn, action, ws, name, &args, sealed.as_ref()).await?;
+    if sealed.is_some() && done.1.is_some() {
+        forget_sealed_text(conn, action).await?;
+    }
+    Ok(done)
+}
+
+/// The run with its undo record, and the action marked applied or failed.
+async fn apply_logged(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+    name: &str,
+    args: &Map<String, Value>,
+    sealed: Option<&SealedEvent>,
+) -> Result<(Events, Option<workspace::Reply>), Failure> {
+    let account = ws.account_id;
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
     let mut writes = Writes::new(account);
-    let ran = run_workspace(conn, ws, &mut writes, name, &args).await;
+    let ran = run_workspace(conn, ws, &mut writes, name, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
         Ok(None) => {
@@ -187,6 +199,7 @@ async fn run_workspace(
     writes: &mut Writes,
     name: &str,
     args: &Map<String, Value>,
+    sealed: Option<&SealedEvent>,
 ) -> Result<Option<(workspace::Reply, Option<Value>)>, ApiError> {
     let id = args.get("id").map(params::to_s).unwrap_or_default();
     let before = match snapshot(conn, ws, name, &id).await {
@@ -195,7 +208,10 @@ async fn run_workspace(
         Err(error) => return Err(error),
     };
     let started = time::now();
-    let reply = workspace::run(conn, ws, writes, name, args).await?;
+    let reply = match sealed {
+        Some(sealed) => workspace::create_sealed_event(conn, ws, writes, args, sealed).await?,
+        None => workspace::run(conn, ws, writes, name, args).await?,
+    };
     if reply.error {
         return Ok(Some((reply, None)));
     }
