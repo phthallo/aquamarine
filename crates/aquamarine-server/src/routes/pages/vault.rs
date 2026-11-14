@@ -346,9 +346,7 @@ fn yaml_scalar(s: &str, column: usize) -> String {
         Style::Literal
     } else if s == "<<" {
         return "!!str '<<'".into();
-    } else if matches!(s, "y" | "Y" | "n" | "N") {
-        Style::Double
-    } else if NON_WORD_LINE.is_match(s) {
+    } else if matches!(s, "y" | "Y" | "n" | "N") || NON_WORD_LINE.is_match(s) {
         Style::Double
     } else if !reads_as_string(s) || OCTAL_LIKE.is_match(s) {
         Style::Single
@@ -422,7 +420,7 @@ impl Out {
 
     /// `yaml_emitter_write_indent` once a line has been started.
     fn indent(&mut self) {
-        if self.column > INDENT || self.column == INDENT {
+        if self.column >= INDENT {
             self.newline();
         }
         while self.column < INDENT {

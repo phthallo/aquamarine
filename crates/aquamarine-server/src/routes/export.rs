@@ -652,7 +652,7 @@ async fn import(
         }
     };
     let mut counts = Counts::default();
-    let files: Vec<(String, Vec<u8>)> = if let Some(vault) = vault {
+    let files: Vec<NamedFile> = if let Some(vault) = vault {
         let Field::File { bytes, .. } = vault else {
             return Err(internal());
         };
@@ -689,9 +689,11 @@ async fn import(
     .into_response())
 }
 
+type NamedFile = (String, Vec<u8>);
+
 /// `VaultImport#import_zip`'s reading: the `.md` files of a zip, and how
 /// many were over 2 MB. Entry names that are not UTF-8 are passed over.
-fn read_zip(bytes: &[u8]) -> Result<(Vec<(String, Vec<u8>)>, u64), ApiError> {
+fn read_zip(bytes: &[u8]) -> Result<(Vec<NamedFile>, u64), ApiError> {
     let not_zip = || unprocessable("That file is not a zip archive.");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| not_zip())?;
     if archive.len() > MAX_ENTRIES {
@@ -847,8 +849,7 @@ fn upload_name(raw: &str) -> String {
     };
     decoded
         .split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .next_back()
+        .rfind(|s| !s.is_empty())
         .unwrap_or("")
         .to_string()
 }

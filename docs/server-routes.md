@@ -68,11 +68,12 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   and times are not compared. Each case also makes explicit value assertions.
 
 Current results are recounted at each full run, not per unit; each unit's
-section lists its own cases. At the last count Rust passed the `auth` cases
-that need only `GET /me`, `/projects` and `/tasks`, `workspace/me-show`,
-`workspace/me-tag-colors-need-read-tags`, every `projects/`, `routines/`
-and `tasks/` case, the unit 6 `workspace/` cases, every `pages/` case
-except the publication ones (unit 8), and the unit 11 `settings/` cases.
+section lists its own cases. At the last count (3c50873) Rust passed 166 of
+175 cases and Rails passed 174 of 174, with `focus/finished-webhook` skipped
+as Rust only. Rust failed `auth/server` and `workspace/me-update` (unit 1),
+`ai/runs`, `ai/actions`, `ai/refuses-scoped-tokens` and `ai/needs-ai-on`
+(unit 16), and `extensions/files`, `keys/encryption-pages` and
+`keys/encryption-refusals` (unit 19), all on routes not yet ported.
 
 ## Side effects to port with the routes
 

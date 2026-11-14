@@ -123,12 +123,14 @@ impl Throttle {
     }
 }
 
+type RateKey = (&'static str, Option<IpAddr>);
+
 /// Rails' `rate_limit`: requests counted per limit name and address in a
 /// window that opens with the first one (`cache.increment` with
 /// `expires_in`). In memory, like [`Throttle`].
 #[derive(Default)]
 pub struct RateLimits {
-    counts: Mutex<HashMap<(&'static str, Option<IpAddr>), (u32, Instant)>>,
+    counts: Mutex<HashMap<RateKey, (u32, Instant)>>,
 }
 
 impl RateLimits {

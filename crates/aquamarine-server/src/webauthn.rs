@@ -85,7 +85,7 @@ pub fn new_challenge() -> Result<String, getrandom::Error> {
 /// `+` and `/` pass too.
 fn decode(value: &str) -> Option<Vec<u8>> {
     let mut text = value.replace('-', "+").replace('_', "/");
-    if !value.ends_with('=') && value.len() % 4 != 0 {
+    if !value.ends_with('=') && !value.len().is_multiple_of(4) {
         text.push_str(&"=".repeat(4 - value.len() % 4));
     }
     STANDARD.decode(text).ok()

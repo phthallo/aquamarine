@@ -218,7 +218,7 @@ impl Event {
         }
         let refs = self.ref_list();
         if !self.sealed()
-            && !(refs.len() <= tasks::REF_LIMIT && refs.iter().all(|r| tasks::valid_ref(r)))
+            && (refs.len() > tasks::REF_LIMIT || refs.iter().any(|r| !tasks::valid_ref(r)))
         {
             errors.push(format!(
                 "Record refs must be at most {} \"<extension>/<record id>\" links",

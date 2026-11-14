@@ -610,7 +610,6 @@ pub(crate) async fn by_ids(
                 "SELECT f.id, f.task_id, f.started_at, f.ended_at, f.planned_minutes, f.outcome, \
                  f.auto_extend, t.title AS task_title, t.scheduled_at AS task_scheduled_at \
                  FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id WHERE f.id = ANY($1)"
-                    .to_string(),
             )
             .fetch_all(&mut *conn)
             .await?;
@@ -644,7 +643,6 @@ pub(crate) async fn by_ids(
             let rows = fetch!(
                 "SELECT id, routine_id, name, icon, estimated_seconds, optional, position, page_id \
                  FROM routine_steps WHERE id = ANY($1)"
-                    .to_string(),
             )
             .fetch_all(&mut *conn)
             .await?;
@@ -655,14 +653,13 @@ pub(crate) async fn by_ids(
             let rows = fetch!(
                 "SELECT id, routine_id, started_at, finished_at, target_finish_at, status \
                  FROM routine_runs WHERE id = ANY($1)"
-                    .to_string(),
             )
             .fetch_all(&mut *conn)
             .await?;
             (ids_of(&rows)?, runs(conn, zone, &rows).await?)
         }
         "Tag" => {
-            let rows = fetch!("SELECT id, name, color FROM tags WHERE id = ANY($1)".to_string())
+            let rows = fetch!("SELECT id, name, color FROM tags WHERE id = ANY($1)")
                 .fetch_all(&mut *conn)
                 .await?;
             let values = rows
@@ -681,7 +678,6 @@ pub(crate) async fn by_ids(
             let rows = fetch!(
                 "SELECT id, kind, title, body, path, read_at, created_at FROM notifications \
                  WHERE id = ANY($1)"
-                    .to_string(),
             )
             .fetch_all(&mut *conn)
             .await?;
@@ -707,7 +703,6 @@ pub(crate) async fn by_ids(
             let rows = fetch!(
                 "SELECT id, extension_id, collection, created_at, updated_at, ciphertext, key_version \
                  FROM extension_records WHERE id = ANY($1)"
-                    .to_string(),
             )
             .fetch_all(&mut *conn)
             .await?;

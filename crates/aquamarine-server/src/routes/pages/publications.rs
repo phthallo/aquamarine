@@ -937,18 +937,17 @@ async fn check_items(
             }));
         }
     }
-    if shows_properties {
-        if let Some(Yaml::Map(pairs)) = text::properties(&page.body) {
-            if !pairs.is_empty() {
-                let keys: Vec<String> = pairs.iter().map(|(key, _)| key.to_ruby_s()).collect();
-                items.push(json!({
-                    "kind": "properties",
-                    "title": keys.join(", "),
-                    "reason": "shown",
-                    "blocking": false,
-                }));
-            }
-        }
+    if shows_properties
+        && let Some(Yaml::Map(pairs)) = text::properties(&page.body)
+        && !pairs.is_empty()
+    {
+        let keys: Vec<String> = pairs.iter().map(|(key, _)| key.to_ruby_s()).collect();
+        items.push(json!({
+            "kind": "properties",
+            "title": keys.join(", "),
+            "reason": "shown",
+            "blocking": false,
+        }));
     }
     Ok(items)
 }
