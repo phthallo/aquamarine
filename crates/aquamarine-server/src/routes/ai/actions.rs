@@ -148,7 +148,7 @@ async fn locked(
     Ok(Action::from(&row)?)
 }
 
-async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
+pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, ApiError> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM {FROM} WHERE a.id = $1"))
         .bind(id)
         .fetch_one(&mut *conn)

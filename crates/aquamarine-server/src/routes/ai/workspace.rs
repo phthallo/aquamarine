@@ -1,8 +1,8 @@
-//! `McpWorkspace#run` for the tools the in-app assistant calls: the
-//! workspace's notes, tasks, events and routines. Reads run when the model
-//! asks; writes run only from `Ai::Executor`, once the user accepted them.
-//! Extension tools and the publication tools are not ported yet (see
-//! docs/server-routes.md).
+//! `McpWorkspace#run` for the tools the in-app assistant and MCP clients
+//! call: the workspace's notes, tasks, events and routines. Reads run when
+//! asked; writes run only from `Ai::Executor`. Extension tools are not
+//! ported yet, and the publication tools run only from the MCP endpoint
+//! (see docs/server-routes.md).
 use std::collections::HashMap;
 
 use chrono::{Days, NaiveTime};
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::changes::Changes;
 use crate::params::{self, Params};
+use crate::routes::pages::publications::DISPLAY;
 use crate::routes::pages::{archive_page, like_escape, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects, records, routines};
@@ -44,15 +45,26 @@ impl Writes {
 /// One of `McpWorkspace::AGENT_TOOLS`.
 pub(super) struct Tool {
     pub(super) name: &'static str,
+    /// The `ApiScope` an MCP token needs, or [`ANY_READ`].
+    pub(super) scope: &'static str,
     pub(super) write: bool,
     pub(super) description: &'static str,
     pub(super) input_schema: Value,
 }
 
+/// `ApiScope::ANY_READ`: any read scope will do.
+pub(super) const ANY_READ: &str = "any read";
+/// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
+pub(super) const AI_TOOLS: &[&str] = &["notes_move", "notes_archive"];
+/// Run by MCP clients only: the in-app assistant runs a read without its
+/// change log, so it cannot publish.
+pub(super) const PUBLICATION_TOOLS: &[&str] =
+    &["notes_publication_get", "notes_publish", "notes_unpublish"];
+
 const STATUSES: [&str; 3] = ["inbox", "planned", "done"];
 const RECORD_REFS_LIMIT: usize = 20;
 
-/// `McpWorkspace::TOOLS` and `AI_TOOLS`, without the publication tools.
+/// `McpWorkspace::AGENT_TOOLS`: `TOOLS` in order, then `AI_TOOLS`.
 pub(super) fn tools() -> Vec<Tool> {
     let text = json!({ "type": "string" });
     let id = json!({ "type": "string", "description": "The record's id" });
@@ -100,9 +112,27 @@ pub(super) fn tools() -> Vec<Tool> {
         }
         Value::Object(properties)
     };
+    let display: Map<String, Value> = DISPLAY
+        .iter()
+        .map(|key| (key.to_string(), json!({ "type": "boolean" })))
+        .collect();
+    let publication_fields = json!({
+        "display": { "type": "object", "description": "What the public page shows; each key is true or false", "properties": display },
+        "password": { "type": "string", "description": "4 to 72 characters; an empty string removes it" },
+        "expires_at": { "type": "string", "description": "ISO 8601 time; an empty string clears it" },
+        "slug": { "type": "string", "description": "Lowercase a-z, 0-9 and dashes, 3 to 80 characters; the old address redirects here" },
+        "domain_id": { "type": "string", "description": "A verified custom domain's id; an empty string is the main address" },
+    });
+    let mut publish_fields = json!({ "id": id, "confirm": { "type": "boolean" } });
+    if let (Some(fields), Value::Object(extra)) =
+        (publish_fields.as_object_mut(), &publication_fields)
+    {
+        fields.extend(extra.clone());
+    }
     let only_id = json!({ "id": id });
-    let tool = |name, scope: &str, description, properties: Value, required: &[&str]| Tool {
+    let tool = |name, scope, description, properties: Value, required: &[&str]| Tool {
         name,
+        scope,
         write: scope.starts_with("write:"),
         description,
         input_schema: json!({ "type": "object", "properties": properties, "required": required }),
@@ -134,6 +164,27 @@ pub(super) fn tools() -> Vec<Tool> {
             "write:notes",
             "Change a note's title, body, parent or tags.",
             with_id(&page_fields),
+            &["id"],
+        ),
+        tool(
+            "notes_publication_get",
+            "read:notes",
+            "A note's publication, or null, and the links that would not work for visitors if it were published now.",
+            only_id.clone(),
+            &["id"],
+        ),
+        tool(
+            "notes_publish",
+            "publish:notes",
+            "Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway.",
+            publish_fields,
+            &["id"],
+        ),
+        tool(
+            "notes_unpublish",
+            "publish:notes",
+            "Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`.",
+            json!({ "id": id, "confirm_takedown": { "type": "boolean" } }),
             &["id"],
         ),
         tool(
@@ -235,7 +286,7 @@ pub(super) fn tools() -> Vec<Tool> {
         ),
         tool(
             "search",
-            "any read",
+            ANY_READ,
             "Search notes, tasks, projects and routines; only the families the token can read are searched.",
             json!({ "query": text }),
             &["query"],
@@ -270,7 +321,13 @@ pub(super) async fn run(
     name: &str,
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
-    match result(conn, ws, writes, name, args).await {
+    reply(result(conn, ws, writes, name, args).await)
+}
+
+/// A tool's result as its answer, or a 4xx refusal as its failure. The
+/// API's `locked` flag is left out, as `ExtensionRecord::Locked` has none.
+pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> {
+    match result {
         Ok(data) => Ok(answer(data)),
         Err(error) if error.status().is_client_error() => {
             let mut details = error.body().as_object().cloned().unwrap_or_default();
@@ -278,6 +335,7 @@ pub(super) async fn run(
                 .remove("error")
                 .map(|e| params::to_s(&e))
                 .unwrap_or_default();
+            details.remove("locked");
             Ok(failure(&message, details))
         }
         Err(error) => Err(error),
@@ -403,7 +461,8 @@ pub(super) async fn serialized(
     Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
 }
 
-async fn one(
+/// One record as the API answers it, or not found.
+pub(super) async fn one(
     conn: &mut PgConnection,
     ws: &Ws,
     record_type: &str,
@@ -703,7 +762,7 @@ async fn result(
             };
             one(conn, ws, "RoutineRun", run).await?
         }
-        "search" => search(conn, ws, &text(args, "query")).await?,
+        "search" => search(conn, ws, &text(args, "query"), |_| true).await?,
         _ => return Err(ApiError::not_found()),
     })
 }
@@ -749,44 +808,65 @@ fn task_params(args: &Map<String, Value>) -> Params {
     Params(attrs)
 }
 
-/// `search`: every family, since the in-app assistant reads them all.
-async fn search(conn: &mut PgConnection, ws: &Ws, query: &str) -> Result<Value, ApiError> {
+/// `search`: the families whose read scope `reads` allows; the in-app
+/// assistant reads them all.
+pub(super) async fn search(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    query: &str,
+    reads: impl Fn(&str) -> bool,
+) -> Result<Value, ApiError> {
     let account = ws.account_id;
-    let pages = matching(conn, ws, query, 20).await?;
-    let tasks_pattern = format!("%{}%", like_escape(params::strip(query)));
-    let rows = sqlx::query(&format!(
-        "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
-         ORDER BY status ASC, updated_at DESC LIMIT 20",
-        tasks::COLUMNS
-    ))
-    .bind(account)
-    .bind(&tasks_pattern)
-    .fetch_all(&mut *conn)
-    .await?;
-    let tasks = task_values(conn, ws, &tasks::rows(&rows)?).await?;
+    let pages = if reads("read:notes") {
+        matching(conn, ws, query, 20).await?
+    } else {
+        Vec::new()
+    };
+    let tasks = if reads("read:tasks") {
+        let tasks_pattern = format!("%{}%", like_escape(params::strip(query)));
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM tasks WHERE account_id = $1 AND (title ILIKE $2 OR notes ILIKE $2) \
+             ORDER BY status ASC, updated_at DESC LIMIT 20",
+            tasks::COLUMNS
+        ))
+        .bind(account)
+        .bind(&tasks_pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        task_values(conn, ws, &tasks::rows(&rows)?).await?
+    } else {
+        json!([])
+    };
     let pattern = format!("%{}%", like_escape(query));
-    let rows = sqlx::query(&format!(
-        "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
-         ORDER BY position, created_at",
-        projects::COLUMNS
-    ))
-    .bind(account)
-    .bind(&pattern)
-    .fetch_all(&mut *conn)
-    .await?;
-    let projects: Vec<Value> = rows
-        .iter()
-        .map(|row| Ok(json!(projects::Stored::from(row)?.json(ws.zone))))
-        .collect::<Result<_, sqlx::Error>>()?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
-         ORDER BY position, created_at",
-    )
-    .bind(account)
-    .bind(&pattern)
-    .fetch_all(&mut *conn)
-    .await?;
-    let routines = serialized(conn, ws, "Routine", &ids).await?;
+    let projects: Vec<Value> = if reads("read:projects") {
+        let rows = sqlx::query(&format!(
+            "SELECT {} FROM projects WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
+             ORDER BY position, created_at",
+            projects::COLUMNS
+        ))
+        .bind(account)
+        .bind(&pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        rows.iter()
+            .map(|row| Ok(json!(projects::Stored::from(row)?.json(ws.zone))))
+            .collect::<Result<_, sqlx::Error>>()?
+    } else {
+        Vec::new()
+    };
+    let routines = if reads("read:routines") {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM routines WHERE account_id = $1 AND archived_at IS NULL AND name ILIKE $2 \
+             ORDER BY position, created_at",
+        )
+        .bind(account)
+        .bind(&pattern)
+        .fetch_all(&mut *conn)
+        .await?;
+        serialized(conn, ws, "Routine", &ids).await?
+    } else {
+        Vec::new()
+    };
     Ok(json!({
         "pages": pages,
         "tasks": tasks,

@@ -51,7 +51,7 @@ pub fn router() -> Router<AppState> {
 /// How long a released slug stays with its publication.
 const HOLD: TimeDelta = TimeDelta::days(30);
 const MAX_BODY_BYTES: usize = 1024 * 1024;
-const DISPLAY: &[&str] = &[
+pub(crate) const DISPLAY: &[&str] = &[
     "author",
     "edited",
     "published",
@@ -883,16 +883,39 @@ struct Draft {
     sent_targets: Option<HashMap<String, String>>,
 }
 
+/// Who acts on a publication: the API's caller or an MCP client's token.
+pub(crate) struct Publisher<'a> {
+    pub(crate) account_id: Uuid,
+    pub(crate) preferences: &'a Value,
+    pub(crate) user_id: Uuid,
+    pub(crate) user_name: &'a str,
+    pub(crate) zone: Tz,
+    pub(crate) full_session: bool,
+}
+
+impl<'a> Publisher<'a> {
+    fn of(ctx: &'a PublicationCtx) -> Self {
+        Self {
+            account_id: ctx.account.id,
+            preferences: &ctx.account.preferences,
+            user_id: ctx.user.id,
+            user_name: &ctx.user.name,
+            zone: ctx.zone,
+            full_session: ctx.session.full(),
+        }
+    }
+}
+
 /// `set_page`. `sends` is true for the check and PUT, which publish a
 /// sealed page from what its app sent.
 async fn set_page(
     conn: &mut PgConnection,
-    ctx: &PublicationCtx,
+    by: &Publisher<'_>,
     id: &str,
     params: &Params,
     sends: bool,
 ) -> Result<Draft, ApiError> {
-    let mut page = super::find(conn, ctx.account.id, id).await?;
+    let mut page = super::find(conn, by.account_id, id).await?;
     let stored_body = page.body.clone();
     if page.readable() || !sends {
         return Ok(Draft {
@@ -908,7 +931,7 @@ async fn set_page(
             "this page is end-to-end encrypted; send the title and body to publish it",
         ));
     };
-    if !ctx.session.full() {
+    if !by.full_session {
         return Err(locked(
             "this page is end-to-end encrypted; publish it from the app",
         ));
@@ -1216,7 +1239,8 @@ async fn show(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let draft = set_page(&mut conn, &ctx, &id, &params, false).await?;
+    let by = Publisher::of(&ctx);
+    let draft = set_page(&mut conn, &by, &id, &params, false).await?;
     let publication = of_page(&mut conn, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -1224,6 +1248,22 @@ async fn show(
         StatusCode::OK,
         publication.serialize(&draft.page, ctx.zone),
     ))
+}
+
+/// The MCP tool `notes_publication_get`: the page's publication or null,
+/// and what the check finds now.
+pub(crate) async fn publication_state(
+    conn: &mut PgConnection,
+    by: &Publisher<'_>,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let draft = set_page(conn, by, id, &Params(Map::new()), false).await?;
+    let existing = of_page(conn, draft.page.id).await?;
+    let items = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
+    Ok(json!({
+        "publication": existing.map(|p| p.serialize(&draft.page, by.zone)),
+        "check": items,
+    }))
 }
 
 /// `GET` or `POST /pages/:page_id/publication/check`.
@@ -1234,7 +1274,7 @@ async fn check(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let draft = set_page(&mut conn, &ctx, &id, &params, true).await?;
+    let draft = set_page(&mut conn, &Publisher::of(&ctx), &id, &params, true).await?;
     let existing = of_page(&mut conn, draft.page.id).await?;
     let items = check_items(&mut conn, ctx.account.id, &draft, existing.as_ref()).await?;
     Ok(json_response(StatusCode::OK, json!({ "items": items })))
@@ -1249,26 +1289,41 @@ async fn publish_route(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let draft = set_page(&mut tx, &ctx, &id, &params, true).await?;
+    let (body, events) = publish(&mut tx, &Publisher::of(&ctx), &id, &params, true).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, body))
+}
+
+/// `Publication.publish_checked!`. `sends` is false for an MCP client,
+/// which cannot send a sealed page's text.
+pub(crate) async fn publish(
+    conn: &mut PgConnection,
+    by: &Publisher<'_>,
+    id: &str,
+    params: &Params,
+    sends: bool,
+) -> Result<(Value, Events), ApiError> {
+    let draft = set_page(conn, by, id, params, sends).await?;
     let page = &draft.page;
     // A sealed page publishes only with the body its app decrypted, so its
     // public copy never goes blank.
     if !page.readable() && page.body == draft.stored_body {
         return Err(locked("this page is end-to-end encrypted"));
     }
-    let existing = of_page(&mut tx, page.id).await?;
-    let items = check_items(&mut tx, ctx.account.id, &draft, existing.as_ref()).await?;
-    if items.iter().any(|item| item["blocking"] == json!(true)) && !confirmed(&params, "confirm") {
+    let existing = of_page(conn, page.id).await?;
+    let items = check_items(conn, by.account_id, &draft, existing.as_ref()).await?;
+    if items.iter().any(|item| item["blocking"] == json!(true)) && !confirmed(params, "confirm") {
         return Err(ApiError::with(
             StatusCode::CONFLICT,
             json!({ "error": "Some links will not work for visitors.", "items": items }),
         ));
     }
     let mut publication = existing
-        .unwrap_or_else(|| Publication::new(ctx.account.id, page.id, ctx.user.id, &ctx.user.name));
+        .unwrap_or_else(|| Publication::new(by.account_id, page.id, by.user_id, by.user_name));
     Publication::check_publishable(page)?;
     publication
-        .take_snapshot(&mut tx, &draft, &ctx.account.preferences)
+        .take_snapshot(conn, &draft, by.preferences)
         .await?;
     let mut display = display_defaults();
     if let Value::Object(old) = &publication.row.display {
@@ -1278,11 +1333,11 @@ async fn publish_route(
             }
         }
     }
-    display.extend(clean_display(&params));
+    display.extend(clean_display(params));
     publication.row.display = Value::Object(display);
-    publication.assign_access(&params, ctx.zone).await?;
-    let slug = publication.assign_slug(&params)?;
-    let domain = publication.assign_domain(&mut tx, &params).await?;
+    publication.assign_access(params, by.zone).await?;
+    let slug = publication.assign_slug(params)?;
+    let domain = publication.assign_domain(conn, params).await?;
     // A republish puts back a page that had expired.
     if publication
         .row
@@ -1294,15 +1349,10 @@ async fn publish_route(
     }
     publication.row.taken_down_at = None;
     publication.row.takedown_reason = None;
-    publication.claim_slug(&mut tx, slug || domain).await?;
-    publication.save(&mut tx).await?;
-    let events = publication.announce(&mut tx).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
-    Ok(json_response(
-        StatusCode::OK,
-        publication.serialize(&draft.page, ctx.zone),
-    ))
+    publication.claim_slug(conn, slug || domain).await?;
+    publication.save(conn).await?;
+    let events = publication.announce(conn).await?;
+    Ok((publication.serialize(&draft.page, by.zone), events))
 }
 
 /// `PATCH /pages/:page_id/publication` (`update_settings!`): settings only;
@@ -1314,7 +1364,7 @@ async fn update(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let draft = set_page(&mut tx, &ctx, &id, &params, false).await?;
+    let draft = set_page(&mut tx, &Publisher::of(&ctx), &id, &params, false).await?;
     let mut publication = of_page(&mut tx, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -1354,18 +1404,31 @@ async fn unpublish(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let draft = set_page(&mut tx, &ctx, &id, &params, false).await?;
-    let mut publication = of_page(&mut tx, draft.page.id)
+    let (body, events) = take_down(&mut tx, &Publisher::of(&ctx), &id, &params).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(StatusCode::OK, body))
+}
+
+/// `Publication#unpublish!`.
+pub(crate) async fn take_down(
+    conn: &mut PgConnection,
+    by: &Publisher<'_>,
+    id: &str,
+    params: &Params,
+) -> Result<(Value, Events), ApiError> {
+    let draft = set_page(conn, by, id, params, false).await?;
+    let mut publication = of_page(conn, draft.page.id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     if publication.row.taken_down_at.is_some() {
-        return Ok(json_response(
-            StatusCode::OK,
-            publication.serialize(&draft.page, ctx.zone),
+        return Ok((
+            publication.serialize(&draft.page, by.zone),
+            Events::new(by.account_id),
         ));
     }
-    let linked = !linking_to(&mut tx, &[&publication]).await?.is_empty();
-    if linked && publication.live() && !confirmed(&params, "confirm_takedown") {
+    let linked = !linking_to(conn, &[&publication]).await?.is_empty();
+    if linked && publication.live() && !confirmed(params, "confirm_takedown") {
         let guarded = super::Publication {
             id: publication.row.id,
             slug: publication.row.slug.clone(),
@@ -1375,19 +1438,14 @@ async fn unpublish(
             taken_down_at: publication.row.taken_down_at,
             takedown_reason: publication.row.takedown_reason.clone(),
         };
-        return Err(super::guard(&mut tx, &guarded, draft.page.id).await?);
+        return Err(super::guard(conn, &guarded, draft.page.id).await?);
     }
     publication.row.taken_down_at = Some(time::now());
     publication.row.takedown_reason = Some("unpublished".into());
-    publication.save(&mut tx).await?;
-    publication.release_slugs(&mut tx).await?;
-    let events = publication.announce(&mut tx).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
-    Ok(json_response(
-        StatusCode::OK,
-        publication.serialize(&draft.page, ctx.zone),
-    ))
+    publication.save(conn).await?;
+    publication.release_slugs(conn).await?;
+    let events = publication.announce(conn).await?;
+    Ok((publication.serialize(&draft.page, by.zone), events))
 }
 
 #[cfg(test)]

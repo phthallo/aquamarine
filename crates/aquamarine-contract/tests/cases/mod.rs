@@ -8,6 +8,7 @@ mod extensions;
 mod focus;
 mod integrations;
 mod keys;
+mod mcp;
 mod pages;
 mod projects;
 mod published;
@@ -64,6 +65,7 @@ pub fn all() -> Vec<Case> {
         ai::CASES,
         keys::CASES,
         sealed::CASES,
+        mcp::CASES,
     ]
     .into_iter()
     .flat_map(|cases| cases.iter().copied())

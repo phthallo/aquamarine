@@ -457,7 +457,7 @@ fn trusted_proxy(ip: &IpAddr) -> bool {
     }
 }
 
-async fn authenticate(
+pub(crate) async fn authenticate(
     parts: &Parts,
     state: &AppState,
     ip: Option<IpAddr>,
@@ -597,7 +597,7 @@ async fn mark_used(
 }
 
 /// The `X-Aquamarine-Account` header, else the `account_id` parameter.
-fn requested_account(parts: &Parts) -> Option<String> {
+pub(crate) fn requested_account(parts: &Parts) -> Option<String> {
     let header = parts
         .headers
         .get("x-aquamarine-account")
@@ -617,7 +617,7 @@ fn requested_account(parts: &Parts) -> Option<String> {
 
 /// `Session#workspace_for`: the bound workspace, else the one asked for,
 /// else the user's oldest. `None` when the user has none.
-async fn workspace_for(
+pub(crate) async fn workspace_for(
     pool: &PgPool,
     session: &Session,
     user_id: Uuid,

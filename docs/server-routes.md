@@ -661,12 +661,12 @@ Deferred:
 - Extension tools and the `open_extension` context, until extension records
   are ported.
 - The publication tools (`notes_publication_get`, `notes_publish`,
-  `notes_unpublish`).
+  `notes_unpublish`) in a run. `/mcp` (unit 24) serves them; `Toolbox`
+  leaves them out, so the assistant does not offer them.
 - Applying an `events_create` with `sealed` answers 501 "sealed calendar
   events are not served by this server yet" after the 400 checks. Without
   `sealed`, an end-to-end encrypted calendar always refuses the event, since
   this server holds no key ring.
-- Changes made by MCP clients (unit 24) are listed but never written here.
 
 Differences from Rails:
 
@@ -1030,11 +1030,53 @@ Differences from Rails:
 
 Bearer-token only, one JSON-RPC message per POST. Replaces the mcp gem with
 `rmcp`. Tools write records through the same models, so the change, webhook
-and push callbacks above run. No cases.
+and push callbacks above run.
 
-- [ ] POST /mcp
-- [ ] GET /mcp (answers 405)
-- [ ] DELETE /mcp (answers 405)
+- [x] POST /mcp
+- [x] GET /mcp (answers 405)
+- [x] DELETE /mcp (answers 405)
+
+`routes/ai/endpoint.rs` is `McpController` and `McpWorkspace`. It mounts
+`rmcp`'s `StreamableHttpService` (features `server` and
+`transport-streamable-http-server`, stateless, JSON answers, no session
+manager) behind an axum handler. The handler runs the token, workspace,
+body and scope checks and the mcp gem's JSON-RPC checks (-32600, -32602)
+first, then passes the signed-in caller to `rmcp` in the request
+extensions. Tools reuse unit 16's `workspace.rs` and `executor.rs`:
+
+- Reads run at once.
+- A write is an `ai_actions` row (client from the session name, else "MCP
+  client") applied by the executor, so it can be undone in the app. The row
+  and the change commit together.
+- In an end-to-end encrypted collection, only the tool and the record's id
+  are recorded, as applied.
+- The publication tools call the same functions as the
+  `/pages/:id/publication` routes and write no action.
+
+The MCP reference on /docs/mcp stays the Rails export in `reference.json`.
+Building it from the Rust tools would list arguments in alphabetical
+order: `serde_json` here has no `preserve_order`, so each schema's
+properties are sorted. A unit test in `endpoint.rs` checks that the export
+still matches the served tools (names, scopes, descriptions, argument
+types, required flags) and the resource templates.
+
+Differences from Rails:
+
+- Tool and resource text is pretty JSON with sorted keys, not the
+  serializer's order. `structuredContent` and the parsed text are equal.
+- A body that is not JSON answers 400 "invalid JSON". Under Rails, Rack's
+  parameter parser fails first and Rails answers 500.
+- `server/discover` is answered before `rmcp`, which refuses one without the
+  2026-07-28 request `_meta`.
+- An `MCP-Protocol-Version` header naming a version `rmcp` does not know
+  is dropped before `rmcp` sees it, since `rmcp` answers 400 and the gem
+  ignores the header. A known version still selects `rmcp`'s lifecycle
+  for that version.
+- Extension tools are not served (`McpWorkspace` adds one per installed
+  extension tool), until extension records reach unit 16's toolbox.
+
+Not covered by a case: writes to an end-to-end encrypted collection (the
+id-only action) and `notes_publish`'s link confirmation.
 
 ## Not yet covered by contract cases
 
@@ -1070,7 +1112,7 @@ checks against `pages_index` instead.
 
 ### Routes with no case
 
-- Out of API, all of units 22 to 24, plus the MCP OAuth routes in unit 15.
+- Out of API, units 22 and 23, plus the MCP OAuth routes in unit 15.
 - `POST /api/v1/session/github/device` and `/github/token` (only the web
   variants have cases).
 - `POST /api/v1/ask`.

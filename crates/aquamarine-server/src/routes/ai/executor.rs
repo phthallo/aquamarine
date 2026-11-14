@@ -62,7 +62,48 @@ pub(super) async fn apply(
         apply_remote(conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
-    apply_workspace(conn, action, ws, sealed).await
+    Ok(apply_workspace(conn, action, ws, sealed).await?.0)
+}
+
+/// `apply!` of an MCP client's change, which is never remote, with the
+/// tool's own answer (`response`); `None` when a record it reads first is
+/// gone.
+pub(super) async fn apply_for_client(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<(Events, Option<workspace::Reply>), Failure> {
+    apply_workspace(conn, action, ws, false).await
+}
+
+/// `McpWorkspace#call_encrypted`: a write run without the undo snapshot,
+/// which would keep end-to-end encrypted text in plain. A failed write
+/// leaves nothing behind.
+pub(super) async fn run_unlogged(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<(Events, workspace::Reply), ApiError> {
+    sqlx::query("SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut writes = Writes::new(ws.account_id);
+    let reply = workspace::run(conn, ws, &mut writes, name, args).await?;
+    if reply.error {
+        sqlx::query("ROLLBACK TO SAVEPOINT executor")
+            .execute(&mut *conn)
+            .await?;
+        return Ok((Events::new(ws.account_id), reply));
+    }
+    sqlx::query("RELEASE SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut events = writes.changes.save(&mut *conn).await?;
+    for page in writes.announce {
+        events.extend(announce(conn, ws.account_id, page).await?);
+    }
+    Ok((events, reply))
 }
 
 async fn apply_workspace(
@@ -70,7 +111,7 @@ async fn apply_workspace(
     action: &Action,
     ws: &Ws,
     sealed: bool,
-) -> Result<Events, Failure> {
+) -> Result<(Events, Option<workspace::Reply>), Failure> {
     let account = ws.account_id;
     let name = action.tool.as_str();
     let Some(tool) = workspace_tool(name) else {
@@ -107,7 +148,7 @@ async fn apply_workspace(
                 .execute(&mut *conn)
                 .await?;
             finish(conn, action.id, "failed", None, None, Some("not found")).await?;
-            return Ok(Events::new(account));
+            return Ok((Events::new(account), None));
         }
         Err(error) => return Err(error.into()),
     };
@@ -117,7 +158,7 @@ async fn apply_workspace(
             .await?;
         let error: String = reply.text.chars().take(500).collect();
         finish(conn, action.id, "failed", None, None, Some(&error)).await?;
-        return Ok(Events::new(account));
+        return Ok((Events::new(account), Some(reply)));
     }
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
@@ -126,8 +167,16 @@ async fn apply_workspace(
     for page in writes.announce {
         events.extend(announce(conn, account, page).await?);
     }
-    finish(conn, action.id, "applied", reply.structured, undo, None).await?;
-    Ok(events)
+    finish(
+        conn,
+        action.id,
+        "applied",
+        reply.structured.clone(),
+        undo,
+        None,
+    )
+    .await?;
+    Ok((events, Some(reply)))
 }
 
 /// The tool run with its undo record; `None` when a record it reads first is

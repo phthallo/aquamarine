@@ -14,6 +14,7 @@ use crate::{ApiError, AppState, encryption, outbound, params};
 pub mod actions;
 mod agent;
 pub mod ask;
+pub mod endpoint;
 mod executor;
 mod mcp;
 pub mod providers;

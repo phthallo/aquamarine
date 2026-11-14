@@ -1,0 +1,552 @@
+//! `/mcp`, the workspace's MCP server: one JSON-RPC message per POST,
+//! answered as JSON. Tool text is pretty JSON whose key order differs
+//! between the servers, so results are compared by `structuredContent` and
+//! the parsed text.
+use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("mcp/refusals", refusals),
+    case("mcp/initialize", initialize),
+    case("mcp/json-rpc-errors", json_rpc_errors),
+    case("mcp/scopes", scopes),
+    case("mcp/tool-calls", tool_calls),
+    case("mcp/writes-are-recorded", writes_are_recorded),
+    case("mcp/resources", resources),
+    case("mcp/publication-tools", publication_tools),
+];
+
+/// The tools a full token lists, in order: `McpWorkspace::TOOLS` without
+/// the assistant-only tools.
+const ALL_TOOLS: &[&str] = &[
+    "notes_list",
+    "notes_get",
+    "notes_create",
+    "notes_update",
+    "notes_publication_get",
+    "notes_publish",
+    "notes_unpublish",
+    "tasks_list",
+    "tasks_get",
+    "tasks_create",
+    "tasks_update",
+    "tasks_complete",
+    "tasks_reopen",
+    "routines_list",
+    "routines_get",
+    "routines_start",
+    "events_list",
+    "events_create",
+    "events_update",
+    "events_delete",
+    "search",
+];
+
+fn post(env: &Env, token: Option<&str>, account: Option<&str>, body: &str) -> Result<Resp, String> {
+    let bearer = token.map(|t| format!("Bearer {t}"));
+    let mut headers = vec![
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json, text/event-stream"),
+    ];
+    if let Some(bearer) = &bearer {
+        headers.push(("Authorization", bearer));
+    }
+    if let Some(account) = account {
+        headers.push(("X-Aquamarine-Account", account));
+    }
+    env.call_out("POST", "/mcp", &headers, Some(body.as_bytes()))
+}
+
+fn rpc(ws: &Workspace, token: &str, method: &str, params: Value) -> Result<Resp, String> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let resp = post(ws.env, Some(token), Some(&ws.account()), &body.to_string())?;
+    resp.status(200)?;
+    Ok(resp)
+}
+
+fn call_tool(ws: &Workspace, name: &str, arguments: Value) -> Result<Resp, String> {
+    rpc(
+        ws,
+        &ws.token,
+        "tools/call",
+        json!({ "name": name, "arguments": arguments }),
+    )
+}
+
+/// A tool result's `structuredContent`, which must equal its parsed text
+/// (a list's text is the bare array, its structured content `{items}`).
+fn structured(resp: &Resp) -> Result<Value, String> {
+    resp.same("/result/isError", json!(false))?;
+    let text = resp
+        .at("/result/content/0/text")
+        .as_str()
+        .unwrap_or_default();
+    let parsed: Value = serde_json::from_str(text).map_err(|e| format!("tool text: {e}"))?;
+    let parsed = if parsed.is_array() {
+        json!({ "items": parsed })
+    } else {
+        parsed
+    };
+    let structured = resp.at("/result/structuredContent").clone();
+    if parsed != structured {
+        return Err(format!(
+            "tool text {} differs from structuredContent {}",
+            excerpt(&parsed),
+            excerpt(&structured)
+        ));
+    }
+    Ok(structured)
+}
+
+/// A tool's error result: its text, and no `structuredContent`.
+fn tool_error(resp: &Resp, text: &str) -> Outcome {
+    resp.same("/result/isError", json!(true))?;
+    resp.same("/result/content", json!([{ "type": "text", "text": text }]))?;
+    resp.same("/result/structuredContent", Value::Null)
+}
+
+fn error(resp: &Resp, code: i64, message: &str, data: Value) -> Outcome {
+    resp.same(
+        "/error",
+        json!({ "code": code, "message": message, "data": data }),
+    )
+}
+
+fn refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    post(env, None, None, ping)?.refused(401, "unauthenticated")?;
+    let bearer = format!("Bearer {}", ws.token);
+    env.call_out(
+        "POST",
+        "/mcp?token=aqm_anything",
+        &[
+            ("Content-Type", "application/json"),
+            ("Authorization", &bearer),
+        ],
+        Some(ping.as_bytes()),
+    )?
+    .refused(
+        400,
+        "send the token in the Authorization header, not the URL",
+    )?;
+    for method in ["GET", "DELETE"] {
+        env.call_out(method, "/mcp", &[("Authorization", &bearer)], None)?
+            .refused(405, "only POST is supported")?;
+        env.call_out(method, "/mcp", &[], None)?
+            .refused(401, "unauthenticated")?;
+    }
+    post(env, Some(&ws.token), Some(&ws.account()), "[]")?
+        .refused(400, "one JSON-RPC message per request")?;
+
+    let (_, _, _, no_user) = env.identity("nouser", None)?;
+    post(env, Some(&no_user), None, ping)?.refused(403, "profile incomplete")?;
+    let (_, _, _, no_workspace) = env.identity("noworkspace", Some("Nell"))?;
+    post(env, Some(&no_workspace), None, ping)?.refused(403, "no workspace")?;
+    post(
+        env,
+        Some(&ws.token),
+        Some(&Uuid::new_v4().to_string()),
+        ping,
+    )?
+    .refused(403, "no workspace")
+}
+
+fn initialize(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let instructions = "Notes, tasks, routines and extension records of the Aquamarine workspace \"Kim's workspace\". Dates are in UTC.";
+    let capabilities = json!({
+        "tools": { "listChanged": true },
+        "prompts": { "listChanged": true },
+        "resources": { "listChanged": true },
+        "logging": {},
+    });
+    let cases = [
+        ("2025-06-18", "2025-06-18", true, true),
+        ("2099-01-01", "2025-11-25", true, true),
+        ("2025-03-26", "2025-03-26", false, true),
+        ("2024-11-05", "2024-11-05", false, false),
+    ];
+    for (asked, version, titled, instructed) in cases {
+        let resp = rpc(
+            &ws,
+            &ws.token,
+            "initialize",
+            json!({
+                "protocolVersion": asked,
+                "capabilities": {},
+                "clientInfo": { "name": "contract", "version": "1" },
+            }),
+        )?;
+        let mut server_info = json!({ "name": "aquamarine", "version": "1" });
+        if titled {
+            server_info["title"] = json!("Kim's workspace");
+        }
+        let mut expected = json!({
+            "protocolVersion": version,
+            "capabilities": capabilities,
+            "serverInfo": server_info,
+        });
+        if instructed {
+            expected["instructions"] = json!(instructions);
+        }
+        resp.same("/result", expected)?;
+    }
+    let resp = rpc(&ws, &ws.token, "server/discover", Value::Null)?;
+    resp.same(
+        "/result",
+        json!({
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": { "tools": {}, "prompts": {}, "resources": {}, "logging": {} },
+            "instructions": instructions,
+            "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                    "name": "aquamarine",
+                    "title": "Kim's workspace",
+                    "version": "1",
+                },
+            },
+            "ttlMs": 0,
+            "cacheScope": "private",
+            "resultType": "complete",
+        }),
+    )
+}
+
+fn json_rpc_errors(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let send = |body: Value| post(env, Some(&ws.token), Some(&ws.account()), &body.to_string());
+    let invalid = |body: Value, id: Value, data: &str| -> Outcome {
+        let resp = send(body)?;
+        resp.status(200)?;
+        resp.same("/id", id)?;
+        error(&resp, -32600, "Invalid Request", json!(data))
+    };
+    invalid(
+        json!({ "jsonrpc": "1.0", "id": 1, "method": "ping" }),
+        json!(1),
+        "JSON-RPC version must be 2.0",
+    )?;
+    invalid(
+        json!({ "jsonrpc": "2.0", "id": null, "method": "ping" }),
+        Value::Null,
+        "Request ID must not be null",
+    )?;
+    invalid(
+        json!({ "jsonrpc": "2.0", "id": 1.5, "method": "ping" }),
+        Value::Null,
+        "Request ID must be a string or an integer",
+    )?;
+    invalid(
+        json!({ "jsonrpc": "2.0", "id": "a", "method": "rpc.ping" }),
+        json!("a"),
+        "Method name must be a string and not start with \"rpc.\"",
+    )?;
+    let resp = send(json!({ "jsonrpc": "2.0", "id": 2, "method": "ping", "params": "x" }))?;
+    error(
+        &resp,
+        -32602,
+        "Invalid params",
+        json!("Method parameters must be an array or an object or null"),
+    )?;
+    let resp = send(json!({ "jsonrpc": "2.0", "id": 3, "method": "nothing/here" }))?;
+    resp.same("/id", json!(3))?;
+    error(&resp, -32601, "Method not found", json!("nothing/here"))?;
+
+    rpc(&ws, &ws.token, "prompts/list", json!({}))?.same("/result", json!({ "prompts": [] }))?;
+    let resp = rpc(&ws, &ws.token, "prompts/get", json!({ "name": "x" }))?;
+    error(
+        &resp,
+        -32602,
+        "Prompt not found x",
+        json!("Prompt not found x"),
+    )?;
+    let resp = rpc(
+        &ws,
+        &ws.token,
+        "completion/complete",
+        json!({ "ref": { "type": "ref/prompt", "name": "x" }, "argument": { "name": "a", "value": "b" } }),
+    )?;
+    error(
+        &resp,
+        -32601,
+        "Method not found",
+        json!("Server does not support completions (required for completion/complete)"),
+    )?;
+    let resp = send(json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" }))?;
+    resp.same("/result", json!({}))?;
+    rpc(
+        &ws,
+        &ws.token,
+        "logging/setLevel",
+        json!({ "level": "info" }),
+    )?
+    .same("/result", json!({}))?;
+    for method in ["resources/subscribe", "resources/unsubscribe"] {
+        let resp = rpc(
+            &ws,
+            &ws.token,
+            method,
+            json!({ "uri": "aquamarine://notes/x" }),
+        )?;
+        let data = format!("Server does not support resources.subscribe (required for {method})");
+        error(&resp, -32601, "Method not found", json!(data))?;
+    }
+    send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?.status(202)
+}
+
+fn scopes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let names = |token: &str| -> Result<Vec<Value>, String> {
+        Ok(rpc(&ws, token, "tools/list", json!({}))?.pluck("/result/tools", "name"))
+    };
+    let full = names(&ws.token)?;
+    if full != ALL_TOOLS.iter().map(|n| json!(n)).collect::<Vec<_>>() {
+        return Err(format!("a full token lists {full:?}"));
+    }
+    let tools = rpc(&ws, &ws.token, "tools/list", json!({}))?;
+    tools.same(
+        "/result/tools/0/inputSchema/$schema",
+        json!("https://json-schema.org/draft/2020-12/schema"),
+    )?;
+
+    let tasks = ws.scoped(&["read:tasks"])?;
+    let listed = names(&tasks)?;
+    if listed != vec![json!("tasks_list"), json!("tasks_get"), json!("search")] {
+        return Err(format!("a read:tasks token lists {listed:?}"));
+    }
+    let templates = rpc(&ws, &tasks, "resources/templates/list", json!({}))?;
+    if templates.pluck("/result/resourceTemplates", "name") != vec![json!("tasks")] {
+        return Err(format!(
+            "a read:tasks token lists templates {}",
+            excerpt(templates.at("/result"))
+        ));
+    }
+    rpc(&ws, &tasks, "resources/list", json!({}))?.same("/result/resources", json!([]))?;
+
+    let body = |method: &str, params: Value| {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string()
+    };
+    let denied = post(
+        env,
+        Some(&tasks),
+        Some(&ws.account()),
+        &body(
+            "tools/call",
+            json!({ "name": "tasks_create", "arguments": { "title": "x" } }),
+        ),
+    )?;
+    denied.refused(403, "scope write:tasks required")?;
+    denied.same("/scopes", json!(["write:tasks"]))?;
+    post(
+        env,
+        Some(&tasks),
+        Some(&ws.account()),
+        &body("resources/read", json!({ "uri": "aquamarine://notes/x" })),
+    )?
+    .refused(403, "scope read:notes required")?;
+    let none = ws.scoped(&["write:tasks"])?;
+    let denied = post(
+        env,
+        Some(&none),
+        Some(&ws.account()),
+        &body(
+            "tools/call",
+            json!({ "name": "search", "arguments": { "query": "x" } }),
+        ),
+    )?;
+    denied.refused(403, "a read scope is required")?;
+    // A tool no token may call is not denied but unknown.
+    let resp = rpc(
+        &ws,
+        &tasks,
+        "tools/call",
+        json!({ "name": "notes_move", "arguments": {} }),
+    )?;
+    error(
+        &resp,
+        -32602,
+        "Invalid params",
+        json!("Tool not found: notes_move"),
+    )
+}
+
+fn tool_calls(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/tasks", json!({ "title": "Water the ferns" }))?;
+    let rest = ws.get(&format!("/tasks/{id}"))?;
+    rest.ok()?;
+    let got = structured(&call_tool(&ws, "tasks_get", json!({ "id": id }))?)?;
+    if got != rest.body {
+        return Err(format!(
+            "tasks_get answered {}, the API {}",
+            excerpt(&got),
+            excerpt(&rest.body)
+        ));
+    }
+    let listed = structured(&call_tool(&ws, "tasks_list", json!({}))?)?;
+    if listed["items"].as_array().map(Vec::len) != Some(1) {
+        return Err(format!("tasks_list answered {}", excerpt(&listed)));
+    }
+    let found = structured(&call_tool(&ws, "search", json!({ "query": "ferns" }))?)?;
+    if !found.to_string().contains(&id) {
+        return Err(format!("search found {}", excerpt(&found)));
+    }
+
+    tool_error(
+        &call_tool(&ws, "tasks_get", json!({}))?,
+        "Missing required arguments: id",
+    )?;
+    let resp = call_tool(&ws, "tasks_get", json!({ "id": 5 }))?;
+    resp.same("/result/isError", json!(true))?;
+    let text = resp
+        .at("/result/content/0/text")
+        .as_str()
+        .unwrap_or_default();
+    if !text.starts_with("Invalid arguments: ") {
+        return Err(format!("a wrong argument type answered {text:?}"));
+    }
+    let resp = call_tool(&ws, "nothing_here", json!({}))?;
+    error(
+        &resp,
+        -32602,
+        "Invalid params",
+        json!("Tool not found: nothing_here"),
+    )?;
+    let resp = call_tool(
+        &ws,
+        "tasks_get",
+        json!({ "id": Uuid::new_v4().to_string() }),
+    )?;
+    tool_error(&resp, "not found")
+}
+
+fn writes_are_recorded(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = structured(&call_tool(
+        &ws,
+        "tasks_create",
+        json!({ "title": "Repot the fig" }),
+    )?)?;
+    if made["title"] != json!("Repot the fig") || made["status"] != json!("inbox") {
+        return Err(format!("tasks_create answered {}", excerpt(&made)));
+    }
+    let id = made["id"].as_str().unwrap_or_default().to_string();
+    ws.get(&format!("/tasks/{id}"))?.ok()?;
+    let row = env.insert(
+        sqlx::query(
+            "SELECT a.id FROM ai_actions a JOIN sessions s ON s.id = a.session_id \
+             WHERE a.account_id = $1 AND a.tool = 'tasks_create' AND a.status = 'applied' \
+             AND a.client = 'Contract' AND a.ai_run_id IS NULL AND a.applied_at IS NOT NULL \
+             AND s.token = $2 AND a.arguments->>'title' = 'Repot the fig'",
+        )
+        .bind(ws.account_id)
+        .bind(ws.token.clone()),
+    );
+    row.map_err(|_| "tasks_create left no applied action for the client".to_string())?;
+
+    let done = structured(&call_tool(&ws, "tasks_complete", json!({ "id": id }))?)?;
+    done.get("completed_at")
+        .filter(|c| !c.is_null())
+        .ok_or_else(|| format!("tasks_complete answered {}", excerpt(&done)))?;
+    let resp = call_tool(
+        &ws,
+        "tasks_update",
+        json!({ "id": Uuid::new_v4().to_string(), "title": "x" }),
+    )?;
+    resp.same("/result/isError", json!(true))
+}
+
+fn resources(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ws.create("/pages", json!({ "title": "Garden plan" }))?;
+    let uri = format!("aquamarine://notes/{page}");
+    let listed = rpc(&ws, &ws.token, "resources/list", json!({}))?;
+    listed.same(
+        "/result/resources",
+        json!([{ "uri": uri, "name": "Garden plan", "mimeType": "application/json" }]),
+    )?;
+    let read = rpc(&ws, &ws.token, "resources/read", json!({ "uri": uri }))?;
+    read.same("/result/contents/0/uri", json!(uri))?;
+    read.same("/result/contents/0/mimeType", json!("application/json"))?;
+    let text = read
+        .at("/result/contents/0/text")
+        .as_str()
+        .unwrap_or_default();
+    let parsed: Value = serde_json::from_str(text).map_err(|e| format!("resource text: {e}"))?;
+    let rest = ws.get(&format!("/pages/{page}"))?;
+    rest.ok()?;
+    if parsed != rest.body {
+        return Err(format!(
+            "the resource is {}, the API {}",
+            excerpt(&parsed),
+            excerpt(&rest.body)
+        ));
+    }
+    for missing in [
+        format!("aquamarine://tasks/{}", Uuid::new_v4()),
+        "aquamarine://projects/x".to_string(),
+    ] {
+        let resp = rpc(&ws, &ws.token, "resources/read", json!({ "uri": missing }))?;
+        error(
+            &resp,
+            -32602,
+            "Invalid params",
+            json!(format!("no resource at {missing}")),
+        )?;
+    }
+    Ok(())
+}
+
+fn publication_tools(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ws.create(
+        "/pages",
+        json!({ "title": "Recipes", "body": "Flour and water." }),
+    )?;
+    let state = structured(&call_tool(
+        &ws,
+        "notes_publication_get",
+        json!({ "id": page }),
+    )?)?;
+    if !state["publication"].is_null() || !state["check"].is_array() {
+        return Err(format!(
+            "notes_publication_get answered {}",
+            excerpt(&state)
+        ));
+    }
+    let published = structured(&call_tool(&ws, "notes_publish", json!({ "id": page }))?)?;
+    let rest = ws.get(&format!("/pages/{page}/publication"))?;
+    rest.ok()?;
+    if published != rest.body {
+        return Err(format!(
+            "notes_publish answered {}, the API {}",
+            excerpt(&published),
+            excerpt(&rest.body)
+        ));
+    }
+    let state = structured(&call_tool(
+        &ws,
+        "notes_publication_get",
+        json!({ "id": page }),
+    )?)?;
+    if state["publication"] != rest.body {
+        return Err(format!(
+            "notes_publication_get answered {}",
+            excerpt(&state)
+        ));
+    }
+    structured(&call_tool(&ws, "notes_unpublish", json!({ "id": page }))?)?;
+    let other = ws.create("/pages", json!({ "title": "Draft" }))?;
+    let resp = call_tool(&ws, "notes_unpublish", json!({ "id": other }))?;
+    tool_error(&resp, "not found")?;
+    let actions = env
+        .exec(sqlx::query("SELECT 1 FROM ai_actions WHERE account_id = $1").bind(ws.account_id))?;
+    if actions != 0 {
+        return Err(format!("the publication tools left {actions} actions"));
+    }
+    Ok(())
+}

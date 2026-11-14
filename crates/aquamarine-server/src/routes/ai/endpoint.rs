@@ -1,0 +1,945 @@
+//! `/mcp` (`McpController` and `McpWorkspace`): the workspace's MCP server,
+//! streamable HTTP without a server-to-client stream. Each POST carries one
+//! JSON-RPC message, answered in full as JSON. Only a bearer token signs
+//! in, never the browser cookie. The token, workspace and scope checks run
+//! here before `rmcp` sees the message, so a missing scope is an HTTP 403
+//! with the REST API's body.
+//!
+//! A write goes through `Ai::Executor`, so the user can see and undo it in
+//! the app, except in an end-to-end encrypted collection, where only the
+//! tool and the record's id are kept.
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use chrono_tz::Tz;
+#[allow(deprecated)]
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ErrorCode, InitializeRequestParams,
+    InitializeResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, ServerConfig, SetLevelRequestParams, SubscribeRequestParams,
+    UnsubscribeRequestParams,
+};
+use rmcp::service::RequestContext;
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
+use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, RoleServer, ServerHandler};
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::executor::{self, Failure};
+use super::workspace::{self, AI_TOOLS, ANY_READ, Reply, Writes};
+use super::{actions, toolbox};
+use crate::auth::{self, Account, READ_SCOPES, Session, User};
+use crate::routes::pages::publications::{self, Publisher};
+use crate::routes::sealed;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, AppState, params, preferences, time};
+
+const URI_PREFIX: &str = "aquamarine://";
+/// `McpWorkspace::RESOURCES`: each family, its record type and its scope.
+const RESOURCES: &[(&str, &str, &str, &str)] = &[
+    ("notes", "pages", "Page", "read:notes"),
+    ("tasks", "tasks", "Task", "read:tasks"),
+    ("routines", "routines", "Routine", "read:routines"),
+];
+/// The versions the mcp gem negotiates with `initialize`, newest first.
+const HANDSHAKE_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const BODY_LIMIT: usize = 16 * 1024 * 1024;
+
+pub fn router() -> Router<AppState> {
+    let service = Arc::new(StreamableHttpService::new(
+        || Ok(Handler),
+        Arc::new(NeverSessionManager::default()),
+        StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .with_max_request_body_bytes(BODY_LIMIT)
+            // Only a bearer token signs in, so a rebound host name gains a
+            // page nothing.
+            .disable_allowed_hosts(),
+    ));
+    Router::new().route(
+        "/mcp",
+        post(move |state: State<AppState>, request: Request| create(state, service, request))
+            .get(unsupported)
+            .delete(unsupported)
+            .fallback(crate::routes::not_found),
+    )
+}
+
+/// The signed-in client a message runs for, carried to [`Handler`] in the
+/// request's extensions.
+struct Caller {
+    state: AppState,
+    session: Session,
+    /// `Session#name`, which names the client in the change list.
+    session_name: Option<String>,
+    user: User,
+    account: Account,
+    zone: Tz,
+}
+
+impl Caller {
+    /// `McpWorkspace#allowed?`.
+    fn allowed(&self, scope: &str) -> bool {
+        if scope == ANY_READ {
+            READ_SCOPES.iter().any(|s| self.session.allows(s))
+        } else {
+            self.session.allows(scope)
+        }
+    }
+
+    fn ws(&self) -> Ws {
+        Ws::new(&self.account, self.zone)
+    }
+
+    fn timezone(&self) -> String {
+        preferences::get(&self.account.preferences, "timezone")
+            .as_str()
+            .unwrap_or("UTC")
+            .to_string()
+    }
+
+    fn instructions(&self) -> String {
+        format!(
+            "Notes, tasks, routines and extension records of the Aquamarine workspace \"{}\". Dates are in {}.",
+            self.account.name,
+            self.timezone()
+        )
+    }
+
+    /// The mcp gem's `server/discover` result.
+    fn discovery(&self) -> Value {
+        json!({
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": { "tools": {}, "prompts": {}, "resources": {}, "logging": {} },
+            "instructions": self.instructions(),
+            "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                    "name": "aquamarine",
+                    "title": self.account.name,
+                    "version": "1",
+                },
+            },
+            "ttlMs": 0,
+            "cacheScope": "private",
+            "resultType": "complete",
+        })
+    }
+}
+
+/// `GET` and `DELETE /mcp`, after the token check.
+async fn unsupported(
+    State(state): State<AppState>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let (parts, _) = request.into_parts();
+    auth::refuse_token_in_query(&parts)?;
+    auth::authenticate(&parts, &state, auth::remote_ip(&parts)).await?;
+    Err(ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "only POST is supported",
+    ))
+}
+
+/// `POST /mcp`: `set_account`, `read_message` and `require_scope`, then the
+/// message goes to `rmcp`.
+async fn create(
+    State(state): State<AppState>,
+    service: Arc<StreamableHttpService<Handler, NeverSessionManager>>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let (mut parts, body) = request.into_parts();
+    let caller = sign_in(&parts, state).await?;
+    let bytes = to_bytes(body, BODY_LIMIT)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "request too large"))?;
+    let message: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "invalid JSON"))?;
+    let Value::Object(message) = message else {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "one JSON-RPC message per request",
+        ));
+    };
+    if let Some(error) = malformed(&message) {
+        return Ok(Json(error).into_response());
+    }
+    if let Some(denial) = denial(&message, &caller.session) {
+        return Err(ApiError::with(StatusCode::FORBIDDEN, denial));
+    }
+    // `rmcp` refuses a discovery without the 2026-07-28 request `_meta`,
+    // which the gem does not ask for.
+    if message.get("method").and_then(Value::as_str) == Some("server/discover") {
+        let Some(id) = message.get("id") else {
+            return Ok(StatusCode::ACCEPTED.into_response());
+        };
+        let result = caller.discovery();
+        return Ok(Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response());
+    }
+    // The transport wants a client that takes a stream too; this one is
+    // always answered in JSON.
+    parts.headers.insert(
+        header::ACCEPT,
+        HeaderValue::from_static("application/json, text/event-stream"),
+    );
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    // The gem ignores the header; `rmcp` answers 400 for a version it
+    // does not know.
+    let known = parts
+        .headers
+        .get("mcp-protocol-version")
+        .and_then(|v| v.to_str().ok())
+        .is_none_or(|v| v == "2026-07-28" || HANDSHAKE_VERSIONS.contains(&v));
+    if !known {
+        parts.headers.remove("mcp-protocol-version");
+    }
+    parts.extensions.insert(Arc::new(caller));
+    let response = service
+        .handle(Request::from_parts(parts, Body::from(bytes)))
+        .await;
+    Ok(response.map(Body::new))
+}
+
+/// `Authentication` and `set_account`.
+async fn sign_in(parts: &Parts, state: AppState) -> Result<Caller, ApiError> {
+    auth::refuse_token_in_query(parts)?;
+    let session = auth::authenticate(parts, &state, auth::remote_ip(parts)).await?;
+    let (_, user) = auth::identity_user(&state.pool, session.identity_id).await?;
+    let user = user.ok_or_else(|| ApiError::forbidden("profile incomplete"))?;
+    let requested = auth::requested_account(parts);
+    let account =
+        match auth::workspace_for(&state.pool, &session, user.id, requested.as_deref()).await {
+            Ok(Some(account)) => account,
+            Ok(None) => return Err(ApiError::forbidden("no workspace")),
+            Err(error) if error.status() == StatusCode::NOT_FOUND => {
+                return Err(ApiError::forbidden("no workspace"));
+            }
+            Err(error) => return Err(error),
+        };
+    let session_name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM sessions WHERE id = $1")
+            .bind(session.id)
+            .fetch_one(&state.pool)
+            .await?;
+    let zone = time::zone(
+        preferences::get(&account.preferences, "timezone")
+            .as_str()
+            .unwrap_or("UTC"),
+    );
+    Ok(Caller {
+        state,
+        session,
+        session_name,
+        user,
+        account,
+        zone,
+    })
+}
+
+/// `JsonRpcHandler#process_request`'s checks before a method runs, which
+/// `rmcp` makes differently: the error to answer, if any.
+fn malformed(message: &Map<String, Value>) -> Option<Value> {
+    let id = message.get("id");
+    let valid_id =
+        |id: Option<&Value>| id.is_none_or(|id| id.is_string() || id.is_i64() || id.is_u64());
+    let method_ok = message
+        .get("method")
+        .and_then(Value::as_str)
+        .is_some_and(|m| !m.starts_with("rpc."));
+    let error = if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        Some((
+            ErrorCode::INVALID_REQUEST,
+            "Invalid Request",
+            "JSON-RPC version must be 2.0",
+        ))
+    } else if id.is_some_and(Value::is_null) {
+        Some((
+            ErrorCode::INVALID_REQUEST,
+            "Invalid Request",
+            "Request ID must not be null",
+        ))
+    } else if !valid_id(id) {
+        Some((
+            ErrorCode::INVALID_REQUEST,
+            "Invalid Request",
+            "Request ID must be a string or an integer",
+        ))
+    } else if !method_ok {
+        Some((
+            ErrorCode::INVALID_REQUEST,
+            "Invalid Request",
+            "Method name must be a string and not start with \"rpc.\"",
+        ))
+    } else if !matches!(
+        message.get("params"),
+        None | Some(Value::Null | Value::Array(_) | Value::Object(_))
+    ) {
+        Some((
+            ErrorCode::INVALID_PARAMS,
+            "Invalid params",
+            "Method parameters must be an array or an object or null",
+        ))
+    } else {
+        None
+    };
+    let (code, text, data) = error?;
+    let mut response = json!({
+        "jsonrpc": "2.0",
+        "error": { "code": code.0, "message": text, "data": data },
+    });
+    if let Some(id) = id.filter(|id| !id.is_null() && valid_id(Some(id))) {
+        response["id"] = id.clone();
+    }
+    Some(response)
+}
+
+/// `McpWorkspace.denial`: the 403 body when the token lacks the scope a
+/// message needs. A message the server refuses anyway (an unknown tool or
+/// URI) needs none.
+fn denial(message: &Map<String, Value>, session: &Session) -> Option<Value> {
+    if session.full() {
+        return None;
+    }
+    let empty = Map::new();
+    let params = message
+        .get("params")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let field = |key: &str| params.get(key).map(params::to_s).unwrap_or_default();
+    let scope = match message.get("method").and_then(Value::as_str)? {
+        "tools/call" => {
+            let name = field("name");
+            let tool = workspace::tools()
+                .into_iter()
+                .find(|t| t.name == name && !AI_TOOLS.contains(&t.name))?;
+            if tool.scope == ANY_READ {
+                return (!READ_SCOPES.iter().any(|s| session.allows(s))).then(
+                    || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
+                );
+            }
+            tool.scope
+        }
+        "resources/read" => {
+            let uri = field("uri");
+            let family = uri.strip_prefix(URI_PREFIX).unwrap_or(&uri);
+            let family = family.split('/').next().unwrap_or_default();
+            RESOURCES.iter().find(|r| r.0 == family)?.3
+        }
+        _ => return None,
+    };
+    (!session.allows(scope))
+        .then(|| json!({ "error": format!("scope {scope} required"), "scopes": [scope] }))
+}
+
+/// The MCP server of one request's workspace; [`Caller`] comes with the
+/// request.
+struct Handler;
+
+fn caller(context: &RequestContext<RoleServer>) -> Result<Arc<Caller>, ErrorData> {
+    context
+        .extensions
+        .get::<Parts>()
+        .and_then(|parts| parts.extensions.get::<Arc<Caller>>())
+        .cloned()
+        .ok_or_else(internal_error)
+}
+
+/// `JsonRpcHandler`'s answer to an unexpected error, which keeps the cause
+/// from the client.
+fn internal_error() -> ErrorData {
+    ErrorData::new(ErrorCode::INTERNAL_ERROR, "Internal error", None)
+}
+
+fn internal(error: ApiError) -> ErrorData {
+    tracing::error!(status = %error.status(), "mcp request failed");
+    internal_error()
+}
+
+fn invalid_params(data: String) -> ErrorData {
+    ErrorData::new(
+        ErrorCode::INVALID_PARAMS,
+        "Invalid params",
+        Some(json!(data)),
+    )
+}
+
+fn method_not_found(method: &str) -> ErrorData {
+    ErrorData::new(
+        ErrorCode::METHOD_NOT_FOUND,
+        "Method not found",
+        Some(json!(method)),
+    )
+}
+
+/// The capabilities leave out `resources.subscribe`, so the gem refuses it.
+fn no_subscriptions(method: &str) -> ErrorData {
+    ErrorData::new(
+        ErrorCode::METHOD_NOT_FOUND,
+        "Method not found",
+        Some(json!(format!(
+            "Server does not support resources.subscribe (required for {method})"
+        ))),
+    )
+}
+
+/// One of `rmcp`'s result types, written in the mcp gem's shape.
+fn result<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ErrorData> {
+    serde_json::from_value(value).map_err(|_| internal_error())
+}
+
+fn capabilities() -> Value {
+    json!({
+        "tools": { "listChanged": true },
+        "prompts": { "listChanged": true },
+        "resources": { "listChanged": true },
+        "logging": {},
+    })
+}
+
+/// `MCP::Tool::Response#to_h`.
+fn tool_result(reply: Reply) -> Result<CallToolResponse, ErrorData> {
+    let mut out = json!({
+        "content": [{ "type": "text", "text": reply.text }],
+        "isError": reply.error,
+    });
+    if !reply.error
+        && let Some(structured) = reply.structured
+    {
+        out["structuredContent"] = structured;
+    }
+    Ok(CallToolResponse::from(result::<CallToolResult>(out)?))
+}
+
+impl ServerHandler for Handler {
+    fn get_info(&self) -> ServerConfig {
+        serde_json::from_value(json!({
+            "protocolVersion": HANDSHAKE_VERSIONS[0],
+            "capabilities": capabilities(),
+            "serverInfo": { "name": "aquamarine", "version": "1" },
+        }))
+        .unwrap_or_default()
+    }
+
+    fn supported_protocol_versions(&self) -> std::borrow::Cow<'static, [ProtocolVersion]> {
+        std::borrow::Cow::Owned(vec![
+            ProtocolVersion::V_2026_07_28,
+            ProtocolVersion::V_2025_11_25,
+            ProtocolVersion::V_2025_06_18,
+            ProtocolVersion::V_2025_03_26,
+            ProtocolVersion::V_2024_11_05,
+        ])
+    }
+
+    /// `MCP::Server#init`: the version asked for when the gem knows it,
+    /// else its newest, with the fields that version has.
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        let caller = caller(&context)?;
+        let asked = request.protocol_version.as_str();
+        let version = HANDSHAKE_VERSIONS
+            .iter()
+            .find(|v| **v == asked)
+            .unwrap_or(&HANDSHAKE_VERSIONS[0]);
+        let mut server_info = json!({ "name": "aquamarine", "version": "1" });
+        if *version > "2025-03-26" {
+            server_info["title"] = json!(caller.account.name);
+        }
+        let mut out = json!({
+            "protocolVersion": version,
+            "capabilities": capabilities(),
+            "serverInfo": server_info,
+        });
+        if *version != "2024-11-05" {
+            out["instructions"] = json!(caller.instructions());
+        }
+        result(out)
+    }
+
+    /// The mcp gem still answers `logging/setLevel`.
+    #[allow(deprecated)]
+    async fn set_level(
+        &self,
+        _request: SetLevelRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        Ok(())
+    }
+
+    async fn subscribe(
+        &self,
+        _request: SubscribeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        Err(no_subscriptions("resources/subscribe"))
+    }
+
+    async fn unsubscribe(
+        &self,
+        _request: UnsubscribeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        Err(no_subscriptions("resources/unsubscribe"))
+    }
+
+    async fn get_prompt(
+        &self,
+        request: rmcp::model::GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::GetPromptResponse, ErrorData> {
+        let message = format!("Prompt not found {}", request.name);
+        Err(ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            message.clone(),
+            Some(json!(message)),
+        ))
+    }
+
+    /// The capabilities leave out `completions`, so the gem refuses it.
+    async fn complete(
+        &self,
+        _request: rmcp::model::CompleteRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CompleteResult, ErrorData> {
+        Err(ErrorData::new(
+            ErrorCode::METHOD_NOT_FOUND,
+            "Method not found",
+            Some(json!(
+                "Server does not support completions (required for completion/complete)"
+            )),
+        ))
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::CustomResult, ErrorData> {
+        Err(method_not_found(&request.method))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let caller = caller(&context)?;
+        let tools: Vec<Value> = served_tools(&caller)
+            .into_iter()
+            .map(|tool| {
+                let mut schema = tool.input_schema;
+                schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+                json!({ "name": tool.name, "description": tool.description, "inputSchema": schema })
+            })
+            .collect();
+        result(json!({ "tools": tools }))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let caller = caller(&context)?;
+        let name = request.name.to_string();
+        let Some(tool) = served_tools(&caller).into_iter().find(|t| t.name == name) else {
+            return Err(invalid_params(format!("Tool not found: {name}")));
+        };
+        let args = request.arguments.unwrap_or_default();
+        let missing: Vec<&str> = tool
+            .input_schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|key| !args.contains_key(*key))
+            .collect();
+        if !missing.is_empty() {
+            let text = format!("Missing required arguments: {}", missing.join(", "));
+            return tool_result(workspace::failure(&text, Map::new()));
+        }
+        let problems =
+            crate::json_schema::problems(&tool.input_schema, &Value::Object(args.clone()));
+        if !problems.is_empty() {
+            let text = format!("Invalid arguments: {}", problems.join(", "));
+            return tool_result(workspace::failure(&text, Map::new()));
+        }
+        let reply = call(&caller, &tool, args).await.map_err(internal)?;
+        tool_result(reply)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let caller = caller(&context)?;
+        if !caller.allowed("read:notes") {
+            return result(json!({ "resources": [] }));
+        }
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, title FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+             ORDER BY updated_at DESC LIMIT 200",
+        )
+        .bind(caller.account.id)
+        .fetch_all(&caller.state.pool)
+        .await
+        .map_err(|error| internal(error.into()))?;
+        let resources: Vec<Value> = rows
+            .into_iter()
+            .map(|(id, title)| {
+                json!({ "uri": format!("{URI_PREFIX}notes/{id}"), "name": title, "mimeType": "application/json" })
+            })
+            .collect();
+        result(json!({ "resources": resources }))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        let caller = caller(&context)?;
+        let templates: Vec<Value> = RESOURCES
+            .iter()
+            .filter(|(.., scope)| caller.allowed(scope))
+            .map(|(family, ..)| {
+                json!({
+                    "uriTemplate": format!("{URI_PREFIX}{family}/{{id}}"),
+                    "name": family,
+                    "description": format!("One {} as JSON, the same shape the REST API answers.", family.trim_end_matches('s')),
+                    "mimeType": "application/json",
+                })
+            })
+            .collect();
+        result(json!({ "resourceTemplates": templates }))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let caller = caller(&context)?;
+        let uri = request.uri;
+        let rest = uri.strip_prefix(URI_PREFIX).unwrap_or(&uri);
+        let (family, id) = rest.split_once('/').unwrap_or((rest, ""));
+        let not_found = || invalid_params(format!("no resource at {uri}"));
+        let Some((_, table, record_type, _)) = RESOURCES.iter().find(|r| r.0 == family) else {
+            return Err(not_found());
+        };
+        let mut conn = caller
+            .state
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| internal(error.into()))?;
+        let record = match find_record(&mut conn, &caller, table, record_type, id).await {
+            Ok(record) => record,
+            Err(error) if error.status() == StatusCode::NOT_FOUND => return Err(not_found()),
+            Err(error) => return Err(internal(error)),
+        };
+        let text = serde_json::to_string_pretty(&record).map_err(|_| internal_error())?;
+        let read: ReadResourceResult = result(json!({
+            "contents": [{ "uri": uri, "mimeType": "application/json", "text": text }],
+        }))?;
+        Ok(read.into())
+    }
+}
+
+async fn find_record(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    table: &'static str,
+    record_type: &str,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let id = workspace::find_id(conn, table, caller.account.id, id).await?;
+    workspace::one(conn, &caller.ws(), record_type, id).await
+}
+
+/// The tools `McpWorkspace#server` lists for the token: `TOOLS` it has
+/// the scope for. Extension tools are not served yet.
+fn served_tools(caller: &Caller) -> Vec<workspace::Tool> {
+    workspace::tools()
+        .into_iter()
+        .filter(|t| !AI_TOOLS.contains(&t.name) && caller.allowed(t.scope))
+        .collect()
+}
+
+/// `McpWorkspace#call`: a read runs now; a write goes through
+/// `Ai::Executor`, so it is recorded with what undo needs.
+async fn call(
+    caller: &Caller,
+    tool: &workspace::Tool,
+    args: Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    let pool = &caller.state.pool;
+    let ws = caller.ws();
+    let name = tool.name;
+    match name {
+        "notes_publication_get" | "notes_publish" | "notes_unpublish" => {
+            return publication(caller, name, &args).await;
+        }
+        "search" => {
+            let mut conn = pool.acquire().await?;
+            let query = args.get("query").map(params::to_s).unwrap_or_default();
+            let found = workspace::search(&mut conn, &ws, &query, |s| caller.allowed(s)).await;
+            return workspace::reply(found);
+        }
+        _ if !tool.write => {
+            let mut conn = pool.acquire().await?;
+            // Reads only: whatever a read logs is dropped.
+            let mut writes = Writes::new(ws.account_id);
+            return workspace::run(&mut conn, &ws, &mut writes, name, &args).await;
+        }
+        _ => {}
+    }
+    let mut tx = pool.begin().await?;
+    let collection = if name.starts_with("notes_") {
+        "pages"
+    } else {
+        "calendar_events"
+    };
+    let sealed = (name.starts_with("notes_") || name.starts_with("events_"))
+        && sealed::current_version(&mut tx, ws.account_id, collection)
+            .await?
+            .is_some();
+    let (events, reply) = if sealed {
+        let (events, reply) = executor::run_unlogged(&mut tx, &ws, name, &args).await?;
+        if !reply.error {
+            let id = args
+                .get("id")
+                .filter(|id| !id.is_null())
+                .or_else(|| reply.structured.as_ref().and_then(|s| s.get("id")))
+                .cloned();
+            let arguments = match id {
+                Some(id) => json!({ "id": id }),
+                None => json!({}),
+            };
+            let summary = format!("{} (end-to-end encrypted)", name.replace('_', " "));
+            record(&mut tx, caller, name, arguments, &summary, "applied").await?;
+        }
+        (events, reply)
+    } else {
+        let tool = toolbox::workspace_tool(name).ok_or_else(ApiError::not_found)?;
+        let args = tool.sent_args(&Value::Object(args));
+        let summary = toolbox::summary(&mut tx, &tool, &args, ws.account_id, ws.zone).await?;
+        let id = record(
+            &mut tx,
+            caller,
+            name,
+            Value::Object(args),
+            &summary,
+            "proposed",
+        )
+        .await?;
+        let action = actions::reload(&mut tx, id).await?;
+        match executor::apply_for_client(&mut tx, &action, &ws).await {
+            Ok((events, Some(reply))) => (events, reply),
+            Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
+            // Dropping the transaction drops the proposed action too.
+            Err(Failure::Refused(message)) => {
+                return Ok(workspace::failure(&message, Map::new()));
+            }
+            Err(Failure::Api(error)) => return Err(error),
+        }
+    };
+    tx.commit().await?;
+    events.send(pool);
+    Ok(reply)
+}
+
+/// An MCP client's change in the change list (`AiAction`).
+async fn record(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    tool: &str,
+    arguments: Value,
+    summary: &str,
+    status: &str,
+) -> Result<Uuid, ApiError> {
+    let client = caller
+        .session_name
+        .as_deref()
+        .filter(|n| !params::blank(n))
+        .unwrap_or("MCP client");
+    let now = time::now();
+    let applied_at = (status == "applied").then_some(now);
+    Ok(sqlx::query_scalar(
+        "INSERT INTO ai_actions (user_id, account_id, session_id, client, tool, arguments, \
+         summary, status, applied_at, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING id",
+    )
+    .bind(caller.user.id)
+    .bind(caller.account.id)
+    .bind(caller.session.id)
+    .bind(client)
+    .bind(tool)
+    .bind(arguments)
+    .bind(summary)
+    .bind(status)
+    .bind(applied_at)
+    .bind(now)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+/// The publication tools, which run at once with the API's own code: a
+/// publication is not in the change list.
+async fn publication(
+    caller: &Caller,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    let by = Publisher {
+        account_id: caller.account.id,
+        preferences: &caller.account.preferences,
+        user_id: caller.user.id,
+        user_name: &caller.user.name,
+        zone: caller.zone,
+        full_session: caller.session.full(),
+    };
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    let pool = &caller.state.pool;
+    if name == "notes_publication_get" {
+        let mut conn = pool.acquire().await?;
+        return workspace::reply(publications::publication_state(&mut conn, &by, &id).await);
+    }
+    let keys: &[&str] = if name == "notes_publish" {
+        &[
+            "confirm",
+            "display",
+            "password",
+            "expires_at",
+            "slug",
+            "domain_id",
+        ]
+    } else {
+        &["confirm_takedown"]
+    };
+    let sent = params::Params(
+        args.iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
+    let mut tx = pool.begin().await?;
+    let done = if name == "notes_publish" {
+        publications::publish(&mut tx, &by, &id, &sent, false).await
+    } else {
+        publications::take_down(&mut tx, &by, &id, &sent).await
+    };
+    match done {
+        Ok((body, events)) => {
+            tx.commit().await?;
+            events.send(pool);
+            workspace::reply(Ok(body))
+        }
+        Err(error) => workspace::reply(Err(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `DocsHelper#schema_type`.
+    fn schema_type(schema: &Value) -> String {
+        if let Some(values) = schema["enum"].as_array() {
+            let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+            return format!("one of {}", values.join(", "));
+        }
+        let mut kind = schema["type"].as_str().unwrap_or_default().to_string();
+        if kind == "array"
+            && let Some(items) = schema["items"]["type"].as_str()
+        {
+            kind = format!("array of {items}");
+        }
+        if let (Some(min), Some(max)) = (schema["minimum"].as_i64(), schema["maximum"].as_i64()) {
+            kind = format!("{kind} {min}\u{2013}{max}");
+        }
+        kind
+    }
+
+    /// /docs/mcp renders the Rails export in `reference.json`, which keeps
+    /// each tool's argument order; it must still describe the served tools.
+    #[test]
+    fn the_docs_reference_matches_the_served_tools() {
+        let reference: Value =
+            serde_json::from_str(include_str!("../docs/reference.json")).unwrap();
+        let documented: Vec<Value> = reference["mcp_tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| {
+                let mut arguments = tool["arguments"].as_array().unwrap().clone();
+                arguments.sort_by_key(|a| a["name"].as_str().unwrap().to_string());
+                let mut tool = tool.clone();
+                tool["arguments"] = json!(arguments);
+                tool
+            })
+            .collect();
+        let served: Vec<Value> = workspace::tools()
+            .into_iter()
+            .filter(|t| !AI_TOOLS.contains(&t.name))
+            .map(|tool| {
+                let schema = &tool.input_schema;
+                let required = schema["required"].as_array().cloned().unwrap_or_default();
+                let arguments: Vec<Value> = schema["properties"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(name, property)| {
+                        json!({
+                            "name": name,
+                            "type": schema_type(property),
+                            "required": required.contains(&json!(name)),
+                            "description": property["description"],
+                        })
+                    })
+                    .collect();
+                let scope = if tool.scope == ANY_READ {
+                    "any_read"
+                } else {
+                    tool.scope
+                };
+                json!({
+                    "name": tool.name,
+                    "scope": scope,
+                    "description": tool.description,
+                    "arguments": arguments,
+                })
+            })
+            .collect();
+        assert_eq!(served, documented);
+
+        let resources: Vec<Value> = RESOURCES
+            .iter()
+            .map(|(family, _, _, scope)| {
+                json!({
+                    "uri": format!("{URI_PREFIX}{family}/{{id}}"),
+                    "singular": family.trim_end_matches('s'),
+                    "scope": scope,
+                })
+            })
+            .collect();
+        assert_eq!(json!(resources), reference["mcp_resources"]);
+    }
+}
