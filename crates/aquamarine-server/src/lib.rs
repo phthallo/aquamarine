@@ -1,0 +1,76 @@
+//! The /api/v1 server that replaces the Rails app. It reads and writes the
+//! schema Rails made (db/schema.rb) and adds no migrations;
+//! docs/server-routes.md lists the routes still to port.
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::http::Request;
+use axum::routing::get;
+use sqlx::PgPool;
+use tower_http::trace::TraceLayer;
+
+pub mod auth;
+mod error;
+mod preferences;
+mod routes;
+mod time;
+mod zones;
+
+pub use error::ApiError;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub throttle: Arc<auth::Throttle>,
+}
+
+pub fn app(pool: PgPool) -> Router {
+    let api = Router::new()
+        .route("/me", get(routes::me))
+        .route("/projects", get(routes::projects));
+    Router::new()
+        .route("/up", get(routes::health))
+        .nest("/api/v1", api)
+        .fallback(routes::not_found)
+        // Method and path only: a query string can carry a token.
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
+            tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
+        }))
+        .with_state(AppState {
+            pool,
+            throttle: Arc::default(),
+        })
+}
+
+/// Settings from the environment. `DATABASE_URL` holds a password, so this
+/// type has no `Debug`.
+pub struct Config {
+    pub database_url: String,
+    pub bind: SocketAddr,
+    pub pool_size: u32,
+}
+
+impl Config {
+    /// `DATABASE_URL` (required), `AQUAMARINE_BIND` (default
+    /// 127.0.0.1:3000) and `AQUAMARINE_DB_POOL` (default 5).
+    pub fn from_env() -> Result<Self, String> {
+        let database_url =
+            std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_string())?;
+        let bind = std::env::var("AQUAMARINE_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
+        let bind = bind
+            .parse()
+            .map_err(|_| format!("AQUAMARINE_BIND is not an address: {bind}"))?;
+        let pool_size = match std::env::var("AQUAMARINE_DB_POOL") {
+            Ok(size) => size
+                .parse()
+                .map_err(|_| format!("AQUAMARINE_DB_POOL is not a number: {size}"))?,
+            Err(_) => 5,
+        };
+        Ok(Self {
+            database_url,
+            bind,
+            pool_size,
+        })
+    }
+}

@@ -1,0 +1,332 @@
+//! Health, sign-in, tokens and how a request finds its workspace.
+use aquamarine_contract::{Body, Env, Outcome, id_of};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("auth/health", health),
+    case("auth/server", server),
+    case("auth/refuses-missing-and-unknown-tokens", unknown_tokens),
+    case("auth/refuses-expired-tokens", expired),
+    case("auth/refuses-key-tokens-in-the-query", token_in_query),
+    case("auth/profile-incomplete", profile_incomplete),
+    case("auth/no-workspace", no_workspace),
+    case("auth/one-workspace-needs-no-header", default_workspace),
+    case("auth/refuses-other-workspaces", other_workspace),
+    case("auth/read-scopes", scopes),
+    case("auth/write-scopes", write_scopes),
+    case("auth/scoped-token-stays-in-its-workspace", bound_token),
+    case("auth/key-token-reaches-only-records", key_token),
+    case("auth/session-code", session_code),
+    case("auth/session-create", session_create),
+    case("auth/session-github-web", github_web),
+    case("auth/session-github-web-token", github_web_token),
+    case("auth/session-destroy", session_destroy),
+    case("auth/profile-create", profile_create),
+    case("auth/accounts-create-and-destroy", accounts),
+];
+
+fn health(env: &Env) -> Outcome {
+    env.call_raw("GET", "/up")?.status(200)
+}
+
+fn server(env: &Env) -> Outcome {
+    let resp = env.call("GET", "/server", None, None, Body::None)?;
+    env.expect(&resp, "server_show")?;
+    resp.same("/name", json!("Aquamarine"))
+}
+
+fn unknown_tokens(env: &Env) -> Outcome {
+    env.call("GET", "/me", None, None, Body::None)?
+        .refused(401, "unauthenticated")?;
+    env.call("GET", "/me", Some("nope"), None, Body::None)?
+        .refused(401, "unauthenticated")?;
+    let resp = env.call("GET", "/me", Some("aqm_nope"), None, Body::None)?;
+    env.expect(&resp, "unauthenticated")?;
+    resp.refused(401, "unauthenticated")
+}
+
+fn expired(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let token = format!("{}", Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, expires_at, created_at, updated_at) VALUES ($1, $2, 'device', now() - interval '1 minute', now(), now())")
+            .bind(ws.identity_id)
+            .bind(token.clone()),
+    )?;
+    env.call("GET", "/me", Some(&token), None, Body::None)?
+        .refused(401, "unauthenticated")?;
+    // A browser session lapses after 30 days even without an expiry.
+    let browser = format!("{}", Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, created_at, updated_at) VALUES ($1, $2, 'browser', now() - interval '31 days', now())")
+            .bind(ws.identity_id)
+            .bind(browser.clone()),
+    )?;
+    env.call("GET", "/me", Some(&browser), None, Body::None)?
+        .refused(401, "unauthenticated")
+}
+
+fn token_in_query(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.get("/me?token=aqm_anything")?.refused(
+        400,
+        "send the token in the Authorization header, not the URL",
+    )
+}
+
+fn profile_incomplete(env: &Env) -> Outcome {
+    let (_, _, _, token) = env.identity("noprofile", None)?;
+    env.call("GET", "/me", Some(&token), None, Body::None)?
+        .refused(403, "profile incomplete")
+}
+
+fn no_workspace(env: &Env) -> Outcome {
+    let (_, _, _, token) = env.identity("homeless", Some("Hal"))?;
+    env.call("GET", "/projects", Some(&token), None, Body::None)?
+        .refused(403, "no workspace")
+}
+
+fn default_workspace(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = env.call("GET", "/me", Some(&ws.token), None, Body::None)?;
+    resp.status(200)?;
+    resp.same("/account/id", json!(ws.account()))?;
+    // With two, the oldest is the default.
+    env.exec(
+        sqlx::query("UPDATE accounts SET created_at = now() - interval '1 day' WHERE id = $1")
+            .bind(ws.account_id),
+    )?;
+    env.account("Second", ws.user_id)?;
+    env.call("GET", "/me", Some(&ws.token), None, Body::None)?
+        .same("/account/id", json!(ws.account()))
+}
+
+fn other_workspace(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    env.call(
+        "GET",
+        "/me",
+        Some(&ws.token),
+        Some(&other.account()),
+        Body::None,
+    )?
+    .refused(404, "not found")?;
+    env.call(
+        "GET",
+        "/projects",
+        Some(&ws.token),
+        Some("not-a-uuid"),
+        Body::None,
+    )?
+    .refused(404, "not found")
+}
+
+fn scopes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let tasks = ws.scoped(&["read:tasks"])?;
+    let resp = env.call("GET", "/me", Some(&tasks), Some(&account), Body::None)?;
+    resp.refused(403, "scope read:workspace required")?;
+    resp.same("/scopes", json!(["read:workspace"]))?;
+    env.call("GET", "/projects", Some(&tasks), Some(&account), Body::None)?
+        .same("/scopes", json!(["read:projects"]))?;
+
+    let projects = ws.scoped(&["read:projects"])?;
+    env.call(
+        "GET",
+        "/projects",
+        Some(&projects),
+        Some(&account),
+        Body::None,
+    )?
+    .status(200)?;
+    let none = ws.scoped(&[])?;
+    env.call("GET", "/projects", Some(&none), Some(&account), Body::None)?
+        .status(403)
+}
+
+fn write_scopes(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let account = ws.account();
+    let projects = ws.scoped(&["read:projects"])?;
+    let body = json!({ "name": "No" });
+    env.call(
+        "POST",
+        "/projects",
+        Some(&projects),
+        Some(&account),
+        Body::Json(&body),
+    )?
+    .refused(403, "scope write:projects required")?;
+    let writer = ws.scoped(&["write:projects"])?;
+    env.call(
+        "POST",
+        "/projects",
+        Some(&writer),
+        Some(&account),
+        Body::Json(&body),
+    )?
+    .status(201)?;
+    env.call(
+        "GET",
+        "/projects",
+        Some(&writer),
+        Some(&account),
+        Body::None,
+    )?
+    .status(403)
+}
+
+fn bound_token(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let second = env.account("Second", ws.user_id)?;
+    let bound = env.session(
+        ws.identity_id,
+        Some(&["read:projects"]),
+        Some(ws.account_id),
+    )?;
+    env.call("GET", "/projects", Some(&bound), None, Body::None)?
+        .status(200)?;
+    env.call(
+        "GET",
+        "/projects",
+        Some(&bound),
+        Some(&second.to_string()),
+        Body::None,
+    )?
+    .refused(404, "not found")?;
+    env.call(
+        "GET",
+        "/projects",
+        Some(&ws.token),
+        Some(&second.to_string()),
+        Body::None,
+    )?
+    .status(200)
+}
+
+fn key_token(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let secret = Uuid::new_v4().as_bytes().repeat(2);
+    let digest: String = Sha256::digest(&secret)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let id = env.insert(
+        sqlx::query("INSERT INTO sessions (identity_id, token, kind, scopes, account_id, secret_digest, expires_at, created_at, updated_at) VALUES ($1, $2, 'device', $3, $4, $5, now() + interval '30 days', now(), now()) RETURNING id")
+            .bind(ws.identity_id)
+            .bind(Uuid::new_v4().simple().to_string())
+            .bind(vec!["read:notes".to_string()])
+            .bind(ws.account_id)
+            .bind(digest),
+    )?;
+    let token = format!("aqm_{id}.{}", URL_SAFE_NO_PAD.encode(&secret));
+    env.call("GET", "/me", Some(&token), None, Body::None)?
+        .refused(
+            403,
+            "a token that carries keys reaches only pages, calendar events and extension records",
+        )?;
+    // The same session's plain token column is not a way in.
+    let wrong = format!("aqm_{id}.{}", URL_SAFE_NO_PAD.encode([7u8; 32]));
+    env.call("GET", "/me", Some(&wrong), None, Body::None)?
+        .refused(401, "unauthenticated")
+}
+
+fn session_code(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = json!({ "email_address": ws.email });
+    let resp = env.call("POST", "/session/code", None, None, Body::Json(&body))?;
+    env.expect(&resp, "session_code")
+}
+
+fn session_create(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let code: String = Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    env.exec(
+        sqlx::query("INSERT INTO magic_links (identity_id, code, expires_at, created_at, updated_at) VALUES ($1, $2, now() + interval '15 minutes', now(), now())")
+            .bind(ws.identity_id)
+            .bind(code.clone()),
+    )?;
+    let body = json!({ "code": code.to_lowercase(), "device_name": "Phone" });
+    let resp = env.call("POST", "/session", None, None, Body::Json(&body))?;
+    env.expect(&resp, "session_create")?;
+    resp.same("/user/name", json!("Kim"))?;
+    resp.same("/accounts/0/id", json!(ws.account()))?;
+    let token = resp.at("/token").as_str().ok_or("no token")?.to_string();
+    env.call("GET", "/me", Some(&token), None, Body::None)?
+        .status(200)?;
+    // A code works once.
+    env.call("POST", "/session", None, None, Body::Json(&body))?
+        .refused(401, "That code has expired. Request a new one.")
+}
+
+fn github_web(env: &Env) -> Outcome {
+    let body = json!({ "device_name": "Phone" });
+    let resp = env.call("POST", "/session/github/web", None, None, Body::Json(&body))?;
+    env.expect(&resp, "session_github_web")
+}
+
+fn github_web_token(env: &Env) -> Outcome {
+    let body = json!({ "code": "NOPE" });
+    let resp = env.call(
+        "POST",
+        "/session/github/web/token",
+        None,
+        None,
+        Body::Json(&body),
+    )?;
+    env.expect(&resp, "session_github_web_token")
+}
+
+fn session_destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.call("DELETE", "/session", Some(&ws.token), None, Body::None)?
+        .status(204)?;
+    ws.get("/me")?.refused(401, "unauthenticated")?;
+    // Signing out needs no scope.
+    let scoped = ws.scoped(&[])?;
+    env.call("DELETE", "/session", Some(&scoped), None, Body::None)?
+        .status(204)
+}
+
+fn profile_create(env: &Env) -> Outcome {
+    let (_, _, _, token) = env.identity("newcomer", None)?;
+    let body = json!({ "name": "Noor", "timezone": "Europe/London" });
+    let resp = env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?;
+    env.expect(&resp, "profile_create")?;
+    resp.same("/user/name", json!("Noor"))?;
+    let me = env.call("GET", "/me", Some(&token), None, Body::None)?;
+    me.status(200)?;
+    me.same("/account/preferences/timezone", json!("Europe/London"))?;
+    env.call("POST", "/profile", Some(&token), None, Body::Json(&body))?
+        .refused(409, "profile already set up")
+}
+
+fn accounts(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post("/accounts", json!({ "name": "Side project" }))?;
+    env.expect(&resp, "accounts_create")?;
+    resp.same("/name", json!("Side project"))?;
+    let id = id_of(&resp.body)?;
+    // Only the owner deletes it.
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(id.parse().map_err(|_| "bad id")?, ana.expect("a user"), 0)?;
+    env.call(
+        "DELETE",
+        &format!("/accounts/{id}"),
+        Some(&ana_token),
+        Some(&id),
+        Body::None,
+    )?
+    .refused(403, "Only the owner can delete a workspace.")?;
+    ws.delete(&format!("/accounts/{id}"))?.status(204)?;
+    env.call("GET", "/me", Some(&ws.token), Some(&id), Body::None)?
+        .refused(404, "not found")
+}

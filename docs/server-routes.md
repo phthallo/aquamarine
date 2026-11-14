@@ -1,0 +1,551 @@
+# Server route checklist
+
+This is the porting checklist for the Rust server (`crates/aquamarine-server`,
+axum + sqlx on the same Postgres schema). It lists every route in
+`config/routes.rb`. Rails is swapped out in one cutover once every contract
+test passes. A box is ticked when the route is served by
+`crates/aquamarine-server` and its contract cases pass against both backends.
+
+Routes that are not part of the JSON API (HTML pages, OAuth redirects,
+inbound webhooks, published pages, MCP) are marked "out of API". They have no
+contract cases yet.
+
+## Running the contract suite
+
+Create a throwaway database inside the `aquamarine-pg` container. Never use
+the dev database.
+
+```
+docker exec aquamarine-pg psql -U aquamarine -d postgres -c 'CREATE DATABASE aquamarine_contract'
+```
+
+Load the schema:
+
+```
+RAILS_ENV=test DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract bin/rails db:schema:load
+```
+
+Start the Rails backend. The test environment has no cache, the `:test` job
+adapter and the `:test` mailer, so nothing leaves the machine.
+
+```
+RAILS_ENV=test DATABASE_URL=... bin/rails server -p 3997
+```
+
+Start the Rust backend:
+
+```
+DATABASE_URL=... AQUAMARINE_BIND=127.0.0.1:3996 cargo run -p aquamarine-server
+```
+
+Environment: `DATABASE_URL` is required. `AQUAMARINE_BIND` defaults to
+`127.0.0.1:3000`. `AQUAMARINE_DB_POOL` defaults to 5. `AQUAMARINE_LOG` sets
+the log level and defaults to `info`.
+
+Run the suite against one backend at a time:
+
+```
+CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract cargo test -p aquamarine-contract --test contract [-- <name filter>]
+```
+
+- Without `CONTRACT_BASE_URL` the suite skips.
+- It refuses a database whose name does not contain "contract".
+- Each case seeds its own users and workspace by SQL, so the database never
+  needs truncating and cases are independent.
+- Responses are compared to the recorded fixtures in
+  `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
+  and times are not compared. Each case also makes explicit value assertions.
+
+Current results: Rails passes 104 of 104. Rust passes 15 of 104: all the
+`auth` cases that need only `GET /me` and `GET /projects`, plus
+`workspace/me-show`, `workspace/me-tag-colors-need-read-tags`,
+`projects/index` and `projects/index-is-per-workspace`.
+
+## Side effects to port with the routes
+
+Case groups below are the prefix before "/" in the case names under
+`crates/aquamarine-contract/tests/cases`. Rails also routes `PUT` for every
+`PATCH` update route; port both. Notes name the job, mailer or outbound call
+found in the Rails code.
+
+Callbacks that fire when a record is written, whichever route writes it:
+
+- Change log. `Tracked` records a `changes` row on create, update and destroy
+  for Task, Project, Page, Routine, RoutineStep, RoutineRun, FocusSession,
+  CalendarEvent, Notification, Tag and ExtensionRecord. Clients poll
+  `GET /changes` from these rows.
+- Webhooks. `ChangeBroadcaster` passes Task, Project, Page, Routine,
+  Notification and CalendarEvent to `WebhookDispatcher`. Only Task
+  (`task.created`, `task.updated`, `task.completed`) and Page
+  (`page.updated`) map to an event name, so only those enqueue
+  `DeliverWebhookJob`, which posts to the webhook URL with Faraday and
+  retries up to 4 times. Webhook routes themselves send nothing.
+- Provider push. `Synced` (Task, Project, CalendarEvent) enqueues
+  `Integrations::PushJob` after commit, only when the workspace has a
+  connected provider. It calls Todoist, Slack or Google.
+
+Jobs outside any route: recurring `Integrations::SyncAllJob`,
+`RoutineReminderJob`, `DailyReportJob` and `SessionCleanupJob`, and
+`WeeklyReportJob`, which send `ReportMailer` mail. Move them with the queue,
+not with a route.
+
+## Checklist
+
+### Unit 1: Health, server info and me
+
+Cases: `auth/health`, `auth/server`, `workspace/me-show`,
+`workspace/me-update`, `workspace/me-tag-colors-need-read-tags`, and the token
+rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
+`auth/read-scopes`, `auth/write-scopes`, `auth/refuses-expired-tokens`,
+`auth/refuses-missing-and-unknown-tokens`,
+`auth/refuses-key-tokens-in-the-query`, `auth/refuses-other-workspaces`,
+`auth/scoped-token-stays-in-its-workspace`,
+`auth/key-token-reaches-only-records`.
+
+- [x] GET /up
+- [ ] GET /api/v1/server
+- [x] GET /api/v1/me
+- [ ] PATCH /api/v1/me
+
+### Unit 2: API sign-in, profile, accounts and onboarding
+
+Cases: `auth/session-create`, `auth/session-destroy`, `auth/session-code`,
+`auth/session-github-web`, `auth/session-github-web-token`,
+`auth/profile-create`, `auth/profile-incomplete`,
+`auth/accounts-create-and-destroy`, `workspace/onboarding-show`,
+`workspace/onboarding-update`.
+
+- [ ] POST /api/v1/session
+- [ ] DELETE /api/v1/session
+- [ ] POST /api/v1/session/code (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [ ] POST /api/v1/session/github/device (calls GitHub through `GithubSignIn`)
+- [ ] POST /api/v1/session/github/token (calls GitHub)
+- [ ] POST /api/v1/session/github/web (calls GitHub)
+- [ ] POST /api/v1/session/github/web/token (calls GitHub)
+- [ ] POST /api/v1/profile
+- [ ] POST /api/v1/accounts
+- [ ] DELETE /api/v1/accounts/:id
+- [ ] GET /api/v1/onboarding
+- [ ] PATCH /api/v1/onboarding
+
+### Unit 3: Passkeys and devices
+
+Cases: `settings/passkeys`, `settings/devices`,
+`settings/devices-cannot-grant-missing-scopes`. Registration and sign-in use
+the webauthn gem today (`webauthn-rs` in Rust). Creating a device key token is
+a crypto case, see the uncovered list.
+
+- [ ] GET /api/v1/settings/passkeys
+- [ ] POST /api/v1/settings/passkeys
+- [ ] PATCH /api/v1/settings/passkeys/:id
+- [ ] DELETE /api/v1/settings/passkeys/:id
+- [ ] POST /api/v1/settings/passkeys/options
+- [ ] GET /api/v1/settings/devices
+- [ ] POST /api/v1/settings/devices
+- [ ] DELETE /api/v1/settings/devices/:id
+
+### Unit 4: Projects
+
+Cases: `projects/index`, `projects/index-is-per-workspace`,
+`projects/show-and-destroy`, `projects/create`, `projects/update`,
+`projects/archive-and-restore`, `projects/reorder`. Writes record changes and
+enqueue `Integrations::PushJob` when a provider is connected. No webhook event.
+
+- [x] GET /api/v1/projects
+- [ ] GET /api/v1/projects/:id
+- [ ] POST /api/v1/projects
+- [ ] PATCH /api/v1/projects/:id
+- [ ] DELETE /api/v1/projects/:id
+- [ ] POST /api/v1/projects/:id/archive
+- [ ] POST /api/v1/projects/:id/restore
+- [ ] POST /api/v1/projects/reorder
+
+### Unit 5: Tasks
+
+Cases: `tasks/index`, `tasks/index-by-reference`, `tasks/show-and-destroy`,
+`tasks/create`, `tasks/update`, `tasks/complete-and-reopen`,
+`tasks/pause-and-resume`, `tasks/unschedule`, `tasks/reorder`,
+`tasks/autoplan`, `tasks/refuse-other-workspaces`. Writes record changes,
+enqueue `DeliverWebhookJob` for subscribed webhooks and enqueue
+`Integrations::PushJob` when a provider is connected.
+
+- [ ] GET /api/v1/tasks
+- [ ] GET /api/v1/tasks/:id
+- [ ] POST /api/v1/tasks
+- [ ] PATCH /api/v1/tasks/:id
+- [ ] DELETE /api/v1/tasks/:id
+- [ ] POST /api/v1/tasks/:id/complete
+- [ ] POST /api/v1/tasks/:id/reopen
+- [ ] POST /api/v1/tasks/:id/pause
+- [ ] POST /api/v1/tasks/:id/resume
+- [ ] POST /api/v1/tasks/:id/unschedule
+- [ ] POST /api/v1/tasks/reorder
+- [ ] POST /api/v1/tasks/autoplan
+
+### Unit 6: Capture, parse and read-only views
+
+Cases: `tasks/captures-create`, `tasks/parse`, `workspace/changes-index`,
+`workspace/today-show`, `workspace/search-show`, `workspace/report-show`.
+`POST /captures` creates a task, so the task side effects from unit 5 apply.
+`POST /parse` writes nothing. The sealed variant of the change feed is in unit
+20.
+
+- [ ] GET /api/v1/changes
+- [ ] GET /api/v1/today
+- [ ] GET /api/v1/search
+- [ ] GET /api/v1/report
+- [ ] POST /api/v1/captures
+- [ ] POST /api/v1/parse
+
+### Unit 7: Pages
+
+Cases: `pages/index`, `pages/index-by-reference`, `pages/create`,
+`pages/create-folder`, `pages/daily`, `pages/update`,
+`pages/favorite-archive-restore`, `pages/duplicate`,
+`pages/archive-published-needs-confirmation`. Writes record changes, and an
+update enqueues `DeliverWebhookJob` for `page.updated`. Sealed and locked
+page variants are in unit 20.
+
+- [ ] GET /api/v1/pages/daily
+- [ ] GET /api/v1/pages
+- [ ] GET /api/v1/pages/:id
+- [ ] POST /api/v1/pages
+- [ ] PATCH /api/v1/pages/:id
+- [ ] POST /api/v1/pages/:id/archive
+- [ ] POST /api/v1/pages/:id/restore
+- [ ] POST /api/v1/pages/:id/favorite
+- [ ] POST /api/v1/pages/:id/duplicate
+
+### Unit 8: Publications and publishing domains (API)
+
+Cases: `pages/publication-check`, `pages/publication-publish-show-update`,
+`pages/publication-unpublish`, `pages/publication-conflict`,
+`pages/publishing-domains`, `pages/publishing-domain-check`. A publication
+change calls `announce_change` on its page, which records a change and can
+enqueue `DeliverWebhookJob`. Creating a domain enqueues
+`CheckPublishingDomainJob`, which looks up a TXT record with `Resolv::DNS` and
+reschedules itself until the domain is verified or a week has passed.
+`POST .../check` runs the same DNS lookup inside the request. The `POST` check
+for a publication exists because an encrypted page body is too long for a
+query string. The sealed check is in unit 20.
+
+- [ ] GET /api/v1/pages/:page_id/publication
+- [ ] PUT /api/v1/pages/:page_id/publication
+- [ ] PATCH /api/v1/pages/:page_id/publication
+- [ ] DELETE /api/v1/pages/:page_id/publication
+- [ ] GET /api/v1/pages/:page_id/publication/check
+- [ ] POST /api/v1/pages/:page_id/publication/check
+- [ ] GET /api/v1/publishing_domains
+- [ ] GET /api/v1/publishing_domains/:id
+- [ ] POST /api/v1/publishing_domains
+- [ ] DELETE /api/v1/publishing_domains/:id
+- [ ] POST /api/v1/publishing_domains/:id/check
+
+### Unit 9: Routines and runs
+
+Cases: `routines/show-and-index`, `routines/create`, `routines/update`,
+`routines/archive-restore-destroy`, `routines/runs`. Routines, steps and runs
+record changes. No webhook event is sent for them: `RoutineRun` is not in the
+broadcaster's list.
+
+- [ ] GET /api/v1/routines
+- [ ] GET /api/v1/routines/:id
+- [ ] POST /api/v1/routines
+- [ ] PATCH /api/v1/routines/:id
+- [ ] DELETE /api/v1/routines/:id
+- [ ] POST /api/v1/routines/:id/archive
+- [ ] POST /api/v1/routines/:id/restore
+- [ ] POST /api/v1/routines/:routine_id/runs
+- [ ] GET /api/v1/routines/:routine_id/runs/:id
+- [ ] POST /api/v1/routines/:routine_id/runs/:id/advance
+- [ ] POST /api/v1/routines/:routine_id/runs/:id/defer
+- [ ] POST /api/v1/routines/:routine_id/runs/:id/abandon
+
+### Unit 10: Calendar, focus sessions and notifications
+
+Cases: `calendar/show`, `calendar/events-index-by-extension`,
+`calendar/events-index-by-reference`, `calendar/events-index-by-tag`,
+`calendar/events-index-needs-a-filter`, `calendar/events-create`,
+`calendar/events-update-and-show`, `calendar/events-destroy`,
+`focus/show-and-index`, `focus/create-update-finish`, `focus/notifications`.
+Calendar event writes record changes and enqueue `Integrations::PushJob`
+(Google Calendar) when connected. Focus sessions and notifications record
+changes only.
+
+- [ ] GET /api/v1/calendar
+- [ ] GET /api/v1/calendar_events
+- [ ] GET /api/v1/calendar_events/:id
+- [ ] POST /api/v1/calendar_events
+- [ ] PATCH /api/v1/calendar_events/:id
+- [ ] DELETE /api/v1/calendar_events/:id
+- [ ] GET /api/v1/focus_sessions
+- [ ] GET /api/v1/focus_sessions/:id
+- [ ] POST /api/v1/focus_sessions
+- [ ] PATCH /api/v1/focus_sessions/:id
+- [ ] POST /api/v1/focus_sessions/:id/finish
+- [ ] GET /api/v1/notifications
+- [ ] PATCH /api/v1/notifications/:id
+- [ ] POST /api/v1/notifications/read_all
+
+### Unit 11: Tags, webhooks and Ask settings
+
+Cases: `settings/tags`, `settings/webhooks`, `settings/ask`. Webhook routes
+only store the webhook; delivery happens from the record callbacks described
+above.
+
+- [ ] GET /api/v1/settings/tags
+- [ ] PATCH /api/v1/settings/tags/:id
+- [ ] DELETE /api/v1/settings/tags/:id
+- [ ] GET /api/v1/settings/webhooks
+- [ ] POST /api/v1/settings/webhooks
+- [ ] PATCH /api/v1/settings/webhooks/:id
+- [ ] DELETE /api/v1/settings/webhooks/:id
+- [ ] GET /api/v1/settings/ask
+- [ ] PATCH /api/v1/settings/ask
+
+### Unit 12: Members, invitations, export and import
+
+Cases: `settings/members-and-invitations`, `settings/export`,
+`settings/import`. Import (`VaultImport`) creates tasks, pages and other
+records, so their change, webhook and push callbacks run.
+
+- [ ] GET /api/v1/settings/members
+- [ ] DELETE /api/v1/settings/members/:id
+- [ ] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
+- [ ] DELETE /api/v1/settings/invitations/:id
+- [ ] GET /api/v1/settings/export
+- [ ] POST /api/v1/settings/import
+
+### Unit 13: Extensions and records
+
+Cases: `extensions/update-and-index`, `extensions/destroy`,
+`extensions/records-index`, `extensions/records-create`,
+`extensions/records-update-and-show`, `extensions/records-destroy`. Record
+writes record changes. Sealed records and files are in units 19 and 20.
+
+- [ ] GET /api/v1/extensions
+- [ ] PUT /api/v1/extensions/:extension_id
+- [ ] DELETE /api/v1/extensions/:extension_id
+- [ ] GET /api/v1/extensions/:extension_id/records/:collection
+- [ ] POST /api/v1/extensions/:extension_id/records/:collection
+- [ ] GET /api/v1/extensions/:extension_id/records/:collection/:id
+- [ ] PATCH /api/v1/extensions/:extension_id/records/:collection/:id
+- [ ] DELETE /api/v1/extensions/:extension_id/records/:collection/:id
+
+### Unit 14: AI settings, providers and web search
+
+Cases: `ai/settings`, `ai/providers`, `ai/web-search`, `ai/needs-ai-on`,
+`ai/refuses-scoped-tokens`. Saving a provider or web search base URL runs
+`OutboundUrl.problem`, which resolves the host with `Resolv` unless private
+hosts are allowed (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS`, on by default outside
+production). The two `test` routes call a third party and have no case.
+
+- [ ] GET /api/v1/ai/settings
+- [ ] PATCH /api/v1/ai/settings
+- [ ] GET /api/v1/ai/providers
+- [ ] POST /api/v1/ai/providers
+- [ ] PATCH /api/v1/ai/providers/:id
+- [ ] DELETE /api/v1/ai/providers/:id
+- [ ] POST /api/v1/ai/providers/:id/test (sends one request to the provider: Anthropic or an OpenAI-compatible endpoint)
+- [ ] PATCH /api/v1/ai/web_search
+- [ ] DELETE /api/v1/ai/web_search
+- [ ] POST /api/v1/ai/web_search/test (searches through the configured web search provider)
+
+### Unit 15: AI MCP servers and MCP OAuth
+
+Cases: `ai/servers`. Saving a server URL runs `OutboundUrl.problem` (DNS
+lookup). `refresh` connects to the remote MCP server through
+`Ai::RemoteSession` to list its tools. `sign_in` only builds a start URL. The
+two out-of-API routes start and finish the MCP OAuth flow
+(`MCP::Client::OAuth::Flow`) with outbound HTTP to the remote server, then
+refresh its tools. They have no case.
+
+- [ ] GET /api/v1/ai/servers
+- [ ] POST /api/v1/ai/servers
+- [ ] PATCH /api/v1/ai/servers/:id
+- [ ] DELETE /api/v1/ai/servers/:id
+- [ ] POST /api/v1/ai/servers/:id/refresh
+- [ ] POST /api/v1/ai/servers/:id/sign_in
+- [ ] GET /integrations/mcp/start (out of API)
+- [ ] GET /integrations/mcp/callback (out of API)
+
+### Unit 16: AI runs, actions and Ask
+
+Cases: `ai/runs`, `ai/actions`. Starting a run (`Ai::Agent.start`) enqueues
+`Ai::RunJob`, which calls the model provider. It has no case. Applying or
+undoing an action runs `Ai::Executor`, which writes records, so their
+callbacks run. `POST /ask` calls Anthropic through `NoteQuery` (case:
+none, see the uncovered list).
+
+- [ ] GET /api/v1/ai/runs
+- [ ] GET /api/v1/ai/runs/:id
+- [ ] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
+- [ ] DELETE /api/v1/ai/runs/:id
+- [ ] GET /api/v1/ai/runs/:id/conversation
+- [ ] GET /api/v1/ai/actions
+- [ ] POST /api/v1/ai/actions/:id/apply
+- [ ] POST /api/v1/ai/actions/:id/reject
+- [ ] POST /api/v1/ai/actions/:id/undo
+- [ ] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
+
+### Unit 17: Connections, provider OAuth and inbound webhooks
+
+Cases: `settings/connections` (index, refused create and update only).
+`POST /settings/connections` only returns a start URL. `sync` enqueues
+`Integrations::SyncJob`. `destroy` revokes the token with the provider
+(outbound). The provider callback exchanges the OAuth code with the provider
+and enqueues `Integrations::SyncJob`. Inbound webhooks verify a signature,
+store an `InboundEvent` and enqueue `Integrations::ProcessInboundEventJob`,
+which calls Todoist, Slack or Google. All inbound routes are out of API.
+
+- [ ] GET /api/v1/settings/connections
+- [ ] POST /api/v1/settings/connections
+- [ ] PATCH /api/v1/settings/connections/:provider
+- [ ] DELETE /api/v1/settings/connections/:provider (outbound revoke)
+- [ ] POST /api/v1/settings/connections/:provider/sync (enqueues `Integrations::SyncJob`)
+- [ ] GET /integrations/:provider/start (out of API)
+- [ ] GET /integrations/:provider/callback (out of API; outbound code exchange, enqueues `Integrations::SyncJob`)
+- [ ] POST /integrations/slack/events (out of API; enqueues `Integrations::ProcessInboundEventJob`)
+- [ ] POST /integrations/slack/commands (out of API; enqueues the same job)
+- [ ] POST /integrations/google_calendar/notifications (out of API; enqueues the same job)
+- [ ] POST /integrations/todoist/webhooks (out of API; enqueues the same job)
+
+### Unit 18: Identity key and collection keys (crypto)
+
+Needs `aquamarine-core` crypto in the test client. No case yet; see the
+uncovered list.
+
+- [ ] GET /api/v1/identity_key
+- [ ] POST /api/v1/identity_key
+- [ ] DELETE /api/v1/identity_key
+- [ ] PUT /api/v1/identity_key/rotate
+- [ ] POST /api/v1/identity_key/grants
+- [ ] POST /api/v1/identity_key/signatures
+- [ ] GET /api/v1/collection_keys
+- [ ] POST /api/v1/collection_keys
+- [ ] PUT /api/v1/collection_keys/device
+- [ ] POST /api/v1/collection_keys/countersign
+
+### Unit 19: Extension encryption and files (crypto)
+
+Needs crypto in the test client. No case yet.
+
+- [ ] PUT /api/v1/extensions/:extension_id/encryption/:collection
+- [ ] GET /api/v1/extensions/aquamarine/encryption/:collection/records
+- [ ] POST /api/v1/extensions/:extension_id/files
+- [ ] GET /api/v1/extensions/:extension_id/files/:id
+- [ ] DELETE /api/v1/extensions/:extension_id/files/:id
+
+### Unit 20: Sealed variants of earlier routes (crypto)
+
+No new routes. Re-run units 6, 7, 8, 10, 13 and 3 with the sealed fixtures
+listed under "Not yet covered by contract cases".
+
+- [ ] Sealed page, calendar event, change feed, publication check and
+      extension record fixtures pass on both backends
+- [ ] Sealed update, locked page and legacy show fixtures pass on both
+      backends
+
+### Unit 21: Browser sign-in, profile and accounts (out of API)
+
+Server-rendered HTML. No cases. Sessions are cookie sessions shared with the
+API. Passkeys use the webauthn gem today.
+
+- [ ] GET /session/new
+- [ ] POST /session (sends `MagicLinkMailer.sign_in` with `deliver_later`)
+- [ ] DELETE /session
+- [ ] GET /session/magic_link/new
+- [ ] POST /session/magic_link
+- [ ] GET /session/magic_link/:code
+- [ ] POST /session/github (outbound GitHub token exchange)
+- [ ] GET /session/github (GitHub callback; outbound token exchange)
+- [ ] DELETE /session/github
+- [ ] GET /session/github/start
+- [ ] POST /session/passkey/options
+- [ ] POST /session/passkey
+- [ ] GET /profile/new
+- [ ] POST /profile
+- [ ] GET /accounts
+- [ ] GET /accounts/new
+- [ ] POST /accounts
+
+### Unit 22: Home, docs and web app shell (out of API)
+
+Server-rendered HTML. Docs are rendered from Markdown with Commonmarker.
+
+- [ ] GET /
+- [ ] GET /docs
+- [ ] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
+- [ ] GET /:account_id
+- [ ] GET /:account_id/start
+- [ ] GET /:account_id/app
+
+### Unit 23: Published pages and custom domains (out of API)
+
+Public, no sign-in. The custom domain routes apply only when the request host
+is a verified publishing domain (`PublishingDomain` constraint) and take
+precedence over the rest. No cases.
+
+- [ ] GET /p/:slug
+- [ ] POST /p/:slug (password unlock)
+- [ ] GET /domains/tls_allowed (asked by the TLS proxy)
+- [ ] GET / on a verified custom domain
+- [ ] GET /:slug on a verified custom domain
+- [ ] POST /:slug on a verified custom domain
+- [ ] ANY /*path on a verified custom domain
+
+### Unit 24: MCP endpoint (out of API)
+
+Bearer-token only, one JSON-RPC message per POST. Replaces the mcp gem with
+`rmcp`. Tools write records through the same models, so the change, webhook
+and push callbacks above run. No cases.
+
+- [ ] POST /mcp
+- [ ] GET /mcp (answers 405)
+- [ ] DELETE /mcp (answers 405)
+
+## Not yet covered by contract cases
+
+### Crypto
+
+These fixtures need `aquamarine-core` crypto in the test client to seal and
+unseal:
+
+calendar_events_create_sealed, calendar_events_show_legacy,
+calendar_events_update_sealed, changes_index_sealed,
+collection_keys_countersign, collection_keys_create, collection_keys_device,
+collection_keys_index, encryption_core_records_calendar_events,
+encryption_core_records_pages, encryption_update_calendar_events,
+encryption_update_pages, encryption_update_recipes, extension_files_create,
+extension_files_show, extension_records_create_sealed,
+extension_records_index_ids, extension_records_index_sealed,
+extension_records_index_stamps, identity_key_create, identity_key_grants,
+identity_key_rotate, identity_key_show, identity_key_signatures,
+pages_create_sealed, pages_duplicate_locked, pages_show_legacy,
+pages_show_sealed, pages_update_locked, pages_update_sealed,
+publication_check_sealed, settings_devices_create_key_token.
+
+### Third party
+
+- `ask_create` calls Anthropic.
+- Starting an AI run, the provider and web search `test` actions, and the
+  OAuth and connection flows also have no case.
+
+### Fixture shape
+
+`pages_index_reference` is an empty array, so `pages/index-by-reference`
+checks against `pages_index` instead.
+
+### Routes with no case
+
+- Out of API, all of units 21 to 24, plus the OAuth and webhook routes in
+  units 15 and 17.
+- `POST /api/v1/session/github/device` and `/github/token` (only the web
+  variants have cases).
+- `POST /api/v1/ask`.
+- `POST /api/v1/ai/runs`, `POST /api/v1/ai/providers/:id/test`,
+  `POST /api/v1/ai/web_search/test`.
+- `POST /api/v1/settings/connections/:provider/sync` and
+  `DELETE /api/v1/settings/connections/:provider`; `POST` create only has a
+  refused-request case.
+- All routes in units 18 and 19.

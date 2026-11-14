@@ -1,0 +1,158 @@
+//! /projects.
+use aquamarine_contract::{Env, Outcome, Workspace};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Case, case};
+
+pub const CASES: &[Case] = &[
+    case("projects/index", index),
+    case("projects/index-is-per-workspace", index_per_workspace),
+    case("projects/create", create),
+    case("projects/update", update),
+    case("projects/archive-and-restore", archive),
+    case("projects/reorder", reorder),
+    case("projects/show-and-destroy", show_and_destroy),
+];
+
+/// A project written straight to the database, so the list can be checked
+/// without the write routes.
+fn seed(ws: &Workspace, name: &str, position: i32, archived: bool) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO projects (account_id, name, color, keyword, position, archived_at, created_at, updated_at) VALUES ($1, $2, 'green', $3, $4, CASE WHEN $5 THEN now() END, now(), now()) RETURNING id")
+            .bind(ws.account_id)
+            .bind(name.to_string())
+            .bind(name.to_lowercase())
+            .bind(position)
+            .bind(archived),
+    )
+}
+
+fn names(resp: &aquamarine_contract::Resp) -> Vec<Value> {
+    resp.pluck("", "name")
+}
+
+fn index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = seed(&ws, "Garden", 1, false)?;
+    seed(&ws, "Taxes", 0, false)?;
+    seed(&ws, "Old", 2, true)?;
+    let resp = ws.get("/projects")?;
+    env.expect(&resp, "projects_index")?;
+    if names(&resp) != vec![json!("Taxes"), json!("Garden")] {
+        return Err(format!("active projects: {:?}", names(&resp)));
+    }
+    resp.same("/1/id", json!(garden.to_string()))?;
+    resp.same("/1/keyword", json!("garden"))?;
+    resp.same("/1/color", json!("green"))?;
+    resp.same("/1/position", json!(1))?;
+    resp.same("/1/archived_at", Value::Null)?;
+    let updated = resp.at("/1/updated_at").as_str().unwrap_or("");
+    if !is_timestamp(updated) {
+        return Err(format!(
+            "updated_at {updated:?} is not an ISO 8601 time with milliseconds"
+        ));
+    }
+    let all = ws.get("/projects?archived=1")?;
+    env.expect(&all, "projects_index")?;
+    if names(&all) != vec![json!("Taxes"), json!("Garden"), json!("Old")] {
+        return Err(format!("all projects: {:?}", names(&all)));
+    }
+    Ok(())
+}
+
+/// `2026-11-12T09:11:55.045Z`, as Rails writes times in a UTC workspace.
+fn is_timestamp(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 24
+        && b[4] == b'-'
+        && b[10] == b'T'
+        && b[19] == b'.'
+        && b[23] == b'Z'
+        && text.chars().filter(char::is_ascii_digit).count() == 17
+}
+
+fn index_per_workspace(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let other = env.workspace()?;
+    seed(&other, "Theirs", 0, false)?;
+    ws.get("/projects")?.same("", json!([]))
+}
+
+fn create(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.post(
+        "/projects",
+        json!({ "name": "Garden", "color": "green", "keyword": " Garden " }),
+    )?;
+    env.expect(&resp, "projects_create")?;
+    resp.same("/name", json!("Garden"))?;
+    resp.same("/keyword", json!("garden"))?;
+    resp.same("/position", json!(0))?;
+    ws.post("/projects", json!({ "name": "Taxes" }))?
+        .same("/position", json!(1))?;
+    let bad = ws.post("/projects", json!({ "name": "", "color": "neon" }))?;
+    bad.status(422)?;
+    if !bad.at("/error").as_str().unwrap_or("").contains("Name") {
+        return Err(format!("error: {}", bad.at("/error")));
+    }
+    Ok(())
+}
+
+fn update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let resp = ws.patch(&format!("/projects/{id}"), json!({ "name": "Taxes 2026" }))?;
+    env.expect(&resp, "projects_update")?;
+    resp.same("/name", json!("Taxes 2026"))?;
+    let other = env.workspace()?;
+    let their_page = other.create("/pages", json!({ "title": "Their notes" }))?;
+    ws.patch(&format!("/projects/{id}"), json!({ "page_id": their_page }))?
+        .refused(404, "not found")
+}
+
+fn archive(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let archived = ws.post(&format!("/projects/{id}/archive"), json!({}))?;
+    env.expect(&archived, "projects_archive")?;
+    if archived.at("/archived_at").is_null() {
+        return Err("archive left archived_at empty".into());
+    }
+    ws.get("/projects")?.same("", json!([]))?;
+    let restored = ws.post(&format!("/projects/{id}/restore"), json!({}))?;
+    env.expect(&restored, "projects_restore")?;
+    restored.same("/archived_at", Value::Null)
+}
+
+fn reorder(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let garden = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let taxes = ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let resp = ws.post("/projects/reorder", json!({ "ids": [taxes, garden] }))?;
+    env.expect(&resp, "projects_reorder")?;
+    let list = ws.get("/projects")?;
+    if names(&list) != vec![json!("Taxes"), json!("Garden")] {
+        return Err(format!("order after reorder: {:?}", names(&list)));
+    }
+    Ok(())
+}
+
+fn show_and_destroy(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ws.create("/projects", json!({ "name": "Garden", "color": "green" }))?;
+    let task = ws.create("/tasks", json!({ "title": "Report", "project_id": id }))?;
+    let resp = ws.get(&format!("/projects/{id}"))?;
+    env.expect(&resp, "projects_show")?;
+    resp.same("/name", json!("Garden"))?;
+    let other = env.workspace()?;
+    other
+        .get(&format!("/projects/{id}"))?
+        .refused(404, "not found")?;
+    ws.delete(&format!("/projects/{id}"))?.status(204)?;
+    ws.get(&format!("/projects/{id}"))?
+        .refused(404, "not found")?;
+    // Its tasks stay, without a project.
+    ws.get(&format!("/tasks/{task}"))?
+        .same("/project_id", Value::Null)
+}

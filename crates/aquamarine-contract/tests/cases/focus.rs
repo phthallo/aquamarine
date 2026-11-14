@@ -1,0 +1,94 @@
+//! /focus_sessions and /notifications.
+use aquamarine_contract::{Env, Outcome, Workspace};
+use serde_json::json;
+use uuid::Uuid;
+
+use super::{Case, case, today};
+
+pub const CASES: &[Case] = &[
+    case("focus/create-update-finish", focus),
+    case("focus/show-and-index", focus_show_index),
+    case("focus/notifications", notifications),
+];
+
+fn task(ws: &Workspace) -> Result<String, String> {
+    ws.create(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "scheduled_at": format!("{}T09:00:00Z", today()), "duration_minutes": 45 }),
+    )
+}
+
+fn focus(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = task(&ws)?;
+    let created = ws.post(
+        "/focus_sessions",
+        json!({ "task_id": task, "planned_minutes": 25 }),
+    )?;
+    env.expect(&created, "focus_sessions_create")?;
+    created.same("/task_id", json!(task))?;
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let updated = ws.patch(
+        &format!("/focus_sessions/{id}"),
+        json!({ "delta": 5, "auto_extend": true }),
+    )?;
+    env.expect(&updated, "focus_sessions_update")?;
+    updated.same("/planned_minutes", json!(30))?;
+    let ended = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let finished = ws.post(
+        &format!("/focus_sessions/{id}/finish"),
+        json!({ "outcome": "finished", "then": "pause", "ended_at": ended }),
+    )?;
+    env.expect(&finished, "focus_sessions_finish")?;
+    finished.same("/outcome", json!("finished"))
+}
+
+fn focus_show_index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let task = task(&ws)?;
+    let id = ws.create(
+        "/focus_sessions",
+        json!({ "task_id": task, "planned_minutes": 25 }),
+    )?;
+    let shown = ws.get(&format!("/focus_sessions/{id}"))?;
+    env.expect(&shown, "focus_sessions_show")?;
+    shown.same("/task_title", json!("Plant tomatoes"))?;
+    let index = ws.get("/focus_sessions")?;
+    env.expect(&index, "focus_sessions_index")?;
+    if index.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("sessions: {:?}", index.pluck("", "id")));
+    }
+    Ok(())
+}
+
+fn notify(ws: &Workspace, kind: &str, title: &str, body: Option<&str>) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO notifications (account_id, kind, title, body, created_at, updated_at) VALUES ($1, $2, $3, $4, now(), now()) RETURNING id")
+            .bind(ws.account_id)
+            .bind(kind.to_string())
+            .bind(title.to_string())
+            .bind(body.map(str::to_string)),
+    )
+}
+
+fn notifications(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    notify(&ws, "task_due", "Plant tomatoes is due", None)?;
+    let report = notify(&ws, "daily_report", "Your day", Some("3 tasks done"))?;
+    let index = ws.get("/notifications")?;
+    env.expect(&index, "notifications_index")?;
+    if index.at("").as_array().map(Vec::len) != Some(2) {
+        return Err(format!("notifications: {:?}", index.pluck("", "title")));
+    }
+    let read = ws.patch(&format!("/notifications/{report}"), json!({ "read": true }))?;
+    env.expect(&read, "notifications_update")?;
+    if read.at("/read_at").is_null() {
+        return Err("marking read left read_at empty".into());
+    }
+    let all = ws.post("/notifications/read_all", json!({}))?;
+    env.expect(&all, "notifications_read_all")?;
+    if all.pluck("", "read_at").iter().any(|v| v.is_null()) {
+        return Err("read_all left a notification unread".into());
+    }
+    Ok(())
+}

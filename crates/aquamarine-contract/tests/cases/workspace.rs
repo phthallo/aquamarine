@@ -1,0 +1,187 @@
+//! /me, onboarding, today, search, the week report and the change feed.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
+use serde_json::json;
+
+use super::{Case, case, today};
+
+pub const CASES: &[Case] = &[
+    case("workspace/me-show", me_show),
+    case("workspace/me-tag-colors-need-read-tags", me_tag_colors),
+    case("workspace/me-update", me_update),
+    case("workspace/onboarding-show", onboarding_show),
+    case("workspace/onboarding-update", onboarding_update),
+    case("workspace/today-show", today_show),
+    case("workspace/search-show", search_show),
+    case("workspace/report-show", report_show),
+    case("workspace/changes-index", changes_index),
+];
+
+/// Preferences whose shape the clients own.
+const CLIENT_PREFERENCES: &[&str] = &[
+    "/account/preferences/task_filter",
+    "/account/preferences/layout",
+    "/account/preferences/today_dashboard",
+    "/account/preferences/theme_tokens",
+    "/account/preferences/themes",
+    "/tag_colors",
+];
+
+fn tag(ws: &Workspace, name: &str, color: &str) -> Outcome {
+    ws.env
+        .exec(
+            sqlx::query("INSERT INTO tags (account_id, name, color, created_at, updated_at) VALUES ($1, $2, $3, now(), now())")
+                .bind(ws.account_id)
+                .bind(name.to_string())
+                .bind(color.to_string()),
+        )
+        .map(|_| ())
+}
+
+fn me_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    tag(&ws, "garden", "green")?;
+    tag(&ws, "misc", "gray")?;
+    let resp = ws.get("/me")?;
+    env.expect_free(&resp, "me_show", CLIENT_PREFERENCES)?;
+    resp.same("/user/email_address", json!(ws.email))?;
+    resp.same("/user/name", json!("Kim"))?;
+    resp.same("/account/id", json!(ws.account()))?;
+    resp.same("/account/onboarded", json!(true))?;
+    resp.same("/account/preferences/theme", json!("system"))?;
+    resp.same(
+        "/account/preferences/work_days",
+        json!(["monday", "tuesday", "wednesday", "thursday", "friday"]),
+    )?;
+    resp.same(
+        "/accounts",
+        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+    )?;
+    resp.same("/cursor", json!(0))?;
+    // Gray is the default, so only coloured tags are listed.
+    resp.same("/tag_colors", json!({ "garden": "green" }))
+}
+
+fn me_tag_colors(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    tag(&ws, "home", "blue")?;
+    let account = ws.account();
+    let with_tags = ws.scoped(&["read:workspace", "read:tags"])?;
+    env.call("GET", "/me", Some(&with_tags), Some(&account), Body::None)?
+        .same("/tag_colors", json!({ "home": "blue" }))?;
+    let without = ws.scoped(&["read:workspace"])?;
+    env.call("GET", "/me", Some(&without), Some(&account), Body::None)?
+        .same("/tag_colors", json!({}))
+}
+
+fn me_update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.patch(
+        "/me",
+        json!({ "preferences": { "theme": "dark", "work_days": ["monday", "tuesday", "wednesday", "thursday"],
+            "focus_minutes": "40", "task_filter": { "status": "all", "other": "dropped" } } }),
+    )?;
+    env.expect_free(&resp, "me_update", CLIENT_PREFERENCES)?;
+    resp.same("/account/preferences/theme", json!("dark"))?;
+    resp.same("/account/preferences/focus_minutes", json!(40))?;
+    resp.same(
+        "/account/preferences/task_filter",
+        json!({ "status": "all" }),
+    )?;
+    ws.get("/me")?.same(
+        "/account/preferences/work_days",
+        json!(["monday", "tuesday", "wednesday", "thursday"]),
+    )?;
+    ws.patch("/me", json!({ "preferences": { "theme": "neon" } }))?
+        .status(422)
+}
+
+fn onboarding_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/projects", json!({ "name": "Garden" }))?;
+    let resp = ws.get("/onboarding")?;
+    env.expect(&resp, "onboarding_show")?;
+    resp.same("/done", json!(true))?;
+    resp.same("/projects", json!(["Garden"]))
+}
+
+fn onboarding_update(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.patch(
+        "/onboarding",
+        json!({ "step": "workday", "preferences": { "work_start": "08:00" }, "at": "look" }),
+    )?;
+    env.expect(&resp, "onboarding_update")?;
+    resp.same("/preferences/work_start", json!("08:00"))
+}
+
+fn today_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Plant tomatoes", "scheduled_at": format!("{}T09:00:00Z", today()), "duration_minutes": 45 }),
+    )?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Mow the lawn", "due_on": (today() - chrono::Days::new(1)).to_string() }),
+    )?;
+    let resp = ws.get("/today")?;
+    env.expect(&resp, "today_show")?;
+    resp.same("/date", json!(today().to_string()))?;
+    if resp.pluck("/scheduled", "title") != vec![json!("Plant tomatoes")] {
+        return Err(format!(
+            "scheduled tasks: {:?}",
+            resp.pluck("/scheduled", "title")
+        ));
+    }
+    if resp.pluck("/overdue", "title") != vec![json!("Mow the lawn")] {
+        return Err(format!(
+            "overdue tasks: {:?}",
+            resp.pluck("/overdue", "title")
+        ));
+    }
+    Ok(())
+}
+
+fn search_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create(
+        "/projects",
+        json!({ "name": "Garden", "color": "green", "keyword": "garden" }),
+    )?;
+    ws.create("/projects", json!({ "name": "Taxes" }))?;
+    let resp = ws.get("/search?q=garden")?;
+    env.expect(&resp, "search_show")?;
+    resp.same("/query", json!("garden"))?;
+    if resp.pluck("/projects", "name") != vec![json!("Garden")] {
+        return Err(format!(
+            "projects found: {:?}",
+            resp.pluck("/projects", "name")
+        ));
+    }
+    Ok(())
+}
+
+fn report_show(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let resp = ws.get("/report")?;
+    env.expect(&resp, "report_show")?;
+    let days = resp.at("/by_day").as_array().map(Vec::len);
+    if days != Some(7) {
+        return Err(format!("by_day has {days:?} days"));
+    }
+    Ok(())
+}
+
+fn changes_index(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let project = ws.create("/projects", json!({ "name": "Garden" }))?;
+    let resp = ws.get("/changes?since=0")?;
+    env.expect_free(&resp, "changes_index", &["/changes/*/record/data"])?;
+    resp.same("/changes/0/record_id", json!(project))?;
+    resp.same("/changes/0/type", json!("Project"))?;
+    resp.same("/changes/0/action", json!("created"))?;
+    let cursor = resp.at("/cursor").clone();
+    ws.get("/me")?.same("/cursor", cursor.clone())?;
+    let later = ws.get(&format!("/changes?since={cursor}"))?;
+    later.same("/changes", json!([]))
+}

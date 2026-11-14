@@ -1,0 +1,22 @@
+[package]
+name = "aquamarine-server"
+version = "0.1.0"
+description = "Aquamarine's /api/v1 server, replacing the Rails app on the same Postgres schema"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aquamarine-core = { path = "../aquamarine-core" }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tracing"] }
+base64 = "0.22.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "uuid", "chrono", "json"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tower-http = { version = "0.6", default-features = false, features = ["trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi"] }
+uuid = "1.29.2"
