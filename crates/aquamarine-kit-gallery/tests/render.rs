@@ -47,10 +47,6 @@ fn rendering_is_deterministic() {
 /// for right to left, against stored references.
 #[test]
 fn batch_one_components_match_their_references() {
-    // Known blank: the Slint 1.18 software renderer draws no colour emoji,
-    // so the "emoji" cells in these references and in button-small-tile-
-    // default.png show empty space where the emoji go. Regenerate them after
-    // moving to Slint 1.19, which draws colour emoji.
     match_references(&[
         ("switch", State::Focus, SMALL_TILE, false),
         ("checkbox", State::Default, SMALL_TILE, true),

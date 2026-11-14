@@ -101,6 +101,13 @@ writes the results to PNGs. They are reviewed by hand and also used as
 visual regression tests in CI. The UI/UX checks run on the kit first, so
 screens are built from components that already passed.
 
+Slint version: master commit 85791422 (crate version 1.20.0), pinned with
+`[patch.crates-io]` git entries in the workspace `Cargo.toml`, and parley
+0.12 in the editor. No Slint edition is set yet (no `slint-project.json`
+and no edition in the build settings), so language changes tied to an
+edition are off and the compiler reports an info about it. The reference PNGs are
+rendered with this pin; moving the pin means regenerating them.
+
 The kit's contents come from the Phase 0 duplication inventory. Known so
 far:
 
@@ -505,6 +512,8 @@ wasm now and for iOS once a Mac is available.
 - [ ] Remove the Tauri client once the behaviour spec checklist passes and
       the performance targets are met. The Solid build also serves the web
       app, so the Slint web build must be live first.
+      `packaging/build.sh` reads the app icons from
+      `clients/app/src-tauri/icons`; move them to `packaging/icons` first.
 - [ ] iOS build, once a Mac is available, with keys in Keychain and
       biometric unlock. Apple's App Review guideline 2.5.2 is checked before
       the extension sandbox ships there (see Phase 1).
