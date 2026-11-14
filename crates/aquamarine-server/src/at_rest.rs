@@ -17,10 +17,22 @@ use serde_json::{Value, json};
 
 use crate::verifier;
 
-const ITERATIONS: u32 = 1 << 16;
+pub(crate) const ITERATIONS: u32 = 1 << 16;
 const COMPRESS_OVER: usize = 140;
 const IV_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
+
+/// An encryption key variable, or outside production (`AQUAMARINE_ENV`,
+/// default development) the fixed key Rails uses in that environment.
+pub(crate) fn setting(name: &str) -> Result<String, String> {
+    if let Ok(value) = std::env::var(name) {
+        return Ok(value);
+    }
+    let env = std::env::var("AQUAMARINE_ENV").unwrap_or_else(|_| "development".into());
+    (env != "production")
+        .then(|| format!("aquamarine-{env}-key-not-for-production"))
+        .ok_or_else(|| format!("{name} is not set"))
+}
 
 /// The derived key. It has no `Debug`, so it never reaches a log.
 #[derive(Clone)]
@@ -38,17 +50,8 @@ impl Key {
     /// (`AQUAMARINE_ENV`, default development) each falls back to the fixed
     /// key Rails uses in that environment.
     pub fn from_env() -> Result<Self, String> {
-        let env = std::env::var("AQUAMARINE_ENV").unwrap_or_else(|_| "development".into());
-        let fallback =
-            (env != "production").then(|| format!("aquamarine-{env}-key-not-for-production"));
-        let read = |name: &str| {
-            std::env::var(name)
-                .ok()
-                .or_else(|| fallback.clone())
-                .ok_or_else(|| format!("{name} is not set"))
-        };
-        let primary = read("AQUAMARINE_ENCRYPTION_PRIMARY_KEY")?;
-        let salt = read("AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT")?;
+        let primary = setting("AQUAMARINE_ENCRYPTION_PRIMARY_KEY")?;
+        let salt = setting("AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT")?;
         Ok(Self::derive(primary.as_bytes(), salt.as_bytes()))
     }
 

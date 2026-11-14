@@ -80,21 +80,38 @@ async fn update(
 }
 
 /// `RemoteMcpServer#as_json` for each of the user's servers, oldest first.
-async fn servers(
+pub(super) async fn servers(
     conn: &mut PgConnection,
     user: Uuid,
     zone: Tz,
 ) -> Result<Vec<McpServer>, ApiError> {
-    let rows = sqlx::query(
-        "SELECT id, name, url, enabled, auth_kind, header_name, header_value, oauth_client_id, \
-         oauth_client_secret, oauth_tokens, tools, allowed_tools, tools_refreshed_at, last_error, \
-         created_at FROM remote_mcp_servers WHERE user_id = $1 ORDER BY created_at, id",
-    )
+    let rows = sqlx::query(&format!(
+        "SELECT {SERVER_COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 ORDER BY created_at, id"
+    ))
     .bind(user)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter().map(|row| server(row, zone)).collect()
 }
+
+/// `RemoteMcpServer#as_json` for one server, read back after a write.
+pub(super) async fn one_server(
+    conn: &mut PgConnection,
+    id: Uuid,
+    zone: Tz,
+) -> Result<McpServer, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {SERVER_COLUMNS} FROM remote_mcp_servers WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    server(&row, zone)
+}
+
+const SERVER_COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_value, \
+                              oauth_client_id, oauth_client_secret, oauth_tokens, tools, \
+                              allowed_tools, tools_refreshed_at, last_error, created_at";
 
 fn server(row: &sqlx::postgres::PgRow, zone: Tz) -> Result<McpServer, ApiError> {
     let present = |value: Option<String>| value.is_some_and(|v| !params::blank(&v));

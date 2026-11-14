@@ -11,7 +11,9 @@ use serde_json::Value;
 
 use crate::{ApiError, AppState, encryption, outbound, params};
 
+mod mcp;
 pub mod providers;
+pub mod servers;
 pub mod settings;
 pub mod web_search;
 
@@ -19,6 +21,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(settings::router())
         .merge(providers::router())
+        .merge(servers::router())
         .merge(web_search::router())
 }
 

@@ -15,6 +15,8 @@ pub const CASES: &[Case] = &[
     case("ai/web-search", web_search),
     case("ai/web-search-keys", web_search_keys),
     case("ai/servers", servers),
+    case("ai/server-refresh", server_refresh),
+    case("ai/server-refusals", server_refusals),
     case("ai/runs", runs),
     case("ai/actions", actions),
     case("ai/refuses-scoped-tokens", scoped),
@@ -331,6 +333,151 @@ fn servers(env: &Env) -> Outcome {
         return Err("deleting a server left it listed".into());
     }
     Ok(())
+}
+
+/// One answer that serves every request of an MCP refresh: it has no
+/// `supportedVersions`, so the client falls back to `initialize`, and it
+/// lists two tools.
+const MCP_ANSWER: &str = r#"{"jsonrpc":"2.0","id":"1","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"contract","version":"1"},"tools":[{"name":"search","description":"Find pages","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}},"annotations":{"readOnlyHint":true}},{"name":"write","inputSchema":{"type":"object"}}]}}"#;
+
+/// A refresh runs the MCP handshake with the server's header, caches the
+/// tools, and keeps a tool allowed only while the server lists it at the
+/// same URL.
+fn server_refresh(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::settings::listen_answering(requests.clone(), stop.clone(), MCP_ANSWER)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let id = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .refused(422, "Allowed tools can only name tools this server lists")?;
+        let refreshed = ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?;
+        refreshed.status(200)?;
+        refreshed.same("/status", json!("ready"))?;
+        refreshed.same(
+            "/tools",
+            json!([
+                { "name": "search", "description": "Find pages", "read_only": true, "allowed": false },
+                { "name": "write", "description": "", "read_only": false, "allowed": false },
+            ]),
+        )?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "allowed_tools": ["search"] }),
+        )?
+        .same("/tools/0/allowed", json!(true))?;
+        ws.post(&format!("/ai/servers/{id}/refresh"), json!({}))?
+            .same("/tools/0/allowed", json!(true))?;
+        ws.patch(
+            &format!("/ai/servers/{id}"),
+            json!({ "url": "http://127.0.0.1:3989/other" }),
+        )?
+        .same("/tools/0/allowed", json!(false))?;
+
+        let requests = requests.lock().unwrap();
+        let methods: Vec<Value> = requests
+            .iter()
+            .take(4)
+            .map(|r| {
+                serde_json::from_str::<Value>(&r.body).map_or(Value::Null, |b| b["method"].clone())
+            })
+            .collect();
+        if methods
+            != [
+                json!("server/discover"),
+                json!("initialize"),
+                json!("notifications/initialized"),
+                json!("tools/list"),
+            ]
+        {
+            return Err(format!("the first refresh sent {methods:?}"));
+        }
+        if requests
+            .iter()
+            .any(|r| r.header("x-key") != Some("contract-key"))
+        {
+            return Err("a request went without the server's header".into());
+        }
+        if requests[0].header("mcp-protocol-version") != Some("2026-07-28")
+            || requests[3].header("mcp-protocol-version") != Some("2025-06-18")
+        {
+            return Err("the protocol version headers do not follow the handshake".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// Invalid servers are refused with Rails' messages, a blank secret keeps
+/// the saved one, an OAuth server must be signed in before a refresh, and
+/// another member cannot see or touch a user's servers.
+fn server_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.post("/ai/servers", json!({}))?.refused(
+        422,
+        "Name can't be blank, Url can't be blank, and Url must be an http or https URL",
+    )?;
+    ws.post(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "Bad Name" }),
+    )?
+    .refused(422, "Header name is invalid and Header value can't be blank")?;
+    ws.post(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "basic" }),
+    )?
+    .refused(422, "Auth kind is not included in the list")?;
+    let header = ws.create(
+        "/ai/servers",
+        json!({ "name": "Local", "url": "http://127.0.0.1:9/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+    )?;
+    let kept = ws.patch(
+        &format!("/ai/servers/{header}"),
+        json!({ "header_value": "", "name": "Renamed" }),
+    )?;
+    kept.same("/header_set", json!(true))?;
+    kept.same("/name", json!("Renamed"))?;
+    ws.post(&format!("/ai/servers/{header}/sign_in"), json!({}))?
+        .refused(422, "This server does not use OAuth.")?;
+    let oauth = ws.create(
+        "/ai/servers",
+        json!({ "name": "Wiki", "url": "http://127.0.0.1:9/mcp", "auth_kind": "oauth" }),
+    )?;
+    let refused = ws.post(&format!("/ai/servers/{oauth}/refresh"), json!({}))?;
+    refused.status(422)?;
+    refused.same("/error", json!("Sign in to Wiki first."))?;
+    refused.same("/server/status", json!("needs_sign_in"))?;
+    refused.same("/server/last_error", json!("Sign in to Wiki first."))?;
+
+    let (_, ana, _, token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.ok_or("no user")?, 0)?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ana))?;
+    let as_ana = |method: &str, path: &str| {
+        env.call(method, path, Some(&token), Some(&ws.account()), Body::None)
+    };
+    as_ana("GET", "/ai/servers")?.same("", json!([]))?;
+    for (method, path) in [
+        ("PATCH", format!("/ai/servers/{header}")),
+        ("DELETE", format!("/ai/servers/{header}")),
+        ("POST", format!("/ai/servers/{header}/refresh")),
+        ("POST", format!("/ai/servers/{oauth}/sign_in")),
+    ] {
+        as_ana(method, &path)?.refused(404, "not found")?;
+    }
+    ws.delete("/ai/servers/not-a-server")?
+        .refused(404, "not found")
 }
 
 /// A finished run and a follow-up that asks a question, written straight

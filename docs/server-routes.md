@@ -566,21 +566,58 @@ tables. Differences from Rails:
 
 ### Unit 15: AI MCP servers and MCP OAuth
 
-Cases: `ai/servers`. Saving a server URL runs `OutboundUrl.problem` (DNS
-lookup). `refresh` connects to the remote MCP server through
-`Ai::RemoteSession` to list its tools. `sign_in` only builds a start URL. The
-two out-of-API routes start and finish the MCP OAuth flow
-(`MCP::Client::OAuth::Flow`) with outbound HTTP to the remote server, then
-refresh its tools. They have no case.
+Cases: `ai/servers`, `ai/server-refresh`, `ai/server-refusals`. Saving a
+server URL runs `OutboundUrl.problem` (DNS lookup). `refresh` connects to the
+remote MCP server through `Ai::RemoteSession` to list its tools. `sign_in`
+only builds a start URL. The two out-of-API routes start and finish the MCP
+OAuth flow (`MCP::Client::OAuth::Flow`) with outbound HTTP to the remote
+server, then refresh its tools. They have no case.
 
-- [ ] GET /api/v1/ai/servers
-- [ ] POST /api/v1/ai/servers
-- [ ] PATCH /api/v1/ai/servers/:id
-- [ ] DELETE /api/v1/ai/servers/:id
-- [ ] POST /api/v1/ai/servers/:id/refresh
-- [ ] POST /api/v1/ai/servers/:id/sign_in
+- [x] GET /api/v1/ai/servers
+- [x] POST /api/v1/ai/servers
+- [x] PATCH /api/v1/ai/servers/:id
+- [x] DELETE /api/v1/ai/servers/:id
+- [x] POST /api/v1/ai/servers/:id/refresh
+- [x] POST /api/v1/ai/servers/:id/sign_in
 - [ ] GET /integrations/mcp/start (out of API)
 - [ ] GET /integrations/mcp/callback (out of API)
+
+`routes/ai/mcp.rs` is the mcp gem's client as `Ai::RemoteSession` uses it:
+`server/discover` first, then the `initialize` handshake when the server does
+not take protocol 2026-07-28, then every page of `tools/list`, with JSON or
+event-stream answers, the gem's error messages and 4 MiB limit, through
+`outbound.rs` with the 30 s and 10 s timeouts. `ai/server-refresh` points it
+at the listener on 127.0.0.1:3989.
+
+Deferred:
+
+- `/integrations/mcp/start` and `/callback` need the browser's signed-in
+  user, which this server cannot read until unit 21 ports browser sessions.
+  Without that check, a start link sent to another user would put their
+  tokens on the sender's server. Porting them also means porting the OAuth
+  flow: discovery, client registration, PKCE, the pending authorization in
+  `oauth_pending`, the token exchange and refresh.
+- When a server refuses a stored OAuth token (401, or 403 with
+  `insufficient_scope`), Rails refreshes the token, or starts a new
+  authorization and saves its pending state and any registered client.
+  Rust answers "{name} needs you to sign in again." without either, so the
+  refresh and those writes wait for the OAuth flow.
+
+Differences from Rails:
+
+- The `sign_in` token is this server's own: base64url JSON of the server,
+  user, workspace and expiry, "--", and an HMAC-SHA256 under a key derived
+  from `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` with the salt "mcp_oauth_start".
+  Rails signs with `secret_key_base`, which this server does not have. The
+  start route must verify this format when it is ported.
+- The start URL's host comes from the `Host` header and the scheme from
+  `X-Forwarded-Proto`; `X-Forwarded-Host` is not read.
+- A null or "" `enabled` changes nothing instead of failing with a 500.
+- The MCP client does not answer server-to-client requests, reconnect a
+  dropped event stream, or send `Mcp-Name` and parameter headers. Listing
+  tools uses none of them.
+- `refresh` does not run the model validations again before saving the
+  tool list.
 
 ### Unit 16: AI runs, actions and Ask
 

@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 
 use axum::http::StatusCode;
 
-use crate::ApiError;
-use crate::at_rest::Key;
+use crate::at_rest::{self, Key};
+use crate::{ApiError, verifier};
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -32,6 +32,21 @@ fn key() -> Result<&'static Key, Error> {
     KEY.get_or_init(|| Key::from_env().ok())
         .as_ref()
         .ok_or(Error::NoKey)
+}
+
+/// A key for signing `purpose`'s messages, derived from the primary key
+/// with `purpose` as the salt. Slow: callers keep it.
+pub fn signing_key(purpose: &str) -> Result<[u8; 32], Error> {
+    let primary =
+        at_rest::setting("AQUAMARINE_ENCRYPTION_PRIMARY_KEY").map_err(|_| Error::NoKey)?;
+    let mut key = [0u8; 32];
+    verifier::pbkdf2_sha256(
+        primary.as_bytes(),
+        purpose.as_bytes(),
+        at_rest::ITERATIONS,
+        &mut key,
+    );
+    Ok(key)
 }
 
 /// What Rails writes to the column for `clear`.
