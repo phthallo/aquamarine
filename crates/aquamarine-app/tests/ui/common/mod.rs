@@ -12,6 +12,7 @@ use aquamarine_app::api::{Backend, Reply};
 use aquamarine_app::browser::Browser;
 use aquamarine_app::keychain::{Keychain, MemoryKeychain};
 use aquamarine_app::picker::{Picked, Picker};
+use aquamarine_app::storage::Files;
 use aquamarine_app::{App, AppWindow, Config, GateState, GateStep, ShellState};
 use aquamarine_core::store::{Method, Request, Response, Unreachable};
 use aquamarine_kit::shortcuts::Os;
@@ -604,6 +605,7 @@ pub fn open_with(
             browser: server.clone(),
             picker: server.clone(),
             data_dir: dir.0.clone(),
+            files: Files::new(&dir.0),
             backend: server,
             keychain,
             os,

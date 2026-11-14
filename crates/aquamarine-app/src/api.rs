@@ -4,6 +4,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::Duration;
 
 use aquamarine_core::store::{Method, Request, Response, Transport, Unreachable};
 use serde::de::DeserializeOwned;
@@ -17,6 +18,46 @@ pub type Reply = Pin<Box<dyn Future<Output = Result<Response, Unreachable>>>>;
 /// The core's `Transport` cannot be a trait object, so the app holds this.
 pub trait Backend {
     fn send(&self, server: &str, request: Request) -> Reply;
+}
+
+/// How long the server has to answer; choose-a-server.md gives 20 s.
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A request as it goes over HTTP, the same for every backend. No `Debug`:
+/// the headers carry the session token.
+pub(crate) struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub headers: Vec<(&'static str, String)>,
+    pub body: Option<String>,
+}
+
+impl HttpRequest {
+    pub(crate) fn new(server: &str, request: Request) -> HttpRequest {
+        let method = match request.method {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Patch => "PATCH",
+            Method::Put => "PUT",
+            Method::Delete => "DELETE",
+        };
+        let mut headers = vec![("Accept", "application/json".to_string())];
+        if !request.token.is_empty() {
+            headers.push(("Authorization", format!("Bearer {}", request.token)));
+        }
+        if let Some(account) = request.account {
+            headers.push(("X-Aquamarine-Account", account));
+        }
+        if request.body.is_some() {
+            headers.push(("Content-Type", "application/json".to_string()));
+        }
+        HttpRequest {
+            method,
+            url: format!("{server}/api/v1{}", request.path),
+            headers,
+            body: request.body,
+        }
+    }
 }
 
 /// The server one store or gate step talks to.
@@ -75,5 +116,59 @@ impl Api {
             None => return Err(unexpected()),
         };
         serde_json::from_value(json).map_err(|_| unexpected())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header<'a>(http: &'a HttpRequest, name: &str) -> Option<&'a str> {
+        http.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn a_signed_in_write_sends_its_token_workspace_and_json_body() {
+        let http = HttpRequest::new(
+            "https://notes.example",
+            Request {
+                method: Method::Patch,
+                path: "/tasks/t1?undo=1".into(),
+                body: Some(r#"{"title":"Buy milk"}"#.into()),
+                token: "tok".into(),
+                account: Some("acc-1".into()),
+            },
+        );
+        assert_eq!(http.method, "PATCH");
+        assert_eq!(http.url, "https://notes.example/api/v1/tasks/t1?undo=1");
+        assert_eq!(header(&http, "authorization"), Some("Bearer tok"));
+        assert_eq!(header(&http, "x-aquamarine-account"), Some("acc-1"));
+        assert_eq!(header(&http, "content-type"), Some("application/json"));
+        assert_eq!(header(&http, "accept"), Some("application/json"));
+        assert_eq!(http.body.as_deref(), Some(r#"{"title":"Buy milk"}"#));
+    }
+
+    #[test]
+    fn an_anonymous_read_sends_no_credentials_or_body() {
+        let http = HttpRequest::new(
+            "http://localhost:3000",
+            Request {
+                method: Method::Get,
+                path: "/server".into(),
+                body: None,
+                token: String::new(),
+                account: None,
+            },
+        );
+        assert_eq!(http.method, "GET");
+        assert_eq!(http.url, "http://localhost:3000/api/v1/server");
+        assert_eq!(header(&http, "authorization"), None);
+        assert_eq!(header(&http, "x-aquamarine-account"), None);
+        assert_eq!(header(&http, "content-type"), None);
+        assert_eq!(header(&http, "accept"), Some("application/json"));
+        assert_eq!(http.body, None);
     }
 }

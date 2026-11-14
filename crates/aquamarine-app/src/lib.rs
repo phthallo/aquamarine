@@ -71,6 +71,8 @@ impl Clock for SystemClock {
 /// server, the keychain, and the browser web addresses open in.
 pub struct Config {
     pub data_dir: PathBuf,
+    /// Where the store keeps everything but the session.
+    pub files: Files,
     pub backend: Rc<dyn Backend>,
     pub keychain: Arc<dyn Keychain>,
     pub browser: Rc<dyn Browser>,
@@ -84,10 +86,12 @@ impl Config {
     /// app identifier `app.aquamarine.desktop`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn system() -> Config {
+        let data_dir = platform::data_dir()
+            .join("app.aquamarine.desktop")
+            .join("store");
         Config {
-            data_dir: platform::data_dir()
-                .join("app.aquamarine.desktop")
-                .join("store"),
+            files: Files::new(&data_dir),
+            data_dir,
             backend: Rc::new(platform::Http::new()),
             keychain: Arc::new(platform::SystemKeychain),
             browser: Rc::new(platform::SystemBrowser),
@@ -95,6 +99,46 @@ impl Config {
             os: Os::current(),
         }
     }
+
+    /// The web app, signed in with the session the page was served with.
+    /// The keychain lasts one page load: the server issues the token again
+    /// on every load.
+    #[cfg(target_arch = "wasm32")]
+    pub fn web(boot: Boot) -> Config {
+        let keychain = keychain::MemoryKeychain::default();
+        if !boot.token.is_empty() {
+            let session = serde_json::json!({ "token": boot.token, "account": boot.account });
+            let _ = keychain.set(storage::SESSION_SLOT, &session.to_string());
+        }
+        let files = Files::default();
+        if !boot.server.is_empty() {
+            let _ = files.set(gate::SERVER_FILE, &gate::saved_server(&boot.server));
+        }
+        let unavailable = Rc::new(platform::Unavailable);
+        Config {
+            data_dir: PathBuf::new(),
+            files,
+            backend: Rc::new(platform::FetchBackend),
+            keychain: Arc::new(keychain),
+            browser: unavailable.clone(),
+            picker: unavailable,
+            os: Os::current(),
+        }
+    }
+}
+
+/// The JSON the server puts in the web app's page, in
+/// `<script type="application/json" id="boot">`. No `Debug`: it holds the
+/// session token.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Boot {
+    /// Scheme and host, no path.
+    pub server: String,
+    pub token: String,
+    /// The workspace the page was opened for.
+    pub account: Option<String>,
 }
 
 pub struct App {
@@ -111,15 +155,12 @@ impl App {
         fields::install(&window);
         let state = Rc::new(AppState {
             window: window.as_weak(),
-            files: Files::new(&config.data_dir),
+            files: config.files.clone(),
             backend: config.backend,
             keychain: RefCell::new(config.keychain),
             browser: config.browser,
             picker: config.picker,
-            folder: workspace_folder::WorkspaceFolder::new(
-                Files::new(&config.data_dir),
-                window.as_weak(),
-            ),
+            folder: workspace_folder::WorkspaceFolder::new(config.files, window.as_weak()),
             keys: AppKeys::default(),
             store: RefCell::new(None),
             preferences: RefCell::new(Preferences::default()),

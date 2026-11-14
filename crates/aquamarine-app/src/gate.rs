@@ -26,7 +26,7 @@ const DEVICE_NAME: &str = "Desktop app";
 const KEYCHAIN_HINT_AFTER: Duration = Duration::from_millis(1500);
 const GITHUB_POLL_EVERY: Duration = Duration::from_secs(3);
 /// Where the chosen server and its sign-in methods are kept.
-const SERVER_FILE: &str = "server";
+pub(crate) const SERVER_FILE: &str = "server";
 
 #[derive(Default)]
 pub(crate) struct Gate {
@@ -52,6 +52,19 @@ struct SavedServer {
     address: String,
     github: bool,
     email: bool,
+}
+
+/// The `SERVER_FILE` value for the server that served the web app. The page
+/// is opened signed in, so the sign-in methods are only reached after the
+/// server ends the session; email is the one that needs no redirect.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn saved_server(address: &str) -> String {
+    let saved = SavedServer {
+        address: address.to_string(),
+        github: false,
+        email: true,
+    };
+    serde_json::to_string(&saved).expect("a server serializes")
 }
 
 /// The store's session value: its token and workspace.

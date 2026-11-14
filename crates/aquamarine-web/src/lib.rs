@@ -4,12 +4,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::rc::Rc;
-use std::sync::Arc;
-
-use aquamarine_app::keychain::MemoryKeychain;
-use aquamarine_app::platform::Unavailable;
-use aquamarine_app::{App, Config};
+use aquamarine_app::{App, Boot, Config, platform};
 use aquamarine_kit::shortcuts::Os;
 use slint::ComponentHandle;
 use wasm_bindgen::JsCast;
@@ -22,18 +17,8 @@ pub fn start() {
         web_sys::console::error_1(&info.to_string().into())
     }));
     mark("aquamarine-start");
-    // The session it carries is used from unit W3 on.
-    let _boot = boot();
-    let unavailable = Rc::new(Unavailable);
-    let app = App::new(Config {
-        data_dir: Default::default(),
-        backend: unavailable.clone(),
-        keychain: Arc::new(MemoryKeychain::default()),
-        browser: unavailable.clone(),
-        picker: unavailable,
-        os: Os::current(),
-    })
-    .expect("the app window opens");
+    Os::set_current(platform::device_os());
+    let app = App::new(Config::web(boot())).expect("the app window opens");
     mark("aquamarine-app-created");
 
     // Slint's winit backend does not resize after the scale factor changes
@@ -68,8 +53,9 @@ pub fn start() {
     let _ = app.window.run();
 }
 
-/// The JSON in `<script type="application/json" id="boot">`.
-fn boot() -> serde_json::Value {
+/// The JSON in `<script type="application/json" id="boot">`; empty without
+/// one, so the gate asks for a server.
+fn boot() -> Boot {
     web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.get_element_by_id("boot"))

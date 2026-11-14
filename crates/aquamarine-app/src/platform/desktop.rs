@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use aquamarine_core::store::{Method, Request, Response, StorageError, Unreachable};
+use aquamarine_core::store::{Request, Response, StorageError, Unreachable};
 use aquamarine_core::workspace_folder::{Folder, FolderError};
 use zeroize::Zeroizing;
 
-use crate::api::{Backend, Reply};
+use crate::api::{Backend, HttpRequest, Reply, TIMEOUT};
 use crate::browser::Browser;
 use crate::keychain::{Keychain, KeychainError, UNANSWERED};
 use crate::picker::{Picked, Picker};
@@ -70,9 +70,6 @@ pub struct Http {
     agent: ureq::Agent,
 }
 
-/// How long the server has to answer; choose-a-server.md gives 20 s.
-const TIMEOUT: Duration = Duration::from_secs(20);
-
 impl Http {
     pub fn new() -> Http {
         let config = ureq::Agent::config_builder()
@@ -95,42 +92,24 @@ impl Backend for Http {
     fn send(&self, server: &str, request: Request) -> Reply {
         let (tx, rx) = futures_channel::oneshot::channel();
         let agent = self.agent.clone();
-        let url = format!("{server}/api/v1{}", request.path);
+        let http = HttpRequest::new(server, request);
         std::thread::spawn(move || {
-            let _ = tx.send(send_blocking(&agent, &url, request));
+            let _ = tx.send(send_blocking(&agent, http));
         });
         Box::pin(async move { rx.await.unwrap_or(Err(Unreachable)) })
     }
 }
 
-fn send_blocking(
-    agent: &ureq::Agent,
-    url: &str,
-    request: Request,
-) -> Result<Response, Unreachable> {
-    let method = match request.method {
-        Method::Get => "GET",
-        Method::Post => "POST",
-        Method::Patch => "PATCH",
-        Method::Put => "PUT",
-        Method::Delete => "DELETE",
-    };
+fn send_blocking(agent: &ureq::Agent, http: HttpRequest) -> Result<Response, Unreachable> {
     let mut builder = ureq::http::Request::builder()
-        .method(method)
-        .uri(url)
-        .header("Accept", "application/json");
-    if !request.token.is_empty() {
-        builder = builder.header("Authorization", format!("Bearer {}", request.token));
+        .method(http.method)
+        .uri(&http.url);
+    for (name, value) in &http.headers {
+        builder = builder.header(*name, value);
     }
-    if let Some(account) = &request.account {
-        builder = builder.header("X-Aquamarine-Account", account);
-    }
-    let result = match request.body {
+    let result = match http.body {
         Some(body) => {
-            let req = builder
-                .header("Content-Type", "application/json")
-                .body(body)
-                .map_err(|_| Unreachable)?;
+            let req = builder.body(body).map_err(|_| Unreachable)?;
             agent.run(req)
         }
         None => {
