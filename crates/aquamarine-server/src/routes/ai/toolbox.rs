@@ -4,11 +4,12 @@ use std::collections::HashSet;
 
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_search};
+use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params, time};
@@ -23,6 +24,7 @@ pub(super) const RESULT_LIMIT: usize = 20_000;
 const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
     ("notes_create", "pages"),
     ("notes_update", "pages"),
+    ("notes_publish", "pages"),
     ("events_update", "calendar_events"),
     ("events_delete", "calendar_events"),
 ];
@@ -94,24 +96,31 @@ fn from_workspace(tool: workspace::Tool) -> Tool {
     }
 }
 
+/// The user a publication is made by: `Current.user` in `Ai::RunJob`.
+pub(super) struct Author {
+    pub(super) pool: PgPool,
+    pub(super) id: Uuid,
+    pub(super) name: String,
+    pub(super) preferences: Value,
+}
+
 pub(super) struct Toolbox {
     tools: Vec<Tool>,
     search: Option<web_search::Stored>,
+    author: Author,
 }
 
 impl Toolbox {
     pub(super) async fn load(
         conn: &mut PgConnection,
-        user: Uuid,
+        author: Author,
         account: Uuid,
     ) -> Result<Self, ApiError> {
+        let user = author.id;
         let mut tools = Vec::new();
         // Without a key ring the assistant cannot change encrypted notes or
         // events: undo would keep their old text in plain form.
         for tool in workspace::tools() {
-            if workspace::PUBLICATION_TOOLS.contains(&tool.name) {
-                continue;
-            }
             let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
                 Some((_, collection)) => sealed::current_version(conn, account, collection)
                     .await?
@@ -187,7 +196,11 @@ impl Toolbox {
                 });
             }
         }
-        Ok(Self { tools, search })
+        Ok(Self {
+            tools,
+            search,
+            author,
+        })
     }
 
     pub(super) fn definitions(&self) -> Vec<Value> {
@@ -219,6 +232,17 @@ impl Toolbox {
                 .unwrap_or_else(|message| (message, true))
         } else if tool.name == WEB_SEARCH {
             self.web_search(&args).await?
+        } else if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
+            let by = Publisher {
+                account_id: ws.account_id,
+                preferences: &self.author.preferences,
+                user_id: self.author.id,
+                user_name: &self.author.name,
+                zone: ws.zone,
+                full_session: true,
+            };
+            let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
+            (reply.text, reply.error)
         } else {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);

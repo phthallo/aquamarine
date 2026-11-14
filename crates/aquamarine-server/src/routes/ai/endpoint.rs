@@ -39,7 +39,7 @@ use super::executor::{self, Failure};
 use super::workspace::{self, AI_TOOLS, ANY_READ, Reply, Writes};
 use super::{actions, toolbox};
 use crate::auth::{self, Account, READ_SCOPES, Session, User};
-use crate::routes::pages::publications::{self, Publisher};
+use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, AppState, params, preferences, time};
@@ -801,8 +801,6 @@ async fn record(
     .await?)
 }
 
-/// The publication tools, which run at once with the API's own code: a
-/// publication is not in the change list.
 async fn publication(
     caller: &Caller,
     name: &str,
@@ -816,44 +814,7 @@ async fn publication(
         zone: caller.zone,
         full_session: caller.session.full(),
     };
-    let id = args.get("id").map(params::to_s).unwrap_or_default();
-    let pool = &caller.state.pool;
-    if name == "notes_publication_get" {
-        let mut conn = pool.acquire().await?;
-        return workspace::reply(publications::publication_state(&mut conn, &by, &id).await);
-    }
-    let keys: &[&str] = if name == "notes_publish" {
-        &[
-            "confirm",
-            "display",
-            "password",
-            "expires_at",
-            "slug",
-            "domain_id",
-        ]
-    } else {
-        &["confirm_takedown"]
-    };
-    let sent = params::Params(
-        args.iter()
-            .filter(|(key, _)| keys.contains(&key.as_str()))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect(),
-    );
-    let mut tx = pool.begin().await?;
-    let done = if name == "notes_publish" {
-        publications::publish(&mut tx, &by, &id, &sent, false).await
-    } else {
-        publications::take_down(&mut tx, &by, &id, &sent).await
-    };
-    match done {
-        Ok((body, events)) => {
-            tx.commit().await?;
-            events.send(pool);
-            workspace::reply(Ok(body))
-        }
-        Err(error) => workspace::reply(Err(error)),
-    }
+    workspace::publication(&caller.state.pool, &by, name, args).await
 }
 
 #[cfg(test)]

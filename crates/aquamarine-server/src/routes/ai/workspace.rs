@@ -1,7 +1,7 @@
 //! `McpWorkspace#run` for the tools the in-app assistant and MCP clients
 //! call: the workspace's notes, tasks, events and routines. Reads run when
-//! asked; writes run only from `Ai::Executor`. Extension tools are not
-//! ported yet, and the publication tools run only from the MCP endpoint
+//! asked; writes run only from `Ai::Executor`, and the publication tools
+//! run at once through `publication`. Extension tools are not ported yet
 //! (see docs/server-routes.md).
 use std::collections::HashMap;
 
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::changes::Changes;
 use crate::params::{self, Params};
-use crate::routes::pages::publications::DISPLAY;
+use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::{archive_page, like_escape, save_page};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{calendar, projects, records, routines};
@@ -56,8 +56,7 @@ pub(super) struct Tool {
 pub(super) const ANY_READ: &str = "any read";
 /// `McpWorkspace::AI_TOOLS`, which MCP clients never see.
 pub(super) const AI_TOOLS: &[&str] = &["notes_move", "notes_archive"];
-/// Run by MCP clients only: the in-app assistant runs a read without its
-/// change log, so it cannot publish.
+/// Run at once by `publication`, outside the change list.
 pub(super) const PUBLICATION_TOOLS: &[&str] =
     &["notes_publication_get", "notes_publish", "notes_unpublish"];
 
@@ -322,6 +321,53 @@ pub(super) async fn run(
     args: &Map<String, Value>,
 ) -> Result<Reply, ApiError> {
     reply(result(conn, ws, writes, name, args).await)
+}
+
+/// The publication tools, which run at once with the API's own code: a
+/// publication is not in the change list.
+pub(super) async fn publication(
+    pool: &sqlx::PgPool,
+    by: &Publisher<'_>,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    if name == "notes_publication_get" {
+        let mut conn = pool.acquire().await?;
+        return reply(publications::publication_state(&mut conn, by, &id).await);
+    }
+    let keys: &[&str] = if name == "notes_publish" {
+        &[
+            "confirm",
+            "display",
+            "password",
+            "expires_at",
+            "slug",
+            "domain_id",
+        ]
+    } else {
+        &["confirm_takedown"]
+    };
+    let sent = Params(
+        args.iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
+    let mut tx = pool.begin().await?;
+    let done = if name == "notes_publish" {
+        publications::publish(&mut tx, by, &id, &sent, false).await
+    } else {
+        publications::take_down(&mut tx, by, &id, &sent).await
+    };
+    match done {
+        Ok((body, events)) => {
+            tx.commit().await?;
+            events.send(pool);
+            reply(Ok(body))
+        }
+        Err(error) => reply(Err(error)),
+    }
 }
 
 /// An event's id, ciphertext and key version, sealed by the app when the

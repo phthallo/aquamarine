@@ -645,17 +645,19 @@ Not covered by a case, since each needs a real model or service:
 - `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
   SDK, so it can be pointed at a listener, but the suite does not set it.
 
+The publication tools run at once in a run, as on `/mcp`, through
+`workspace::publication`; `notes_publish` is left out while pages are
+end-to-end encrypted. Applying an `events_create` with `sealed` saves the
+app's ciphertext under the id it sent and then forgets the event's text,
+as `create_sealed_event` and `forget_sealed_text!` do
+(`sealed/ai-event-accepted-in-the-app`). Without `sealed`, an end-to-end
+encrypted calendar always refuses the event, since this server holds no
+key ring.
+
 Deferred:
 
 - Extension tools and the `open_extension` context, until extension records
   are ported.
-- The publication tools (`notes_publication_get`, `notes_publish`,
-  `notes_unpublish`) in a run. `/mcp` (unit 24) serves them; `Toolbox`
-  leaves them out, so the assistant does not offer them.
-- Applying an `events_create` with `sealed` answers 501 "sealed calendar
-  events are not served by this server yet" after the 400 checks. Without
-  `sealed`, an end-to-end encrypted calendar always refuses the event, since
-  this server holds no key ring.
 
 Differences from Rails:
 

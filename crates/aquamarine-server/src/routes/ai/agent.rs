@@ -9,7 +9,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
-use super::toolbox::{self, ASK, Toolbox};
+use super::toolbox::{self, ASK, Author, Toolbox};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -223,7 +223,13 @@ async fn drive(
         None => None,
     }
     .ok_or_else(|| Stop::Provider("The AI provider for this request was removed.".into()))?;
-    let tools = Toolbox::load(&mut conn, run.user_id, run.account_id).await?;
+    let author = Author {
+        pool: pool.clone(),
+        id: run.user_id,
+        name: user_name.clone(),
+        preferences: account.preferences.clone(),
+    };
+    let tools = Toolbox::load(&mut conn, author, run.account_id).await?;
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
     drop(conn);
     let system = system_prompt(&account.name, &user_name, &timezone, &ws);
