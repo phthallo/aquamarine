@@ -6,11 +6,6 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-# Dev only: the UI is interpreted from ui/*.slint at run time instead of
-# compiled to Rust, which makes `cargo check` of this crate much cheaper.
-slint-live-preview = ["slint/live-preview"]
-
 [dependencies]
 aquamarine-core = { path = "../aquamarine-core" }
 aquamarine-kit = { path = "../aquamarine-kit" }
