@@ -49,6 +49,10 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
 ```
 
 - Without `CONTRACT_BASE_URL` the suite skips.
+- Cases registered with `rust_only(...)` check fixes to Rails bugs. A run
+  against Rails reports them as skipped. The runner treats the target as Rails
+  when its `GET /up` answers a body (Rust's is empty). Set
+  `CONTRACT_TARGET=rails` or `rust` to override that check.
 - It refuses a database whose name does not contain "contract".
 - Each case seeds its own users and workspace by SQL, so the database never
   needs truncating and cases are independent.
@@ -348,11 +352,18 @@ Cases: `calendar/show`, `calendar/events-index-by-extension`,
 `calendar/events-refused-writes`, `calendar/events-extension-token`,
 `calendar/show-range`, `focus/show-and-index`, `focus/create-update-finish`,
 `focus/one-running-and-clamped`, `focus/block-under-way`,
-`focus/offline-times`, `focus/notifications`.
+`focus/offline-times`, `focus/notifications`, `focus/finished-webhook`.
 Calendar event writes record changes and enqueue `Integrations::PushJob`
 (Google Calendar) when connected. Focus sessions and notifications record
 changes only. Sealed calendar events are read as a request without their
 key sees them; writing a ciphertext answers 501 until unit 20.
+
+Rust sends `focus_session.finished` from the save that sets `ended_at`, with
+the session as `GET /focus_sessions/:id` answers it. Rails names the event in
+`WebhookDispatcher.event_name` but never sends it, because `FocusSession` is
+missing from `ChangeBroadcaster::STREAMED`, so `focus/finished-webhook`
+is Rust-only and a run against Rails skips it. Later saves of a finished session send
+nothing, although Rails' `event_name` would match them too.
 
 - [x] GET /api/v1/calendar
 - [x] GET /api/v1/calendar_events
@@ -374,14 +385,10 @@ Side effects not yet ported:
 - `Integrations::PushJob` (`Synced`) after each calendar event create,
   update and destroy when the workspace has a connected provider, and the
   Google Calendar pull that brings provider events in.
-- The task side effects listed under unit 5 (`task.updated` and
-  `task.completed` webhooks, task `PushJob`) for the task writes focus
-  sessions make: resuming a paused task on start, resizing its block on
-  `delta` and `then: "done_now"`, and completing or pausing it on finish.
-- `focus_session.finished` webhook. Rails names it in
-  `WebhookDispatcher.event_name` but never sends it, because
-  `FocusSession` is missing from `ChangeBroadcaster::STREAMED`. The Rust
-  port must send it when a finish sets `ended_at`.
+- Task `PushJob` for the task writes focus sessions make: resuming a
+  paused task on start, resizing its block on `delta` and
+  `then: "done_now"`, and completing or pausing it on finish. Their
+  `task.updated` and `task.completed` webhooks are sent.
 
 ### Unit 11: Tags, webhooks and Ask settings
 

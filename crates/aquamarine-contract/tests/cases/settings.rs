@@ -146,14 +146,14 @@ fn webhook_refusals(env: &Env) -> Outcome {
         .refused(404, "not found")
 }
 
-/// One request the delivery case's listener took.
-struct Delivery {
-    head: String,
-    body: String,
+/// One request a delivery case's listener took.
+pub(super) struct Delivery {
+    pub(super) head: String,
+    pub(super) body: String,
 }
 
 impl Delivery {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.head.lines().skip(1).find_map(|line| {
             let (key, value) = line.split_once(':')?;
             key.trim()
@@ -161,11 +161,29 @@ impl Delivery {
                 .then_some(value.trim())
         })
     }
+
+    /// Whether `X-Aquamarine-Signature` is the body's HMAC-SHA256 under
+    /// the webhook's secret.
+    pub(super) fn signed_with(&self, secret: &str) -> bool {
+        use hmac::{Hmac, Mac};
+
+        let Ok(mut mac) = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()) else {
+            return false;
+        };
+        mac.update(self.body.as_bytes());
+        let expected: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        self.header("x-aquamarine-signature") == Some(&format!("sha256={expected}"))
+    }
 }
 
 /// Port 3989 on loopback, taking requests until `stop` is set and
 /// answering each with an empty 200.
-fn listen(
+pub(super) fn listen(
     deliveries: std::sync::Arc<std::sync::Mutex<Vec<Delivery>>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
@@ -284,8 +302,6 @@ fn check_delivery(
     account: &str,
     task: &str,
 ) -> Result<String, String> {
-    use hmac::{Hmac, Mac};
-
     if !delivery.head.starts_with("POST /hook HTTP/1.1") {
         return Err(format!("request line: {:?}", delivery.head.lines().next()));
     }
@@ -295,16 +311,7 @@ fn check_delivery(
             delivery.header("content-type")
         ));
     }
-    let mut mac =
-        Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).map_err(|e| e.to_string())?;
-    mac.update(delivery.body.as_bytes());
-    let expected: String = mac
-        .finalize()
-        .into_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if delivery.header("x-aquamarine-signature") != Some(&format!("sha256={expected}")) {
+    if !delivery.signed_with(secret) {
         return Err("the signature does not match the body".into());
     }
     let payload: Value =

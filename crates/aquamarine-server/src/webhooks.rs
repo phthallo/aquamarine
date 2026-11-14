@@ -11,7 +11,7 @@ use sha2::Sha256;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use crate::routes::{pages, routines, tasks};
+use crate::routes::{focus, pages, routines, tasks};
 use crate::{ApiError, time};
 
 pub const EVENTS: &[&str] = &[
@@ -213,6 +213,7 @@ async fn record_json(
         "Task" => tasks::webhook_record(conn, account_id, id).await?,
         "Page" => pages::webhook_record(conn, id).await?,
         "RoutineRun" => routines::webhook_record(conn, id).await?,
+        "FocusSession" => focus::webhook_record(conn, account_id, id).await?,
         _ => None,
     };
     Ok(json.unwrap_or_else(|| "null".into()))

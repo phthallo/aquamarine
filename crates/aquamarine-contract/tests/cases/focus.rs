@@ -3,7 +3,7 @@ use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Case, case, today};
+use super::{Case, case, rust_only, today};
 
 pub const CASES: &[Case] = &[
     case("focus/create-update-finish", focus),
@@ -12,7 +12,96 @@ pub const CASES: &[Case] = &[
     case("focus/block-under-way", focus_block),
     case("focus/offline-times", focus_offline),
     case("focus/notifications", notifications),
+    // Rails never sends focus_session.finished (see unit 10 in
+    // docs/server-routes.md).
+    rust_only("focus/finished-webhook", finished_webhook),
 ];
+
+/// Ending a session sends one signed focus_session.finished carrying the
+/// session as GET /focus_sessions/:id shows it; later saves send none.
+fn finished_webhook(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let deliveries = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = super::settings::listen(deliveries.clone(), stop.clone())?;
+    let result = (|| {
+        let ws = env.workspace()?;
+        let hook = ws.made(
+            "POST",
+            "/settings/webhooks",
+            json!({ "url": "http://127.0.0.1:3989/hook", "events": ["focus_session.finished"] }),
+        )?;
+        let secret = hook["secret"].as_str().ok_or("no secret")?.to_string();
+        let id = ws.create("/focus_sessions", json!({ "planned_minutes": 25 }))?;
+        ws.patch(&format!("/focus_sessions/{id}"), json!({ "delta": 5 }))?
+            .ok()?;
+        ws.post(
+            &format!("/focus_sessions/{id}/finish"),
+            json!({ "outcome": "finished" }),
+        )?
+        .ok()?;
+        ws.patch(
+            &format!("/focus_sessions/{id}"),
+            json!({ "auto_extend": true }),
+        )?
+        .ok()?;
+        let shown = ws.get(&format!("/focus_sessions/{id}"))?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while deliveries.lock().unwrap().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Room for a wrong second delivery to arrive.
+        std::thread::sleep(Duration::from_secs(2));
+        let deliveries = deliveries.lock().unwrap();
+        let [delivery] = deliveries.as_slice() else {
+            return Err(format!("{} deliveries, not 1", deliveries.len()));
+        };
+        if delivery.header("x-aquamarine-event") != Some("focus_session.finished") {
+            return Err(format!(
+                "event: {:?}",
+                delivery.header("x-aquamarine-event")
+            ));
+        }
+        if !delivery.signed_with(&secret) {
+            return Err("the signature does not match the body".into());
+        }
+        let payload: serde_json::Value =
+            serde_json::from_str(&delivery.body).map_err(|e| format!("payload: {e}"))?;
+        let record = &payload["record"];
+        let pairs = [
+            (&payload["event"], json!("focus_session.finished")),
+            (&payload["record_type"], json!("FocusSession")),
+            (&payload["record_id"], json!(id)),
+            (&record["id"], json!(id)),
+            (&record["outcome"], json!("finished")),
+            (&record["planned_minutes"], json!(30)),
+            (&record["ended_at"], shown.at("/ended_at").clone()),
+        ];
+        for (got, want) in pairs {
+            if *got != want {
+                return Err(format!("{got} is not {want}"));
+            }
+        }
+        let keys = |v: &serde_json::Value| {
+            let mut keys: Vec<String> = v
+                .as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default();
+            keys.sort();
+            keys
+        };
+        if keys(record) != keys(&shown.body) {
+            return Err(format!("record keys: {:?}", keys(record)));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
 
 fn between(from: &serde_json::Value, to: &serde_json::Value) -> Result<chrono::TimeDelta, String> {
     let at = |v: &serde_json::Value| {

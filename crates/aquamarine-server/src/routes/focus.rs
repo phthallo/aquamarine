@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -76,9 +77,9 @@ fn from_row(row: &PgRow) -> Result<(Focus, Option<String>, Option<NaiveDateTime>
     ))
 }
 
-fn json(row: &PgRow, ws: &Ws) -> Result<FocusSession, sqlx::Error> {
+fn json(row: &PgRow, zone: Tz) -> Result<FocusSession, sqlx::Error> {
     let (f, task_title, task_scheduled_at) = from_row(row)?;
-    let at = |t: NaiveDateTime| time::json(t, ws.zone);
+    let at = |t: NaiveDateTime| time::json(t, zone);
     Ok(FocusSession {
         id: f.id.to_string(),
         task_id: f.task_id.map(|id| id.to_string()),
@@ -115,17 +116,46 @@ async fn find(conn: &mut PgConnection, ws: &Ws, id: &str) -> Result<Focus, ApiEr
 }
 
 async fn serialize(conn: &mut PgConnection, ws: &Ws, id: Uuid) -> Result<FocusSession, ApiError> {
-    Ok(json(&find_row(conn, ws, id).await?, ws)?)
+    Ok(json(&find_row(conn, ws, id).await?, ws.zone)?)
 }
 
-/// `update!`: logged even when nothing changed.
+/// The session a `focus_session.finished` delivery carries, as
+/// `GET /focus_sessions/:id` answers it, in UTC like the delivery job.
+pub(crate) async fn webhook_record(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let row = sqlx::query(&select("AND f.id = $2"))
+        .bind(account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    match row {
+        Some(row) => {
+            let focus = json(&row, Tz::UTC)?;
+            Ok(Some(
+                serde_json::to_string(&focus).expect("a session serializes"),
+            ))
+        }
+        None => Ok(None),
+    }
+}
+
+/// `update!`: logged even when nothing changed. A save that ends the
+/// session sends `focus_session.finished`, which Rails never sends because
+/// `ChangeBroadcaster::STREAMED` leaves `FocusSession` out.
 async fn save(
     conn: &mut PgConnection,
     changes: &mut Changes,
     before: &Focus,
     focus: &Focus,
 ) -> Result<(), sqlx::Error> {
-    changes.updated("FocusSession", focus.id);
+    if before.running() && !focus.running() {
+        changes.finished("FocusSession", focus.id);
+    } else {
+        changes.updated("FocusSession", focus.id);
+    }
     if focus == before {
         return Ok(());
     }
@@ -225,7 +255,7 @@ async fn index(
         .await?;
     Ok(Json(
         rows.iter()
-            .map(|row| json(row, &ws))
+            .map(|row| json(row, ws.zone))
             .collect::<Result<_, _>>()?,
     ))
 }

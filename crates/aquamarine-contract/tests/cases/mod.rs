@@ -18,10 +18,24 @@ use aquamarine_contract::{Env, Outcome};
 pub struct Case {
     pub name: &'static str,
     pub run: fn(&Env) -> Outcome,
+    /// Checks a fix to a Rails bug, so a run against Rails skips it.
+    pub rust_only: bool,
 }
 
 pub const fn case(name: &'static str, run: fn(&Env) -> Outcome) -> Case {
-    Case { name, run }
+    Case {
+        name,
+        run,
+        rust_only: false,
+    }
+}
+
+pub const fn rust_only(name: &'static str, run: fn(&Env) -> Outcome) -> Case {
+    Case {
+        name,
+        run,
+        rust_only: true,
+    }
 }
 
 pub fn all() -> Vec<Case> {
