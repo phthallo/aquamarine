@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use super::event::Collection;
-use super::platform::{Clock, Encryption, Keys, Method, Response, Storage, Transport};
+use super::platform::{Clock, Encryption, Keys, Method, Request, Response, Storage, Transport};
 use super::records::NotePage;
 use super::sync::{EVENT_LOCKED, Failure, parse, refusal};
 use super::text;
@@ -61,6 +61,34 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
             return Ok(Err(body));
         }
         read(response).map(Ok)
+    }
+
+    /// As [`request`](Self::request), but sent with `token` instead of the
+    /// device's session, such as an extension's own token, so the server
+    /// holds it to that token's scopes. A 401 does not sign the device out.
+    pub async fn request_as<B, R>(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&B>,
+    ) -> Result<R, ApiError>
+    where
+        B: Serialize + ?Sized,
+        R: DeserializeOwned,
+    {
+        let request = Request {
+            method,
+            path: with_query(path, query),
+            body: body.map(|b| serde_json::to_string(b).expect("API requests serialize")),
+            token: token.to_string(),
+            account: self.account(),
+        };
+        match self.transport.send(request).await {
+            Ok(response) if response.status != 0 => read(response),
+            _ => Err(Failure::Unreachable.into_error()),
+        }
     }
 
     /// A request whose answer is not read, such as a 204.

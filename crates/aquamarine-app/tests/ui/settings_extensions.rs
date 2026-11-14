@@ -187,6 +187,14 @@ fn installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninsta
                     token("s-new", &["read:notes"]),
                 ),
                 (Method::Delete, "/settings/devices/s-new", 204, Value::Null),
+                (Method::Delete, "/extensions/word-count", 204, Value::Null),
+                // Disable already unregistered it.
+                (
+                    Method::Delete,
+                    "/extensions/word-count",
+                    404,
+                    json!({ "error": "not found" }),
+                ),
             ],
         ),
     );
@@ -230,6 +238,7 @@ fn installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninsta
 
     button(&app, "Disable", "Word count 2.0.0").invoke_accessible_default_action();
     sent(&server, Method::Delete, "/settings/devices/s-new", 1);
+    sent(&server, Method::Delete, "/extensions/word-count", 1);
     button(&app, "Enable", "Word count 2.0.0");
     assert_eq!(keychain.get(SLOT).unwrap(), None, "the token is dropped");
 
@@ -245,6 +254,7 @@ fn installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninsta
         "Its token is revoked and its settings on this device are removed."
     );
     button(&app, "Install", "Word count 2.0.0");
+    sent(&server, Method::Delete, "/extensions/word-count", 2);
     assert!(shows(&app, "None installed"));
     assert!(!folder.exists());
     assert_eq!(Files::new(&dir.0).get("ext_settings_a1_word-count"), None);

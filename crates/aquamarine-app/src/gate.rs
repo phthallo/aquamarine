@@ -540,8 +540,11 @@ fn open_workspace(state: &Rc<AppState>, account: &AccountRef) {
 /// The web app then signs the browser out on the server too, or the page
 /// would be served signed in again.
 pub(crate) fn sign_out(state: &Rc<AppState>) {
+    let extensions_off = crate::extensions::sign_out(state);
     let store = forget_session(state);
     let signed_out = async move {
+        // The extensions' sessions go while this session can still revoke them.
+        extensions_off.await;
         if let Some(store) = store {
             let unsent = store.unsent();
             let _ = store.sign_out(Some(unsent)).await;

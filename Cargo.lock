@@ -191,6 +191,7 @@ dependencies = [
  "aquamarine-ext",
  "aquamarine-kit",
  "aquamarine-kit-render",
+ "base64 0.22.1",
  "chrono",
  "futures-channel",
  "i-slint-backend-testing",

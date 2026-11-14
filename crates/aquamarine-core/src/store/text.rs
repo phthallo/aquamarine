@@ -6,7 +6,7 @@ use crate::markdown;
 const LOCAL: &str = "local-";
 
 /// A random version 4 UUID, as the server's ids are.
-pub(super) fn uuid() -> String {
+pub fn uuid() -> String {
     let mut bytes = *crypto::random::<16>();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;

@@ -886,4 +886,8 @@ pub(crate) mod extensions {
     pub(crate) fn keep(_state: &AppState, _panes: &[u64]) {}
 
     pub(crate) fn redraw(_state: &AppState) {}
+
+    pub(crate) fn sign_out(_state: &AppState) -> impl Future<Output = ()> + 'static {
+        async {}
+    }
 }

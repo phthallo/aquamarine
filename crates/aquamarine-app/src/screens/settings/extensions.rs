@@ -328,13 +328,15 @@ impl Manager {
         }
     }
 
-    /// Revokes the token and stops the extension.
+    /// Revokes the token, unregisters the extension on the server and
+    /// stops it.
     async fn disable(&self, id: &str) -> Result<(), String> {
         let app = self.app.upgrade().ok_or("the app closed")?;
         let mut grants = runtime::grants(&app);
         if let Some(grant) = grants.get(id) {
             self.revoke(&grant.session).await?;
         }
+        runtime::unregister(&self.store, id).await;
         let account = self.store.account().ok_or("no workspace is open")?;
         let slot = runtime::token_slot(&account, id);
         in_keychain(&app, move |k| k.delete(&slot)).await?;
@@ -363,6 +365,8 @@ impl Manager {
         }
         if runtime::grants(&app).contains_key(id) {
             self.disable(id).await?;
+        } else {
+            runtime::unregister(&self.store, id).await;
         }
         runtime::halt(&app, id);
         aquamarine_ext::uninstall(&app.extensions.dir, id).map_err(|e| e.to_string())?;
