@@ -17,6 +17,9 @@ tokio = { version = "1.54.1", features = ["rt"] }
 ureq = "3"
 uuid = { version = "1.29.2", features = ["v4"] }
 
+[dev-dependencies]
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
 # A runner of its own, not libtest: the cases share one database and report
 # a pass count per backend.
 [[test]]

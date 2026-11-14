@@ -53,6 +53,10 @@ pub struct Env {
 pub struct Resp {
     pub status: u16,
     pub body: Value,
+    /// The body as sent, for a download that is not text.
+    pub bytes: Vec<u8>,
+    /// Header names in lowercase.
+    pub headers: Vec<(String, String)>,
     pub method: String,
     pub path: String,
 }
@@ -73,6 +77,8 @@ pub enum Body<'a> {
     Json(&'a Value),
     /// Multipart parts as (field name, file name, contents).
     Multipart(&'a [(&'a str, &'a str, &'a str)]),
+    /// Multipart parts whose contents are bytes, such as a zip.
+    Files(&'a [(&'a str, &'a str, &'a [u8])]),
 }
 
 impl Env {
@@ -254,20 +260,13 @@ impl Env {
                 Some(serde_json::to_vec(value).map_err(|e| e.to_string())?)
             }
             Body::Multipart(parts) => {
-                let boundary = format!("contract{}", Uuid::new_v4().simple());
-                let mut out = String::new();
-                for (field, file, contents) in parts {
-                    out.push_str(&format!(
-                        "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{file}\"\r\nContent-Type: text/markdown\r\n\r\n{contents}\r\n"
-                    ));
-                }
-                out.push_str(&format!("--{boundary}--\r\n"));
-                headers.push((
-                    "Content-Type".into(),
-                    format!("multipart/form-data; boundary={boundary}"),
-                ));
-                Some(out.into_bytes())
+                let parts: Vec<_> = parts
+                    .iter()
+                    .map(|&(field, file, contents)| (field, file, contents.as_bytes()))
+                    .collect();
+                Some(multipart(&parts, &mut headers))
             }
+            Body::Files(parts) => Some(multipart(parts, &mut headers)),
         };
         let result = match (method, payload) {
             ("GET", _) => with_headers(self.agent.get(url), &headers).call(),
@@ -287,18 +286,31 @@ impl Env {
         };
         let mut response = result.map_err(|e| format!("{method} {path}: {e}"))?;
         let status = response.status().as_u16();
-        let text = response
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+                (name.as_str().to_string(), value)
+            })
+            .collect();
+        let bytes = response
             .body_mut()
-            .read_to_string()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
             .map_err(|e| format!("{method} {path}: {e}"))?;
+        let text = String::from_utf8_lossy(&bytes);
         let body = if text.trim().is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text).unwrap_or(Value::String(text))
+            serde_json::from_str(&text).unwrap_or_else(|_| Value::String(text.into_owned()))
         };
         Ok(Resp {
             status,
             body,
+            bytes,
+            headers,
             method: method.to_string(),
             path: path.to_string(),
         })
@@ -504,6 +516,36 @@ impl Resp {
             .map(|items| items.iter().map(|i| i[field].clone()).collect())
             .unwrap_or_default()
     }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// A `multipart/form-data` body of (field name, file name, contents) parts;
+/// adds its content type to `headers`.
+fn multipart(parts: &[(&str, &str, &[u8])], headers: &mut Vec<(String, String)>) -> Vec<u8> {
+    let boundary = format!("contract{}", Uuid::new_v4().simple());
+    let mut out = Vec::new();
+    for (field, file, contents) in parts {
+        out.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{file}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(contents);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    headers.push((
+        "Content-Type".into(),
+        format!("multipart/form-data; boundary={boundary}"),
+    ));
+    out
 }
 
 pub fn id_of(value: &Value) -> Result<String, String> {

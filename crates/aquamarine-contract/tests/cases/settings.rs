@@ -14,6 +14,9 @@ pub const CASES: &[Case] = &[
     ),
     case("settings/webhooks", webhooks),
     case("settings/members-and-invitations", members),
+    case("settings/members-managed-by-admins-only", members_managers),
+    case("settings/members-owner-stays", members_owner),
+    case("settings/invitations-check-the-address", invitations),
     case("settings/passkeys", passkeys),
     case("settings/webhooks-refusals", webhook_refusals),
     case("settings/webhooks-delivery", webhook_delivery),
@@ -22,7 +25,14 @@ pub const CASES: &[Case] = &[
     case("settings/tags", tags),
     case("settings/tags-rename-and-refusals", tag_rename),
     case("settings/import", import),
+    case("settings/import-vault-zip", import_vault),
+    case(
+        "settings/import-refuses-no-files-and-bad-zips",
+        import_refused,
+    ),
     case("settings/export", export),
+    case("settings/export-vault-zip", export_zip),
+    case("settings/export-zip-refuses-sealed-pages", export_sealed),
     case("settings/connections", connections),
 ];
 
@@ -374,6 +384,93 @@ fn members(env: &Env) -> Outcome {
     ws.get("/settings/members")?.same("/invitations", json!([]))
 }
 
+const ADMINS_ONLY: &str = "Only workspace admins can do that.";
+
+/// A plain member may list the members but not remove one or invite; an
+/// admin may invite.
+fn members_managers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    let (_, cy, _, cy_token) = env.identity("cy", Some("Cy"))?;
+    let ana_membership = env.member(ws.account_id, ana.expect("a user"), 0)?;
+    env.member(ws.account_id, cy.expect("a user"), 1)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Body| {
+        env.call(method, path, Some(&ana_token), Some(&account), body)
+    };
+    let index = as_ana("GET", "/settings/members", Body::None)?;
+    index.status(200)?;
+    index.same("/members/0/you", json!(false))?;
+    as_ana(
+        "DELETE",
+        &format!("/settings/members/{ana_membership}"),
+        Body::None,
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let invite = json!({ "email_address": "x@contract.test" });
+    as_ana("POST", "/settings/invitations", Body::Json(&invite))?.refused(403, ADMINS_ONLY)?;
+    let invited = ws.post("/settings/invitations", invite.clone())?;
+    let invitation = invited.at("/invitations/0/id").as_str().unwrap_or_default();
+    as_ana(
+        "DELETE",
+        &format!("/settings/invitations/{invitation}"),
+        Body::None,
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let invite = json!({ "email_address": "y@contract.test" });
+    env.call(
+        "POST",
+        "/settings/invitations",
+        Some(&cy_token),
+        Some(&account),
+        Body::Json(&invite),
+    )?
+    .status(201)
+}
+
+fn members_owner(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let owner = ws.get("/settings/members")?;
+    let id = owner.at("/members/0/id").as_str().unwrap_or_default();
+    ws.delete(&format!("/settings/members/{id}"))?
+        .refused(422, "The owner cannot be removed.")?;
+    ws.delete(&format!("/settings/members/{}", Uuid::new_v4()))?
+        .status(404)
+}
+
+/// An address is stripped and lowercased; one that belongs to someone with
+/// an account adds them as a member instead of inviting them.
+fn invitations(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let address = format!("Zoe-{}@Contract.TEST", Uuid::new_v4().simple());
+    let invited = ws.post(
+        "/settings/invitations",
+        json!({ "email_address": format!("  {address} ") }),
+    )?;
+    invited.status(201)?;
+    invited.same(
+        "/invitations/0/email_address",
+        json!(address.to_lowercase()),
+    )?;
+    ws.post("/settings/invitations", json!({ "email_address": "nope" }))?
+        .refused(422, "That email address does not look right.")?;
+    ws.post("/settings/invitations", json!({}))?.status(400)?;
+    let (_, _, ana_email, _) = env.identity("ana", Some("Ana"))?;
+    let added = ws.post(
+        "/settings/invitations",
+        json!({ "email_address": ana_email.to_uppercase() }),
+    )?;
+    added.status(201)?;
+    if added.pluck("/members", "role") != vec![json!("owner"), json!("member")] {
+        return Err(format!("members: {:?}", added.pluck("/members", "role")));
+    }
+    added.same("/members/1/email_address", json!(ana_email))?;
+    if added.pluck("/invitations", "email_address") != vec![json!(address.to_lowercase())] {
+        return Err(format!("invitations: {:?}", added.at("/invitations")));
+    }
+    Ok(())
+}
+
 fn passkey(ws: &Workspace, name: &str) -> Result<Uuid, String> {
     ws.env.insert(
         sqlx::query("INSERT INTO passkeys (identity_id, external_id, public_key, name, created_at, updated_at) VALUES ($1, $2, 'fake', $3, now(), now()) RETURNING id")
@@ -536,11 +633,145 @@ fn import(env: &Env) -> Outcome {
     Ok(())
 }
 
-/// No fixture: the export is a zip of the workspace.
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, contents) in entries {
+        zip.start_file(*name, options).expect("a zip entry");
+        zip.write_all(contents).expect("zip contents");
+    }
+    zip.finish().expect("a zip").into_inner()
+}
+
+/// Folders become folder pages; hidden files are passed over, a note over
+/// 2 MB is skipped, and a note imported again is updated in place.
+fn import_vault(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let big = vec![b'a'; 2 * 1024 * 1024 + 1];
+    let vault = zip_of(&[
+        ("Folder/Hello.md", b"# Hello"),
+        (".obsidian/Hidden.md", b"x"),
+        ("Big.md", &big),
+    ]);
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &vault)]),
+    )?;
+    resp.status(200)?;
+    resp.same("", json!({ "created": 1, "updated": 0, "skipped": 1 }))?;
+    let again = zip_of(&[("folder/hello.md", b"# Hello again")]);
+    let resp = ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "vault.zip", &again)]),
+    )?;
+    resp.same("", json!({ "created": 0, "updated": 1, "skipped": 0 }))?;
+    let pages = ws.get("/pages")?;
+    let folder = pages.at("/0/id").clone();
+    let shape: Vec<Value> = pages
+        .at("")
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|p| json!([p["kind"], p["title"], p["parent_id"] == folder]))
+                .collect()
+        })
+        .unwrap_or_default();
+    let expected = vec![
+        json!(["folder", "Folder", false]),
+        json!(["page", "Hello", true]),
+    ];
+    if shape != expected {
+        return Err(format!("pages after import: {shape:?}"));
+    }
+    Ok(())
+}
+
+fn import_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.call("POST", "/settings/import", Body::None)?
+        .refused(422, "Choose a vault zip or some .md files.")?;
+    ws.call(
+        "POST",
+        "/settings/import",
+        Body::Files(&[("vault", "bad.zip", b"nope")]),
+    )?
+    .refused(422, "That file is not a zip archive.")
+}
+
 fn export(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow beans" }))?;
-    ws.get("/settings/export")?.status(200)
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow #beans" }))?;
+    let resp = ws.get("/settings/export")?;
+    resp.status(200)?;
+    let disposition = resp.header("content-disposition").unwrap_or_default();
+    if !disposition.starts_with("attachment; filename=\"aquamarine-kim-s-workspace-") {
+        return Err(format!("disposition: {disposition}"));
+    }
+    resp.same("/workspace/name", json!("Kim's workspace"))?;
+    resp.same("/pages/0/title", json!("Ideas"))?;
+    resp.same("/pages/0/tags", json!(["beans"]))?;
+    resp.same("/tasks", json!([]))
+}
+
+/// A note without frontmatter gets one with its tags and dates.
+fn export_zip(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.create("/pages", json!({ "title": "Ideas", "body": "Grow #beans" }))?;
+    ws.create(
+        "/pages",
+        json!({ "title": "Plan: 2026", "body": "---\ntags: [x]\n---\nKept" }),
+    )?;
+    let today = chrono::Utc::now().date_naive();
+    for path in ["/settings/export.zip", "/settings/export?format=zip"] {
+        let resp = ws.get(path)?;
+        resp.status(200)?;
+        if resp.header("content-type") != Some("application/zip") {
+            return Err(format!("{path}: {:?}", resp.header("content-type")));
+        }
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&resp.bytes[..]))
+            .map_err(|e| format!("{path}: {e}"))?;
+        let mut files = Vec::new();
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).map_err(|e| e.to_string())?;
+            let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
+            files.push((name, text));
+        }
+        files.sort();
+        let expected = vec![
+            (
+                "Ideas.md".to_string(),
+                format!(
+                    "---\ntags:\n- beans\ncreated: '{today}'\nupdated: '{today}'\n---\nGrow #beans"
+                ),
+            ),
+            (
+                "Plan- 2026.md".to_string(),
+                "---\ntags: [x]\n---\nKept".to_string(),
+            ),
+        ];
+        if files != expected {
+            return Err(format!("{path}: {files:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn export_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("INSERT INTO pages (account_id, title, body, ciphertext, key_version, created_at, updated_at) VALUES ($1, '', '', 'sealed', 1, now(), now())")
+            .bind(ws.account_id),
+    )?;
+    ws.get("/settings/export.zip")?.refused(
+        403,
+        "pages are end-to-end encrypted; the desktop app's workspace folder holds them as Markdown",
+    )
 }
 
 fn connections(env: &Env) -> Outcome {

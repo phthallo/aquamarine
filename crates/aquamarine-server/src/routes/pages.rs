@@ -27,6 +27,7 @@ use crate::webhooks::Events;
 use crate::{ApiError, AppState, tags, time};
 
 mod text;
+pub mod vault;
 mod yaml;
 
 pub struct PagesController;

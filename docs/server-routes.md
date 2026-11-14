@@ -412,16 +412,32 @@ ActiveRecord encryption (`encryption.rs`).
 
 ### Unit 12: Members, invitations, export and import
 
-Cases: `settings/members-and-invitations`, `settings/export`,
-`settings/import`. Import (`VaultImport`) creates tasks, pages and other
-records, so their change, webhook and push callbacks run.
+Cases: `settings/members-and-invitations`,
+`settings/members-managed-by-admins-only`, `settings/members-owner-stays`,
+`settings/invitations-check-the-address`, `settings/import`,
+`settings/import-vault-zip`, `settings/import-refuses-no-files-and-bad-zips`,
+`settings/export`, `settings/export-vault-zip`,
+`settings/export-zip-refuses-sealed-pages`. Import (`VaultImport`) creates
+and updates pages only (folders and notes), with their tag and page change
+rows. Members and invitations write no change rows. Export builds the JSON
+or zip inline; Rails runs no job for it. The Rust server accepts an import
+body of up to 256 MB (Rails sets no limit) and answers 413 above that.
 
-- [ ] GET /api/v1/settings/members
-- [ ] DELETE /api/v1/settings/members/:id
-- [ ] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
-- [ ] DELETE /api/v1/settings/invitations/:id
-- [ ] GET /api/v1/settings/export
-- [ ] POST /api/v1/settings/import
+- [x] GET /api/v1/settings/members
+- [x] DELETE /api/v1/settings/members/:id
+- [x] POST /api/v1/settings/invitations (sends `InvitationMailer.invite` with `deliver_later`)
+- [x] DELETE /api/v1/settings/invitations/:id
+- [x] GET /api/v1/settings/export (also `.json`, `.zip` and `?format=zip`)
+- [x] POST /api/v1/settings/import
+
+Side effects not yet ported:
+
+- `InvitationMailer.invite(invitation).deliver_later` when an invitation is
+  created for an address with no account. Adding an existing user sends no
+  mail.
+
+An import sends `page.updated` through `webhooks.rs` for each existing note
+whose body it changes. Creates send no webhook.
 
 ### Unit 13: Extensions and records
 

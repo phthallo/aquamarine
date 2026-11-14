@@ -59,6 +59,11 @@ pub fn properties(body: &str) -> Option<Yaml> {
     }
 }
 
+/// `body.match?(Page::FRONTMATTER)`.
+pub fn has_frontmatter(body: &str) -> bool {
+    FRONTMATTER.is_match(body)
+}
+
 /// `Page#inline_tag_names`: `#tag` outside code, after the frontmatter.
 pub fn inline_tag_names(body: &str) -> Vec<String> {
     let after = match FRONTMATTER.find(body) {

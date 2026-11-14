@@ -176,6 +176,7 @@ dependencies = [
  "tokio",
  "ureq",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -273,6 +274,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "uuid",
+ "zip",
 ]
 
 [[package]]
