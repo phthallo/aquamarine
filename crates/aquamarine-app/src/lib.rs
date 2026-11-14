@@ -34,7 +34,10 @@ mod task_editor;
 mod task_line;
 mod task_views;
 mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
 mod workspace_folder;
+#[cfg(target_arch = "wasm32")]
+use platform::workspace_folder;
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -117,14 +120,13 @@ impl Config {
         if !boot.server.is_empty() {
             let _ = files.set(gate::SERVER_FILE, &gate::saved_server(&boot.server));
         }
-        let unavailable = Rc::new(platform::Unavailable);
         Config {
             data_dir: PathBuf::new(),
             files,
             backend: Rc::new(platform::FetchBackend),
             keychain: Arc::new(keychain),
-            browser: unavailable.clone(),
-            picker: unavailable,
+            browser: Rc::new(platform::WebBrowser),
+            picker: Rc::new(platform::Unavailable),
             os: Os::current(),
             secrets: stored.secrets,
         }

@@ -3,13 +3,13 @@
 //! available on the web" until the web implementations replace it
 //! (docs/web-build-plan.md, units W5 to W7).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use aquamarine_core::store::{Request, Response, StorageError, Unreachable};
-use aquamarine_core::workspace_folder::{Folder, FolderError};
 use aquamarine_kit::shortcuts::Os;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -19,10 +19,11 @@ use web_sys::IdbDatabase;
 use zeroize::Zeroizing;
 
 use super::indexed_db;
-use super::write_queue::WriteQueue;
+use super::write_queue::{Write, WriteQueue};
 use crate::api::{Backend, HttpRequest, Reply, TIMEOUT};
 use crate::browser::Browser;
 use crate::picker::{Picked, Picker};
+use crate::route::Route;
 
 const NOT_ON_WEB: &str = "This is not available on the web.";
 
@@ -149,15 +150,159 @@ impl Drop for Deadline {
     }
 }
 
-/// The browser and the file dialogs, before the web build has its own:
-/// every dialog is cancelled.
-pub struct Unavailable;
+/// The page's own browser. Pages open after an `await`, which has lost the
+/// click's user activation, so a new tab may be blocked as a popup; the
+/// sign-in pages load in this tab instead.
+pub struct WebBrowser;
 
-impl Browser for Unavailable {
-    fn open(&self, _url: &str) -> Result<(), String> {
-        Err(NOT_ON_WEB.to_string())
+impl Browser for WebBrowser {
+    fn open(&self, url: &str) -> Result<(), String> {
+        let window = web_sys::window().ok_or_else(|| NOT_ON_WEB.to_string())?;
+        match window.open_with_url_and_target_and_features(url, "_blank", "noopener") {
+            Ok(_) => Ok(()),
+            Err(_) => Err("The browser did not open the page.".to_string()),
+        }
+    }
+
+    fn sign_in(&self, url: &str) -> Result<(), String> {
+        go_to(url)
     }
 }
+
+fn go_to(url: &str) -> Result<(), String> {
+    web_sys::window()
+        .ok_or_else(|| NOT_ON_WEB.to_string())?
+        .location()
+        .assign(url)
+        .map_err(|_| "The browser did not open the page.".to_string())
+}
+
+/// The server's browser session, after its address: `DELETE` signs the
+/// browser out, `/new` is the sign-in page.
+const BROWSER_SESSION_PATH: &str = "/session";
+
+/// Leaves the app for the sign-in page of `server`, after it ended this
+/// page's session.
+pub(crate) fn leave_for_sign_in(server: &str) {
+    if let Err(e) = go_to(&format!("{server}{BROWSER_SESSION_PATH}/new")) {
+        web_sys::console::error_1(&e.into());
+    }
+}
+
+/// Signs the browser out on `server`, which ends the cookie the page was
+/// loaded with and shows the sign-in page. A form, because a navigation
+/// cannot send `DELETE`; the server's CSRF token is read from the page's
+/// `csrf-token` meta tag when it has one.
+pub(crate) fn leave_for_sign_out(server: &str) {
+    if let Err(e) = submit_sign_out(server) {
+        web_sys::console::error_1(&e);
+        leave_for_sign_in(server);
+    }
+}
+
+fn submit_sign_out(server: &str) -> Result<(), JsValue> {
+    let document = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or(JsValue::NULL)?;
+    let form: web_sys::HtmlFormElement = document.create_element("form")?.dyn_into()?;
+    form.set_method("post");
+    form.set_action(&format!("{server}{BROWSER_SESSION_PATH}"));
+    let field = |name: &str, value: &str| -> Result<(), JsValue> {
+        let input: web_sys::HtmlInputElement = document.create_element("input")?.dyn_into()?;
+        input.set_type("hidden");
+        input.set_name(name);
+        input.set_value(value);
+        form.append_child(&input)?;
+        Ok(())
+    };
+    field("_method", "delete")?;
+    let csrf = document
+        .query_selector("meta[name=csrf-token]")?
+        .and_then(|meta| meta.get_attribute("content"));
+    if let Some(token) = csrf {
+        field("authenticity_token", &token)?;
+    }
+    document.body().ok_or(JsValue::NULL)?.append_child(&form)?;
+    form.submit()
+}
+
+/// The address bar and the back and forward buttons follow the shown
+/// route: the page is served at `/<account>/app/<route>`.
+pub(crate) struct History {
+    /// `/<account>/app`; `None` when the page is served elsewhere, which
+    /// leaves the address alone.
+    base: Option<String>,
+    /// The next route shown replaces the address instead of adding an
+    /// entry: the first one, and those the back and forward buttons chose.
+    replace: Rc<Cell<bool>>,
+}
+
+impl History {
+    pub(crate) fn new() -> History {
+        let base = pathname()
+            .as_deref()
+            .and_then(crate::route::split_app_path)
+            .map(|(base, _)| base.to_string());
+        History {
+            base,
+            replace: Rc::new(Cell::new(true)),
+        }
+    }
+
+    /// The route in the address the page was opened at, `None` when it
+    /// names none.
+    pub(crate) fn start(&self) -> Option<Route> {
+        let pathname = pathname()?;
+        let (_, path) = crate::route::split_app_path(&pathname)?;
+        (!path.is_empty()).then(|| Route::parse(path))
+    }
+
+    /// `route` is shown: the address says so.
+    pub(crate) fn shown(&self, route: &Route) {
+        let Some(base) = &self.base else { return };
+        let replace = self.replace.replace(false);
+        let url = format!("{base}/{}", route.path());
+        if pathname().as_deref() == Some(url.as_str()) {
+            return;
+        }
+        let Some(history) = web_sys::window().and_then(|w| w.history().ok()) else {
+            return;
+        };
+        let _ = if replace {
+            history.replace_state_with_url(&JsValue::NULL, "", Some(&url))
+        } else {
+            history.push_state_with_url(&JsValue::NULL, "", Some(&url))
+        };
+    }
+
+    /// Calls `show` with the route the back or forward button went to.
+    pub(crate) fn listen(&self, show: impl Fn(Route) + 'static) {
+        let (Some(window), Some(_)) = (web_sys::window(), &self.base) else {
+            return;
+        };
+        let replace = self.replace.clone();
+        let on_pop = Closure::<dyn FnMut()>::new(move || {
+            let Some(pathname) = pathname() else { return };
+            let Some((_, path)) = crate::route::split_app_path(&pathname) else {
+                return;
+            };
+            replace.set(true);
+            show(Route::parse(path));
+            replace.set(false);
+        });
+        let _ =
+            window.add_event_listener_with_callback("popstate", on_pop.as_ref().unchecked_ref());
+        on_pop.forget();
+    }
+}
+
+fn pathname() -> Option<String> {
+    web_sys::window()?.location().pathname().ok()
+}
+
+/// The file dialogs, before the web build has its own: every dialog is
+/// cancelled.
+pub struct Unavailable;
 
 impl Picker for Unavailable {
     fn files(&self, _title: &str, _extensions: &[&str]) -> Picked<Vec<PathBuf>> {
@@ -248,7 +393,45 @@ impl Files {
     }
 
     fn stored(db: IdbDatabase, values: Vec<(String, String)>) -> Files {
-        Files::new(Some(db), values.into_iter().collect())
+        let files = Files::new(Some(db), values.into_iter().collect());
+        files.write_when_hidden();
+        files
+    }
+
+    /// Writes everything queued as soon as the page is hidden or closed:
+    /// the browser may end the page before the queued flush gets a turn.
+    fn write_when_hidden(&self) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let write = {
+            let weak = Rc::downgrade(&self.inner);
+            move || {
+                if let Some(inner) = weak.upgrade() {
+                    Files { inner }.write_now();
+                }
+            }
+        };
+        let on_pagehide = Closure::<dyn FnMut()>::new(write.clone());
+        let _ = window
+            .add_event_listener_with_callback("pagehide", on_pagehide.as_ref().unchecked_ref());
+        on_pagehide.forget();
+        let Some(document) = window.document() else {
+            return;
+        };
+        let on_visibility = {
+            let document = document.clone();
+            Closure::<dyn FnMut()>::new(move || {
+                if document.hidden() {
+                    write();
+                }
+            })
+        };
+        let _ = document.add_event_listener_with_callback(
+            "visibilitychange",
+            on_visibility.as_ref().unchecked_ref(),
+        );
+        on_visibility.forget();
     }
 
     fn unsaved(reason: String) -> Files {
@@ -296,24 +479,78 @@ impl Files {
             return;
         }
         if self.inner.queue.borrow_mut().push(key, value) {
-            spawn_local(self.clone().flush());
+            spawn_local(self.clone().flush(None));
         }
     }
 
-    async fn flush(self) {
+    /// Writes the queued batches one after another, first waiting `wait`.
+    async fn flush(self, mut wait: Option<Duration>) {
         let Some(db) = self.inner.db.clone() else {
             return;
         };
         loop {
+            if let Some(wait) = wait.take() {
+                sleep(wait).await;
+            }
             let batch = self.inner.queue.borrow_mut().next_batch();
             let Some(batch) = batch else { break };
-            if let Err(e) = indexed_db::write_files(&db, &batch).await {
-                self.report(format!(
-                    "This browser did not save your latest changes ({e})."
-                ));
-            }
+            let result = indexed_db::write_files(&db, &batch).await;
+            wait = self.settled(batch, result);
         }
     }
+
+    /// Starts a transaction with every queued write before returning.
+    fn write_now(&self) {
+        let Some(db) = &self.inner.db else { return };
+        let batch = self.inner.queue.borrow_mut().take_all();
+        if batch.is_empty() {
+            return;
+        }
+        let written = indexed_db::write_files(db, &batch);
+        let files = self.clone();
+        spawn_local(async move {
+            let retry = files.settled(batch, written.await);
+            if let Some(wait) = retry
+                && files.inner.queue.borrow_mut().claim()
+            {
+                files.flush(Some(wait)).await;
+            }
+        });
+    }
+
+    /// Records how `batch` ended; after a failure, how long to wait before
+    /// writing it again.
+    fn settled(&self, batch: Vec<Write>, result: Result<(), String>) -> Option<Duration> {
+        let mut queue = self.inner.queue.borrow_mut();
+        let Err(e) = result else {
+            queue.written(&batch);
+            return None;
+        };
+        let retry = queue.failed(batch);
+        drop(queue);
+        if retry.first {
+            self.report(format!(
+                "This browser did not save your latest changes ({e})."
+            ));
+        }
+        Some(retry.after)
+    }
+}
+
+/// Settles after `duration`, on the browser's timer.
+async fn sleep(duration: Duration) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let set = web_sys::window().map(|w| {
+            w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                &resolve,
+                duration.as_millis() as i32,
+            )
+        });
+        if !matches!(set, Some(Ok(_))) {
+            let _ = resolve.call0(&JsValue::NULL);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
 }
 
 /// The device key and identity pins, sealed in IndexedDB with a key the
@@ -346,35 +583,53 @@ impl WebSecrets {
 }
 
 /// No workspace folder on the web: browsers other than Chromium cannot
-/// write to a local folder.
-pub(crate) struct DiskFolder {
-    #[allow(dead_code)]
-    pub root: PathBuf,
-}
+/// write to a local folder. Settings and onboarding do not offer one.
+pub(crate) mod workspace_folder {
+    use std::path::{Path, PathBuf};
+    use std::rc::Rc;
 
-fn not_on_web<T>() -> Result<T, FolderError> {
-    Err(FolderError(NOT_ON_WEB.to_string()))
-}
+    use super::NOT_ON_WEB;
+    use crate::storage::Files;
+    use crate::{AppStore, AppWindow};
 
-impl Folder for DiskFolder {
-    async fn list(&self) -> Result<Vec<String>, FolderError> {
-        not_on_web()
-    }
+    pub(crate) struct WorkspaceFolder;
 
-    async fn read(&self, _path: &str) -> Result<Option<String>, FolderError> {
-        not_on_web()
-    }
+    impl WorkspaceFolder {
+        pub(crate) fn new(_files: Files, _window: slint::Weak<AppWindow>) -> Rc<WorkspaceFolder> {
+            Rc::new(WorkspaceFolder)
+        }
 
-    async fn write(&self, _path: &str, _text: &str) -> Result<(), FolderError> {
-        not_on_web()
-    }
+        pub(crate) fn set_after(&self, _after: Rc<dyn Fn()>) {}
 
-    async fn rename(&self, _from: &str, _to: &str) -> Result<(), FolderError> {
-        not_on_web()
-    }
+        pub(crate) fn path(&self, _account: &str) -> Option<PathBuf> {
+            None
+        }
 
-    async fn remove(&self, _path: &str) -> Result<(), FolderError> {
-        not_on_web()
+        pub(crate) fn new_folder(
+            self: &Rc<Self>,
+            _store: &Rc<AppStore>,
+            _parent: &Path,
+        ) -> Result<(), String> {
+            Err(NOT_ON_WEB.to_string())
+        }
+
+        pub(crate) fn choose(
+            self: &Rc<Self>,
+            _store: &Rc<AppStore>,
+            _path: &Path,
+        ) -> Result<(), String> {
+            Err(NOT_ON_WEB.to_string())
+        }
+
+        pub(crate) fn stop(&self, _store: &Rc<AppStore>) -> Result<(), String> {
+            Ok(())
+        }
+
+        pub(crate) fn schedule(self: &Rc<Self>, _store: &Rc<AppStore>) {}
+
+        pub(crate) fn start(self: Rc<Self>, _store: Rc<AppStore>) {}
+
+        pub(crate) fn show(&self, _store: &AppStore) {}
     }
 }
 

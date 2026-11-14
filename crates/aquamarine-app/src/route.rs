@@ -169,6 +169,19 @@ impl Route {
     }
 }
 
+/// Splits the web app's address `/<account>/app/<route>` into
+/// `/<account>/app` and the route's path, which may be empty. `None` for
+/// an address outside the app.
+pub fn split_app_path(pathname: &str) -> Option<(&str, &str)> {
+    let (account, rest) = pathname.strip_prefix('/')?.split_once('/')?;
+    let route = rest.strip_prefix("app")?;
+    if account.is_empty() || !(route.is_empty() || route.starts_with('/')) {
+        return None;
+    }
+    let base = pathname.len() - route.len();
+    Some((&pathname[..base], route.trim_start_matches('/')))
+}
+
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -200,4 +213,40 @@ fn encode(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_web_address_splits_into_the_app_and_the_route() {
+        let cases = [
+            ("/acc1/app", Some(("/acc1/app", ""))),
+            ("/acc1/app/", Some(("/acc1/app", ""))),
+            ("/acc1/app/page/p1", Some(("/acc1/app", "page/p1"))),
+            ("/acc1/apple", None),
+            ("//app/today", None),
+            ("/acc1/start", None),
+            ("/", None),
+        ];
+        for (pathname, expected) in cases {
+            assert_eq!(split_app_path(pathname), expected, "{pathname}");
+        }
+    }
+
+    #[test]
+    fn a_route_written_to_the_address_reads_back_the_same() {
+        let routes = [
+            Route::Page("p1".into()),
+            Route::Tag("work / home".into()),
+            Route::Search(Some("50% done?".into())),
+            Route::Settings(Some("workspace".into())),
+        ];
+        for route in routes {
+            let pathname = format!("/acc1/app/{}", route.path());
+            let (_, path) = split_app_path(&pathname).expect("an app address");
+            assert_eq!(Route::parse(path), route, "{pathname}");
+        }
+    }
 }

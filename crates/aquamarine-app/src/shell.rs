@@ -57,11 +57,13 @@ pub(crate) struct Shell {
     pages: RefCell<Option<Rc<Panel>>>,
     drops: Rc<Drops>,
     pub(crate) workspace: crate::workspace::Workspace,
+    history: crate::platform::History,
 }
 
 impl Shell {
     pub(crate) fn new(os: Os) -> Shell {
         Shell {
+            history: crate::platform::History::new(),
             registry: Registry::new(os),
             handles: RefCell::new(Vec::new()),
             drawer: RefCell::new(None),
@@ -118,6 +120,12 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     shell.on_go(move |path| {
         if let Some(state) = weak.upgrade() {
             navigate(&state, Route::parse(&path));
+        }
+    });
+    let weak = Rc::downgrade(state);
+    state.shell.history.listen(move |route| {
+        if let Some(state) = weak.upgrade() {
+            navigate(&state, route);
         }
     });
     let weak = Rc::downgrade(state);
@@ -269,12 +277,12 @@ pub(crate) fn open(state: &Rc<AppState>) {
     onboarding::check(state);
     open_pages(state, &window);
     let route = crate::workspace::opened(state);
-    navigate(state, route);
+    navigate(state, state.shell.history.start().unwrap_or(route));
     crate::extensions::start(state);
     start_sync(state);
 }
 
-/// Back to sign-in after this device was signed out.
+/// Back to sign-in after the server signed this device out.
 fn close(state: &Rc<AppState>) {
     state.shell.timer.stop();
     state.shell.shown.borrow_mut().take();
@@ -285,7 +293,7 @@ fn close(state: &Rc<AppState>) {
     if let Some(window) = state.window.upgrade() {
         window.set_signed_in(false);
     }
-    gate::sign_out(state);
+    gate::signed_out_by_server(state);
 }
 
 /// The sidebar's page tree, which lives as long as the shell.
@@ -338,6 +346,7 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
     });
     *state.shell.shown.borrow_mut() = screens::open(&cx, &route);
     crate::workspace::navigated(state, &route);
+    state.shell.history.shown(&route);
 }
 
 /// What a screen or dialog gets to write and move between routes; `None`

@@ -559,7 +559,7 @@ impl Ai {
 
     async fn sign_in(&self, id: &str) {
         let opened = match self.store.mcp_server_sign_in(id).await {
-            Ok(page) => self.browser.open(&page.url),
+            Ok(page) => self.browser.sign_in(&page.url),
             Err(e) => Err(e.message),
         };
         match opened {

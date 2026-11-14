@@ -203,7 +203,7 @@ impl Settings {
         let theme = *name == "Theme";
         *self.theme.borrow_mut() = theme.then(|| theme::fill(&window, &self.cx));
         data::show(&window, &self.cx, *name == "Data");
-        folder::show(&window, &self.cx, workspace);
+        folder::show(&window, &self.cx, workspace && cfg!(not(target_arch = "wasm32")));
         let g = window.global::<SettingsState>();
         g.set_tab(index as i32);
         g.set_domains(workspace);

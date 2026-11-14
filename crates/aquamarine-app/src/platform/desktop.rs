@@ -257,6 +257,23 @@ impl Browser for SystemBrowser {
     }
 }
 
+/// A window has no address bar, so routes are not kept in one.
+pub(crate) struct History;
+
+impl History {
+    pub(crate) fn new() -> History {
+        History
+    }
+
+    pub(crate) fn start(&self) -> Option<crate::route::Route> {
+        None
+    }
+
+    pub(crate) fn shown(&self, _route: &crate::route::Route) {}
+
+    pub(crate) fn listen(&self, _show: impl Fn(crate::route::Route) + 'static) {}
+}
+
 /// The system's dialogs; on Linux the XDG desktop portal.
 pub struct SystemPicker;
 

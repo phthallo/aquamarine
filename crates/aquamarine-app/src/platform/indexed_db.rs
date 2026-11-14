@@ -15,6 +15,8 @@ use web_sys::{
 };
 use zeroize::Zeroizing;
 
+use super::write_queue::Write;
+
 const NAME: &str = "aquamarine";
 const VERSION: u32 = 1;
 const FILES: &str = "files";
@@ -64,7 +66,7 @@ fn settled(request: IdbRequest) -> impl Future<Output = Result<JsValue, String>>
 }
 
 /// Settles once every request in `transaction` is written, or it failed.
-fn committed(transaction: &IdbTransaction) -> impl Future<Output = Result<(), String>> {
+fn committed(transaction: &IdbTransaction) -> impl Future<Output = Result<(), String>> + use<> {
     let promise = Promise::new(&mut |resolve, reject| {
         transaction.set_oncomplete(Some(&resolve));
         transaction.set_onerror(Some(&reject));
@@ -135,16 +137,26 @@ pub(super) async fn read_files(db: &IdbDatabase) -> Result<Vec<(String, String)>
         .collect())
 }
 
-/// Writes one batch in one transaction; `None` removes the key.
-pub(super) async fn write_files(
+/// Writes one batch in one transaction. The transaction and its requests
+/// are made before this returns, so a page that is closing still commits
+/// them; the future says how it ended.
+pub(super) fn write_files(
     db: &IdbDatabase,
-    batch: &[(String, Option<String>)],
-) -> Result<(), String> {
+    batch: &[Write],
+) -> impl Future<Output = Result<(), String>> + use<> {
+    let started = start_writes(db, batch);
+    async move { started?.await }
+}
+
+fn start_writes(
+    db: &IdbDatabase,
+    batch: &[Write],
+) -> Result<impl Future<Output = Result<(), String>> + use<>, String> {
     let (transaction, store) = transaction(db, FILES, IdbTransactionMode::Readwrite)?;
     let done = committed(&transaction);
-    for (key, value) in batch {
-        let key = JsValue::from_str(key);
-        let written = match value {
+    for write in batch {
+        let key = JsValue::from_str(&write.key);
+        let written = match &write.value {
             Some(value) => store.put_with_key(&JsValue::from_str(value), &key),
             None => store.delete(&key),
         };
@@ -153,7 +165,7 @@ pub(super) async fn write_files(
             return Err(describe(&e));
         }
     }
-    done.await
+    Ok(done)
 }
 
 async fn stored_key(db: &IdbDatabase) -> Result<Option<CryptoKey>, String> {

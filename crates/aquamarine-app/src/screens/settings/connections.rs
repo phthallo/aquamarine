@@ -96,7 +96,7 @@ impl Connections {
             return;
         };
         let opened = match self.store.connect(&provider.provider).await {
-            Ok(redirect) => self.browser.open(&redirect.url),
+            Ok(redirect) => self.browser.sign_in(&redirect.url),
             Err(e) => Err(e.message),
         };
         match opened {

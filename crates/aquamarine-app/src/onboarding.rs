@@ -149,7 +149,7 @@ pub(crate) fn check(state: &Rc<AppState>) {
         draw_look(state, &me.account.preferences);
         return;
     }
-    let step = if state.folder.path(&account).is_some() {
+    let step = if cfg!(target_arch = "wasm32") || state.folder.path(&account).is_some() {
         OnboardingStep::Workday
     } else {
         OnboardingStep::Folder

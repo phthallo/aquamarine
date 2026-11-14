@@ -44,7 +44,8 @@ wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
 web-sys = { version = "0.3.107", features = [
-  "Window", "Document", "Element", "HtmlCanvasElement", "HtmlAnchorElement",
+  "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "HtmlAnchorElement",
+  "HtmlFormElement",
   "Location", "History", "PopStateEvent", "Navigator",
   "Request", "RequestInit", "RequestMode", "Response", "Headers",
   "AbortController", "AbortSignal",

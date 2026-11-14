@@ -55,8 +55,8 @@ struct SavedServer {
 }
 
 /// The `SERVER_FILE` value for the server that served the web app. The page
-/// is opened signed in, so the sign-in methods are only reached after the
-/// server ends the session; email is the one that needs no redirect.
+/// is opened signed in, and signs in again on the server's own page, so the
+/// sign-in methods here are never offered.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn saved_server(address: &str) -> String {
     let saved = SavedServer {
@@ -209,12 +209,34 @@ fn session_read(state: &Rc<AppState>, read: Result<Option<String>, KeychainError
     }
 }
 
-/// The first sign-in step the saved server offers.
+/// The first sign-in step the saved server offers. The web app signs in on
+/// the server's sign-in page.
 fn sign_in_step(state: &Rc<AppState>) {
     let Some(server) = state.gate.borrow().server.clone() else {
         ui(state, |g| g.set_step(GateStep::Server));
         return;
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        leaving(state);
+        crate::platform::leave_for_sign_in(&server.address);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    ask_to_sign_in(state, &server);
+}
+
+/// Shown while the page goes to one of the server's sign-in pages.
+#[cfg(target_arch = "wasm32")]
+fn leaving(state: &AppState) {
+    ui(state, |g| {
+        g.set_busy(false);
+        g.set_error("".into());
+        g.set_step(GateStep::Starting);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ask_to_sign_in(state: &Rc<AppState>, server: &SavedServer) {
     ui(state, |g| {
         g.set_server_address(server.address.clone().into());
         g.set_busy(false);
@@ -362,7 +384,7 @@ fn start_github(state: &Rc<AppState>) {
         if run.get() != this_run {
             return;
         }
-        if let Err(e) = state.browser.open(&started.url) {
+        if let Err(e) = state.browser.sign_in(&started.url) {
             eprintln!("aquamarine: {e}");
         }
         ui(&state, |g| g.set_github_opened(true));
@@ -515,16 +537,43 @@ fn open_workspace(state: &Rc<AppState>, account: &AccountRef) {
 }
 
 /// Signs out at once, as the gate's "Sign out" buttons do (sign-out.md).
+/// The web app then signs the browser out on the server too, or the page
+/// would be served signed in again.
 pub(crate) fn sign_out(state: &Rc<AppState>) {
-    if let Some(store) = state.store.borrow_mut().take() {
-        let unsent = store.unsent();
-        state.spawn(async move {
+    let store = forget_session(state);
+    let signed_out = async move {
+        if let Some(store) = store {
+            let unsent = store.unsent();
             let _ = store.sign_out(Some(unsent)).await;
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        state.spawn(signed_out);
+        sign_in_step(state);
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (_, address) = state.gate.borrow().session();
+        leaving(state);
+        state.spawn(async move {
+            signed_out.await;
+            crate::platform::leave_for_sign_out(&address);
         });
     }
+}
+
+/// After a 401: the store has already forgotten the session.
+pub(crate) fn signed_out_by_server(state: &Rc<AppState>) {
+    forget_session(state);
+    sign_in_step(state);
+}
+
+fn forget_session(state: &AppState) -> Option<Rc<crate::AppStore>> {
+    let store = state.store.borrow_mut().take();
     state.gate.borrow_mut().token.clear();
     state.keys.forget();
-    sign_in_step(state);
+    store
 }
 
 #[cfg(test)]
