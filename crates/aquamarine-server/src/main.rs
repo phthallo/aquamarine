@@ -35,7 +35,7 @@ async fn run() -> Result<(), String> {
     tracing::info!(address = %config.bind, "listening");
     axum::serve(
         listener,
-        app(pool).into_make_service_with_connect_info::<SocketAddr>(),
+        app(pool, config.at_rest).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;

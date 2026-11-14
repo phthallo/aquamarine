@@ -15,6 +15,8 @@ pub mod ai;
 pub mod calendar;
 pub mod captures;
 pub mod export;
+pub mod extension_records;
+pub mod extensions;
 pub mod focus;
 pub mod keys;
 pub mod members;

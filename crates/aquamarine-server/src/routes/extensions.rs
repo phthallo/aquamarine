@@ -1,0 +1,594 @@
+//! `/extensions` (`Api::V1::ExtensionsController`): the extensions
+//! registered in a workspace, with the collections and tools their
+//! manifests declare (`ExtensionInstall`). Removing one keeps its records.
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::auth::{Controller, Ctx, Rule};
+use crate::json_schema::{self, jsonb_order, ruby_inspect, ruby_to_s};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub struct ExtensionsController;
+
+impl Controller for ExtensionsController {
+    const PATH: &'static str = "extensions";
+    const READ: Rule = Rule::All(&["read:settings"]);
+    const WRITE: Rule = Rule::All(&["write:settings"]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/extensions", get(index))
+        .route("/extensions/{extension_id}", put(update).delete(destroy))
+}
+
+/// `Sealed::CORE`: the built-in install that holds the encryption state of
+/// pages and calendar events.
+pub(crate) const CORE: &str = "aquamarine";
+
+const ACTIONS: &[&str] = &["list", "get", "create", "update", "delete"];
+const MAX_COLLECTIONS: usize = 5;
+const MAX_TOOLS: usize = 20;
+const MAX_SCHEMA_BYTES: usize = 32 * 1024;
+
+/// `McpWorkspace::TOOLS`, whose names an extension's tools may not take.
+const MCP_TOOLS: &[&str] = &[
+    "notes_list",
+    "notes_get",
+    "notes_create",
+    "notes_update",
+    "notes_publication_get",
+    "notes_publish",
+    "notes_unpublish",
+    "tasks_list",
+    "tasks_get",
+    "tasks_create",
+    "tasks_update",
+    "tasks_complete",
+    "tasks_reopen",
+    "routines_list",
+    "routines_get",
+    "routines_start",
+    "events_list",
+    "events_create",
+    "events_update",
+    "events_delete",
+    "search",
+];
+
+/// The route constraint on `:extension_id`; a path that breaks it matches
+/// no route.
+pub(crate) fn routable(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    (2..=64).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// `ExtensionInstall::NAME`.
+fn is_name(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (1..=31).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+}
+
+/// An `:extension_id` path segment the route constraint lets through,
+/// checked before authentication as Rails' router does.
+pub(crate) struct ExtensionId(pub String);
+
+impl FromRequestParts<AppState> for ExtensionId {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let Path(id) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::not_found())?;
+        if routable(&id) {
+            Ok(Self(id))
+        } else {
+            Err(ApiError::not_found())
+        }
+    }
+}
+
+const COLUMNS: &str =
+    "id, extension_id, name, version, declaration, encrypted_collections, updated_at";
+
+pub(crate) struct Install {
+    id: Uuid,
+    pub extension_id: String,
+    name: String,
+    version: String,
+    declaration: Value,
+    encrypted_collections: Value,
+    updated_at: NaiveDateTime,
+}
+
+impl Install {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            extension_id: row.try_get("extension_id")?,
+            name: row.try_get("name")?,
+            version: row.try_get("version")?,
+            declaration: row.try_get("declaration")?,
+            encrypted_collections: row.try_get("encrypted_collections")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+
+    fn collections(&self) -> Option<&Map<String, Value>> {
+        self.declaration
+            .get("collections")
+            .and_then(Value::as_object)
+    }
+
+    pub fn collection(&self, name: &str) -> bool {
+        self.collections().is_some_and(|c| c.contains_key(name))
+    }
+
+    pub fn schema_for(&self, collection: &str) -> Option<&Value> {
+        self.collections()?.get(collection)?.get("schema")
+    }
+
+    /// A collection whose records the server holds only as ciphertext.
+    pub fn encrypted(&self, collection: &str) -> bool {
+        self.encrypted_collections.get(collection).is_some()
+    }
+
+    pub fn key_version(&self, collection: &str) -> Option<&Value> {
+        self.encrypted_collections.get(collection)
+    }
+
+    pub fn core(&self) -> bool {
+        self.extension_id == CORE
+    }
+
+    fn tool_names(&self) -> Vec<String> {
+        let tools = match self.declaration.get("tools") {
+            Some(Value::Array(tools)) => tools.as_slice(),
+            _ => &[],
+        };
+        tools
+            .iter()
+            .map(|tool| tool_name(&self.extension_id, tool))
+            .collect()
+    }
+
+    fn json(&self, zone: Tz) -> Value {
+        let collections: Vec<&String> = self
+            .collections()
+            .map(|c| jsonb_order(c).into_iter().map(|(k, _)| k).collect())
+            .unwrap_or_default();
+        json!({
+            "extension_id": self.extension_id,
+            "name": self.name,
+            "version": self.version,
+            "updated_at": time::json(self.updated_at, zone),
+            "encrypted_collections": self.encrypted_collections,
+            "collections": collections,
+            "tools": self.tool_names(),
+        })
+    }
+}
+
+/// The MCP name of one of an extension's tools: recipes + import is
+/// recipes_import.
+fn tool_name(extension_id: &str, tool: &Value) -> String {
+    let name = tool.get("name").map(ruby_to_s).unwrap_or_default();
+    format!("{}_{name}", extension_id.replace('-', "_"))
+}
+
+/// `account.extension_installs.find_by(extension_id:)`.
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    extension_id: &str,
+) -> Result<Option<Install>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 AND extension_id = $2"
+    ))
+    .bind(account_id)
+    .bind(extension_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.as_ref().map(Install::from).transpose()?)
+}
+
+/// `GET /extensions`, by name.
+async fn index(
+    ctx: Ctx<ExtensionsController>,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 ORDER BY name"
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let installs = rows
+        .iter()
+        .map(|row| Ok(Install::from(row)?.json(ctx.zone)))
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(Json(installs))
+}
+
+/// `refuse_core`.
+fn refuse_core(id: &str) -> Result<(), ApiError> {
+    if id == CORE {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("{CORE} is reserved for the app itself"),
+        ));
+    }
+    Ok(())
+}
+
+/// A string column's value for a parameter as `params[key]` gives it.
+fn string_param(params: &Params, key: &str) -> Option<String> {
+    match params.get(key)? {
+        value @ (Value::Array(_) | Value::Object(_)) => Some(ruby_inspect(value)),
+        value => params::string(value),
+    }
+}
+
+/// `PUT /extensions/:extension_id`: registers the extension, or replaces
+/// its name, version and declaration.
+async fn update(
+    ExtensionId(extension_id): ExtensionId,
+    ctx: Ctx<ExtensionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    refuse_core(&extension_id)?;
+    let name = string_param(&params, "name");
+    let version = string_param(&params, "version");
+    let or = |key: &str, default: Value| match params.get(key) {
+        None | Some(Value::Null | Value::Bool(false)) => default,
+        Some(value) => value.clone(),
+    };
+    let declaration = json!({
+        "collections": or("collections", json!({})),
+        "tools": or("tools", json!([])),
+    });
+
+    let mut tx = state.pool.begin().await?;
+    let existing = find(&mut tx, ctx.account.id, &extension_id).await?;
+    let errors = validate(
+        &mut tx,
+        ctx.account.id,
+        existing.as_ref().map(|i| i.id),
+        &extension_id,
+        name.as_deref(),
+        version.as_deref(),
+        &declaration,
+    )
+    .await?;
+    if !errors.is_empty() {
+        return Err(params::invalid(&errors));
+    }
+    let (name, version) = (name.unwrap_or_default(), version.unwrap_or_default());
+    let install = match existing {
+        Some(install)
+            if install.name == name
+                && install.version == version
+                && install.declaration == declaration =>
+        {
+            install
+        }
+        Some(install) => {
+            let row = sqlx::query(&format!(
+                "UPDATE extension_installs SET name = $2, version = $3, declaration = $4, \
+                 updated_at = $5 WHERE id = $1 RETURNING {COLUMNS}"
+            ))
+            .bind(install.id)
+            .bind(&name)
+            .bind(&version)
+            .bind(&declaration)
+            .bind(time::now())
+            .fetch_one(&mut *tx)
+            .await?;
+            Install::from(&row)?
+        }
+        None => {
+            let encrypted = restored_encryption(&mut tx, ctx.account.id, &extension_id).await?;
+            let row = sqlx::query(&format!(
+                "INSERT INTO extension_installs (account_id, extension_id, name, version, declaration, \
+                 encrypted_collections, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7) \
+                 RETURNING {COLUMNS}"
+            ))
+            .bind(ctx.account.id)
+            .bind(&extension_id)
+            .bind(&name)
+            .bind(&version)
+            .bind(&declaration)
+            .bind(&encrypted)
+            .bind(time::now())
+            .fetch_one(&mut *tx)
+            .await?;
+            Install::from(&row)?
+        }
+    };
+    tx.commit().await?;
+    Ok(Json(install.json(ctx.zone)))
+}
+
+/// `DELETE /extensions/:extension_id`. Its records and wrapped keys stay.
+async fn destroy(
+    ExtensionId(extension_id): ExtensionId,
+    ctx: Ctx<ExtensionsController>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiError> {
+    refuse_core(&extension_id)?;
+    let deleted =
+        sqlx::query("DELETE FROM extension_installs WHERE account_id = $1 AND extension_id = $2")
+            .bind(ctx.account.id)
+            .bind(&extension_id)
+            .execute(&state.pool)
+            .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `restore_encrypted_collections`: a collection that was end-to-end
+/// encrypted before the extension was removed stays so, at the newest key
+/// version its records or wrapped keys name.
+async fn restored_encryption(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    extension_id: &str,
+) -> Result<Value, ApiError> {
+    let mut versions = Map::new();
+    for sql in [
+        "SELECT collection, max(key_version) AS version FROM collection_keys \
+         WHERE account_id = $1 AND extension_id = $2 GROUP BY collection",
+        "SELECT collection, max(key_version) AS version FROM extension_records \
+         WHERE account_id = $1 AND extension_id = $2 AND ciphertext IS NOT NULL GROUP BY collection",
+    ] {
+        let rows = sqlx::query(sql)
+            .bind(account_id)
+            .bind(extension_id)
+            .fetch_all(&mut *conn)
+            .await?;
+        for row in rows {
+            let collection: String = row.try_get("collection")?;
+            let version: Option<i32> = row.try_get("version")?;
+            let newer = match (versions.get(&collection).and_then(Value::as_i64), version) {
+                (Some(old), Some(new)) => Some(old.max(i64::from(new))),
+                (old, new) => new.map(i64::from).or(old),
+            };
+            versions.insert(collection, newer.map_or(Value::Null, Value::from));
+        }
+    }
+    Ok(Value::Object(versions))
+}
+
+/// `ExtensionInstall`'s validations, in the order Rails runs them, as full
+/// messages.
+async fn validate(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    id: Option<Uuid>,
+    extension_id: &str,
+    name: Option<&str>,
+    version: Option<&str>,
+    declaration: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let mut errors = Vec::new();
+    let name = name.unwrap_or("");
+    if params::blank(name) {
+        errors.push("Name can't be blank".to_string());
+    }
+    if name.chars().count() > 60 {
+        errors.push("Name is too long (maximum is 60 characters)".to_string());
+    }
+    let semantic = version.is_some_and(|v| {
+        let parts: Vec<&str> = v.split('.').collect();
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if !semantic {
+        errors.push("Version is invalid".to_string());
+    }
+    let mut problems = Vec::new();
+    let collections = &declaration["collections"];
+    collection_problems(collections, &mut problems);
+    tool_problems(&declaration["tools"], collections, &mut problems);
+    errors.extend(problems.into_iter().map(|p| format!("Declaration {p}")));
+    if !errors.is_empty() {
+        return Ok(errors);
+    }
+
+    let names: Vec<String> = declaration["tools"]
+        .as_array()
+        .map(|tools| tools.iter().map(|t| tool_name(extension_id, t)).collect())
+        .unwrap_or_default();
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, n)| names[..i].contains(n))
+    {
+        errors.push("Declaration declares a tool twice".to_string());
+    }
+    let others: Vec<Value> = sqlx::query_scalar(
+        "SELECT declaration FROM extension_installs WHERE account_id = $1 AND id IS DISTINCT FROM $2",
+    )
+    .bind(account_id)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let other_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT extension_id FROM extension_installs WHERE account_id = $1 AND id IS DISTINCT FROM $2",
+    )
+    .bind(account_id)
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut taken: Vec<String> = MCP_TOOLS.iter().map(|t| t.to_string()).collect();
+    for (other, other_id) in others.iter().zip(&other_ids) {
+        if let Some(tools) = other.get("tools").and_then(Value::as_array) {
+            taken.extend(tools.iter().map(|t| tool_name(other_id, t)));
+        }
+    }
+    if let Some(clash) = names.iter().find(|n| taken.contains(n)) {
+        errors.push(format!(
+            "Declaration tool {clash} is already taken in this workspace"
+        ));
+    }
+    Ok(errors)
+}
+
+fn collection_problems(collections: &Value, problems: &mut Vec<String>) {
+    let Some(collections) = collections.as_object() else {
+        problems.push("collections must be an object".into());
+        return;
+    };
+    if collections.len() > MAX_COLLECTIONS {
+        problems.push(format!("declares more than {MAX_COLLECTIONS} collections"));
+    }
+    for (name, collection) in collections {
+        if !is_name(name) {
+            problems.push(format!(
+                "collection {} must be lowercase letters, digits and underscores",
+                ruby_inspect(&Value::String(name.clone()))
+            ));
+            continue;
+        }
+        let Some(schema) = collection.get("schema").filter(|s| s.is_object()) else {
+            problems.push(format!("collection {name} needs a schema object"));
+            continue;
+        };
+        let problem = if schema.to_string().len() > MAX_SCHEMA_BYTES {
+            "schema is larger than 32 KB"
+        } else if schema.get("type") != Some(&json!("object")) {
+            "schema must have type object"
+        } else if outside_refs(schema) {
+            "schema may only reference itself"
+        } else if !json_schema::valid_schema(schema) {
+            "schema is not a valid JSON Schema"
+        } else {
+            continue;
+        };
+        problems.push(format!("collection {name}'s {problem}"));
+    }
+}
+
+fn tool_problems(tools: &Value, collections: &Value, problems: &mut Vec<String>) {
+    let Some(tools) = tools.as_array() else {
+        problems.push("tools must be a list".into());
+        return;
+    };
+    if tools.len() > MAX_TOOLS {
+        problems.push(format!("declares more than {MAX_TOOLS} tools"));
+    }
+    for tool in tools {
+        if !tool.is_object() {
+            problems.push("every tool must be an object".into());
+            continue;
+        }
+        let field = |key: &str| tool.get(key).unwrap_or(&Value::Null);
+        let label = ruby_inspect(field("name"));
+        if !is_name(&ruby_to_s(field("name"))) {
+            problems.push(format!(
+                "tool {label} must be lowercase letters, digits and underscores"
+            ));
+        }
+        let description = ruby_to_s(field("description"));
+        if params::strip(&description).is_empty() || description.chars().count() > 1000 {
+            problems.push(format!("tool {label} needs a description"));
+        }
+        let collection = ruby_to_s(field("collection"));
+        if !collections
+            .as_object()
+            .is_some_and(|c| c.contains_key(&collection))
+        {
+            problems.push(format!("tool {label} names an unknown collection"));
+        }
+        if !field("action")
+            .as_str()
+            .is_some_and(|a| ACTIONS.contains(&a))
+        {
+            problems.push(format!(
+                "tool {label} action must be one of {}",
+                ACTIONS.join(", ")
+            ));
+        }
+    }
+}
+
+/// A `$ref` that does not start with "#".
+fn outside_refs(node: &Value) -> bool {
+    match node {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            (key == "$ref" && !ruby_to_s(value).starts_with('#')) || outside_refs(value)
+        }),
+        Value::Array(items) => items.iter().any(outside_refs),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_and_names_follow_the_rails_patterns() {
+        assert!(routable("people"));
+        assert!(routable("word-count"));
+        assert!(!routable("x"));
+        assert!(!routable("-people"));
+        assert!(!routable("People"));
+        assert!(is_name("log_interaction"));
+        assert!(!is_name("1st"));
+        assert!(!is_name("Bad"));
+    }
+
+    #[test]
+    fn declarations_are_checked_like_extension_install() {
+        let mut problems = Vec::new();
+        let collections = json!({
+            "Bad": {},
+            "plain": { "schema": { "type": "array" } },
+            "linked": { "schema": { "type": "object", "properties": { "a": { "$ref": "https://x.test/s" } } } },
+            "nothing": { "schema": 5 },
+        });
+        collection_problems(&collections, &mut problems);
+        tool_problems(
+            &json!([{ "name": "add", "description": " ", "collection": "people", "action": "make" }, 5]),
+            &collections,
+            &mut problems,
+        );
+        assert_eq!(
+            problems,
+            vec![
+                "collection \"Bad\" must be lowercase letters, digits and underscores",
+                "collection linked's schema may only reference itself",
+                "collection nothing needs a schema object",
+                "collection plain's schema must have type object",
+                "tool \"add\" needs a description",
+                "tool \"add\" names an unknown collection",
+                "tool \"add\" action must be one of list, get, create, update, delete",
+                "every tool must be an object",
+            ]
+        );
+    }
+}

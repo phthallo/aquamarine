@@ -1,7 +1,7 @@
 //! /extensions and their plain records. Sealed collections, files and
 //! key tokens need the end-to-end encryption cases, which are not ported yet
 //! (docs/server-routes.md).
-use aquamarine_contract::{Env, Outcome, Workspace};
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
 use super::{Case, case};
@@ -13,6 +13,11 @@ pub const CASES: &[Case] = &[
     case("extensions/records-update-and-show", records_update),
     case("extensions/records-index", records_index),
     case("extensions/records-destroy", records_destroy),
+    case("extensions/refused", refused),
+    case("extensions/records-refused", records_refused),
+    case("extensions/records-tokens", records_tokens),
+    case("extensions/records-search", records_search),
+    case("extensions/records-sealed", records_sealed),
 ];
 
 /// Free-form record data and per-collection maps.
@@ -152,4 +157,280 @@ fn records_destroy(env: &Env) -> Outcome {
     let resp = ws.delete(&path)?;
     env.expect(&resp, "extension_records_destroy")?;
     ws.get(&path)?.status(404)
+}
+
+const PEOPLE: &str = "/extensions/people/records/people";
+
+/// The core install's id, manifest validation, tool name clashes and the
+/// settings scopes.
+fn refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let reserved = "aquamarine is reserved for the app itself";
+    ws.put("/extensions/aquamarine", manifest("people")?)?
+        .refused(422, reserved)?;
+    ws.delete("/extensions/aquamarine")?
+        .refused(422, reserved)?;
+    ws.delete("/extensions/people")?.refused(404, "not found")?;
+    ws.put("/extensions/People", manifest("people")?)?
+        .status(404)?;
+    ws.put(
+        "/extensions/broken",
+        json!({ "name": "", "version": "1.0", "collections": { "Bad": {}, "items": { "schema": { "type": "array" } } }, "tools": "all" }),
+    )?
+    .refused(
+        422,
+        "Name can't be blank, Version is invalid, Declaration collection \"Bad\" must be lowercase \
+         letters, digits and underscores, Declaration collection items's schema must have type \
+         object, and Declaration tools must be a list",
+    )?;
+    let items = json!({ "items": { "schema": { "type": "object" } } });
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": "list", "description": "Lists", "collection": "items", "action": "list" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool notes_list is already taken in this workspace",
+    )?;
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": 5, "collection": "other", "action": "run" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool 5 must be lowercase letters, digits and underscores, Declaration tool 5 \
+         needs a description, Declaration tool 5 names an unknown collection, and Declaration tool \
+         5 action must be one of list, get, create, update, delete",
+    )?;
+
+    let account = ws.account();
+    let token = ws.scoped(&["read:extensions", "write:extensions"])?;
+    env.call(
+        "GET",
+        "/extensions",
+        Some(&token),
+        Some(&account),
+        Body::None,
+    )?
+    .refused(403, "scope read:settings required")?;
+    let manifest = manifest("people")?;
+    env.call(
+        "PUT",
+        "/extensions/people",
+        Some(&token),
+        Some(&account),
+        Body::Json(&manifest),
+    )?
+    .refused(403, "scope write:settings required")
+}
+
+/// Unknown records and collections, malformed filters and data, and
+/// ciphertext sent to a plain collection. Rails' test environment renders
+/// `ActionController::BadRequest` as a debug page, so only its status is
+/// compared.
+fn records_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    ws.get("/extensions/people/records/gifts_list")?
+        .refused(404, "not found")?;
+    ws.get(&format!("{PEOPLE}/not-a-uuid"))?
+        .refused(404, "not found")?;
+    ws.get(&format!("{PEOPLE}/{}", uuid::Uuid::new_v4()))?
+        .refused(404, "not found")?;
+    let filter = "filter must be a JSON object";
+    ws.get(&format!("{PEOPLE}?filter=nope"))?
+        .refused(400, filter)?;
+    ws.get(&format!("{PEOPLE}?filter=%5B1%5D"))?
+        .refused(400, filter)?;
+    ws.post(PEOPLE, json!({ "data": "Lee" }))?.status(400)?;
+    ws.post(PEOPLE, json!({ "data": { "name": 5, "met": "here" } }))?
+        .refused(
+            422,
+            "Data value at `/name` is not a string and Data object property at `/met` is a \
+             disallowed additional property",
+        )?;
+    let id = ws.create(PEOPLE, json!({ "data": { "name": "Lee" } }))?;
+    ws.patch(&format!("{PEOPLE}/{id}"), json!({ "data": [1] }))?
+        .status(400)?;
+    ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "data": { "name": null } }),
+    )?
+    .refused(
+        422,
+        "Data object at root is missing required properties: name",
+    )?;
+    let sealed = json!({ "id": uuid::Uuid::new_v4().to_string(), "ciphertext": CIPHERTEXT, "key_version": 1 });
+    ws.post(PEOPLE, sealed)?.refused(
+        422,
+        "Ciphertext is only for an end-to-end encrypted collection",
+    )?;
+    ws.post(PEOPLE, json!({ "id": "7", "ciphertext": CIPHERTEXT }))?
+        .status(400)
+}
+
+/// Scoped tokens need read:extensions or write:extensions; an extension's
+/// own token reaches only its own records.
+fn records_tokens(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    install(&ws, "recipes")?;
+    let account = ws.account();
+    let call = |token: &str, method: &str, path: &str| {
+        env.call(
+            method,
+            path,
+            Some(token),
+            Some(&account),
+            Body::Json(&json!({ "data": { "name": "Lee" } })),
+        )
+    };
+    let notes = ws.scoped(&["read:notes"])?;
+    let resp = call(&notes, "GET", PEOPLE)?;
+    resp.refused(403, "scope read:extensions required")?;
+    resp.same("/scopes", json!(["read:extensions"]))?;
+    let reader = ws.scoped(&["read:extensions"])?;
+    call(&reader, "GET", PEOPLE)?.status(200)?;
+    call(&reader, "POST", PEOPLE)?.refused(403, "scope write:extensions required")?;
+
+    let token = format!("{}", uuid::Uuid::new_v4().simple());
+    env.exec(
+        sqlx::query(
+            "INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, \
+             created_at, updated_at) VALUES ($1, $2, 'extension', 'Recipes', $3, 'recipes', $4, now(), now())",
+        )
+        .bind(ws.identity_id)
+        .bind(token.clone())
+        .bind(vec!["read:notes".to_string()])
+        .bind(ws.account_id),
+    )?;
+    call(&token, "GET", PEOPLE)?.refused(
+        403,
+        "an extension's token reaches only its own records and files",
+    )?;
+    call(&token, "GET", "/extensions/recipes/records/recipes")?.status(200)
+}
+
+/// `query` matches any text case-insensitively, `filter` keeps records
+/// whose data contains it, newest first, with `limit` and `offset`.
+fn records_search(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let lee = ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Lee", "company": "Acme Works" } }),
+    )?;
+    let mo = ws.create(
+        PEOPLE,
+        json!({ "data": { "name": "Mo", "company": "Beta", "contacts": [{ "type": "email", "value": "mo@example.com" }] } }),
+    )?;
+    let ids = |path: &str| -> Result<Vec<Value>, String> {
+        let resp = ws.get(&format!("{PEOPLE}{path}"))?;
+        resp.status(200)?;
+        Ok(resp.pluck("", "id"))
+    };
+    let expect = |path: &str, wanted: Vec<&String>| -> Outcome {
+        let got = ids(path)?;
+        let wanted: Vec<Value> = wanted.into_iter().map(|id| json!(id)).collect();
+        if got == wanted {
+            Ok(())
+        } else {
+            Err(format!("{path} listed {got:?}, expected {wanted:?}"))
+        }
+    };
+    expect("", vec![&mo, &lee])?;
+    expect("?limit=1", vec![&mo])?;
+    expect("?offset=1", vec![&lee])?;
+    expect("?limit=0", vec![&mo])?;
+    expect("?query=%20ACME%20", vec![&lee])?;
+    expect("?query=example", vec![&mo])?;
+    expect("?filter=%7B%22company%22%3A%22Beta%22%7D", vec![&mo])?;
+    expect(
+        "?filter=%7B%22contacts%22%3A%5B%7B%22type%22%3A%22email%22%7D%5D%7D",
+        vec![&mo],
+    )?;
+    expect("?filter=%7B%7D&query=o&offset=1", vec![&lee])?;
+    expect("?filter=null", vec![&mo, &lee])?;
+    expect("?query=nobody", vec![])
+}
+
+/// A collection-key-shaped value: "v1.", a 12-byte IV, an 18-byte body.
+const CIPHERTEXT: &str = "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAA";
+
+/// An end-to-end encrypted collection, as a client without its key sees it.
+fn records_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    let plain = ws.create(PEOPLE, json!({ "data": { "name": "Lee" } }))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 2}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let locked =
+        "people's people are end-to-end encrypted, and this token does not carry their key";
+    ws.post(PEOPLE, json!({ "data": { "name": "Mo" } }))?
+        .refused(403, locked)?;
+    ws.post(PEOPLE, json!({ "data": 5 }))?.status(400)?;
+    ws.patch(
+        &format!("{PEOPLE}/{plain}"),
+        json!({ "data": { "name": "Mo" } }),
+    )?
+    .refused(403, locked)?;
+    ws.get(&format!("{PEOPLE}?query=lee"))?.refused(
+        422,
+        "an end-to-end encrypted collection is searched on the device",
+    )?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 1 }),
+    )?
+    .refused(422, "Key version must be 2, the collection's current key")?;
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": "v1.AAAA.AAAA", "key_version": "2" }),
+    )?
+    .refused(422, "Ciphertext is not an encrypted value")?;
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 2 }),
+    )?;
+    resp.status(201)?;
+    resp.same("/id", json!(id))?;
+    resp.same("/ciphertext", json!(CIPHERTEXT))?;
+    resp.same("/key_version", json!(2))?;
+    resp.same("/data", Value::Null)?;
+    ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 2 }),
+    )?
+    .refused(409, "a record with that id already exists")?;
+
+    let stamps = ws.get(&format!("{PEOPLE}?stamps=1"))?;
+    if stamps.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("stamps listed {:?}", stamps.pluck("", "id")));
+    }
+    let listed = ws.get(PEOPLE)?;
+    listed.status(200)?;
+    let mut ids = listed.pluck("", "id");
+    ids.sort_by_key(|v| v.to_string());
+    let mut wanted = vec![json!(id), json!(plain)];
+    wanted.sort_by_key(|v| v.to_string());
+    if ids != wanted {
+        return Err(format!("listed {ids:?}"));
+    }
+    let other = "v1.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBBBB";
+    ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "ciphertext": other, "key_version": 2 }),
+    )?
+    .same("/ciphertext", json!(other))?;
+    ws.get(&format!("{PEOPLE}/{plain}"))?
+        .same("/data", json!({ "name": "Lee" }))
 }

@@ -45,9 +45,8 @@ impl FromRequest<AppState> for Params {
     }
 }
 
-/// What a malformed body or a missing required parameter answers
-/// (`ActionDispatch::Http::Parameters::ParseError` and
-/// `ActionController::ParameterMissing` as Rails renders them).
+/// What a malformed body, a missing required parameter or any other
+/// `ActionController::BadRequest` answers, as Rails renders them.
 pub(crate) fn bad_request() -> ApiError {
     ApiError::with(
         StatusCode::BAD_REQUEST,

@@ -10,11 +10,13 @@ use axum::routing::get;
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
+pub mod at_rest;
 pub mod auth;
 mod changes;
 mod dns;
 mod encryption;
 mod error;
+mod json_schema;
 mod outbound;
 mod params;
 mod preferences;
@@ -35,9 +37,11 @@ pub struct AppState {
     pub pool: PgPool,
     pub throttle: Arc<auth::Throttle>,
     pub rate_limits: Arc<auth::RateLimits>,
+    /// Opens and seals the columns Rails encrypts at rest.
+    pub at_rest: at_rest::Key,
 }
 
-pub fn app(pool: PgPool) -> Router {
+pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
     let api = Router::new()
         .route("/me", get(routes::me))
         .merge(routes::projects::router())
@@ -62,6 +66,8 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::ai::router())
         .merge(routes::settings_passkeys::router())
         .merge(routes::settings_devices::router())
+        .merge(routes::extensions::router())
+        .merge(routes::extension_records::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);
@@ -77,6 +83,7 @@ pub fn app(pool: PgPool) -> Router {
             pool,
             throttle: Arc::default(),
             rate_limits: Arc::default(),
+            at_rest,
         })
 }
 
@@ -86,11 +93,13 @@ pub struct Config {
     pub database_url: String,
     pub bind: SocketAddr,
     pub pool_size: u32,
+    pub at_rest: at_rest::Key,
 }
 
 impl Config {
     /// `DATABASE_URL` (required), `AQUAMARINE_BIND` (default
-    /// 127.0.0.1:3000) and `AQUAMARINE_DB_POOL` (default 5).
+    /// 127.0.0.1:3000), `AQUAMARINE_DB_POOL` (default 5) and the at-rest
+    /// encryption keys (`at_rest::Key::from_env`).
     pub fn from_env() -> Result<Self, String> {
         let database_url =
             std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_string())?;
@@ -108,6 +117,7 @@ impl Config {
             database_url,
             bind,
             pool_size,
+            at_rest: at_rest::Key::from_env()?,
         })
     }
 }

@@ -75,6 +75,9 @@ pub enum Rule {
     AnyRead,
     /// No rule: every scoped token is refused.
     Refused,
+    /// The controller skips `require_scope` and checks the token itself
+    /// (`ExtensionDataAccess`).
+    Own,
 }
 
 /// A controller under api/v1, for the scope check.
@@ -160,6 +163,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
     /// `token_extension_id`: the extension an extension's own token acts as.
     pub fn token_extension_id(&self) -> Option<&str> {
         (self.kind == "extension")
@@ -167,6 +174,7 @@ impl Session {
             .flatten()
     }
 
+    /// Whether this is an aqm_ token, which carries collection keys.
     pub fn key_token(&self) -> bool {
         self.secret_digest.as_deref().is_some_and(|d| !d.is_empty())
     }
@@ -180,6 +188,7 @@ impl Session {
         self.account_id
     }
 
+    /// The extension a token was made for, whatever its kind.
     pub fn extension_id(&self) -> Option<&str> {
         self.extension_id.as_deref()
     }
@@ -588,7 +597,8 @@ async fn workspace_for(
 
 /// `Api::V1::BaseController#require_scope`.
 fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<(), ApiError> {
-    if session.full() {
+    let rule = if read_verb(method) { C::READ } else { C::WRITE };
+    if session.full() || matches!(rule, Rule::Own) {
         return Ok(());
     }
     if session.key_token() && !C::KEY_TOKENS {
@@ -596,8 +606,8 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
             "a token that carries keys reaches only pages, calendar events and extension records",
         ));
     }
-    let read = method == Method::GET || method == Method::HEAD;
-    match if read { C::READ } else { C::WRITE } {
+    match rule {
+        Rule::Own => Ok(()),
         Rule::Refused => Err(ApiError::forbidden(format!(
             "this token cannot use {}",
             C::PATH
@@ -630,6 +640,11 @@ pub fn random_urlsafe(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     getrandom::getrandom(&mut buf).expect("the system random source failed");
     URL_SAFE_NO_PAD.encode(buf)
+}
+
+/// `request.get? || request.head?`.
+pub fn read_verb(method: &Method) -> bool {
+    method == Method::GET || method == Method::HEAD
 }
 
 fn hex(bytes: &[u8]) -> String {

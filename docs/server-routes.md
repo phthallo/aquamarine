@@ -40,7 +40,14 @@ DATABASE_URL=... AQUAMARINE_BIND=127.0.0.1:3996 cargo run -p aquamarine-server
 
 Environment: `DATABASE_URL` is required. `AQUAMARINE_BIND` defaults to
 `127.0.0.1:3000`. `AQUAMARINE_DB_POOL` defaults to 5. `AQUAMARINE_LOG` sets
-the log level and defaults to `info`.
+the log level and defaults to `info`. Columns Rails encrypts at rest
+(`encrypts`, such as extension record data) use the same keys as Rails:
+`AQUAMARINE_ENCRYPTION_PRIMARY_KEY` and
+`AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, which production must set.
+Without them both servers fall back to `aquamarine-<env>-key-not-for-production`,
+where `<env>` is `RAILS_ENV` for Rails and `AQUAMARINE_ENV` (default
+`development`) for Rust, so run the Rust server with `AQUAMARINE_ENV=test`
+against a database Rails wrote in its test environment.
 
 Run the suite against one backend at a time:
 
@@ -482,17 +489,33 @@ whose body it changes. Creates send no webhook.
 
 Cases: `extensions/update-and-index`, `extensions/destroy`,
 `extensions/records-index`, `extensions/records-create`,
-`extensions/records-update-and-show`, `extensions/records-destroy`. Record
-writes record changes. Sealed records and files are in units 19 and 20.
+`extensions/records-update-and-show`, `extensions/records-destroy`,
+`extensions/refused`, `extensions/records-refused`,
+`extensions/records-tokens`, `extensions/records-search`,
+`extensions/records-sealed`. Record writes record changes. Sealed records and
+files are in units 19 and 20.
 
-- [ ] GET /api/v1/extensions
-- [ ] PUT /api/v1/extensions/:extension_id
-- [ ] DELETE /api/v1/extensions/:extension_id
-- [ ] GET /api/v1/extensions/:extension_id/records/:collection
-- [ ] POST /api/v1/extensions/:extension_id/records/:collection
-- [ ] GET /api/v1/extensions/:extension_id/records/:collection/:id
-- [ ] PATCH /api/v1/extensions/:extension_id/records/:collection/:id
-- [ ] DELETE /api/v1/extensions/:extension_id/records/:collection/:id
+Ported without collection crypto: a client without an end-to-end encrypted
+collection's key gets and sends `ciphertext` (including `stamps` and `ids`),
+but a key-carrying token that holds the collection's key is refused with 403
+until unit 20 adds the crypto. Known differences from Rails:
+
+- Record routes under the core `aquamarine` install answer 404; Rails serves
+  pages and calendar events there.
+- A `filter` that is not a string answers 400; Rails raises a 500.
+- `collections` in a `PUT` answer are in jsonb key order, as `GET` returns
+  them; Rails answers that `PUT` in request order.
+- A schema `pattern` the Rust `regex` crate cannot compile (lookaround,
+  backreferences) makes the schema invalid; Ruby accepts some of these.
+
+- [x] GET /api/v1/extensions
+- [x] PUT /api/v1/extensions/:extension_id
+- [x] DELETE /api/v1/extensions/:extension_id
+- [x] GET /api/v1/extensions/:extension_id/records/:collection
+- [x] POST /api/v1/extensions/:extension_id/records/:collection
+- [x] GET /api/v1/extensions/:extension_id/records/:collection/:id
+- [x] PATCH /api/v1/extensions/:extension_id/records/:collection/:id
+- [x] DELETE /api/v1/extensions/:extension_id/records/:collection/:id
 
 ### Unit 14: AI settings, providers and web search
 
