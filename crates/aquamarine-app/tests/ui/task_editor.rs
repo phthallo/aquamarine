@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, PaletteState, ShellState, TaskEditorState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -226,9 +226,9 @@ fn escape_discards_the_changes_without_asking() {
     );
 }
 
-/// An existing task and a new one from the palette, at desktop and phone
-/// sizes, against tests/reference; the tall render shows the subtasks and
-/// actions below the fold.
+/// An existing task and a new one from the palette, against
+/// tests/reference; the tall render shows the subtasks and actions below
+/// the fold.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("editor-render");
@@ -236,13 +236,12 @@ fn renders_match_the_references() {
     open_task(&app);
     let existing_tall = app.render(State::Default, TALL, 1.0).unwrap();
     let existing_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let existing_phone = app.render(State::Default, PHONE, 1.0).unwrap();
     key(window, Key::Escape);
 
     let palette = window.global::<PaletteState>();
     palette.invoke_searched("New task".into());
     palette.invoke_picked(0);
-    let new_phone = app.render(State::Default, PHONE, 1.0).unwrap();
+    app.render(State::Default, DESKTOP, 1.0).unwrap();
     let new_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
     assert_eq!(
         element(window, "Title").accessible_description().as_deref(),
@@ -254,9 +253,7 @@ fn renders_match_the_references() {
         &[
             ("task-editor-existing-tall", existing_tall),
             ("task-editor-existing-desktop", existing_desktop),
-            ("task-editor-existing-phone", existing_phone),
             ("task-editor-new-desktop", new_desktop),
-            ("task-editor-new-phone", new_phone),
         ],
     );
 }

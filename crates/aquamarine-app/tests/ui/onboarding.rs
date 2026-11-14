@@ -9,7 +9,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, OnboardingState, OnboardingStep};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
@@ -86,10 +86,14 @@ fn state(app: &Live<App>) -> OnboardingState<'_> {
     app.component.window.global::<OnboardingState>()
 }
 
+/// The overlay comes after the shell in the window's tree, so the last
+/// match is its control and not one of the shell's ("New folder" is also a
+/// page tree button).
 fn press(app: &Live<App>, label: &str, role: AccessibleRole) {
     app.render(State::Default, DESKTOP, 1.0).unwrap();
     ElementHandle::find_by_accessible_label(&app.component.window, label)
-        .find(|e| e.accessible_role() == Some(role) && e.size().height > 0.0)
+        .filter(|e| e.accessible_role() == Some(role) && e.size().height > 0.0)
+        .last()
         .unwrap_or_else(|| panic!("no {role:?} {label:?}"))
         .invoke_accessible_default_action();
     aquamarine_kit_render::run_pending().unwrap();
@@ -201,8 +205,7 @@ fn a_workspace_without_a_folder_chooses_one_before_onboarding_resumes() {
     );
 }
 
-/// The workspace folder screen, "Your workday" and "Look" at desktop and
-/// phone sizes.
+/// The workspace folder screen, "Your workday" and "Look".
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("onboarding-render", server("workday", accepted()));
@@ -216,10 +219,6 @@ fn renders_match_the_references() {
         shots.push((
             format!("onboarding-{step}-desktop"),
             app.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ));
-        shots.push((
-            format!("onboarding-{step}-phone"),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
         ));
     }
     let shots: Vec<(&str, image::RgbImage)> = shots

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, PageTreeState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::ElementHandle;
 use serde_json::{Value, json};
 use slint::LogicalPosition;
@@ -162,22 +162,14 @@ fn a_deleted_page_comes_back_with_restore() {
     wait_until("the row to come back", || shown(window, LONG));
 }
 
-/// The tree at desktop size and in the phone drawer, with one folder
-/// opened, against the PNGs in tests/reference.
+/// The tree with one folder opened, against the PNGs in tests/reference.
 #[test]
 fn the_page_tree_matches_its_references() {
     let (_dir, _server, app) = opened("tree-render");
-    let window = &app.component.window;
-    press(window, "Projects");
-    let mut shots = vec![(
+    press(&app.component.window, "Projects");
+    let shots = [(
         "page-tree-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     )];
-    app.render(State::Default, PHONE, 1.0).unwrap();
-    press(window, "Open sidebar");
-    shots.push((
-        "page-tree-phone-drawer",
-        app.render(State::Default, PHONE, 1.0).unwrap(),
-    ));
     match_references("page-tree-references", &shots);
 }

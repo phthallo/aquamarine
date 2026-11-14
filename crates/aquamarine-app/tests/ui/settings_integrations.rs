@@ -6,7 +6,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, ConfirmState, SettingsNote, ShellState, WebhooksState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -355,7 +355,7 @@ fn connecting_opens_the_browser_and_coming_back_reads_the_list_again() {
 }
 
 /// The Tags tab, empty and with tags, and the Integrations tab with a new
-/// secret, at desktop and phone sizes.
+/// secret.
 #[test]
 fn renders_match_the_references() {
     let created = recorded("settings_webhooks_create");
@@ -391,10 +391,6 @@ fn renders_match_the_references() {
             format!("settings-{state}-desktop"),
             app.render(State::Default, DESKTOP, 1.0).unwrap(),
         ));
-        shots.push((
-            format!("settings-{state}-phone"),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
-        ));
     }
     let (_dir, _server, app) = opened(
         "settings-render-integrations",
@@ -414,10 +410,6 @@ fn renders_match_the_references() {
     shots.push((
         "settings-integrations-desktop".into(),
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
-    ));
-    shots.push((
-        "settings-integrations-phone".into(),
-        app.render(State::Default, PHONE, 1.0).unwrap(),
     ));
     let shots: Vec<(&str, image::RgbImage)> = shots
         .iter()

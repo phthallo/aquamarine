@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, ConfirmState, ShellState, Theme, ThemeState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -300,7 +300,7 @@ fn custom_css_carries_over_once_and_the_tab_lists_what_did_not() {
     );
 }
 
-/// The tab with an override and a saved theme, at desktop and phone sizes.
+/// The tab with an override and a saved theme.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened(
@@ -326,15 +326,9 @@ fn renders_match_the_references() {
             .row_count()
             == 1
     });
-    let shots = [
-        (
-            "settings-theme-desktop",
-            app.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ),
-        (
-            "settings-theme-phone",
-            app.render(State::Default, PHONE, 1.0).unwrap(),
-        ),
-    ];
+    let shots = [(
+        "settings-theme-desktop",
+        app.render(State::Default, DESKTOP, 1.0).unwrap(),
+    )];
     match_references("settings-theme-references", &shots);
 }

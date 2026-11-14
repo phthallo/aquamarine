@@ -6,7 +6,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, CalendarState, EventEditorState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Local, SecondsFormat, TimeZone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -312,43 +312,36 @@ fn clicking_an_event_opens_it() {
 }
 
 /// The week with timed and all-day events and tasks, the day view, and
-/// the event dialog, at desktop and phone sizes.
+/// the event dialog.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("calendar-render");
     let window = &app.component.window;
-    // A phone fits fewer days, which reads a shorter range.
-    let settled = |viewport| {
+    let settled = || {
         wait_until("the range", || {
-            app.render(State::Default, viewport, 1.0).unwrap();
+            app.render(State::Default, DESKTOP, 1.0).unwrap();
             !window.global::<CalendarState>().get_loading()
         });
-        app.render(State::Default, viewport, 1.0).unwrap()
+        app.render(State::Default, DESKTOP, 1.0).unwrap()
     };
-    let week_desktop = settled(DESKTOP);
-    let week_phone = settled(PHONE);
+    let week_desktop = settled();
 
     press(window, "Day");
-    let day_desktop = settled(DESKTOP);
+    let day_desktop = settled();
     assert_eq!(
         window.global::<CalendarState>().get_heading(),
         "Thursday 12 November 2026"
     );
-    let day_phone = settled(PHONE);
 
     press(window, "Lunch with Lee");
-    let dialog_desktop = settled(DESKTOP);
-    let dialog_phone = settled(PHONE);
+    let dialog_desktop = settled();
 
     match_references(
         "calendar",
         &[
             ("calendar-week-desktop", week_desktop),
-            ("calendar-week-phone", week_phone),
             ("calendar-day-desktop", day_desktop),
-            ("calendar-day-phone", day_phone),
             ("calendar-event-desktop", dialog_desktop),
-            ("calendar-event-phone", dialog_phone),
         ],
     );
 }

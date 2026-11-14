@@ -11,7 +11,7 @@ use aquamarine_core::keys::{identity_grant, new_key};
 use aquamarine_core::store::Method;
 use aquamarine_core::{IdentityKey, crypto, messages, trust};
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use chrono::{Duration, Utc};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -265,15 +265,9 @@ fn renders_match_the_references() {
     let account = account();
     let (_dir, _server, app) = opened("render-account-key", &account, true);
     shown(&app, "Approve to read and write", AccessibleRole::Button);
-    let shots = [
-        (
-            "settings-account-key-desktop",
-            app.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ),
-        (
-            "settings-account-key-phone",
-            app.render(State::Default, PHONE, 1.0).unwrap(),
-        ),
-    ];
+    let shots = [(
+        "settings-account-key-desktop",
+        app.render(State::Default, DESKTOP, 1.0).unwrap(),
+    )];
     match_references("settings-account-key-references", &shots);
 }

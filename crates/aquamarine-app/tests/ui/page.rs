@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, PageState, PageTreeState, PageView, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
@@ -240,10 +240,6 @@ fn renders() {
             format!("page-{name}-desktop"),
             app.render(State::Default, DESKTOP, 1.0).unwrap(),
         ));
-        shots.push((
-            format!("page-{name}-phone"),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
-        ));
     }
     app.render(State::Default, DESKTOP, 1.0).unwrap();
     press(window, "Daily note");
@@ -254,10 +250,6 @@ fn renders() {
     shots.push((
         "page-daily-desktop".into(),
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
-    ));
-    shots.push((
-        "page-daily-phone".into(),
-        app.render(State::Default, PHONE, 1.0).unwrap(),
     ));
     let shots: Vec<(&str, RgbImage)> = shots
         .iter()

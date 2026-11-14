@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, SearchState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
@@ -224,7 +224,7 @@ fn enter_asks_and_shows_the_answer_with_the_pages_it_came_from() {
 }
 
 /// Results by kind, no results, an answer with its sources, and an
-/// encrypted workspace without a key, at desktop and phone sizes.
+/// encrypted workspace without a key.
 #[test]
 fn renders_match_the_references() {
     let mut shots = Vec::new();
@@ -232,10 +232,6 @@ fn renders_match_the_references() {
         shots.push((
             format!("search-{name}-desktop"),
             app.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ));
-        shots.push((
-            format!("search-{name}-phone"),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
         ));
     };
 

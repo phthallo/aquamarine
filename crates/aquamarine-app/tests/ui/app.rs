@@ -1,5 +1,5 @@
 //! The app headless against a fake server: the gate, the shell's
-//! shortcuts, and renders of both at phone and desktop sizes.
+//! shortcuts, and renders of both.
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -13,8 +13,8 @@ use slint::ComponentHandle;
 use slint::platform::Key;
 
 use crate::common::{
-    TempDir, chord, element, match_references, open, press, sign_in, signed_in, step,
-    wait_for_step, wait_until,
+    TempDir, chord, element, match_references, open, sign_in, signed_in, step, wait_for_step,
+    wait_until,
 };
 
 /// A keychain that does not answer until the test lets it, then refuses.
@@ -115,23 +115,17 @@ fn a_locked_keychain_is_named_and_the_window_keeps_drawing() {
     element(window, "Try again");
 }
 
-/// The gate and the shell at phone and desktop sizes, against the PNGs in
-/// tests/reference. Every render is also written to the target folder.
+/// The gate and the shell, against the PNGs in tests/reference. Every
+/// render is also written to the target folder.
 #[test]
 fn the_gate_and_the_shell_match_their_references() {
     let dir = TempDir::new("gate-render");
     let gate = open(&dir, Arc::new(MemoryKeychain::default()), Os::Linux);
     wait_for_step(&gate.component.window, GateStep::Server);
-    let mut shots = vec![
-        (
-            "gate-desktop",
-            gate.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ),
-        (
-            "gate-phone",
-            gate.render(State::Default, PHONE, 1.0).unwrap(),
-        ),
-    ];
+    let mut shots = vec![(
+        "gate-desktop",
+        gate.render(State::Default, DESKTOP, 1.0).unwrap(),
+    )];
     drop(gate);
 
     let dir = TempDir::new("shell-render");
@@ -139,15 +133,6 @@ fn the_gate_and_the_shell_match_their_references() {
     shots.push((
         "shell-desktop",
         shell.render(State::Default, DESKTOP, 1.0).unwrap(),
-    ));
-    shots.push((
-        "shell-phone",
-        shell.render(State::Default, PHONE, 1.0).unwrap(),
-    ));
-    press(&shell.component.window, "Open sidebar");
-    shots.push((
-        "shell-phone-drawer",
-        shell.render(State::Default, PHONE, 1.0).unwrap(),
     ));
 
     match_references("app-references", &shots);

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, NotificationsState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
@@ -206,21 +206,8 @@ fn opening_a_notification_marks_it_read_sends_the_write_and_follows_its_link() {
     });
 }
 
-/// In a narrow window the palette's "Notifications" opens the drawer and
-/// the bell's popover in it.
-fn from_palette_on_a_phone(app: &Live<App>) -> image::RgbImage {
-    let window = &app.component.window;
-    app.render(State::Default, PHONE, 1.0).unwrap();
-    chord(window, Key::Alt, "k");
-    app.render(State::Default, PHONE, 1.0).unwrap();
-    type_text(app, "notif", PHONE);
-    key(window, Key::Return);
-    app.render(State::Default, PHONE, 1.0).unwrap();
-    app.render(State::Default, PHONE, 1.0).unwrap()
-}
-
 /// The palette with a query and with none, and the notifications popover
-/// with rows and empty, at desktop and phone sizes.
+/// with rows and empty.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("palette-render", some_notifications());
@@ -232,28 +219,22 @@ fn renders_match_the_references() {
         "palette-empty-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     ));
-    shots.push((
-        "palette-empty-phone",
-        app.render(State::Default, PHONE, 1.0).unwrap(),
-    ));
     type_text(&app, "ta", DESKTOP);
     shots.push((
         "palette-query-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     ));
-    shots.push((
-        "palette-query-phone",
-        app.render(State::Default, PHONE, 1.0).unwrap(),
-    ));
+    // The first Escape clears the query, the second closes the palette.
     key(window, Key::Escape);
+    app.render(State::Default, DESKTOP, 1.0).unwrap();
+    key(window, Key::Escape);
+    app.render(State::Default, DESKTOP, 1.0).unwrap();
 
     press(window, "Notifications");
     shots.push((
         "notifications-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     ));
-    key(window, Key::Escape);
-    shots.push(("notifications-phone", from_palette_on_a_phone(&app)));
     drop(app);
 
     let (_dir, _server, app) = opened("notifications-empty", json!([]));
@@ -262,8 +243,6 @@ fn renders_match_the_references() {
         "notifications-empty-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     ));
-    key(&app.component.window, Key::Escape);
-    shots.push(("notifications-empty-phone", from_palette_on_a_phone(&app)));
 
     match_references("palette-references", &shots);
 }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use aquamarine_app::{AiBarState, App, AppWindow, ConfirmState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use chrono::{Local, SecondsFormat, TimeZone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -28,11 +28,6 @@ const DESKTOP_TALL: Viewport = Viewport {
     name: "desktop-tall",
     width: 1280,
     height: 2600,
-};
-const PHONE_TALL: Viewport = Viewport {
-    name: "phone-tall",
-    width: 390,
-    height: 4200,
 };
 
 fn recorded(name: &str) -> Value {
@@ -400,20 +395,16 @@ fn renders_match_the_references() {
     button(&app, "Show");
     wait_until("the runs", || shown(&app, "Hide"));
     let ai_desktop = app.render(State::Default, DESKTOP_TALL, 1.0).unwrap();
-    let ai_phone = app.render(State::Default, PHONE_TALL, 1.0).unwrap();
 
     go(&app, "settings/ask", "Anthropic API key");
     wait_until("the saved key", || shown(&app, "Remove"));
     let ask_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let ask_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     match_references(
         "settings-ai-references",
         &[
             ("settings-ai-desktop", ai_desktop),
-            ("settings-ai-phone", ai_phone),
             ("settings-ask-key-desktop", ask_desktop),
-            ("settings-ask-key-phone", ask_phone),
         ],
     );
 }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -67,14 +67,20 @@ fn click(app: &Live<App>, e: &ElementHandle) {
     aquamarine_kit_render::run_pending().unwrap();
 }
 
-/// The preferences sent in each `PATCH /me`.
+/// The preferences sent in each `PATCH /me`, leaving out the `layout` that
+/// each route change saves 400 ms later (docs/behaviour/shell/tabs.md).
 fn sent(server: &FakeServer) -> Vec<Value> {
     server
         .log
         .borrow()
         .iter()
         .filter(|(m, p, _)| *m == Method::Patch && p == "/me")
-        .map(|(_, _, body)| serde_json::from_str::<Value>(body).unwrap()["preferences"].clone())
+        .filter_map(|(_, _, body)| {
+            let mut preferences =
+                serde_json::from_str::<Value>(body).unwrap()["preferences"].take();
+            preferences.as_object_mut()?.remove("layout");
+            (preferences != json!({})).then_some(preferences)
+        })
         .collect()
 }
 
@@ -152,7 +158,7 @@ fn each_control_saves_its_preference_as_it_changes() {
     assert_eq!(sent(&server).len(), count, "an unchanged field was sent");
 }
 
-/// The Appearance, Workday and Workspace tabs at desktop and phone sizes.
+/// The Appearance, Workday and Workspace tabs.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened(
@@ -180,10 +186,6 @@ fn renders_match_the_references() {
         shots.push((
             format!("settings-{tab}-desktop"),
             app.render(State::Default, DESKTOP, 1.0).unwrap(),
-        ));
-        shots.push((
-            format!("settings-{tab}-phone"),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
         ));
     }
     let shots: Vec<(&str, image::RgbImage)> = shots

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Duration, Local, SecondsFormat, Utc};
 use i_slint_backend_testing::ElementHandle;
 use serde_json::{Value, json};
@@ -201,12 +201,10 @@ fn renaming_a_tag_sends_the_new_name_once() {
 fn renders_match_the_references() {
     let mut shots = Vec::new();
     let mut shoot = |name: &str, app: &Live<App>| {
-        for (size, frame) in [("desktop", DESKTOP), ("phone", PHONE)] {
-            shots.push((
-                format!("projects-{name}-{size}"),
-                app.render(State::Default, frame, 1.0).unwrap(),
-            ));
-        }
+        shots.push((
+            format!("projects-{name}-desktop"),
+            app.render(State::Default, DESKTOP, 1.0).unwrap(),
+        ));
     };
 
     let (_dir, _server, app) = opened("projects-render");

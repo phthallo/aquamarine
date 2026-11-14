@@ -157,15 +157,16 @@ fn row(title: impl Into<String>, icon: IconName) -> RowItem {
 }
 
 /// The note open in the main view, for the widgets that follow it.
-fn followed(store: &AppStore, open: Option<&str>) -> Result<NotePage, Body> {
+/// The error is the message the widget shows instead.
+fn followed(store: &AppStore, open: Option<&str>) -> Result<NotePage, &'static str> {
     let Some(id) = open else {
-        return Err(message("Open a note to see it here."));
+        return Err("Open a note to see it here.");
     };
     let Some(page) = store.page(id) else {
-        return Err(message("This note was deleted."));
+        return Err("This note was deleted.");
     };
     if page.locked() {
-        return Err(message("This note is locked. Open it to unlock."));
+        return Err("This note is locked. Open it to unlock.");
     }
     Ok(page)
 }
@@ -176,7 +177,7 @@ pub fn body(store: &AppStore, w: &Widget, open: Option<&str>, months: i32) -> Bo
     let id = |key: &str| field(w, key).unwrap_or("").to_string();
     match kind(w) {
         "toc" => match followed(store, open) {
-            Err(body) => body,
+            Err(text) => message(text),
             Ok(page) => match page.body() {
                 None => Body {
                     load: Some(page.id().to_string()),
@@ -202,7 +203,7 @@ pub fn body(store: &AppStore, w: &Widget, open: Option<&str>, months: i32) -> Bo
             },
         },
         "links" => match followed(store, open) {
-            Err(body) => body,
+            Err(text) => message(text),
             Ok(page) => {
                 let pages = store.pages();
                 let index = LinkIndex::new(&pages);
@@ -243,7 +244,7 @@ pub fn body(store: &AppStore, w: &Widget, open: Option<&str>, months: i32) -> Bo
             }
         },
         "tags" => match followed(store, open) {
-            Err(body) => body,
+            Err(text) => message(text),
             Ok(page) => Body {
                 rows: page
                     .fields

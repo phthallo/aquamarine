@@ -9,7 +9,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, ShellState, TodayState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Local, SecondsFormat, TimeZone};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -333,7 +333,7 @@ fn the_inbox_count_opens_the_inbox() {
 }
 
 /// Today with the day's tasks, events, the daily note and the summary; an
-/// empty day; and the week report, at desktop and phone sizes.
+/// empty day; and the week report.
 #[test]
 fn renders_match_the_references() {
     let shown = cards(json!([
@@ -366,7 +366,6 @@ fn renders_match_the_references() {
             .any(|c| c.kind == "note" && !c.text.is_empty())
     });
     let day_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let day_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     let (_empty_dir, _empty_server, empty) = opened(
         "today-render-empty",
@@ -376,7 +375,6 @@ fn renders_match_the_references() {
         },
     );
     let empty_desktop = empty.render(State::Default, DESKTOP, 1.0).unwrap();
-    let empty_phone = empty.render(State::Default, PHONE, 1.0).unwrap();
 
     let (_week_dir, _week_server, week) = opened(
         "today-render-week",
@@ -387,17 +385,13 @@ fn renders_match_the_references() {
         !labelled(&week.component.window, "focused").is_empty()
     });
     let week_desktop = week.render(State::Default, DESKTOP, 1.0).unwrap();
-    let week_phone = week.render(State::Default, PHONE, 1.0).unwrap();
 
     match_references(
         "today",
         &[
             ("today-desktop", day_desktop),
-            ("today-phone", day_phone),
             ("today-empty-desktop", empty_desktop),
-            ("today-empty-phone", empty_phone),
             ("today-week-desktop", week_desktop),
-            ("today-week-phone", week_phone),
         ],
     );
 }

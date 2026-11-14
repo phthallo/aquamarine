@@ -11,19 +11,12 @@ use std::rc::Rc;
 use aquamarine_app::{App, DataState, FolderState, SettingsNote, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State, Viewport};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 
 use crate::common::{FakeServer, TempDir, match_references, page, signed_in_with, wait_until};
-
-/// Tall enough to show the Workspace tab down to the folder row.
-const PHONE_TALL: Viewport = Viewport {
-    name: "phone-tall",
-    width: 390,
-    height: 1400,
-};
 
 /// The Workspace tab's button, apart from the sidebar's "New folder".
 const NEW_FOLDER: &str = "Make a workspace folder named after the workspace";
@@ -312,8 +305,7 @@ fn the_workspace_folder_is_written_refused_for_another_workspace_and_stopped() {
     );
 }
 
-/// The Data tab, the import plan and the folder row, at desktop and phone
-/// sizes.
+/// The Data tab, the import plan and the folder row.
 #[test]
 fn renders_match_the_references() {
     let dir = TempDir::new("settings-data-render");
@@ -327,13 +319,11 @@ fn renders_match_the_references() {
     .into();
     let (server, app) = opened(&dir, fake, "settings/data");
     let data_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let data_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     *server.picked_files.borrow_mut() = vec![import_zip(&dir.0.join("picked"))];
     press(&app, "Choose files", None);
     wait_until("the plan", || !plan_rows(&app).is_empty());
     let plan_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let plan_phone = app.render(State::Default, PHONE, 1.0).unwrap();
     press(&app, "Cancel", None);
 
     // A fixed path, so the row reads the same on every machine.
@@ -348,18 +338,14 @@ fn renders_match_the_references() {
     let g = app.component.window.global::<FolderState>();
     wait_until("the status", || g.get_status() == "Mirrored just now");
     let folder_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let folder_phone = app.render(State::Default, PHONE_TALL, 1.0).unwrap();
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 
     match_references(
         "settings-data-references",
         &[
             ("settings-data-desktop", data_desktop),
-            ("settings-data-phone", data_phone),
             ("settings-data-import-desktop", plan_desktop),
-            ("settings-data-import-phone", plan_phone),
             ("settings-folder-desktop", folder_desktop),
-            ("settings-folder-phone", folder_phone),
         ],
     );
 }

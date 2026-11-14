@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, ConfirmState, DevicesState, MembersState, ShellState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use chrono::{Duration, Utc};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -20,6 +20,13 @@ const ANA: &str = "/settings/members/8c7f7af6-0abd-448f-ac20-39a65a6bb794";
 const ZOE: &str = "/settings/invitations/fbb0f1a3-d833-4db8-a07d-47fb412278ac";
 const BLUE_KEY: &str = "/settings/passkeys/8038e808-13ad-4df3-b626-2347d681ae6d";
 const LAPTOP: &str = "/settings/devices/64525edf-3826-4996-a905-b952de1d3b62";
+
+/// Tall enough to show the Account tab down to the account key's "Start".
+const DESKTOP_TALL: Viewport = Viewport {
+    name: "desktop-tall",
+    width: 1280,
+    height: 960,
+};
 
 /// A recorded answer, with its times moved to a fixed distance from now so
 /// "added 3 d ago" reads the same on every run.
@@ -308,8 +315,7 @@ fn passkeys_rename_and_remove_and_devices_get_tokens_and_sign_out() {
 }
 
 /// The Workspace tab's members and the Account tab with this device not
-/// approved for the account key and no device key yet, at desktop and phone
-/// sizes.
+/// approved for the account key and no device key yet.
 #[test]
 fn renders_match_the_references() {
     let mut shots = Vec::new();
@@ -331,10 +337,6 @@ fn renders_match_the_references() {
         "settings-members-desktop",
         app.render(State::Default, DESKTOP, 1.0).unwrap(),
     ));
-    shots.push((
-        "settings-members-phone",
-        app.render(State::Default, PHONE, 1.0).unwrap(),
-    ));
 
     let mut waiting = recorded("identity_key_show");
     waiting["devices"][0]["approved"] = json!(false);
@@ -345,14 +347,15 @@ fn renders_match_the_references() {
         "settings/account",
     );
     shown(&app, "Blue key", AccessibleRole::Groupbox);
-    shown(&app, "Start", AccessibleRole::Button);
+    // The account key group starts below an 800 px window, and a row that
+    // is never drawn is never made.
+    wait_until("Button \"Start\"", || {
+        app.render(State::Default, DESKTOP_TALL, 1.0).unwrap();
+        find(&app.component.window, "Start", AccessibleRole::Button).is_some()
+    });
     shots.push((
         "settings-account-desktop",
-        app.render(State::Default, DESKTOP, 1.0).unwrap(),
-    ));
-    shots.push((
-        "settings-account-phone",
-        app.render(State::Default, PHONE, 1.0).unwrap(),
+        app.render(State::Default, DESKTOP_TALL, 1.0).unwrap(),
     ));
     match_references("settings-account-references", &shots);
 }

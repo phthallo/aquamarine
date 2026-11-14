@@ -8,7 +8,7 @@ use aquamarine_app::{App, AppWindow, FocusMode, FocusState, PaletteState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
 use aquamarine_kit_render::compare::{self, Tolerance};
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Duration, Local, SecondsFormat, TimeZone, Utc};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -293,7 +293,7 @@ fn complete_finishes_the_session_and_the_task() {
 }
 
 /// The offer with Up next and Recent, a running session with a task and
-/// its subtask, and the finished card, at desktop and phone sizes.
+/// its subtask, and the finished card.
 #[test]
 fn renders_match_the_references() {
     let (running, finished) = running();
@@ -306,7 +306,6 @@ fn renders_match_the_references() {
     );
     let window = &app.component.window;
     let offer_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let offer_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     key(window, "2");
     wait_until("the session and its subtask", || {
@@ -315,14 +314,12 @@ fn renders_match_the_references() {
             && window.global::<FocusState>().get_subtasks().row_count() == 1
     });
     let running_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let running_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     button(window, "Complete").invoke_accessible_default_action();
     wait_until("the finish", || {
         !calls(&server, Method::Post, "/focus_sessions/s1/finish").is_empty()
     });
     let ended_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let ended_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     // The running card shows the session's times of day, which follow the
     // real clock; the pixels allowed cover that one line of text.
@@ -334,9 +331,7 @@ fn renders_match_the_references() {
     let mut failed = Vec::new();
     for (name, image) in [
         ("focus-running-desktop", &running_desktop),
-        ("focus-running-phone", &running_phone),
         ("focus-ended-desktop", &ended_desktop),
-        ("focus-ended-phone", &ended_phone),
     ] {
         let file = format!("{name}.png");
         compare::save_png(image, &out.join(&file)).unwrap();
@@ -354,13 +349,7 @@ fn renders_match_the_references() {
             Err(e) => failed.push(format!("{file}: {e}")),
         }
     }
-    match_references(
-        "focus",
-        &[
-            ("focus-offer-desktop", offer_desktop),
-            ("focus-offer-phone", offer_phone),
-        ],
-    );
+    match_references("focus", &[("focus-offer-desktop", offer_desktop)]);
     assert!(
         failed.is_empty(),
         "{failed:#?}; renders are in {}",

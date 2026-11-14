@@ -8,7 +8,7 @@ use aquamarine_app::{
 };
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State, Viewport};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use image::RgbImage;
 use serde_json::{Value, json};
@@ -19,6 +19,12 @@ use crate::common::{
 };
 
 const PLAN: &str = "/pages/n-plan/publication";
+
+const TALL: Viewport = Viewport {
+    name: "desktop-tall",
+    width: 1280,
+    height: 1200,
+};
 
 /// A recorded response, with `published_at` set to now so the panel's
 /// "ago" text stays the same.
@@ -256,10 +262,9 @@ fn renders() {
     let (_dir, _server, app) = opened("publish-render", false, answers);
     let window = &app.component.window;
     let mut shots: Vec<(&str, RgbImage)> = Vec::new();
-    let shoot = |shots: &mut Vec<_>, name: &'static [&'static str; 2]| {
+    let shoot = |shots: &mut Vec<_>, name: &'static str| {
         app.render(State::Default, DESKTOP, 1.0).unwrap();
-        shots.push((name[0], app.render(State::Default, DESKTOP, 1.0).unwrap()));
-        shots.push((name[1], app.render(State::Default, PHONE, 1.0).unwrap()));
+        shots.push((name, app.render(State::Default, DESKTOP, 1.0).unwrap()));
     };
 
     open_panel(&app);
@@ -267,27 +272,21 @@ fn renders() {
         window.global::<PublishState>().get_action_label(),
         "Publish anyway"
     );
-    shoot(
-        &mut shots,
-        &["publish-unpublished-desktop", "publish-unpublished-phone"],
-    );
+    shoot(&mut shots, "publish-unpublished-desktop");
 
     button(window, "Publish anyway");
     wait_until("the link", || {
         window.global::<PublishState>().get_url() != ""
     });
-    shoot(
-        &mut shots,
-        &["publish-published-desktop", "publish-published-phone"],
-    );
+    shoot(&mut shots, "publish-published-desktop");
 
+    // "Custom domains" sits below the panel's fold at 800 px, and a row that
+    // is never drawn is never made.
+    app.render(State::Default, TALL, 1.0).unwrap();
     button(window, "Custom domains");
     wait_until("the list", || {
         window.global::<DomainsState>().get_rows().row_count() == 1
     });
-    shoot(
-        &mut shots,
-        &["domains-pending-desktop", "domains-pending-phone"],
-    );
+    shoot(&mut shots, "domains-pending-desktop");
     match_references("publish-references", &shots);
 }

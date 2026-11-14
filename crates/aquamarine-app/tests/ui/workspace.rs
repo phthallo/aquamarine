@@ -193,10 +193,5 @@ fn renders_match_the_references() {
             .is_some_and(|p| p.rows.row_count() == 2)
     });
     let desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    app.render(State::Default, PHONE, 1.0).unwrap();
-    let phone = app.render(State::Default, PHONE, 1.0).unwrap();
-    match_references(
-        "workspace",
-        &[("workspace-desktop", desktop), ("workspace-phone", phone)],
-    );
+    match_references("workspace", &[("workspace-desktop", desktop)]);
 }

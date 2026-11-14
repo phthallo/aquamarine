@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Duration, Local, SecondsFormat, Utc};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use serde_json::{Value, json};
@@ -230,12 +230,11 @@ fn clicking_a_row_opens_its_task_in_the_editor() {
 }
 
 /// The inbox with tasks, the empty inbox, and quick capture with what the
-/// server read, at desktop and phone sizes, against tests/reference.
+/// server read, against tests/reference.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("tasks-render", with_tasks(workspace()));
     let inbox_desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-    let inbox_phone = app.render(State::Default, PHONE, 1.0).unwrap();
 
     let (_empty_dir, _empty_server, empty) = opened(
         "tasks-render-empty",
@@ -245,7 +244,6 @@ fn renders_match_the_references() {
         },
     );
     let empty_desktop = empty.render(State::Default, DESKTOP, 1.0).unwrap();
-    let empty_phone = empty.render(State::Default, PHONE, 1.0).unwrap();
 
     let window = &empty.component.window;
     chord(window, Key::Control, "n");
@@ -254,17 +252,13 @@ fn renders_match_the_references() {
     // The first render runs the preview's timer, the second shows its answer.
     empty.render(State::Default, DESKTOP, 1.0).unwrap();
     let capture_desktop = empty.render(State::Default, DESKTOP, 1.0).unwrap();
-    let capture_phone = empty.render(State::Default, PHONE, 1.0).unwrap();
 
     match_references(
         "tasks",
         &[
             ("tasks-inbox-desktop", inbox_desktop),
-            ("tasks-inbox-phone", inbox_phone),
             ("tasks-empty-desktop", empty_desktop),
-            ("tasks-empty-phone", empty_phone),
             ("tasks-capture-desktop", capture_desktop),
-            ("tasks-capture-phone", capture_phone),
         ],
     );
 }

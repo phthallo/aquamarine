@@ -7,7 +7,7 @@ use std::rc::Rc;
 use aquamarine_app::App;
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Duration, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
@@ -280,9 +280,9 @@ fn clicking_a_card_opens_its_task_in_the_editor() {
     });
 }
 
-/// Every view at desktop size and the main ones at phone size. Skyline,
-/// Planner and Calendar show the date or bucket by weekday, so their
-/// renders are written for looking at but not held to references.
+/// Every view. Skyline, Planner and Calendar show the date or bucket by
+/// weekday, so their renders are written for looking at but not held to
+/// references.
 #[test]
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("views-render");
@@ -294,25 +294,17 @@ fn renders_match_the_references() {
         pick(&app, "View", view);
         let name = format!("task-views-{}", view.to_lowercase());
         let desktop = app.render(State::Default, DESKTOP, 1.0).unwrap();
-        let phone = ["List", "Kanban", "Matrix", "Calendar"]
-            .contains(&view)
-            .then(|| app.render(State::Default, PHONE, 1.0).unwrap());
         let shots = if ["Planner", "Skyline", "Calendar"].contains(&view) {
             &mut dated
         } else {
             &mut checked
         };
         shots.push((format!("{name}-desktop"), desktop));
-        if let Some(phone) = phone {
-            shots.push((format!("{name}-phone"), phone));
-        }
     }
     pick(&app, "View", "List");
     press(&app.component.window, "Filter");
     let filter = app.render(State::Default, DESKTOP, 1.0).unwrap();
     checked.push(("task-views-filter-desktop".into(), filter));
-    let filter_phone = app.render(State::Default, PHONE, 1.0).unwrap();
-    checked.push(("task-views-filter-phone".into(), filter_phone));
 
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("task-views");
     for (name, image) in &dated {

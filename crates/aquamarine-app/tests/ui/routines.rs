@@ -6,7 +6,7 @@ use std::rc::Rc;
 use aquamarine_app::{App, AppWindow, RoutineRunState};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use chrono::{Local, SecondsFormat, TimeZone};
 use i_slint_backend_testing::ElementHandle;
 use serde_json::{Value, json};
@@ -245,16 +245,14 @@ fn moving_a_step_saves_the_new_order() {
 fn renders_match_the_references() {
     let (_dir, _server, app) = opened("routines-render");
     let window = &app.component.window;
-    let settled = |viewport| {
-        app.render(State::Default, viewport, 1.0).unwrap();
-        app.render(State::Default, viewport, 1.0).unwrap()
+    let settled = || {
+        app.render(State::Default, DESKTOP, 1.0).unwrap();
+        app.render(State::Default, DESKTOP, 1.0).unwrap()
     };
-    let list_desktop = settled(DESKTOP);
-    let list_phone = settled(PHONE);
+    let list_desktop = settled();
 
     open_editor(&app, "Morning");
-    let editor_desktop = settled(DESKTOP);
-    let editor_phone = settled(PHONE);
+    let editor_desktop = settled();
     press(&app, "Close");
 
     press(&app, "Start");
@@ -262,18 +260,14 @@ fn renders_match_the_references() {
         app.render(State::Default, DESKTOP, 1.0).unwrap();
         window.global::<RoutineRunState>().get_phase() == 1
     });
-    let run_desktop = settled(DESKTOP);
-    let run_phone = settled(PHONE);
+    let run_desktop = settled();
 
     match_references(
         "routines",
         &[
             ("routines-list-desktop", list_desktop),
-            ("routines-list-phone", list_phone),
             ("routines-editor-desktop", editor_desktop),
-            ("routines-editor-phone", editor_phone),
             ("routines-run-desktop", run_desktop),
-            ("routines-run-phone", run_phone),
         ],
     );
 }

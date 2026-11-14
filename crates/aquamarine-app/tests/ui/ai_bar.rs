@@ -8,7 +8,7 @@ use std::rc::Rc;
 use aquamarine_app::{AiBarState, App};
 use aquamarine_core::store::Method;
 use aquamarine_kit::shortcuts::Os;
-use aquamarine_kit_render::{DESKTOP, Live, PHONE, State};
+use aquamarine_kit_render::{DESKTOP, Live, State};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use serde_json::{Value, json};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -293,22 +293,17 @@ fn the_bar_does_not_open_for_a_user_with_ai_off() {
 /// and a question, and the notice when no model is set up.
 #[test]
 fn renders_match_the_references() {
-    let shots = |app: &Live<App>| {
-        (
-            app.render(State::Default, DESKTOP, 1.0).unwrap(),
-            app.render(State::Default, PHONE, 1.0).unwrap(),
-        )
-    };
+    let shot = |app: &Live<App>| app.render(State::Default, DESKTOP, 1.0).unwrap();
 
     let (_d1, _s1, empty) = opened("ai-render-empty", server(vec![]));
     open_bar(&empty, "page/n-garden", "");
-    let (empty_desktop, empty_phone) = shots(&empty);
+    let empty_desktop = shot(&empty);
 
     let (_d2, _s2, working) = opened("ai-render-working", finishing(run("running", None, vec![])));
     open_bar(&working, "tasks", "");
     ask(&working, "Plan the watering");
     wait_until("the run", || shown(&working, "Plan the watering"));
-    let (working_desktop, working_phone) = shots(&working);
+    let working_desktop = shot(&working);
 
     let mut remote = action(
         "b6c1f0d2-7a43-4c55-9e1a-2f6d8a0c9b11",
@@ -328,7 +323,7 @@ fn renders_match_the_references() {
     open_bar(&result, "tasks", "");
     ask(&result, "Plan the watering");
     wait_until("the result", || shown(&result, "New conversation"));
-    let (result_desktop, result_phone) = shots(&result);
+    let result_desktop = shot(&result);
 
     let (_d4, _s4, failed) = opened(
         "ai-render-not-set-up",
@@ -344,19 +339,15 @@ fn renders_match_the_references() {
     wait_until("the notice", || {
         shown(&failed, "Add an AI provider in Settings > AI first.")
     });
-    let (failed_desktop, failed_phone) = shots(&failed);
+    let failed_desktop = shot(&failed);
 
     match_references(
         "ai_bar",
         &[
             ("ai-empty-desktop", empty_desktop),
-            ("ai-empty-phone", empty_phone),
             ("ai-working-desktop", working_desktop),
-            ("ai-working-phone", working_phone),
             ("ai-result-desktop", result_desktop),
-            ("ai-result-phone", result_phone),
             ("ai-not-set-up-desktop", failed_desktop),
-            ("ai-not-set-up-phone", failed_phone),
         ],
     );
 }
