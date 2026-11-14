@@ -320,7 +320,7 @@ impl Stored {
 
     /// `task_params`, assigned in their order. Answers the tag names when
     /// the request set them.
-    async fn assign(
+    pub(crate) async fn assign(
         &mut self,
         params: &Params,
         conn: &mut PgConnection,
@@ -629,7 +629,7 @@ pub(crate) async fn complete_task(
 }
 
 /// `Task#reopen!`.
-async fn reopen_task(
+pub(crate) async fn reopen_task(
     conn: &mut PgConnection,
     changes: &mut Changes,
     ws: &Ws,
@@ -710,7 +710,7 @@ fn next_occurrence_date(recurrence: Option<&str>, from: NaiveDate) -> Option<Nai
 /// Destroys a task the way `dependent:` options do: its taggings and
 /// subtasks (recursively) and calendar events go, focus sessions keep
 /// their times without it.
-fn destroy_task<'a>(
+pub(crate) fn destroy_task<'a>(
     conn: &'a mut PgConnection,
     changes: &'a mut Changes,
     id: Uuid,

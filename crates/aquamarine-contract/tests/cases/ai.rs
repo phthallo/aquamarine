@@ -1,11 +1,11 @@
 //! /ai: per-user settings, model providers, web search, MCP servers, runs and
-//! proposed actions. Nothing here reaches a real model: starting a run has
-//! no case, and the provider and web search tests talk to a local listener.
+//! proposed actions. Nothing here reaches a real model: runs, the provider
+//! and web search tests talk to a local listener, and Ask is only refused.
 use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, rust_only};
 
 pub const CASES: &[Case] = &[
     case("ai/settings", settings),
@@ -21,6 +21,11 @@ pub const CASES: &[Case] = &[
     case("ai/actions", actions),
     case("ai/refuses-scoped-tokens", scoped),
     case("ai/needs-ai-on", needs_ai_on),
+    case("ai/run-refusals", run_refusals),
+    case("ai/action-refusals", action_refusals),
+    case("ai/ask-refusals", ask_refusals),
+    // Rails' test adapter never runs the job that calls the model.
+    rust_only("ai/run-against-a-local-model", run_against_local_model),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -596,4 +601,283 @@ fn scoped(env: &Env) -> Outcome {
         .status(403)?;
     }
     Ok(())
+}
+
+/// A run needs a provider and a prompt, and a reply waits for the last
+/// answer and stops at 30 runs. None of these saves a run.
+fn run_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    ws.post("/ai/runs", json!({ "prompt": "Plan my week" }))?
+        .refused(422, "Add an AI provider in Settings > AI first.")?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    ws.post("/ai/runs", json!({ "prompt": "  " }))?
+        .refused(422, "Ask something first.")?;
+    ws.post("/ai/runs", json!({ "prompt": "a".repeat(8_001) }))?
+        .refused(422, "Prompt is too long (maximum is 8000 characters)")?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "Plan", "conversation_id": Uuid::new_v4().to_string() }),
+    )?
+    .refused(404, "not found")?;
+    let (first, second) = conversation(&ws)?;
+    env.exec(sqlx::query("UPDATE ai_runs SET status = 'running' WHERE id = $1").bind(second))?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "And?", "conversation_id": first.to_string() }),
+    )?
+    .refused(409, "The last answer is still being written.")?;
+    env.exec(sqlx::query("UPDATE ai_runs SET status = 'done' WHERE id = $1").bind(second))?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO ai_runs (user_id, account_id, conversation_id, prompt, reply, status, created_at, updated_at) \
+             SELECT $1, $2, $3, 'More', 'OK', 'done', now(), now() FROM generate_series(1, 28)",
+        )
+        .bind(ws.user_id)
+        .bind(ws.account_id)
+        .bind(first),
+    )?;
+    ws.post(
+        "/ai/runs",
+        json!({ "prompt": "And?", "conversation_id": second.to_string() }),
+    )?
+    .refused(409, "This conversation is long enough; start a new one.")?;
+    let thread = ws.get(&format!("/ai/runs/{first}/conversation"))?;
+    if thread.at("").as_array().map(Vec::len) != Some(30) {
+        return Err("a refused run was saved".into());
+    }
+    ws.get("/ai/runs")?.same("/0/runs", json!(30))
+}
+
+/// A decided change cannot be decided again, an edit after it blocks undo,
+/// and a sealed event must name its id and ciphertext.
+fn action_refusals(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    ws.post(&format!("/ai/actions/{weed}/undo"), json!({}))?
+        .refused(409, "This change cannot be undone.")?;
+    ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?
+        .ok()?;
+    let again = ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?;
+    again.refused(409, "This change was already applied.")?;
+    again.same("/action/status", json!("applied"))?;
+    again.same("/action/undoable", json!(true))?;
+    ws.post(&format!("/ai/actions/{water}/reject"), json!({}))?
+        .refused(409, "This change was already applied.")?;
+    let task = aquamarine_contract::id_of(ws.get("/tasks")?.at("/0"))?;
+    ws.patch(
+        &format!("/tasks/{task}"),
+        json!({ "title": "Water the beds" }),
+    )?
+    .ok()?;
+    let blocked = ws.post(&format!("/ai/actions/{water}/undo"), json!({}))?;
+    blocked.refused(
+        409,
+        "This was edited after the change, so undo would lose that edit.",
+    )?;
+    blocked.same("/action/status", json!("applied"))?;
+    ws.get("/tasks")?
+        .same("/0/title", json!("Water the beds"))?;
+    // Rails raises ActionController::BadRequest, which the test environment
+    // renders as an HTML error page, so only the status is compared.
+    for sealed in [
+        json!({ "id": "not-a-uuid", "ciphertext": "x", "key_version": 1 }),
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": "x" }),
+    ] {
+        ws.post(
+            &format!("/ai/actions/{weed}/apply"),
+            json!({ "sealed": sealed }),
+        )?
+        .status(400)?;
+    }
+    ws.post(
+        &format!("/ai/actions/{}/apply", Uuid::new_v4()),
+        json!({ "sealed": { "id": "not-a-uuid" } }),
+    )?
+    .refused(404, "not found")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .same("/status", json!("rejected"))
+}
+
+/// Ask needs the workspace's key and model, a question, and some notes.
+/// Answering calls Anthropic, so no case reaches it.
+fn ask_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/ask", json!({ "question": "What did I plant?" }))?
+        .refused(403, "ask not set up")?;
+    ws.patch(
+        "/settings/ask",
+        json!({ "ai_enabled": true, "ai_api_key": "sk-contract-ask-4444" }),
+    )?
+    .ok()?;
+    let blank = ws.post("/ask", json!({ "question": " " }))?;
+    blank.refused(422, "Ask something first.")?;
+    blank.same("/sources", json!([]))?;
+    let empty = ws.post("/ask", json!({ "question": "What did I plant?" }))?;
+    empty.refused(422, "No pages yet. Write some notes, then ask again.")?;
+    empty.same("/sources", json!([]))
+}
+
+/// A local stand-in for a chat completions endpoint that gives `answers`
+/// in turn, then the last one again, and keeps each request.
+fn listen_in_turn(
+    port: u16,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<super::settings::Delivery>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    answers: &'static [&'static str],
+) -> Result<std::thread::JoinHandle<()>, String> {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering;
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    Ok(std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            };
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut data = Vec::new();
+            let mut buf = [0u8; 8192];
+            let request = loop {
+                let Ok(n) = stream.read(&mut buf) else {
+                    break None;
+                };
+                if n == 0 {
+                    break None;
+                }
+                data.extend_from_slice(&buf[..n]);
+                let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&data[..end]).to_string();
+                let length = super::settings::Delivery {
+                    head: head.clone(),
+                    body: String::new(),
+                }
+                .header("content-length")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+                if data.len() >= end + 4 + length {
+                    let body =
+                        String::from_utf8_lossy(&data[end + 4..end + 4 + length]).to_string();
+                    break Some(super::settings::Delivery { head, body });
+                }
+            };
+            let mut requests = requests.lock().unwrap();
+            let json = answers[requests.len().min(answers.len() - 1)];
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",
+                    json.len()
+                )
+                .as_bytes(),
+            );
+            if let Some(request) = request {
+                requests.push(request);
+            }
+        }
+    }))
+}
+
+/// A model that reads the tasks and proposes one, then replies.
+const TURNS: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_list","type":"function","function":{"name":"tasks_list","arguments":"{}"}},{"id":"call_make","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"Weed\",\"color\":\"red\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Proposed a weeding task."},"finish_reason":"stop"}]}"#,
+];
+
+/// A run reads with the model's tools, proposes the write it asked for, and
+/// finishes with its reply; the selection and the tool results reach the
+/// model, and nothing is written until the change is accepted.
+fn run_against_local_model(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3990, requests.clone(), stop.clone(), TURNS)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create("/tasks", json!({ "title": "Water beds" }))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3990/v1", "model": "llama3", "api_key": "sk-contract-3333" }),
+        )?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Add weeding", "context": { "selection": "the beds", "other": 1 } }),
+        )?;
+        started.status(202)?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let finished = loop {
+            let shown = ws.get(&format!("/ai/runs/{run}"))?;
+            if shown.at("/status") != &json!("running") || std::time::Instant::now() > deadline {
+                break shown;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        finished.same("/status", json!("done"))?;
+        finished.same("/reply", json!("Proposed a weeding task."))?;
+        finished.same("/conversation_id", json!(run))?;
+        finished.same("/actions/0/tool", json!("tasks_create"))?;
+        finished.same("/actions/0/status", json!("proposed"))?;
+        finished.same("/actions/0/summary", json!("Create task “Weed”"))?;
+        finished.same("/actions/0/arguments", json!({ "title": "Weed" }))?;
+        ws.get("/tasks")?.same("/1", Value::Null)?;
+        let requests = requests.lock().unwrap();
+        let [first, second] = requests.as_slice() else {
+            return Err(format!("the model took {} requests", requests.len()));
+        };
+        if first.header("authorization") != Some("Bearer sk-contract-3333") {
+            return Err("the run sent the wrong key".into());
+        }
+        let first: Value = serde_json::from_str(&first.body).map_err(|e| e.to_string())?;
+        let second: Value = serde_json::from_str(&second.body).map_err(|e| e.to_string())?;
+        if first["messages"][0]["role"] != json!("system")
+            || first["messages"][1]["content"]
+                != json!("Add weeding\n\n<selection>\nthe beds\n</selection>")
+            || first["tools"][0]["function"]["name"] != json!("ask_user")
+        {
+            return Err(format!(
+                "first request: {}",
+                aquamarine_contract::excerpt(&first)
+            ));
+        }
+        let results: Vec<&Value> = second["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == json!("tool"))
+            .collect();
+        let [listed, proposed] = results.as_slice() else {
+            return Err(format!(
+                "second request: {}",
+                aquamarine_contract::excerpt(&second)
+            ));
+        };
+        let proposed_text = proposed["content"].as_str().unwrap_or_default();
+        if listed["tool_call_id"] != json!("call_list")
+            || !listed["content"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Water beds")
+            || proposed["tool_call_id"] != json!("call_make")
+            || !proposed_text.starts_with("Proposed as change ")
+            || !proposed_text.contains("Create task “Weed”. Nothing has changed yet")
+        {
+            return Err(format!("tool results: {listed} {proposed}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }

@@ -1,0 +1,853 @@
+//! `Ai::Executor`: applies, and undoes, a change the assistant proposed. A
+//! workspace change records what it replaced before it runs, so undo puts
+//! that back; a third-party server's change cannot be undone from here.
+use axum::http::StatusCode;
+use chrono::{NaiveDate, NaiveDateTime, TimeZone};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::actions::Action;
+use super::toolbox::{RESULT_LIMIT, workspace_tool};
+use super::workspace::{self, Writes};
+use super::{internal, servers};
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::routes::calendar;
+use crate::routes::pages::{announce, archive_page, restore_page, save_page};
+use crate::routes::sealed;
+use crate::routes::tasks::{self, Ws};
+use crate::webhooks::Events;
+use crate::{ApiError, tags, time};
+
+pub(super) enum Failure {
+    /// `Ai::Executor::Refused`: answered 409 with the action unchanged.
+    Refused(String),
+    Api(ApiError),
+}
+
+impl From<ApiError> for Failure {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Api(error.into())
+    }
+}
+
+fn refused(message: &str) -> Failure {
+    Failure::Refused(message.into())
+}
+
+/// `apply!`. `sealed`: the app sent the event text of an events_create
+/// encrypted.
+pub(super) async fn apply(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+    sealed: bool,
+) -> Result<Events, Failure> {
+    if action.status != "proposed" {
+        return Err(Failure::Refused(format!(
+            "This change was already {}.",
+            action.status
+        )));
+    }
+    if action.remote() {
+        apply_remote(conn, action).await?;
+        return Ok(Events::new(ws.account_id));
+    }
+    apply_workspace(conn, action, ws, sealed).await
+}
+
+async fn apply_workspace(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+    sealed: bool,
+) -> Result<Events, Failure> {
+    let account = ws.account_id;
+    let name = action.tool.as_str();
+    let Some(tool) = workspace_tool(name) else {
+        return Err(Failure::Refused(format!("Unknown tool {name}.")));
+    };
+    let args = tool.sent_args(&action.arguments);
+    if name == "events_create" {
+        if sealed {
+            return Err(Failure::Api(ApiError::new(
+                StatusCode::NOT_IMPLEMENTED,
+                "sealed calendar events are not served by this server yet",
+            )));
+        }
+        // This server holds no key ring, so an encrypted calendar always
+        // needs the app to encrypt the event.
+        if sealed::current_version(conn, account, "calendar_events")
+            .await?
+            .is_some()
+        {
+            return Err(refused(
+                "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
+            ));
+        }
+    }
+    sqlx::query("SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut writes = Writes::new(account);
+    let ran = run_workspace(conn, ws, &mut writes, name, &args).await;
+    let (reply, undo) = match ran {
+        Ok(Some(done)) => done,
+        Ok(None) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT executor")
+                .execute(&mut *conn)
+                .await?;
+            finish(conn, action.id, "failed", None, None, Some("not found")).await?;
+            return Ok(Events::new(account));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if reply.error {
+        sqlx::query("ROLLBACK TO SAVEPOINT executor")
+            .execute(&mut *conn)
+            .await?;
+        let error: String = reply.text.chars().take(500).collect();
+        finish(conn, action.id, "failed", None, None, Some(&error)).await?;
+        return Ok(Events::new(account));
+    }
+    sqlx::query("RELEASE SAVEPOINT executor")
+        .execute(&mut *conn)
+        .await?;
+    let mut events = writes.changes.save(&mut *conn).await?;
+    for page in writes.announce {
+        events.extend(announce(conn, account, page).await?);
+    }
+    finish(conn, action.id, "applied", reply.structured, undo, None).await?;
+    Ok(events)
+}
+
+/// The tool run with its undo record; `None` when a record it reads first is
+/// gone, which Rails answers by failing the action.
+async fn run_workspace(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    writes: &mut Writes,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<Option<(workspace::Reply, Option<Value>)>, ApiError> {
+    let id = args.get("id").map(params::to_s).unwrap_or_default();
+    let before = match snapshot(conn, ws, name, &id).await {
+        Ok(before) => before,
+        Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let started = time::now();
+    let reply = workspace::run(conn, ws, writes, name, args).await?;
+    if reply.error {
+        return Ok(Some((reply, None)));
+    }
+    let mut undo = before.or_else(|| created(name, reply.structured.as_ref()));
+    if name == "tasks_complete"
+        && let Some(Value::Object(fields)) = undo.as_mut()
+    {
+        let spawned = spawned_ids(conn, ws, &id, started).await?;
+        fields.insert("spawned".into(), json!(texts(&spawned)));
+    }
+    if let Some(Value::Object(fields)) = undo.as_mut() {
+        let digest = stamp(conn, ws, &Value::Object(fields.clone())).await?;
+        fields.insert("stamp".into(), json!(digest));
+    }
+    Ok(Some((reply, undo)))
+}
+
+async fn finish(
+    conn: &mut PgConnection,
+    id: Uuid,
+    status: &str,
+    result: Option<Value>,
+    undo: Option<Value>,
+    error: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let now = time::now();
+    sqlx::query(
+        "UPDATE ai_actions SET status = $2, error = $3, result = COALESCE($4, result), \
+         undo = COALESCE($5, undo), \
+         applied_at = CASE WHEN $2 = 'applied' THEN $6 ELSE applied_at END, updated_at = $6 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(error)
+    .bind(result)
+    .bind(undo)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// `apply_remote`: the call goes to the user's server while the action is
+/// locked, as in Rails.
+async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Failure> {
+    let (server_id, remote_name) = action
+        .tool
+        .split_once("__")
+        .map_or((action.tool.as_str(), ""), |(s, r)| (s, r));
+    let loaded = match action.remote_mcp_server_id {
+        Some(id) => servers::load(conn, id).await?,
+        None => None,
+    };
+    let Some((server, owner)) = loaded
+        .filter(|(server, owner)| server.id.to_string() == server_id && *owner == action.user_id)
+    else {
+        return Err(refused("The server for this change was removed."));
+    };
+    if !server.enabled {
+        return Err(Failure::Refused(format!(
+            "{} is turned off.",
+            server.name()
+        )));
+    }
+    let _ = owner;
+    let remote = remote_name.to_string();
+    let arguments = action.arguments.clone();
+    let called =
+        tokio::task::spawn_blocking(move || servers::call_tool(&server, &remote, &arguments))
+            .await
+            .map_err(|_| internal("the remote tool call panicked"))?;
+    let now = time::now();
+    let query = match called {
+        Ok((text, error)) => sqlx::query(
+            "UPDATE ai_actions SET status = $2, applied_at = $3, result = $4, error = $5, \
+             updated_at = $3 WHERE id = $1",
+        )
+        .bind(action.id)
+        .bind(if error { "failed" } else { "applied" })
+        .bind(now)
+        .bind(json!({ "text": text.chars().take(RESULT_LIMIT).collect::<String>() }))
+        .bind(error.then(|| text.chars().take(500).collect::<String>())),
+        Err(message) => sqlx::query(
+            "UPDATE ai_actions SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1",
+        )
+        .bind(action.id)
+        .bind(message.chars().take(500).collect::<String>())
+        .bind(now),
+    };
+    query.execute(&mut *conn).await?;
+    Ok(())
+}
+
+/// `snapshot`: what a change will replace, read before it runs; `None` for
+/// a create, whose undo depends on the id it makes.
+async fn snapshot(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    name: &str,
+    id: &str,
+) -> Result<Option<Value>, ApiError> {
+    let account = ws.account_id;
+    Ok(Some(match name {
+        "notes_update" | "notes_move" => {
+            let page = workspace::find_id(conn, "pages", account, id).await?;
+            json!({ "kind": "page", "id": page.to_string(), "attrs": page_attrs(conn, page).await? })
+        }
+        "notes_archive" => {
+            let page = workspace::find_id(conn, "pages", account, id).await?;
+            let children: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT c.id FROM pages p JOIN pages c ON c.parent_id = p.id \
+                 WHERE p.id = $1 AND p.kind <> 'page' AND c.archived_at IS NULL \
+                 ORDER BY c.position, c.created_at",
+            )
+            .bind(page)
+            .fetch_all(&mut *conn)
+            .await?;
+            json!({ "kind": "unarchive", "id": page.to_string(), "children": texts(&children) })
+        }
+        "tasks_update" | "tasks_complete" | "tasks_reopen" => {
+            let task = tasks::find(conn, ws, id).await?;
+            json!({ "kind": "task", "id": task.id.to_string(), "attrs": task_attrs(conn, &task).await? })
+        }
+        "events_update" => {
+            let event = workspace::find_id(conn, "calendar_events", account, id).await?;
+            json!({ "kind": "event", "id": event.to_string(), "attrs": event_attrs(conn, event).await? })
+        }
+        "events_delete" => {
+            let event = workspace::find_id(conn, "calendar_events", account, id).await?;
+            let links = sqlx::query(
+                "SELECT connection_id, external_id, external_version, pushed_at, pulled_at \
+                 FROM sync_links WHERE record_type = 'CalendarEvent' AND record_id = $1 \
+                 ORDER BY created_at, id",
+            )
+            .bind(event)
+            .fetch_all(&mut *conn)
+            .await?
+            .iter()
+            .map(|row| {
+                Ok(json!({
+                    "connection_id": row.try_get::<Uuid, _>("connection_id")?.to_string(),
+                    "external_id": row.try_get::<String, _>("external_id")?,
+                    "external_version": row.try_get::<Option<String>, _>("external_version")?,
+                    "pushed_at": row.try_get::<Option<NaiveDateTime>, _>("pushed_at")?.map(at_text),
+                    "pulled_at": row.try_get::<Option<NaiveDateTime>, _>("pulled_at")?.map(at_text),
+                }))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+            json!({ "kind": "recreate_event", "attrs": event_attrs(conn, event).await?, "links": links })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// A stored time, exact to the microsecond, as `parse_time` reads it back.
+fn at_text(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
+fn read_at(value: &Value) -> Option<NaiveDateTime> {
+    value
+        .as_str()
+        .and_then(|s| NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.fZ").ok())
+}
+
+async fn tag_names(
+    conn: &mut PgConnection,
+    record_type: &str,
+    id: Uuid,
+) -> Result<String, sqlx::Error> {
+    Ok(tags::names(conn, record_type, &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or_default()
+        .join(", "))
+}
+
+/// `PAGE_ATTRS` and `tag_names`.
+async fn page_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+    let row = sqlx::query("SELECT title, body, parent_id, position FROM pages WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    Ok(json!({
+        "title": row.try_get::<Option<String>, _>("title")?,
+        "body": row.try_get::<Option<String>, _>("body")?,
+        "parent_id": row.try_get::<Option<Uuid>, _>("parent_id")?.map(|p| p.to_string()),
+        "position": row.try_get::<Option<i32>, _>("position")?,
+        "tag_names": tag_names(conn, "Page", id).await?,
+    }))
+}
+
+/// `TASK_ATTRS` and `tag_names`.
+async fn task_attrs(conn: &mut PgConnection, task: &tasks::Stored) -> Result<Value, sqlx::Error> {
+    let f = &task.f;
+    Ok(json!({
+        "title": f.title,
+        "notes": f.notes,
+        "priority": f.priority,
+        "due_on": f.due_on.map(|d| d.format("%Y-%m-%d").to_string()),
+        "scheduled_at": f.scheduled_at.map(at_text),
+        "duration_minutes": f.duration_minutes,
+        "project_id": f.project_id.map(|p| p.to_string()),
+        "page_id": f.page_id.map(|p| p.to_string()),
+        "parent_id": f.parent_id.map(|p| p.to_string()),
+        "status": f.status,
+        "completed_at": f.completed_at.map(at_text),
+        "paused_at": f.paused_at.map(at_text),
+        "board_column": f.board_column,
+        "record_refs": f.record_refs,
+        "tag_names": tag_names(conn, "Task", task.id).await?,
+    }))
+}
+
+/// `EVENT_ATTRS` and `tag_names`, as event params.
+async fn event_attrs(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT title, starts_at, ends_at, all_day, location, meeting_url, record_refs, source, \
+         task_id FROM calendar_events WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let refs: String = row.try_get("record_refs")?;
+    Ok(json!({
+        "title": row.try_get::<String, _>("title")?,
+        "starts_at": at_text(row.try_get("starts_at")?),
+        "ends_at": at_text(row.try_get("ends_at")?),
+        "all_day": row.try_get::<bool, _>("all_day")?,
+        "location": row.try_get::<Option<String>, _>("location")?,
+        "meeting_url": row.try_get::<Option<String>, _>("meeting_url")?,
+        "record_refs": refs.split(',').filter(|r| !r.is_empty()).collect::<Vec<_>>(),
+        "source": row.try_get::<String, _>("source")?,
+        "task_id": row.try_get::<Option<Uuid>, _>("task_id")?.map(|t| t.to_string()),
+        "tag_names": tag_names(conn, "CalendarEvent", id).await?,
+    }))
+}
+
+/// `spawned_ids`: the next occurrence a repeating task made when it was
+/// completed.
+async fn spawned_ids(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: &str,
+    started: NaiveDateTime,
+) -> Result<Vec<Uuid>, ApiError> {
+    let task = tasks::find(conn, ws, id).await?;
+    let Some(recurrence) = task.f.recurrence.filter(|r| !params::blank(r)) else {
+        return Ok(Vec::new());
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE account_id = $1 AND recurrence = $2 \
+         AND title IS NOT DISTINCT FROM $3 AND created_at >= $4 AND id <> $5",
+    )
+    .bind(ws.account_id)
+    .bind(recurrence)
+    .bind(&task.f.title)
+    .bind(started)
+    .bind(task.id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// `created`: the undo of a create.
+fn created(name: &str, result: Option<&Value>) -> Option<Value> {
+    let id = result
+        .and_then(|r| r.get("id"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let kind = match name {
+        "notes_create" => "archive_page",
+        "tasks_create" => "destroy_task",
+        "events_create" => "destroy_event",
+        _ => return None,
+    };
+    Some(json!({ "kind": kind, "id": id }))
+}
+
+fn texts(ids: &[Uuid]) -> Vec<String> {
+    ids.iter().map(Uuid::to_string).collect()
+}
+
+fn uuids(value: Option<&Value>) -> Vec<Uuid> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect()
+}
+
+/// `stamp`: a digest of every record undo would write, taken right after the
+/// change, so undo can tell whether anyone edited them since. Tags are
+/// included on their own because a tag edit leaves `updated_at` alone.
+/// `None` when the record is gone.
+async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<String>, ApiError> {
+    let (table, record_type) = match undo.get("kind").and_then(Value::as_str) {
+        Some("page" | "unarchive" | "archive_page") => ("pages", "Page"),
+        Some("task" | "destroy_task") => ("tasks", "Task"),
+        Some("event" | "destroy_event") => ("calendar_events", "CalendarEvent"),
+        _ => return Ok(None),
+    };
+    let Some(id) = undo
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+    else {
+        return Ok(None);
+    };
+    let Some(first) = stamped(conn, ws, table, record_type, &[id]).await?.pop() else {
+        return Ok(None);
+    };
+    let mut records = vec![first];
+    if undo.get("kind").and_then(Value::as_str) == Some("unarchive") {
+        let children = uuids(undo.get("children"));
+        records.extend(stamped(conn, ws, "pages", "Page", &children).await?);
+    }
+    let spawned = uuids(undo.get("spawned"));
+    if !spawned.is_empty() {
+        records.extend(stamped(conn, ws, "tasks", "Task", &spawned).await?);
+    }
+    let text = serde_json::to_string(&records).unwrap_or_default();
+    Ok(Some(format!("{:x}", Sha256::digest(text.as_bytes()))))
+}
+
+/// `[id, updated_at.iso8601(6), parent_id, tag_names]` for each record found,
+/// ordered by id.
+async fn stamped(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    table: &'static str,
+    record_type: &str,
+    ids: &[Uuid],
+) -> Result<Vec<Value>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parent = if table == "calendar_events" {
+        "NULL::uuid"
+    } else {
+        "parent_id"
+    };
+    let rows = sqlx::query(&format!(
+        "SELECT id, updated_at, {parent} AS parent_id FROM {table} \
+         WHERE account_id = $1 AND id = ANY($2) ORDER BY id"
+    ))
+    .bind(ws.account_id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let found: Vec<Uuid> = rows
+        .iter()
+        .map(|r| r.try_get("id"))
+        .collect::<Result<_, _>>()?;
+    let mut names = tags::names(conn, record_type, &found).await?;
+    rows.iter()
+        .map(|row| {
+            let id: Uuid = row.try_get("id")?;
+            let at: NaiveDateTime = row.try_get("updated_at")?;
+            Ok(json!([
+                id.to_string(),
+                iso8601(at, ws.zone),
+                row.try_get::<Option<Uuid>, _>("parent_id")?
+                    .map(|p| p.to_string()),
+                names.remove(&id).unwrap_or_default().join(", "),
+            ]))
+        })
+        .collect()
+}
+
+/// `iso8601(6)` in the workspace's zone.
+fn iso8601(at: NaiveDateTime, zone: Tz) -> String {
+    let local = zone.from_utc_datetime(&at);
+    if zone == Tz::UTC {
+        local.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+    } else {
+        local.format("%Y-%m-%dT%H:%M:%S%.6f%:z").to_string()
+    }
+}
+
+/// `undo!`. A refusal or failure leaves the whole transaction to roll back.
+pub(super) async fn undo(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<Events, Failure> {
+    if !action.undoable() {
+        return Err(refused("This change cannot be undone."));
+    }
+    let undo = action.undo.clone().unwrap_or_default();
+    if let Some(expected) = undo.get("stamp").filter(|s| !s.is_null()) {
+        let Some(current) = stamp(conn, ws, &undo).await? else {
+            return Err(gone());
+        };
+        if expected.as_str() != Some(current.as_str()) {
+            return Err(refused(
+                "This was edited after the change, so undo would lose that edit.",
+            ));
+        }
+    }
+    let mut changes = Changes::new(ws.account_id);
+    let mut announced = Vec::new();
+    match revert(conn, ws, &mut changes, &mut announced, &undo).await {
+        Ok(()) => {}
+        Err(Failure::Api(error)) if error.status() == StatusCode::NOT_FOUND => return Err(gone()),
+        Err(Failure::Api(error)) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
+            let message = error
+                .body()
+                .get("error")
+                .map(params::to_s)
+                .unwrap_or_default();
+            return Err(Failure::Refused(format!("Undo failed: {message}")));
+        }
+        Err(failure) => return Err(failure),
+    }
+    super::actions::set_status(conn, action.id, "undone").await?;
+    let mut events = changes.save(&mut *conn).await?;
+    for page in announced {
+        events.extend(announce(conn, ws.account_id, page).await?);
+    }
+    Ok(events)
+}
+
+fn gone() -> Failure {
+    refused("What this change touched no longer exists.")
+}
+
+fn field(undo: &Value, key: &str) -> String {
+    undo.get(key).map(params::to_s).unwrap_or_default()
+}
+
+async fn revert(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    changes: &mut Changes,
+    announced: &mut Vec<Uuid>,
+    undo: &Value,
+) -> Result<(), Failure> {
+    let account = ws.account_id;
+    let id = field(undo, "id");
+    let attrs = undo
+        .get("attrs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    match undo.get("kind").and_then(Value::as_str) {
+        Some("page") => {
+            save_page(conn, account, changes, None, Some(&id), &Params(attrs)).await?;
+        }
+        Some("unarchive") => {
+            let (page, back_online) = restore_page(conn, account, changes, None, &id).await?;
+            if back_online {
+                announced.push(page);
+            }
+            let children: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM pages WHERE account_id = $1 AND id = ANY($2) ORDER BY id",
+            )
+            .bind(account)
+            .bind(uuids(undo.get("children")))
+            .fetch_all(&mut *conn)
+            .await?;
+            for child in children {
+                let mut moved = Map::new();
+                moved.insert("parent_id".into(), json!(page.to_string()));
+                save_page(
+                    conn,
+                    account,
+                    changes,
+                    None,
+                    Some(&child.to_string()),
+                    &Params(moved),
+                )
+                .await?;
+            }
+        }
+        Some("archive_page") => {
+            let (page, taken_down) = archive_page(conn, account, changes, None, &id, false).await?;
+            if taken_down {
+                announced.push(page);
+            }
+        }
+        Some("task") => {
+            let before = tasks::find(conn, ws, &id).await?;
+            let mut task = before.clone();
+            put_task_attrs(&mut task.f, &attrs);
+            let names = tags::split(&attrs.get("tag_names").map(params::to_s).unwrap_or_default());
+            tasks::save(conn, changes, ws, &before, task, Some(names)).await?;
+            let spawned: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)")
+                    .bind(account)
+                    .bind(uuids(undo.get("spawned")))
+                    .fetch_all(&mut *conn)
+                    .await?;
+            for task in spawned {
+                tasks::destroy_task(conn, changes, task).await?;
+            }
+        }
+        Some("destroy_task") => {
+            let task = tasks::find(conn, ws, &id).await?;
+            tasks::destroy_task(conn, changes, task.id).await?;
+        }
+        Some("event") => {
+            calendar::update_event(conn, changes, account, ws.zone, &id, &event_params(&attrs))
+                .await?;
+        }
+        Some("destroy_event") => {
+            calendar::destroy_event(conn, changes, account, ws.zone, &id).await?;
+        }
+        Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
+        _ => return Err(refused("This change cannot be undone.")),
+    }
+    Ok(())
+}
+
+/// The snapshot as event params; `source` and `task_id` are kept apart.
+fn event_params(attrs: &Map<String, Value>) -> Params {
+    let mut params = attrs.clone();
+    params.remove("source");
+    params.remove("task_id");
+    Params(params)
+}
+
+fn put_task_attrs(f: &mut tasks::Fields, attrs: &Map<String, Value>) {
+    let text = |key: &str| attrs.get(key).and_then(Value::as_str).map(str::to_string);
+    let int = |key: &str| attrs.get(key).and_then(Value::as_i64);
+    let id = |key: &str| text(key).and_then(|s| Uuid::parse_str(&s).ok());
+    let at = |key: &str| attrs.get(key).and_then(read_at);
+    f.title = text("title");
+    f.notes = text("notes");
+    f.priority = int("priority");
+    f.due_on = text("due_on").and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok());
+    f.scheduled_at = at("scheduled_at");
+    f.duration_minutes = int("duration_minutes");
+    f.project_id = id("project_id");
+    f.page_id = id("page_id");
+    f.parent_id = id("parent_id");
+    if let Some(status) = text("status") {
+        f.status = status;
+    }
+    f.completed_at = at("completed_at");
+    f.paused_at = at("paused_at");
+    f.board_column = int("board_column");
+    f.record_refs = attrs
+        .get("record_refs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(params::to_s)
+        .collect();
+}
+
+/// `recreate_event`: puts a deleted event back and re-points its sync links
+/// at it, so the next pull updates it instead of importing a second copy. A
+/// link a pull already re-attached to a new copy means the event is back.
+async fn recreate_event(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    changes: &mut Changes,
+    undo: &Value,
+    attrs: &Map<String, Value>,
+) -> Result<(), Failure> {
+    let kept = (
+        attrs
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("aquamarine")
+            .to_string(),
+        attrs
+            .get("task_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok()),
+    );
+    let event = calendar::create_event(
+        conn,
+        changes,
+        ws.account_id,
+        ws.zone,
+        &event_params(attrs),
+        Some(kept),
+    )
+    .await?;
+    let event = event
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or_else(|| internal("the recreated event has no id"))?;
+    for link in undo
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let connection = link
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok());
+        let external = link
+            .get("external_id")
+            .map(params::to_s)
+            .unwrap_or_default();
+        let Some(connection) = connection else {
+            continue;
+        };
+        let existing: Option<(Uuid, String, Uuid)> = sqlx::query_as(
+            "SELECT id, record_type, record_id FROM sync_links \
+             WHERE account_id = $1 AND connection_id = $2 AND external_id = $3",
+        )
+        .bind(ws.account_id)
+        .bind(connection)
+        .bind(&external)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let now = time::now();
+        let version = link.get("external_version").and_then(Value::as_str);
+        let pushed = link.get("pushed_at").and_then(read_at);
+        let pulled = link.get("pulled_at").and_then(read_at);
+        match existing {
+            Some((id, record_type, record_id)) => {
+                if record_exists(conn, &record_type, record_id).await? {
+                    return Err(refused("Sync already brought this event back."));
+                }
+                sqlx::query(
+                    "UPDATE sync_links SET record_type = 'CalendarEvent', record_id = $2, \
+                     external_version = $3, pushed_at = $4, pulled_at = $5, updated_at = $6 \
+                     WHERE id = $1",
+                )
+                .bind(id)
+                .bind(event)
+                .bind(version)
+                .bind(pushed)
+                .bind(pulled)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            }
+            None => {
+                sqlx::query(
+                    "INSERT INTO sync_links (account_id, connection_id, external_id, record_type, \
+                     record_id, external_version, pushed_at, pulled_at, created_at, updated_at) \
+                     VALUES ($1, $2, $3, 'CalendarEvent', $4, $5, $6, $7, $8, $8)",
+                )
+                .bind(ws.account_id)
+                .bind(connection)
+                .bind(&external)
+                .bind(event)
+                .bind(version)
+                .bind(pushed)
+                .bind(pulled)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `link.record.present?` for the record types sync links point at.
+async fn record_exists(
+    conn: &mut PgConnection,
+    record_type: &str,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let table = match record_type {
+        "CalendarEvent" => "calendar_events",
+        "Task" => "tasks",
+        "Page" => "pages",
+        _ => return Ok(false),
+    };
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} WHERE id = $1)"
+    ))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_times_read_back_exactly() {
+        let at = NaiveDate::from_ymd_opt(2026, 11, 13)
+            .unwrap()
+            .and_hms_micro_opt(9, 30, 5, 123_456)
+            .unwrap();
+        assert_eq!(read_at(&json!(at_text(at))), Some(at));
+    }
+
+    #[test]
+    fn stamp_times_follow_rails_iso8601() {
+        let at = NaiveDate::from_ymd_opt(2026, 11, 13)
+            .unwrap()
+            .and_hms_micro_opt(9, 30, 5, 120_000)
+            .unwrap();
+        assert_eq!(iso8601(at, Tz::UTC), "2026-11-13T09:30:05.120000Z");
+        assert_eq!(
+            iso8601(at, chrono_tz::Australia::Sydney),
+            "2026-11-13T20:30:05.120000+11:00"
+        );
+    }
+}

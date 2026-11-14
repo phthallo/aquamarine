@@ -820,7 +820,11 @@ async fn refresh_links(
 
 /// `Tracked#announce_change`, which a publication's commit sends for its
 /// page after the page's own change row.
-async fn announce(conn: &mut PgConnection, account: Uuid, page: Uuid) -> Result<Events, ApiError> {
+pub(crate) async fn announce(
+    conn: &mut PgConnection,
+    account: Uuid,
+    page: Uuid,
+) -> Result<Events, ApiError> {
     let mut changes = Changes::new(account);
     changes.updated("Page", page);
     Ok(changes.save(conn).await?)
@@ -1254,70 +1258,90 @@ async fn archive(
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
     let keys = keys.as_ref();
-    let page = find_opened(&mut tx, &ctx, keys, &id).await?;
-    let publication = publication_of(&mut tx, page.id).await?;
     let confirmed = params
         .get("confirm_takedown")
         .and_then(params::boolean)
         .unwrap_or(false);
-    if let Some(publication) = &publication
-        && live(publication.taken_down_at, publication.expires_at)
-        && !confirmed
-    {
-        return Err(guard(&mut tx, publication, page.id).await?);
-    }
     let mut changes = Changes::new(account);
-    if page.container() {
-        let children = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM pages WHERE parent_id = $1 AND archived_at IS NULL \
-             ORDER BY position, created_at"
-        ))
-        .bind(page.id)
-        .fetch_all(&mut *tx)
-        .await?;
-        for child in &children {
-            let child = PageRow::from_row(child)?;
-            let parent = page.parent_id;
-            set(&mut tx, account, &mut changes, child, keys, |c| {
-                c.parent_id = parent
-            })
-            .await?;
-        }
-    }
-    let stamp = time::now();
-    let page = set(&mut tx, account, &mut changes, page, keys, |p| {
-        p.archived_at = Some(stamp)
-    })
-    .await?;
+    let (page, taken_down) =
+        archive_page(&mut tx, account, &mut changes, keys, &id, confirmed).await?;
     let mut events = changes.save(&mut tx).await?;
-    if let Some(publication) = publication
-        && publication.taken_down_at.is_none()
-    {
-        sqlx::query(
-            "UPDATE publications SET taken_down_at = $2, takedown_reason = 'archived', updated_at = $2 \
-             WHERE id = $1",
-        )
-        .bind(publication.id)
-        .bind(stamp)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE published_slugs SET released_at = $2 WHERE publication_id = $1 AND released_at IS NULL",
-        )
-        .bind(publication.id)
-        .bind(stamp)
-        .execute(&mut *tx)
-        .await?;
-        events.extend(announce(&mut tx, account, page.id).await?);
+    if taken_down {
+        events.extend(announce(&mut tx, account, page).await?);
     }
+    let mut page = reload(&mut tx, page).await?;
+    page.open(keys);
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
 }
 
-/// `POST /pages/:id/restore`, bringing back the publication the archive
-/// took down if no one has claimed its slug since.
+/// `Page#archive!`: what a folder or section held moves up to where it
+/// was; a live publication goes offline with the page, which needs
+/// `confirmed`. Answers the page and whether a publication went offline,
+/// which the caller announces after saving `changes`.
+pub(crate) async fn archive_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: &str,
+    confirmed: bool,
+) -> Result<(Uuid, bool), ApiError> {
+    let mut page = find(conn, account, id).await?;
+    page.open(keys);
+    let publication = publication_of(conn, page.id).await?;
+    if let Some(publication) = &publication
+        && live(publication.taken_down_at, publication.expires_at)
+        && !confirmed
+    {
+        return Err(guard(conn, publication, page.id).await?);
+    }
+    if page.container() {
+        let children = sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pages WHERE parent_id = $1 AND archived_at IS NULL \
+             ORDER BY position, created_at"
+        ))
+        .bind(page.id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for child in &children {
+            let child = PageRow::from_row(child)?;
+            let parent = page.parent_id;
+            set(conn, account, changes, child, keys, |c| {
+                c.parent_id = parent
+            })
+            .await?;
+        }
+    }
+    let stamp = time::now();
+    let page = set(conn, account, changes, page, keys, |p| {
+        p.archived_at = Some(stamp)
+    })
+    .await?;
+    let Some(publication) = publication.filter(|p| p.taken_down_at.is_none()) else {
+        return Ok((page.id, false));
+    };
+    sqlx::query(
+        "UPDATE publications SET taken_down_at = $2, takedown_reason = 'archived', updated_at = $2 \
+         WHERE id = $1",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE published_slugs SET released_at = $2 WHERE publication_id = $1 AND released_at IS NULL",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    Ok((page.id, true))
+}
+
+/// `POST /pages/:id/restore`.
 async fn restore(
     ctx: PageCtx,
     State(state): State<AppState>,
@@ -1326,49 +1350,92 @@ async fn restore(
     let account = ctx.account.id;
     let mut tx = state.pool.begin().await?;
     let keys = ring(&mut tx, &ctx).await?;
-    let page = find_opened(&mut tx, &ctx, keys.as_ref(), &id).await?;
+    let keys = keys.as_ref();
     let mut changes = Changes::new(account);
-    let page = set(&mut tx, account, &mut changes, page, keys.as_ref(), |p| {
-        p.archived_at = None
-    })
-    .await?;
+    let (page, revived) = restore_page(&mut tx, account, &mut changes, keys, &id).await?;
     let mut events = changes.save(&mut tx).await?;
-    if let Some(publication) = publication_of(&mut tx, page.id).await?
-        && publication.takedown_reason.as_deref() == Some("archived")
-    {
-        let held: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
-            "SELECT id, publication_id FROM published_slugs WHERE host = $1 AND slug = $2",
-        )
-        .bind(publication.host.clone().unwrap_or_default())
-        .bind(&publication.slug)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((held, Some(owner))) = held
-            && owner == publication.id
-        {
-            let stamp = time::now();
-            sqlx::query(
-                "UPDATE publications SET taken_down_at = NULL, takedown_reason = NULL, updated_at = $2 \
-                 WHERE id = $1",
-            )
-            .bind(publication.id)
-            .bind(stamp)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "UPDATE published_slugs SET released_at = NULL, updated_at = $2 WHERE id = $1",
-            )
-            .bind(held)
-            .bind(stamp)
-            .execute(&mut *tx)
-            .await?;
-            events.extend(announce(&mut tx, account, page.id).await?);
-        }
+    if revived {
+        events.extend(announce(&mut tx, account, page).await?);
     }
+    let mut page = reload(&mut tx, page).await?;
+    page.open(keys);
     let out = serialize(&mut tx, &page, ctx.zone).await?;
     tx.commit().await?;
     events.send(&state.pool);
     Ok(json_response(StatusCode::OK, out))
+}
+
+/// `Page#restore!`, bringing back the publication the archive took down
+/// if no one has claimed its slug since. Answers the page and whether the
+/// publication came back, which the caller announces after saving
+/// `changes`.
+pub(crate) async fn restore_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: &str,
+) -> Result<(Uuid, bool), ApiError> {
+    let mut page = find(conn, account, id).await?;
+    page.open(keys);
+    let page = set(conn, account, changes, page, keys, |p| p.archived_at = None).await?;
+    let Some(publication) = publication_of(conn, page.id)
+        .await?
+        .filter(|p| p.takedown_reason.as_deref() == Some("archived"))
+    else {
+        return Ok((page.id, false));
+    };
+    let held: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, publication_id FROM published_slugs WHERE host = $1 AND slug = $2",
+    )
+    .bind(publication.host.clone().unwrap_or_default())
+    .bind(&publication.slug)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((held, Some(owner))) = held else {
+        return Ok((page.id, false));
+    };
+    if owner != publication.id {
+        return Ok((page.id, false));
+    }
+    let stamp = time::now();
+    sqlx::query(
+        "UPDATE publications SET taken_down_at = NULL, takedown_reason = NULL, updated_at = $2 \
+         WHERE id = $1",
+    )
+    .bind(publication.id)
+    .bind(stamp)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE published_slugs SET released_at = NULL, updated_at = $2 WHERE id = $1")
+        .bind(held)
+        .bind(stamp)
+        .execute(&mut *conn)
+        .await?;
+    Ok((page.id, true))
+}
+
+/// A page made (`id` is `None`) or changed with `page_params`, as
+/// `create!` and `update!` save it. Without `keys`, a change to sealed
+/// text is refused as locked.
+pub(crate) async fn save_page(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+    keys: Option<&Keys>,
+    id: Option<&str>,
+    params: &Params,
+) -> Result<Uuid, ApiError> {
+    let mut save = match id {
+        Some(id) => {
+            let mut page = find(conn, account, id).await?;
+            page.open(keys);
+            Save::update(page)
+        }
+        None => Save::create(PageRow::new()),
+    };
+    save.assign(conn, account, params, false).await?;
+    Ok(save.run(conn, account, changes, keys).await?.id)
 }
 
 /// `POST /pages/:id/favorite` toggles it.

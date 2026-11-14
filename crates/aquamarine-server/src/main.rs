@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use aquamarine_server::{Config, app};
+use aquamarine_server::{Config, app, fail_interrupted_ai_runs};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -29,6 +29,15 @@ async fn run() -> Result<(), String> {
         .connect(&config.database_url)
         .await
         .map_err(|e| format!("cannot reach the database: {e}"))?;
+    let failed = fail_interrupted_ai_runs(&pool)
+        .await
+        .map_err(|e| format!("cannot fail interrupted AI runs: {e}"))?;
+    if failed > 0 {
+        tracing::warn!(
+            failed,
+            "marked AI runs the last process left running as failed"
+        );
+    }
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|e| format!("cannot listen on {}: {e}", config.bind))?;

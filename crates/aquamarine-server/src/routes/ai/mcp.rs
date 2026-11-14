@@ -179,6 +179,14 @@ impl<'a> Client<'a> {
         Ok(tools)
     }
 
+    /// `MCP::Client#call_tool`: the whole JSON-RPC answer.
+    pub(super) fn call_tool(&mut self, name: &str, arguments: &Value) -> Result<Value, Failure> {
+        self.request(
+            "tools/call",
+            Some(json!({ "name": name, "arguments": arguments })),
+        )
+    }
+
     /// `MCP::Client#request`: a JSON-RPC error in the answer is a
     /// `ServerError` with the server's message.
     fn request(&mut self, method: &str, params: Option<Value>) -> Result<Value, Failure> {

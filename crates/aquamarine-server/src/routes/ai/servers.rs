@@ -54,22 +54,51 @@ const COLUMNS: &str = "id, name, url, enabled, auth_kind, header_name, header_va
 /// A server as stored, or as a request left it before validation. Holds
 /// clear secrets, so it has no `Debug`.
 #[derive(Clone)]
-struct Stored {
-    id: Uuid,
+pub(super) struct Stored {
+    pub(super) id: Uuid,
     name: Option<String>,
     url: String,
-    enabled: bool,
+    pub(super) enabled: bool,
     auth_kind: Option<String>,
     header_name: Option<String>,
     header_value: Option<String>,
     oauth_client_id: Option<String>,
     oauth_client_secret: Option<String>,
     oauth_tokens: Option<String>,
-    tools: Value,
+    pub(super) tools: Value,
     allowed_tools: Value,
 }
 
 impl Stored {
+    /// `slug`: a short prefix that keeps this server's tool names apart.
+    pub(super) fn slug(&self) -> String {
+        let lower = self.name().to_lowercase();
+        let mut base = String::new();
+        let mut gap = false;
+        for c in lower.chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                if gap && !base.is_empty() {
+                    base.push('_');
+                }
+                gap = false;
+                base.push(c);
+            } else {
+                gap = true;
+            }
+        }
+        let base: String = base.chars().take(16).collect();
+        let base = if base.is_empty() { "mcp".into() } else { base };
+        let id: String = self.id.simple().to_string().chars().take(4).collect();
+        format!("{base}_{id}")
+    }
+
+    /// `allowed_tool?`.
+    pub(super) fn allowed_tool(&self, name: &Value) -> bool {
+        self.allowed_tools
+            .as_array()
+            .is_some_and(|names| names.contains(name))
+    }
+
     fn from(row: &PgRow) -> Result<Self, ApiError> {
         Ok(Self {
             id: row.try_get("id")?,
@@ -87,7 +116,7 @@ impl Stored {
         })
     }
 
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         self.name.as_deref().unwrap_or("")
     }
 
@@ -210,7 +239,7 @@ impl Stored {
     }
 
     /// `authorized?`.
-    fn authorized(&self) -> bool {
+    pub(super) fn authorized(&self) -> bool {
         self.auth_kind() != "oauth" || self.access_token().is_some()
     }
 
@@ -506,9 +535,85 @@ fn cached(tool: &Value) -> Value {
     })
 }
 
+/// The user's servers, oldest first (`ordered`).
+pub(super) async fn of_user(conn: &mut PgConnection, user: Uuid) -> Result<Vec<Stored>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM remote_mcp_servers WHERE user_id = $1 ORDER BY created_at, id"
+    ))
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(Stored::from).collect()
+}
+
+/// A server by id with its owner.
+pub(super) async fn load(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<(Stored, Uuid)>, ApiError> {
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS}, user_id FROM remote_mcp_servers WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| Ok((Stored::from(&row)?, row.try_get("user_id")?)))
+        .transpose()
+}
+
+/// `Ai::RemoteSession#call`: the tool's text content and whether the
+/// server marked it an error, or the session's error message. Blocks on
+/// DNS and HTTP.
+pub(super) fn call_tool(
+    server: &Stored,
+    name: &str,
+    arguments: &Value,
+) -> Result<(String, bool), String> {
+    let response = session(server, |client| client.call_tool(name, arguments))?;
+    let result = response
+        .get("result")
+        .filter(|r| r.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let content = match result.get("content") {
+        Some(Value::Array(items)) => items.clone(),
+        None | Some(Value::Null) => Vec::new(),
+        Some(other) => vec![other.clone()],
+    };
+    let mut text = content
+        .iter()
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").filter(|t| !t.is_null()).map(params::to_s))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if params::blank(&text)
+        && let Some(structured) = result.get("structuredContent").filter(|s| !s.is_null())
+    {
+        text = structured.to_string();
+    }
+    let error = result.get("isError") == Some(&Value::Bool(true));
+    Ok((
+        if params::blank(&text) {
+            "(no content)".into()
+        } else {
+            text
+        },
+        error,
+    ))
+}
+
 /// `Ai::RemoteSession`'s client and `guarded`: the tools the server
 /// lists, or the error message Rails saves. Blocks on DNS and HTTP.
 fn remote_tools(server: &Stored) -> Result<Vec<Value>, String> {
+    session(server, |client| client.tools())
+}
+
+/// One connection to the server, used by `work`, with the session's
+/// errors as Rails words them.
+fn session<T>(
+    server: &Stored,
+    work: impl FnOnce(&mut Client) -> Result<T, Failure>,
+) -> Result<T, String> {
     let name = server.name();
     let oauth = server.auth_kind() == "oauth";
     if !server.authorized() {
@@ -532,10 +637,10 @@ fn remote_tools(server: &Stored) -> Result<Vec<Value>, String> {
         _ => Vec::new(),
     };
     let token = if oauth { server.access_token() } else { None };
-    let listed =
-        Client::connect(agent, &server.url, &headers, token.as_deref()).and_then(|mut c| c.tools());
-    match listed {
-        Ok(tools) => Ok(tools),
+    let answered = Client::connect(agent, &server.url, &headers, token.as_deref())
+        .and_then(|mut c| work(&mut c));
+    match answered {
+        Ok(answer) => Ok(answer),
         Err(Failure::SignIn) => Err(format!("{name} needs you to sign in again.")),
         Err(Failure::Message(message)) => Err(answered_with(&message)),
     }

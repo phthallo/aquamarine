@@ -66,8 +66,8 @@ const COLUMNS: &str = "id, name, kind, base_url, model, api_key, selected, creat
 /// A provider as stored, or as a request left it before validation. Holds
 /// the clear key, so it has no `Debug`.
 #[derive(Clone)]
-struct Stored {
-    id: Uuid,
+pub(super) struct Stored {
+    pub(super) id: Uuid,
     name: Option<String>,
     kind: Option<String>,
     base_url: Option<String>,
@@ -91,8 +91,16 @@ impl Stored {
         })
     }
 
-    fn kind(&self) -> &str {
+    pub(super) fn kind(&self) -> &str {
         self.kind.as_deref().unwrap_or("")
+    }
+
+    pub(super) fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or("")
+    }
+
+    pub(super) fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or("")
     }
 
     /// `params.permit(:name, :kind, :base_url, :model, :api_key, :selected)`,
@@ -193,6 +201,25 @@ pub(super) async fn all(
     rows.iter()
         .map(|row| Ok(Stored::from(row)?.json(zone)))
         .collect()
+}
+
+/// `User#ai_provider`: the selected provider, or else the oldest.
+pub(super) async fn chosen(conn: &mut PgConnection, user: Uuid) -> Result<Option<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM ai_providers WHERE user_id = $1 ORDER BY selected DESC, created_at, id LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// A provider by id, whoever owns it.
+pub(super) async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Option<Stored>, ApiError> {
+    let row = sqlx::query(&format!("SELECT {COLUMNS} FROM ai_providers WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    row.as_ref().map(Stored::from).transpose()
 }
 
 async fn find(conn: &mut PgConnection, user: Uuid, id: &str) -> Result<Stored, ApiError> {
@@ -426,16 +453,36 @@ fn ping(provider: &Stored) -> Result<String, String> {
 /// gem sends it: the key as a bearer token (none when blank), one retry on
 /// a transport error, 408, 409, 429 or 5xx, and no redirects.
 fn anthropic(provider: &Stored) -> Result<String, String> {
-    let name = provider.name.as_deref().unwrap_or("");
-    let model = provider.model.as_deref().unwrap_or("");
-    let url = format!("{}/v1/messages", provider.endpoint());
     let body = json!({
-        "model": model,
+        "model": provider.model(),
         "max_tokens": MAX_TOKENS,
         "system": SYSTEM,
         "messages": [{ "role": "user", "content": "ping" }],
-    })
-    .to_string();
+    });
+    let message = anthropic_messages(provider, &body)?;
+    if message.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+        return Err("The model declined to do that.".into());
+    }
+    Ok(message
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .map(|block| params::to_s(block.get("text").unwrap_or(&Value::Null)))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// One Messages API request as the anthropic gem sends it: the key as a
+/// bearer token (none when blank), one retry on a transport error, 408,
+/// 409, 429 or 5xx, and no redirects. Answers the parsed message or an
+/// `Ai::ProviderError` message.
+pub(super) fn anthropic_messages(provider: &Stored, body: &Value) -> Result<Value, String> {
+    let name = provider.name();
+    let model = provider.model();
+    let url = format!("{}/v1/messages", provider.endpoint());
+    let body = body.to_string();
     let mut attempt = 0;
     let (status, text) = loop {
         let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
@@ -477,37 +524,37 @@ fn anthropic(provider: &Stored) -> Result<String, String> {
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    let message: Value = serde_json::from_str(&text)
-        .map_err(|_| format!("{name} sent an answer that is not JSON."))?;
-    if message.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
-        return Err("The model declined to do that.".into());
-    }
-    Ok(message
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-        .map(|block| params::to_s(block.get("text").unwrap_or(&Value::Null)))
-        .collect::<Vec<_>>()
-        .join("\n"))
+    serde_json::from_str(&text).map_err(|_| format!("{name} sent an answer that is not JSON."))
 }
 
-/// `Ai::OpenaiClient#turn`: chat completions with the key as a bearer
-/// token when one is set.
+/// `Ai::OpenaiClient#turn` for the test.
 fn openai(provider: &Stored) -> Result<String, String> {
-    let name = provider.name.as_deref().unwrap_or("");
-    let model = provider.model.as_deref().unwrap_or("");
-    let url = format!("{}/chat/completions", provider.endpoint());
     let body = json!({
-        "model": model,
+        "model": provider.model(),
         "max_tokens": MAX_TOKENS,
         "messages": [
             { "role": "system", "content": SYSTEM },
             { "role": "user", "content": "ping" },
         ],
-    })
-    .to_string();
+    });
+    let answer = openai_chat(provider, &body)?;
+    let choice = answer
+        .pointer("/choices/0")
+        .filter(|c| !c.is_null())
+        .ok_or_else(|| format!("{} sent an empty answer.", provider.name()))?;
+    Ok(choice
+        .pointer("/message/content")
+        .map(params::to_s)
+        .unwrap_or_default())
+}
+
+/// One chat completions request with the key as a bearer token when one
+/// is set. Answers the parsed answer or an `Ai::ProviderError` message.
+pub(super) fn openai_chat(provider: &Stored, body: &Value) -> Result<Value, String> {
+    let name = provider.name();
+    let model = provider.model();
+    let url = format!("{}/chat/completions", provider.endpoint());
+    let body = body.to_string();
     let agent = outbound::agent(&url, http_config(TIMEOUT, OPEN_TIMEOUT))?;
     let mut request = agent.post(&url).header("Content-Type", "application/json");
     if let Some(key) = provider.api_key.as_deref().filter(|k| !params::blank(k)) {
@@ -534,14 +581,5 @@ fn openai(provider: &Stored) -> Result<String, String> {
         }
         status => return Err(format!("{name} returned an error ({status}).")),
     }
-    let answer: Value = serde_json::from_str(&text)
-        .map_err(|_| format!("{name} sent an answer that is not JSON."))?;
-    let choice = answer
-        .pointer("/choices/0")
-        .filter(|c| !c.is_null())
-        .ok_or_else(|| format!("{name} sent an empty answer."))?;
-    Ok(choice
-        .pointer("/message/content")
-        .map(params::to_s)
-        .unwrap_or_default())
+    serde_json::from_str(&text).map_err(|_| format!("{name} sent an answer that is not JSON."))
 }

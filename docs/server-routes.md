@@ -624,22 +624,70 @@ Differences from Rails:
 
 ### Unit 16: AI runs, actions and Ask
 
-Cases: `ai/runs`, `ai/actions`. Starting a run (`Ai::Agent.start`) enqueues
-`Ai::RunJob`, which calls the model provider. It has no case. Applying or
-undoing an action runs `Ai::Executor`, which writes records, so their
-callbacks run. `POST /ask` calls Anthropic through `NoteQuery` (case:
-none, see the uncovered list).
+Cases: `ai/runs`, `ai/actions`, `ai/run-refusals`, `ai/action-refusals`,
+`ai/ask-refusals`, and `ai/run-against-a-local-model` (Rust only: Rails'
+`:test` job adapter never runs `Ai::RunJob`). Starting a run (`Ai::Agent.start`)
+enqueues `Ai::RunJob`, which calls the model provider. Applying or undoing an
+action runs `Ai::Executor`, which writes records, so their callbacks run.
+`POST /ask` calls Anthropic through `NoteQuery`; only its refusals have cases.
 
-- [ ] GET /api/v1/ai/runs
-- [ ] GET /api/v1/ai/runs/:id
-- [ ] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
-- [ ] DELETE /api/v1/ai/runs/:id
-- [ ] GET /api/v1/ai/runs/:id/conversation
-- [ ] GET /api/v1/ai/actions
-- [ ] POST /api/v1/ai/actions/:id/apply
-- [ ] POST /api/v1/ai/actions/:id/reject
-- [ ] POST /api/v1/ai/actions/:id/undo
-- [ ] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
+- [x] GET /api/v1/ai/runs
+- [x] GET /api/v1/ai/runs/:id
+- [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
+- [x] DELETE /api/v1/ai/runs/:id
+- [x] GET /api/v1/ai/runs/:id/conversation
+- [x] GET /api/v1/ai/actions
+- [x] POST /api/v1/ai/actions/:id/apply
+- [x] POST /api/v1/ai/actions/:id/reject
+- [x] POST /api/v1/ai/actions/:id/undo
+- [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
+
+The run job is `routes/ai/agent.rs`, started with `tokio::spawn` after the
+run commits. `toolbox.rs` lists the tools and writes each change's summary,
+`workspace.rs` is `McpWorkspace#run` for the in-app tools, and `executor.rs`
+applies and undoes changes. `ai/run-against-a-local-model` points an OpenAI
+kind provider at a listener on 127.0.0.1:3990.
+
+Not covered by a case, since each needs a real model or service:
+
+- Anthropic-kind runs, questions (`ask_user`) and replies that continue a
+  conversation, a retold conversation after the provider kind changed, the
+  10-turn limit, and the remote MCP and web search tools inside a run.
+- Applying a remote MCP server's change.
+- `POST /ask` answering: it reads `ANTHROPIC_BASE_URL` like the Anthropic
+  SDK, so it can be pointed at a listener, but the suite does not set it.
+
+Deferred:
+
+- Extension tools and the `open_extension` context, until extension records
+  are ported.
+- The publication tools (`notes_publication_get`, `notes_publish`,
+  `notes_unpublish`).
+- Applying an `events_create` with `sealed` answers 501 "sealed calendar
+  events are not served by this server yet" after the 400 checks. Without
+  `sealed`, an end-to-end encrypted calendar always refuses the event, since
+  this server holds no key ring.
+- Changes made by MCP clients (unit 24) are listed but never written here.
+
+Differences from Rails:
+
+- Each remote MCP tool call opens its own connection; Rails keeps one per
+  run.
+- JSON objects keep sorted keys, so the `<context>` block, tool arguments
+  and the order of fields in an update's summary ("due on, title to …")
+  follow key order, not the order the model sent.
+- The undo record is this server's own format (times as UTC text, event
+  record refs as a list). Only this server reads it.
+- `POST /ask` retries twice on a transport error, 408, 409, 429 or 5xx, as
+  the SDK does, and an answer that is not JSON reads as "Could not reach the
+  model. Try again in a moment."
+- Undoing an event change cannot restore `source` or `task_id`; the
+  `events_update` tool never changes them.
+- At start the server marks every run still `running` as failed with "The
+  model's answer could not be read.", since its task died with the last
+  process. This assumes one server process per database. Rails has no
+  sweep: Solid Queue re-runs the job after a graceful worker shutdown, and
+  after a crash it marks the job failed and leaves the run `running`.
 
 ### Unit 17: Connections, provider OAuth and inbound webhooks
 

@@ -238,14 +238,14 @@ async fn test(
     let Some(search) = search else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    let result = tokio::task::spawn_blocking(move || count(&search, "Aquamarine gemstone", 3))
+    let result = tokio::task::spawn_blocking(move || run(&search, "Aquamarine gemstone", 3))
         .await
         .map_err(|_| internal("the web search test panicked"))?;
     Ok(match result {
-        Ok(count) => Json(TestResult {
+        Ok(hits) => Json(TestResult {
             ok: true,
             reply: None,
-            count: Some(count as i64),
+            count: Some(hits.len() as i64),
             error: None,
         })
         .into_response(),
@@ -265,10 +265,18 @@ async fn test(
 const TIMEOUT: Duration = Duration::from_secs(30);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const SNIPPET_LIMIT: u32 = 1_000;
+pub(super) const MAX_RESULTS: i64 = 10;
 
-/// `WebSearchProvider#search`, counting the results it would answer, or
-/// its `Error` message.
-fn count(search: &Stored, query: &str, count: usize) -> Result<usize, String> {
+/// `WebSearchProvider::Result`.
+pub(super) struct Hit {
+    pub(super) title: String,
+    pub(super) url: String,
+    pub(super) snippet: String,
+}
+
+/// `WebSearchProvider#search`: at most `count` results, or its `Error`
+/// message. Blocks on DNS and HTTP.
+pub(super) fn run(search: &Stored, query: &str, count: usize) -> Result<Vec<Hit>, String> {
     let endpoint = search.endpoint().unwrap_or_default();
     let key = search.api_key.clone().unwrap_or_default();
     let (path, field) = match search.kind() {
@@ -337,10 +345,11 @@ fn count(search: &Stored, query: &str, count: usize) -> Result<usize, String> {
     if !body.is_object() {
         return Err(unreadable());
     }
-    let url_key = if search.kind() == "serper" {
-        "link"
-    } else {
-        "url"
+    let (title_key, url_key, snippet_key) = match search.kind() {
+        "brave" => ("title", "url", "description"),
+        "exa" => ("title", "url", "text"),
+        "serper" => ("title", "link", "snippet"),
+        _ => ("title", "url", "content"),
     };
     let rows = body.pointer(field).and_then(Value::as_array);
     Ok(rows
@@ -348,5 +357,73 @@ fn count(search: &Stored, query: &str, count: usize) -> Result<usize, String> {
         .flatten()
         .filter(|row| row.get(url_key).is_some_and(params::present))
         .take(count)
-        .count())
+        .map(|row| {
+            let text = |key: &str| clean(&row.get(key).map(params::to_s).unwrap_or_default());
+            Hit {
+                title: text(title_key),
+                url: params::to_s(&row[url_key]),
+                snippet: text(snippet_key)
+                    .chars()
+                    .take(SNIPPET_LIMIT as usize)
+                    .collect(),
+            }
+        })
+        .collect())
+}
+
+/// `clean`: tags dropped, entities decoded, white space squished. Brave
+/// and SearXNG mark matched words with HTML.
+fn clean(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut in_tag = false;
+    for c in text.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            c if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    let mut decoded = String::with_capacity(plain.len());
+    let mut rest = plain.as_str();
+    while let Some(at) = rest.find('&') {
+        decoded.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let named = rest[1..]
+            .find(';')
+            .filter(|end| *end <= 10)
+            .and_then(|end| Some((entity(&rest[1..1 + end])?, end + 2)));
+        match named {
+            Some((c, len)) => {
+                decoded.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                decoded.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    decoded.push_str(rest);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The character an HTML entity (without `&` and `;`) names.
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some('\u{a0}'),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }
+    }
 }

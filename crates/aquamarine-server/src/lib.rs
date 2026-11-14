@@ -33,6 +33,7 @@ mod webhooks;
 mod zones;
 
 pub use error::ApiError;
+pub use routes::ai::fail_interrupted as fail_interrupted_ai_runs;
 
 #[derive(Clone)]
 pub struct AppState {

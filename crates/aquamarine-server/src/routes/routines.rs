@@ -1012,7 +1012,7 @@ async fn set_archived(
 }
 
 /// `Routine#running_run`: the latest run still running.
-async fn running_run(
+pub(crate) async fn running_run(
     conn: &mut PgConnection,
     routine_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
@@ -1219,7 +1219,7 @@ async fn run_json(conn: &mut PgConnection, zone: Tz, run_id: Uuid) -> Result<Run
 }
 
 /// `Time.zone.parse`: a date and time, or a bare time of day today.
-fn moment(text: &str, zone: Tz) -> Option<NaiveDateTime> {
+pub(crate) fn moment(text: &str, zone: Tz) -> Option<NaiveDateTime> {
     time::parse_time(text, zone).or_else(|| {
         let clock = clock(&Value::String(text.into()))?;
         Some(time::local(zone, time::today(zone).and_time(clock)))
@@ -1255,7 +1255,7 @@ async fn start_run(
 }
 
 /// `Routine#start!`.
-async fn start(
+pub(crate) async fn start(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account_id: Uuid,

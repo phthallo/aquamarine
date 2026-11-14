@@ -11,11 +11,20 @@ use serde_json::Value;
 
 use crate::{ApiError, AppState, encryption, outbound, params};
 
+pub mod actions;
+mod agent;
+pub mod ask;
+mod executor;
 mod mcp;
 pub mod providers;
+pub mod runs;
 pub mod servers;
 pub mod settings;
+mod toolbox;
 pub mod web_search;
+mod workspace;
+
+pub use agent::fail_interrupted;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -23,6 +32,9 @@ pub fn router() -> Router<AppState> {
         .merge(providers::router())
         .merge(servers::router())
         .merge(web_search::router())
+        .merge(runs::router())
+        .merge(actions::router())
+        .merge(ask::router())
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.

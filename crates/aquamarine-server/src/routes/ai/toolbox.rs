@@ -1,0 +1,501 @@
+//! `Ai::Toolbox` and `Ai::Summary`: the tools one user's assistant can call
+//! in one workspace, and the line a proposed change shows the user.
+use std::collections::HashSet;
+
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::workspace::{self, Writes};
+use super::{internal, servers, web_search};
+use crate::routes::sealed;
+use crate::routes::tasks::Ws;
+use crate::{ApiError, params, time};
+
+pub(super) const ASK: &str = "ask_user";
+const WEB_SEARCH: &str = "web_search";
+const NAME_LIMIT: usize = 64;
+pub(super) const RESULT_LIMIT: usize = 20_000;
+
+/// Tools whose arguments or undo snapshot hold a note's body or an event's
+/// text, by the collection that seals them.
+const SEALED_TEXT_TOOLS: &[(&str, &str)] = &[
+    ("notes_create", "pages"),
+    ("notes_update", "pages"),
+    ("events_update", "calendar_events"),
+    ("events_delete", "calendar_events"),
+];
+
+#[derive(Clone)]
+pub(super) struct Tool {
+    pub(super) name: String,
+    pub(super) description: String,
+    pub(super) input_schema: Value,
+    pub(super) write: bool,
+    pub(super) server: Option<servers::Stored>,
+    pub(super) remote_name: Option<String>,
+}
+
+impl Tool {
+    /// The name stored on an action: remote tools are keyed by server id.
+    pub(super) fn action_tool(&self) -> String {
+        match (&self.server, &self.remote_name) {
+            (Some(server), Some(remote)) => format!("{}__{remote}", server.id),
+            _ => self.name.clone(),
+        }
+    }
+
+    /// The input reduced to the fields the tool declares.
+    pub(super) fn sent_args(&self, input: &Value) -> Map<String, Value> {
+        let input = input.as_object().cloned().unwrap_or_default();
+        match self.input_schema.get("properties") {
+            Some(Value::Object(properties)) => input
+                .into_iter()
+                .filter(|(key, _)| properties.contains_key(key))
+                .collect(),
+            _ => input,
+        }
+    }
+}
+
+/// `ASK_TOOL`.
+fn ask_definition() -> Value {
+    json!({
+        "name": ASK,
+        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. Give 2 to 5 short options they can pick with one click; they can also type their own answer.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "question": { "type": "string", "description": "One short question" },
+                "options": { "type": "array", "maxItems": 5, "items": { "type": "string", "maxLength": 60 }, "description": "Answers the user can pick" },
+            },
+            "required": ["question"],
+        },
+    })
+}
+
+/// The workspace tools, which need no database to list.
+pub(super) fn workspace_tool(name: &str) -> Option<Tool> {
+    workspace::tools()
+        .into_iter()
+        .find(|t| t.name == name)
+        .map(from_workspace)
+}
+
+fn from_workspace(tool: workspace::Tool) -> Tool {
+    Tool {
+        name: tool.name.into(),
+        description: tool.description.into(),
+        input_schema: tool.input_schema,
+        write: tool.write,
+        server: None,
+        remote_name: None,
+    }
+}
+
+pub(super) struct Toolbox {
+    tools: Vec<Tool>,
+    search: Option<web_search::Stored>,
+}
+
+impl Toolbox {
+    pub(super) async fn load(
+        conn: &mut PgConnection,
+        user: Uuid,
+        account: Uuid,
+    ) -> Result<Self, ApiError> {
+        let mut tools = Vec::new();
+        // Without a key ring the assistant cannot change encrypted notes or
+        // events: undo would keep their old text in plain form.
+        for tool in workspace::tools() {
+            let sealed = match SEALED_TEXT_TOOLS.iter().find(|(n, _)| *n == tool.name) {
+                Some((_, collection)) => sealed::current_version(conn, account, collection)
+                    .await?
+                    .is_some(),
+                None => false,
+            };
+            if !sealed {
+                tools.push(from_workspace(tool));
+            }
+        }
+        let search = web_search::find(conn, user).await?;
+        if search.is_some() {
+            tools.push(Tool {
+                name: WEB_SEARCH.into(),
+                description: "Search the web. Answers each result's title, URL and an excerpt. Use it for facts outside the workspace or newer than your training, and cite the URLs you used.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "What to search for" },
+                        "count": { "type": "integer", "minimum": 1, "maximum": web_search::MAX_RESULTS, "description": "How many results, 5 if left out" },
+                    },
+                    "required": ["query"],
+                }),
+                write: false,
+                server: None,
+                remote_name: None,
+            });
+        }
+        let mut taken: HashSet<String> = workspace::tools()
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect();
+        taken.insert(ASK.into());
+        taken.insert(WEB_SEARCH.into());
+        for server in servers::of_user(conn, user).await? {
+            if !server.enabled || !server.authorized() {
+                continue;
+            }
+            for tool in server.tools.as_array().into_iter().flatten() {
+                let remote = tool.get("name").map(params::to_s).unwrap_or_default();
+                let name: String = format!("{}__{remote}", server.slug())
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .take(NAME_LIMIT)
+                    .collect();
+                if !taken.insert(name.clone()) {
+                    continue;
+                }
+                let description = format!(
+                    "[{}] {}",
+                    server.name(),
+                    tool.get("description")
+                        .map(params::to_s)
+                        .unwrap_or_default()
+                );
+                tools.push(Tool {
+                    name,
+                    description: description.chars().take(1_000).collect(),
+                    input_schema: tool
+                        .get("input_schema")
+                        .filter(|s| !s.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "type": "object" })),
+                    write: !server.allowed_tool(tool.get("name").unwrap_or(&Value::Null)),
+                    server: Some(server.clone()),
+                    remote_name: Some(remote),
+                });
+            }
+        }
+        Ok(Self { tools, search })
+    }
+
+    pub(super) fn definitions(&self) -> Vec<Value> {
+        let mut out = vec![ask_definition()];
+        out.extend(self.tools.iter().map(|t| {
+            json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
+        }));
+        out
+    }
+
+    pub(super) fn find(&self, name: &str) -> Option<&Tool> {
+        self.tools.iter().find(|t| t.name == name)
+    }
+
+    /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
+    /// failed.
+    pub(super) async fn call(
+        &self,
+        conn: &mut PgConnection,
+        ws: &Ws,
+        tool: &Tool,
+        input: &Value,
+    ) -> Result<(String, bool), ApiError> {
+        let args = tool.sent_args(input);
+        let (text, error) = if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name)
+        {
+            let server = server.clone();
+            let remote = remote.clone();
+            let args = Value::Object(args);
+            tokio::task::spawn_blocking(move || servers::call_tool(&server, &remote, &args))
+                .await
+                .map_err(|_| internal("the remote tool call panicked"))?
+                .unwrap_or_else(|message| (message, true))
+        } else if tool.name == WEB_SEARCH {
+            self.web_search(&args).await?
+        } else {
+            // Reads only: whatever a read logs is dropped.
+            let mut writes = Writes::new(ws.account_id);
+            let reply = workspace::run(conn, ws, &mut writes, &tool.name, &args).await?;
+            (reply.text, reply.error)
+        };
+        Ok((text.chars().take(RESULT_LIMIT).collect(), error))
+    }
+
+    async fn web_search(&self, args: &Map<String, Value>) -> Result<(String, bool), ApiError> {
+        let query =
+            params::strip(&args.get("query").map(params::to_s).unwrap_or_default()).to_string();
+        if query.is_empty() {
+            return Ok(("Give a query to search for.".into(), true));
+        }
+        let Some(search) = self.search.clone() else {
+            return Ok(("There is no tool called web_search.".into(), true));
+        };
+        let count = args
+            .get("count")
+            .filter(|c| !c.is_null())
+            .map_or(5, workspace::to_i)
+            .clamp(1, web_search::MAX_RESULTS) as usize;
+        let asked = query.clone();
+        let found = tokio::task::spawn_blocking(move || web_search::run(&search, &asked, count))
+            .await
+            .map_err(|_| internal("the web search panicked"))?;
+        Ok(match found {
+            Err(message) => (message, true),
+            Ok(hits) if hits.is_empty() => (format!("No results for {query}."), false),
+            Ok(hits) => (
+                hits.iter()
+                    .enumerate()
+                    .map(|(i, h)| {
+                        params::strip(&format!("{}. {}\n{}\n{}", i + 1, h.title, h.url, h.snippet))
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                false,
+            ),
+        })
+    }
+}
+
+/// `Ai::Summary.for`.
+pub(super) async fn summary(
+    conn: &mut PgConnection,
+    tool: &Tool,
+    args: &Map<String, Value>,
+    account: Uuid,
+    zone: Tz,
+) -> Result<String, ApiError> {
+    if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
+        let hint = args
+            .values()
+            .find(|v| v.as_str().is_some_and(|s| !params::blank(s)))
+            .map(|v| format!(" {}", quoted(&params::to_s(v))))
+            .unwrap_or_default();
+        return Ok(format!(
+            "{}: {}{hint}",
+            server.name(),
+            remote.replace('_', " ")
+        ));
+    }
+    let arg = |key: &str| args.get(key).map(params::to_s).unwrap_or_default();
+    let has = |key: &str| args.get(key).is_some_and(params::present);
+    let text = match tool.name.as_str() {
+        "notes_create" => {
+            let parent = if has("parent_id") {
+                format!(" in {}", page(conn, account, &arg("parent_id")).await?)
+            } else {
+                String::new()
+            };
+            format!("Create page {}{parent}", quoted(&arg("title")))
+        }
+        "notes_update" => format!(
+            "Edit page {}: {}",
+            page(conn, account, &arg("id")).await?,
+            fields(args)
+        ),
+        "notes_move" => {
+            let to = if has("parent_id") {
+                format!("into {}", page(conn, account, &arg("parent_id")).await?)
+            } else {
+                "to the top level".into()
+            };
+            format!("Move {} {to}", page(conn, account, &arg("id")).await?)
+        }
+        "notes_archive" => format!("Archive {}", page(conn, account, &arg("id")).await?),
+        "tasks_create" => {
+            let when = if has("due_on") {
+                format!(" on {}", arg("due_on"))
+            } else if has("scheduled_at") {
+                format!(" at {}", moment(&arg("scheduled_at"), zone))
+            } else {
+                String::new()
+            };
+            format!("Create task {}{when}", quoted(&arg("title")))
+        }
+        "tasks_update" => format!(
+            "Change task {}: {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?,
+            fields(args)
+        ),
+        "tasks_complete" => format!(
+            "Complete task {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+        ),
+        "tasks_reopen" => format!(
+            "Reopen task {}",
+            named(conn, "tasks", "title", account, &arg("id"), "unknown task").await?
+        ),
+        "events_create" => format!(
+            "Create event {} at {}",
+            quoted(&arg("title")),
+            moment(&arg("starts_at"), zone)
+        ),
+        "events_update" => format!(
+            "Change event {}: {}",
+            named(
+                conn,
+                "calendar_events",
+                "title",
+                account,
+                &arg("id"),
+                "unknown event"
+            )
+            .await?,
+            fields(args)
+        ),
+        "events_delete" => format!(
+            "Delete event {}",
+            named(
+                conn,
+                "calendar_events",
+                "title",
+                account,
+                &arg("id"),
+                "unknown event"
+            )
+            .await?
+        ),
+        "routines_start" => format!(
+            "Start routine {}",
+            named(conn, "routines", "name", account, &arg("id"), "").await?
+        ),
+        name => capitalize(&name.replace('_', " ")),
+    };
+    Ok(text.chars().take(300).collect())
+}
+
+/// `quoted`: squished, truncated to 80 characters, or "untitled".
+pub(super) fn quoted(text: &str) -> String {
+    let squished = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = if squished.chars().count() > 80 {
+        format!("{}...", squished.chars().take(77).collect::<String>())
+    } else {
+        squished
+    };
+    let shown = if cut.is_empty() {
+        "untitled".into()
+    } else {
+        cut
+    };
+    format!("“{shown}”")
+}
+
+/// `String#capitalize`.
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(chars.flat_map(char::to_lowercase))
+            .collect(),
+        None => String::new(),
+    }
+}
+
+/// `fields`: what an update changes.
+fn fields(args: &Map<String, Value>) -> String {
+    let list = args
+        .iter()
+        .filter(|(key, _)| key.as_str() != "id")
+        .map(|(key, value)| {
+            if key == "title" {
+                format!("title to {}", quoted(&params::to_s(value)))
+            } else {
+                key.replace('_', " ")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if list.is_empty() {
+        "no changes".into()
+    } else {
+        list
+    }
+}
+
+/// `time`: a time the model gave, in the workspace's zone.
+fn moment(text: &str, zone: Tz) -> String {
+    match time::parse_time(text, zone) {
+        Some(at) => {
+            use chrono::TimeZone;
+            zone.from_utc_datetime(&at)
+                .format("%a %-d %b %H:%M")
+                .to_string()
+        }
+        None => text.to_string(),
+    }
+}
+
+/// `page`: the page's display title, quoted.
+async fn page(conn: &mut PgConnection, account: Uuid, id: &str) -> Result<String, ApiError> {
+    let title = match Uuid::parse_str(id) {
+        Ok(id) => sqlx::query_scalar::<_, Option<String>>(
+            "SELECT title FROM pages WHERE account_id = $1 AND id = $2",
+        )
+        .bind(account)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .map(|t| {
+            t.filter(|t| !params::blank(t))
+                .unwrap_or_else(|| "Untitled".into())
+        }),
+        Err(_) => None,
+    };
+    Ok(quoted(&title.unwrap_or_else(|| "unknown page".into())))
+}
+
+/// A record's title or name, quoted, or `missing` when there is none.
+async fn named(
+    conn: &mut PgConnection,
+    table: &'static str,
+    column: &'static str,
+    account: Uuid,
+    id: &str,
+    missing: &str,
+) -> Result<String, ApiError> {
+    let found = match Uuid::parse_str(id) {
+        Ok(id) => sqlx::query_scalar::<_, Option<String>>(&format!(
+            "SELECT {column} FROM {table} WHERE account_id = $1 AND id = $2"
+        ))
+        .bind(account)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .flatten(),
+        Err(_) => None,
+    };
+    Ok(quoted(&found.unwrap_or_else(|| missing.into())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_squishes_and_truncates_as_rails_does() {
+        assert_eq!(quoted("  Water\n the  beds "), "“Water the beds”");
+        assert_eq!(quoted(""), "“untitled”");
+        let long = "a".repeat(81);
+        assert_eq!(quoted(&long), format!("“{}...”", "a".repeat(77)));
+        assert_eq!(quoted(&"a".repeat(80)), format!("“{}”", "a".repeat(80)));
+    }
+
+    #[test]
+    fn fields_names_what_an_update_changes() {
+        let args = json!({ "id": "x", "title": "New", "due_on": "2026-11-13" });
+        assert_eq!(fields(args.as_object().unwrap()), "due on, title to “New”");
+        assert_eq!(
+            fields(json!({ "id": "x" }).as_object().unwrap()),
+            "no changes"
+        );
+    }
+}
