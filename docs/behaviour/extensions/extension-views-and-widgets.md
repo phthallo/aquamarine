@@ -2,86 +2,93 @@
 
 ## Summary
 
-An enabled extension adds tabs (views) to the sidebar and widgets to panes, and commands to the palette. Its code runs in a Web Worker inside a sandboxed frame with network and storage removed. It returns HTML; the app cleans it and shows it in a second sandboxed frame. Button presses and form submits go back to the extension as actions. See the [extensions guide](../../extensions/guide.md) and [components](../../extensions/components.md).
+An enabled extension can add widgets to panes. It can also register views (tabs) and commands, but the app does not open views or list commands yet, so only widgets show. The extension's code runs in an embedded JavaScript engine on its own thread, with no network or storage. It returns a tree of the app's own components, not HTML. The app checks the tree and draws it in the person's theme. Pressing a button or submitting a form goes back to the extension as an action. See the [extensions guide](../../extensions/guide.md) and [components](../../extensions/components.md).
 
 ## The simple case
 
-With Word count enabled, the user adds the "Word count" widget to a pane. It reads "Open a note to count it." They open a note; it shows "412 words · 2,300 characters · 2 min read", the note title and a button "Count every note". Pressing it runs the command, which stores the total in the extension's settings and opens Settings.
+With Word count enabled, the user opens the widget tray and adds the "Word count" widget to a pane. It reads "Open a note to count it." They open a note. The widget shows the number of words, characters and the reading time, and a button "Count every note". Pressing it runs the extension's action, which counts every note and stores the total in the extension's settings. The widget then shows "Every note: 1,504 words". The extension also returns the text "1,504 words in 2 notes" for the status line, which the app does not show yet.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Rendering: open view, widget shown, data changed
-    Rendering --> Shown: HTML returned and cleaned
-    Rendering --> Fallback: timeout or error
-    Shown --> Acting: button or form
-    Acting --> Rendering: action returns
-    Shown --> Navigating: link inside view
+    Idle --> Rendering: widget added, open page changed, data changed
+    Rendering --> Shown: tree returned and accepted
+    Rendering --> Fallback: timeout, error or invalid tree
+    Shown --> Acting: button or form used
+    Acting --> Rendering: action returns (commit)
+    Acting --> Rendering: action fails (discard)
 ```
 
 ### Starting
 
-A view opens from its sidebar entry or palette item, at route `ext/<id>/<view>/<path>`. A widget is added like any widget ([navigation](../foundations/navigation.md)). If the view's extension is not running, the tab says "This tab's extension is not running. Turn it on in Settings → Extensions." Right-click on a view's entry offers "Extension settings".
+A widget is added from the widget tray like any widget ([navigation](../foundations/navigation.md)). Its kind in the tray is the extension's widget name. If the widget's extension is not running, the widget says "This widget's extension is not running."
+
+A widget draws when it is added, when the open page changes, and after each action. The app asks it to draw for the medium size, because panes do not report their tile size yet. It receives the open page, with its body, when the extension holds `read:notes`, and what the active tab shows when it holds `read:workspace`.
+
+Views and commands: the extension may register them, up to 5 views and 20 commands. The app keeps the registration but shows no tab and no palette entry. A command runs when a widget button's action has the same name as the command and the widget has no action handler of its own.
 
 ### Ending at once
 
-Leaving the view discards what is only on screen.
+Removing the widget from the pane discards what it drew.
 
 ### Becoming extended
 
-Render calls time out at 20 s for views, 5 s for calls, 120 s for commands. Render output is limited to 200 KB, code 512 KB, settings 64 KB. A widget receives its pane size and, if the extension has `read:workspace`, which page is open (`viewChanged` is sent only to those).
+A widget render may take 5 s. An action or command may take 2 min. A render that runs past its deadline is interrupted, and the widget shows an error notice. A render's tree may be at most 200 KB as JSON, 500 nodes and 6 levels deep.
 
 ### While extended
 
-The frame hides until its first render, so a dark theme does not flash white. Typed form values survive a new render and still save. Actions the frame sends are acted on only right after the person pressed something. A form's data is capped at 256 KB. Pickers (notes, tags, records) ask the app for suggestions, at most 20 per 5 seconds.
+The widget keeps showing its last tree until the new one arrives. Text typed into a form in a widget is replaced by the values in the next tree, so an extension that wants to keep typed text must send it back.
 
 ### Finishing
 
-HTML is cleaned: widgets forbid forms and inputs; views allow forms, tables and more data attributes and strip `href`; anything that loads a remote resource or runs script is removed. The app fills in icons, note titles, record pills and "mentions" lists itself, so the extension never reads them. Data-changed events make views read again.
+The app shows the new tree in place of the old one. An error from `render` or from the tree check shows as an error notice with the message, for example the path of the prop the kit refused. An action's `toast` is not shown by the app yet. Looks like a bug.
 
 ## Modifiers
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| Widget | No forms. Gets its tile size. | Resizes with the tile. |
-| View | Forms, tables, pickers, charts, sortable lists. | No effect. |
-| Extension off | Fallback text. | Turning on renders it. |
-| Custom CSS in extensions | Applied when the preference is on. | Restyles live frames. |
-| Desktop vs web | Same sandbox; the desktop lists the frame script's hash in its policy. | No effect. |
+| Widget | Drawn in a pane. | Redrawn when the open page changes. |
+| View | Registered; no tab opens it. | No effect. |
+| Command | Runs from a widget button of the same name. | No effect. |
+| Extension off | The widget says it is not running. | Turning it on draws it. |
+| Narrow pane | Drawn for the medium size anyway. | No effect. |
+| Desktop or web | Desktop only. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Reaches the app (closes things). | Same. |
+| Escape | Reaches the app. | Same. |
 | Click outside | No effect. | No effect. |
-| Navigate away | View closes. | Pending render result dropped. |
-| Switch workspace | Frames are rebuilt. | Same. |
-| Window hidden or closed | Nothing to keep. | Unsaved form text is lost. |
-| Server unreachable | Calls to the server fail with an error shown in the view. | Same. |
+| Navigate away | The widget's drawing is dropped when its pane closes. | A pending answer is ignored. |
+| Switch workspace | Extensions stop and start again for the other workspace. | Same. |
+| Window hidden or closed | Nothing to keep. | Text typed in a form is lost. |
+| Server unreachable | Calls that need the server fail and the widget shows the error. | Same. |
 | Signed out | Extensions stop. | Same. |
-| Key unavailable | Records show "Unavailable". | Same. |
-| Changed elsewhere | The view reads again after a feed change. | Typed text is kept. |
-| Deleted elsewhere | "This <item> is gone." in crud views. | Same. |
+| Key unavailable | Locked pages are left out of `notes.*`. | Same. |
+| Changed elsewhere | The widget draws again after the change feed. | Typed text is replaced by the new tree's values. |
+| Deleted elsewhere | `notes.get` fails with "not found". | Same. |
 | Input changes | No effect. | No effect. |
+
+The person is left with the widget's last accepted tree, or an error notice in its place.
 
 ## Interactions with other systems
 
-**Permissions.** Calls inside the granted scopes work; others are refused. A method list gives each method its scope. A settings call needs none.
+**Permissions.** A call outside the manifest's scopes is refused with a message naming the scope. Calls that need no scope are `settings`, `records`, `files` and `workspace.open`.
 
-**Encryption.** Records of encrypted collections are opened on the device; images are sealed.
+**Encryption.** Locked notes are left out of `notes.list`, `notes.get` and `notes.search`.
 
-**Offline and sync.** Extension records need the server ([records and sync](../foundations/records-and-sync.md)).
+**Offline and sync.** The app answers `notes`, `tasks` and `workspace` calls from the data on this device. Other calls are not answered yet and fail with "<method> is not available in this version of the app yet".
 
-**Other devices and members.** Same.
+**Other devices and members.** Settings stay on this device.
 
-**History and undo.** Crud views offer Undo for a deleted record ([extension records](extension-records.md)).
+**History and undo.** None. A toast has no Undo button.
 
 **Containers.** Per workspace.
 
-**Archived and locked state.** Locked records show "Unavailable".
+**Archived and locked state.** Locked notes are not readable by an extension.
 
 **Workspace folder.** None.
 
@@ -93,17 +100,18 @@ HTML is cleaned: widgets forbid forms and inputs; views allow forms, tables and 
 
 **Notifications and webhooks.** None.
 
-**Preferences.** "Custom CSS in extensions".
+**Preferences.** None. The "custom CSS in extensions" preference has no effect, because extensions draw no HTML.
 
 ## Edge cases
 
-- Globals that reach past the API are removed before extension code runs. Code that declares the runtime's own top-level names still runs.
-- An unknown icon name draws nothing.
-- Widget overflow menus survive cleaning.
+- A widget's `view` is empty unless the extension holds `read:workspace`; its `note` is empty unless it holds `read:notes`.
+- An unknown icon name in a tree makes the tree invalid.
+- A view's or command's id must be 1 to 40 lowercase letters, digits and dashes.
 
 ## Open questions and verification
 
-- Whether Escape inside the frame closes things on every platform: Not confirmed.
-- Kept tests (`clients/app/test/extensions.test.tsx`): "answers calls inside the granted scopes and refuses the rest", "tells only extensions with read:workspace which page is open", "gives widgets their pane's size and an overflow menu that survives cleaning", "draws nothing for an icon name it does not know, including object built-ins", "keeps per-extension settings and opens routes only from a command", "runs the extension's code against the same checks", "switches between a view's paths in the same frame, keeping the old page until the new one is in", "fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", "keeps what the person is typing when a new render arrives, and still saves it", "cleans a view's HTML down to the forms and tables extensions build with", "lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", "removes the globals that reach past the API before the extension runs", "runs extension code that declares the same top-level names as the runtime, which it cannot reach", "lists the frame script's hash in the desktop app's policy", "strips anything that would load a remote resource or run script from widget HTML".
+- Looks like a bug, or unfinished: an action's `toast` and `go` are returned to the app, but the app shows neither.
+- The `view` notice is never sent to extensions that listen for it.
+- Kept tests: `crates/aquamarine-ext/tests/community.rs` `word_count_counts_the_open_note_and_every_note_on_request` and `word_count_keeps_to_the_word_count_in_a_compact_tile`; `crates/aquamarine-ext/tests/sandbox.rs` `a_views_tree_reaches_the_kit_and_its_form_submit_comes_back_to_the_view` and `a_call_outside_the_manifests_scopes_is_refused_before_it_reaches_the_app`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.

@@ -2,49 +2,49 @@
 
 ## Summary
 
-An extension stores its own records in collections its manifest declares, each with a JSON Schema. Records belong to one workspace and one extension; another extension's token cannot reach them. Extensions can also store images and (with scopes) change their own calendar events. Extensions that use `ui.crud` get a whole tab for a collection: list, search, sort, filters, a form built from the schema, detail, edit, and delete with Undo.
+An extension stores its own records in collections its manifest declares, each with a JSON Schema. Records belong to one workspace and one extension; another extension's token cannot reach them. The server stores them encrypted and checks each against the schema. The extension's code reads and writes them with `aquamarine.records.*`.
+
+The desktop app does not answer `records.*` yet. A call rejects with "records.<method> is not available in this version of the app yet", so no extension can read or write records through the app today. The server side is built: the REST routes, the schema check, the limits and the MCP tools declared by a manifest. The tests in `crates/aquamarine-ext/tests/community.rs` run the community extensions against an in-memory stand-in.
 
 ## The simple case
 
-In People, the user presses "New person", fills the form and saves. The status note says "Saved" and the tab shows the new person. Later they delete it: the confirmation "Delete this person?", then a status note "Deleted person" with Undo. Undo creates the record again and shows "Restored".
+In People, the user presses "Add person", fills the form and presses "Save". The extension creates a record in `people`, and the view goes to the new person. Later they delete it: a confirmation page, then the list. This is what the tests show; the app cannot do it yet.
 
 ## The interaction, event by event
 
 ```mermaid
 stateDiagram-v2
     [*] --> List
-    List --> Form: New item
-    Form --> Form: errors shown, text kept
-    Form --> Detail: Saved
+    List --> Form: Add
+    Form --> Form: problem shown, text kept
+    Form --> Detail: Save (commit)
+    Form --> List: Cancel (discard)
     Detail --> Form: Edit
     Detail --> ConfirmDelete: Delete
-    ConfirmDelete --> List: confirmed, Undo offered
-    List --> Detail: open a row
+    ConfirmDelete --> List: Delete (commit)
 ```
 
 ### Starting
 
-An empty collection shows the extension's empty text and a "New <item>" button. A list loads every record, a page at a time, so search and sorting see all of them. A record that cannot be found shows "This <item> is gone."
+An empty collection shows the extension's empty text and a button to add the first record. A record that cannot be found shows a message that it was deleted: `records.get` fails with "not found".
 
 ### Ending at once
 
-Cancel on a form, or a confirm closed with Escape, changes nothing.
+Cancel on a form changes nothing.
 
 ### Becoming extended
 
-Records are written straight to the server with the extension's own token, not the user's and not through the outbox ([records and sync](../foundations/records-and-sync.md)). The write waits for the answer.
+An extension's records are written straight to the server with the extension's own token, not the person's and not through the outbox ([records and sync](../foundations/records-and-sync.md)). The write waits for the answer. The app calls through the person's session instead of the extension's token today; this is one more reason `records.*` is refused.
 
 ### While extended
 
-Fields are checked against the schema before saving; errors show beside the field and what was typed is kept, as is a draft after a failed save. A server error shows on the form.
+An extension checks its own fields and shows a problem beside a field or on the form, and keeps what was typed. The server checks the record against the declared schema again and answers an error the extension can show.
 
 ### Finishing
 
-On success the view goes to the record. The server checks the record against the declared schema again. Records of an encrypted collection are sealed before sending, so the server stores only ciphertext, and are searched on the device ([encrypt a collection](../encryption/encrypt-a-collection.md)). Listing supports limit and offset, filters on contained values and text search.
+On success the view goes to the record. Records of an encrypted collection are sealed before sending ([encrypt a collection](../encryption/encrypt-a-collection.md)). Listing supports `limit`, `offset`, a text `query` and a `filter` of contained values.
 
-Images: `files.put` takes png, jpeg, webp or gif up to 1 MB; each is sealed with its own key kept in the handle, and drawn where the view placed it. An extension's files are ciphertext only its own token reaches.
-
-A yearly event an extension puts on the calendar shows every year, and its token can change only its own events. Pages list the notes that refer to an extension's record.
+A collection holds at most 5000 records of at most 256 KB each. An extension declares at most 5 collections and 20 tools; a schema is at most 32 KB.
 
 ## Modifiers
 
@@ -53,40 +53,42 @@ A yearly event an extension puts on the calendar shows every year, and its token
 | Plain collection | Stored as JSON, encrypted at rest on the server. | No effect. |
 | Encrypted collection | Sealed on the device. | No effect. |
 | Token scope | Records calls need no scope; calendar and tasks calls do. | No effect. |
-| Narrow window | Same. | No effect. |
-| Web app | Same. | No effect. |
+| Narrow pane | Same. | No effect. |
+| Web app | Extensions do not run. | No effect. |
 
 ## Cancel and interrupt
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Leaves the form or closes a confirm. | Same. |
+| Escape | Not confirmed. | Not confirmed. |
 | Click outside | No effect. | No effect. |
-| Navigate away | Form text is lost, except a draft kept for a failed save. | The save continues. |
-| Switch workspace | Frames rebuilt. | A write may still land. Not confirmed. |
-| Window hidden or closed | Text lost. | Not confirmed. |
+| Navigate away | Form text is lost. | The save continues. |
+| Switch workspace | Extensions stop. | A write may still land. Not confirmed. |
+| Window hidden or closed | Text is lost. | Not confirmed. |
 | Server unreachable | Reads and writes fail with an error. | The form shows the error and keeps the text. |
-| Signed out | Stops. | Same. |
+| Signed out | Extensions stop. | Same. |
 | Key unavailable | Encrypted records cannot be read or saved. | Same. |
-| Changed elsewhere | Lists read again after the feed. | A form keeps typed text. |
-| Deleted elsewhere | "This <item> is gone." | A save fails with an error. |
+| Changed elsewhere | A view reads again when it next draws. | A form keeps typed text. |
+| Deleted elsewhere | A message that the record was deleted. | A save fails with an error. |
 | Input changes | No effect. | No effect. |
+
+The person is left on the form with their text, or on the record.
 
 ## Interactions with other systems
 
-**Permissions.** Own collections only. Another workspace's records are out of reach.
+**Permissions.** An extension's own token reaches its own collections and no other extension's. Another token needs `read:extensions` or `write:extensions`. A call with a collection the manifest does not declare is refused before it leaves the extension.
 
 **Encryption.** See above.
 
-**Offline and sync.** Not queued; they wait for the server.
+**Offline and sync.** Not queued. They wait for the server.
 
-**Other devices and members.** Shared workspace members see the same records.
+**Other devices and members.** Members of the workspace see the same records.
 
-**History and undo.** Undo for a crud delete is on the status note, for 8 seconds; the restored record gets a new id. Not confirmed whether links to the old id are repaired.
+**History and undo.** None. A deleted record is gone.
 
-**Containers.** Per workspace; kept on the server when the extension is uninstalled.
+**Containers.** Per workspace. The server keeps the records when the extension is uninstalled.
 
-**Archived and locked state.** Locked records show "Unavailable".
+**Archived and locked state.** A record of an encrypted collection that this device cannot open is unavailable.
 
 **Workspace folder.** None.
 
@@ -94,7 +96,7 @@ A yearly event an extension puts on the calendar shows every year, and its token
 
 **Extensions.** Owned here.
 
-**AI and MCP.** Declared tools create, list, get and update records for MCP clients.
+**AI and MCP.** Declared tools create, list, get, update and delete records for MCP clients, each tool on one collection.
 
 **Notifications and webhooks.** Not confirmed.
 
@@ -102,13 +104,12 @@ A yearly event an extension puts on the calendar shows every year, and its token
 
 ## Edge cases
 
-- A restored record is a new record.
-- Fields set to null are dropped on create.
+- An update merges its fields into the record, and a field set to null is removed.
+- Images stored with `files.put` are not deleted with the record that holds their handle. `files.*` is not answered by the app yet either.
 
 ## Open questions and verification
 
-- Whether restoring after Undo breaks references to the old id: Not confirmed.
-- Kept tests (`clients/app/test/extensions.test.tsx`): "writes with the extension's own token, not the user's", "reaches only the extension's own declared collections", "runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", "puts an extension's yearly event on the calendar and lets it change only its own", "stores an image only as ciphertext and draws it where the view placed it".
-- Server: `test/integration/api_extension_records_test.rb` "an extension's token reaches its own records and no other extension's", "an extension's files are ciphertext its own token reaches and no other extension's does", "records are checked against the declared schema and encrypted at rest", "listing pages through matches with limit and offset", "listing filters by contained values and searches text", "another workspace's records and registrations stay out of reach"; `test/integration/api_test.rb` "pages list the notes that refer to an extension's record", "an extension's yearly event shows every year, and its token changes only its own events".
+- Not confirmed: whether the app will call records with the extension's own token or the person's session. The outline of the code uses the person's.
+- Kept tests: `crates/aquamarine-ext/tests/community.rs` `recipes_saves_a_new_recipe_with_its_ingredients_parsed`, `recipes_scales_servings_switches_to_the_table_and_deletes`, `people_saves_a_person_with_their_birthday_on_the_calendar_and_contacts` and `people_logs_a_hangout_splits_a_bill_and_deleting_keeps_what_others_share`.
 
-Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
+Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.

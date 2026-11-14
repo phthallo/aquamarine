@@ -39,6 +39,42 @@ A node is a JSON object with exactly one key, its kind. The value is an object o
 | Items in one list prop (`children`, `actions`, `points`, `items`, `columns`, `rows`, `values`, `options`) | 500 each | `TooManyItems` |
 | JSON size | 1 048 576 bytes (1 MiB) | `TooLarge` |
 
+## Building a tree in a JavaScript extension
+
+A JavaScript extension never calls the kit. It returns a tree from a widget's or a view's `render`, and the app passes the JSON to `Node::from_json`. A tree the kit refuses is not shown; the person sees an error notice with the validation error instead.
+
+`aquamarine.ui` has one builder for each kind in `KINDS`. The name is the kind in camel case: `text-field` is `ui.textField`, `back-button` is `ui.backButton`, `action-bar` is `ui.actionBar`, `date-field` is `ui.dateField`.
+
+| Kinds | Call | Same as |
+| --- | --- | --- |
+| `stack`, `row`, `columns`, `card`, `section`, `form` | `ui.stack(children, props)` or `ui.stack(props)` | `{ "stack": { ...props, "children": children } }` |
+| `heading`, `text` | `ui.text("Hello", props)` or `ui.text(props)` | `{ "text": { ...props, "text": "Hello" } }` |
+| Every other kind | `ui.button(props)` | `{ "button": { ...props } }` |
+
+A builder only makes the object. It checks nothing, and it adds no props of its own. A `null` or missing `props` is an empty object. Because the builders return plain objects, you can write the object by hand, or change the result before you return it.
+
+```js
+const ui = aquamarine.ui;
+
+aquamarine.widgets.register({
+  kind: "books",
+  name: "Books",
+  render() {
+    return ui.card([
+      ui.stat({ label: "Read", value: "12" }),
+      ui.form([ui.textField({ name: "title", label: "Title", required: true })],
+        { label: "Add a book", action: "add-book" })
+    ], { title: "This year" });
+  }
+});
+```
+
+The extension gets events back through the widget's or view's `action(name, data, ctx)`. `name` is the node's action id. `data` is the object of fields for a form submit and `{ value }` for any other event; `value` is the string in the [Events](#events) table. An action may return `{ go, toast }`. See the [extension API](api.md#trees-and-events).
+
+An extension's render is held to the kit limits above and to 200 KB of JSON.
+
+`ExtensionHost::show`, `replace` and `remove`, and `Slots`, are for the app. An extension does not call them. It reaches the screen only through the widgets, views and commands it registers, and the app decides where each one shows.
+
 ## Node kinds
 
 There are 33 kinds, in four groups.
@@ -678,11 +714,11 @@ If a field with `required: true` is empty (an empty string, no choice or no date
 
 ### Replacing a tree
 
-`ExtensionHost::show` returns a view number and `ExtensionHost::replace(view, tree)` swaps the tree and keeps the handler. Inputs start again from the values in the new tree, so the extension sends the tree back with updated values after an event if it wants to keep them. `remove(view)` clears the view.
+This is the app's side. An extension returns a new tree from `render`, and the app calls `replace` with it. `ExtensionHost::show` returns a view number and `ExtensionHost::replace(view, tree)` swaps the tree and keeps the handler. Inputs start again from the values in the new tree, so the extension sends the tree back with updated values after an event if it wants to keep them. `remove(view)` clears the view.
 
 ## Slots
 
-A slot is a place in the app where an extension adds something. Extensions register contributions with `Slots::register(extension_id, Contribution)`. There is no JSON format for contributions; the host registers them.
+A slot is a place in the app where an extension adds something. Extensions register contributions with `Slots::register(extension_id, Contribution)`. There is no JSON format for contributions; the host registers them. A JavaScript extension cannot register one directly.
 
 ```
 Contribution { slot, id, label, shortcut, tree }
