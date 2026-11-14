@@ -3,8 +3,9 @@
 //! save the moment they change as one folded preference write. The Theme
 //! tab holds the custom CSS fields and the Workspace tab the custom domains
 //! (`crate::publish::domains`); the other tabs' pages come with their own
-//! units. Tags and Integrations (connections and webhooks) are in the
-//! submodules; their changes go straight to the server.
+//! units. Tags and Integrations (connections, webhooks and, on the desktop,
+//! extensions) are in the submodules; their changes go straight to the
+//! server.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,6 +30,8 @@ mod ask_key;
 mod connections;
 mod data;
 mod devices;
+#[cfg(not(target_arch = "wasm32"))]
+mod extensions;
 mod folder;
 mod members;
 mod passkeys;
@@ -194,6 +197,8 @@ impl Settings {
         if integrations {
             connections::fill(&window, self.cx.store.clone(), self.cx.browser.clone());
             webhooks::fill(&window, self.cx.store.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            extensions::fill(&window, self.cx.store.clone());
         }
         if account {
             account_key::fill(&window, self.cx.store.clone(), self.cx.changed.clone());

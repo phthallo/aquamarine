@@ -87,6 +87,9 @@ pub struct FakeServer {
     pub saved: RefCell<Vec<Vec<u8>>>,
     /// The title of each dialog opened.
     pub dialogs: RefCell<Vec<String>>,
+    /// Web address to text, for reads outside the API such as an extension
+    /// index; any other address is unreachable.
+    pub web: HashMap<String, String>,
 }
 
 impl Browser for FakeServer {
@@ -346,6 +349,14 @@ impl Backend for FakeServer {
                     self.sync(&request)
                 }
             }
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn get(&self, url: &str) -> Reply {
+        let answer = match self.web.get(url) {
+            Some(text) => reply(200, text),
+            None => Err(Unreachable),
         };
         Box::pin(async move { answer })
     }

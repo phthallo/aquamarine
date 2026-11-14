@@ -86,6 +86,11 @@ impl Backend for FetchBackend {
         let http = HttpRequest::new(server, request);
         Box::pin(async move { fetch(http).await.map_err(|_| Unreachable) })
     }
+
+    fn get(&self, url: &str) -> Reply {
+        let http = HttpRequest::get(url);
+        Box::pin(async move { fetch(http).await.map_err(|_| Unreachable) })
+    }
 }
 
 async fn fetch(http: HttpRequest) -> Result<Response, JsValue> {

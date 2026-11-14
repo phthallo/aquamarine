@@ -18,6 +18,19 @@ pub type Reply = Pin<Box<dyn Future<Output = Result<Response, Unreachable>>>>;
 /// The core's `Transport` cannot be a trait object, so the app holds this.
 pub trait Backend {
     fn send(&self, server: &str, request: Request) -> Reply;
+
+    /// Reads `url` without credentials, such as an extension index.
+    fn get(&self, url: &str) -> Reply;
+}
+
+/// The text at `url`, or the error to show.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // Extensions run on the desktop only.
+pub(crate) async fn read(backend: &dyn Backend, url: &str) -> Result<String, String> {
+    match backend.get(url).await {
+        Ok(response) if response.status < 400 => Ok(response.body),
+        Ok(response) => Err(format!("{url} answered {}", response.status)),
+        Err(Unreachable) => Err(format!("Could not reach {url}")),
+    }
 }
 
 /// How long the server has to answer; choose-a-server.md gives 20 s.
@@ -33,6 +46,15 @@ pub(crate) struct HttpRequest {
 }
 
 impl HttpRequest {
+    pub(crate) fn get(url: &str) -> HttpRequest {
+        HttpRequest {
+            method: "GET",
+            url: url.to_string(),
+            headers: Vec::new(),
+            body: None,
+        }
+    }
+
     pub(crate) fn new(server: &str, request: Request) -> HttpRequest {
         let method = match request.method {
             Method::Get => "GET",

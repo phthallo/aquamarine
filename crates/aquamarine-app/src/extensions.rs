@@ -4,7 +4,7 @@
 //! renderer.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, mpsc};
@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use aquamarine_ext::{Bundle, Call, Error, Extension, Host, Size, View, WidgetContext};
 use aquamarine_kit::extension::{Event, ExtensionHost, Node};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::route::Route;
@@ -30,8 +31,10 @@ thread_local! {
 }
 
 pub(crate) struct Extensions {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     running: RefCell<Vec<Extension>>,
+    /// Extension id to why it did not start, since the last start.
+    failed: RefCell<HashMap<String, String>>,
     renderer: RefCell<Option<ExtensionHost>>,
     /// Per pane: what its extension widget was last asked to draw, and the
     /// renderer's view number once it has drawn.
@@ -48,6 +51,7 @@ impl Extensions {
         Extensions {
             dir,
             running: RefCell::default(),
+            failed: RefCell::default(),
             renderer: RefCell::default(),
             panes: RefCell::default(),
         }
@@ -67,29 +71,92 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     *state.extensions.renderer.borrow_mut() = Some(ExtensionHost::install(window));
 }
 
-/// Starts every installed extension; one that no longer loads is skipped.
+/// What turning an extension on in a workspace granted, kept on this
+/// device. The token itself is in the keychain under [`token_slot`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Grant {
+    /// The extension token's session, to revoke it.
+    pub session: String,
+    pub scopes: Vec<String>,
+}
+
+impl Grant {
+    /// The manifest asks for no more than this grant allows.
+    pub(crate) fn covers(&self, manifest: &aquamarine_ext::Manifest) -> bool {
+        manifest.scopes.iter().all(|s| self.scopes.contains(s))
+    }
+}
+
+pub(crate) fn token_slot(account: &str, id: &str) -> String {
+    format!("extension_token_{account}_{id}")
+}
+
+/// Where `settings.get` and `settings.set` keep an extension's settings.
+pub(crate) fn settings_key(account: &str, id: &str) -> String {
+    format!("ext_settings_{account}_{id}")
+}
+
+fn grants_key(account: &str) -> String {
+    format!("extensions_enabled_{account}")
+}
+
+/// The extensions turned on in the open workspace, by id.
+pub(crate) fn grants(state: &AppState) -> BTreeMap<String, Grant> {
+    state
+        .store()
+        .and_then(|s| s.account())
+        .and_then(|account| state.files.get(&grants_key(&account)))
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn set_grants(state: &AppState, grants: &BTreeMap<String, Grant>) -> Result<(), String> {
+    let account = state
+        .store()
+        .and_then(|s| s.account())
+        .ok_or("no workspace is open")?;
+    let text = serde_json::to_string(grants).map_err(|e| e.to_string())?;
+    state
+        .files
+        .set(&grants_key(&account), &text)
+        .map_err(|e| e.0)
+}
+
+/// Why `id` did not start, if it did not.
+pub(crate) fn failure(state: &AppState, id: &str) -> Option<String> {
+    state.extensions.failed.borrow().get(id).cloned()
+}
+
+/// The app, for the Extensions settings group.
+pub(crate) fn app() -> Option<Rc<AppState>> {
+    STATE.with(|s| s.borrow().upgrade())
+}
+
+/// Starts the installed extensions turned on in the open workspace whose
+/// manifests ask for no more than was granted; one that no longer loads is
+/// recorded as failed.
 pub(crate) fn start(state: &AppState) {
     stop(state);
-    let mut running = Vec::new();
+    state.extensions.failed.borrow_mut().clear();
+    let grants = grants(state);
     for bundle in aquamarine_ext::installed(&state.extensions.dir) {
-        let started = bundle.and_then(|b| {
-            let id = b.manifest.id.clone();
-            Extension::start(b, Arc::new(AppHost)).map_err(|e| (id, e))
-        });
-        match started {
-            Ok(extension) => {
-                extension.loaded(|result| {
-                    if let Err(e) = result {
-                        eprintln!("aquamarine: an extension failed to start: {e}");
-                    }
-                    later(crate::workspace::extensions_changed);
-                });
-                running.push(extension);
+        match bundle {
+            Ok(bundle) => {
+                let granted = grants.get(&bundle.manifest.id);
+                if granted.is_some_and(|g| g.covers(&bundle.manifest)) {
+                    run(state, bundle);
+                }
             }
-            Err((id, e)) => eprintln!("aquamarine: the extension {id} did not load: {e}"),
+            Err((id, e)) => {
+                eprintln!("aquamarine: the extension {id} did not load: {e}");
+                state
+                    .extensions
+                    .failed
+                    .borrow_mut()
+                    .insert(id, e.to_string());
+            }
         }
     }
-    *state.extensions.running.borrow_mut() = running;
 }
 
 /// Stops every extension and clears what they drew.
@@ -105,23 +172,50 @@ pub(crate) fn stop(state: &AppState) {
     }
 }
 
-/// Installs `bundle` and starts it, replacing a running copy.
-#[allow(dead_code)] // The Extensions settings tab (ST7) installs from the index.
-pub(crate) fn install(state: &AppState, bundle: Bundle) -> Result<(), Error> {
-    aquamarine_ext::install(&state.extensions.dir, &bundle)?;
+/// Starts `bundle`, replacing a running copy; one that fails to start or
+/// throws while loading is recorded as failed.
+pub(crate) fn run(state: &AppState, bundle: Bundle) {
     let id = bundle.manifest.id.clone();
-    let extension = Extension::start(bundle, Arc::new(AppHost))?;
-    extension.loaded(|_| later(crate::workspace::extensions_changed));
-    let mut running = state.extensions.running.borrow_mut();
-    running.retain(|e| {
+    halt(state, &id);
+    match Extension::start(bundle, Arc::new(AppHost)) {
+        Ok(extension) => {
+            let loaded = id.clone();
+            extension.loaded(move |result| {
+                later(move |state| {
+                    if let Err(e) = result {
+                        eprintln!("aquamarine: the extension {loaded} failed to start: {e}");
+                        state
+                            .extensions
+                            .failed
+                            .borrow_mut()
+                            .insert(loaded, e.to_string());
+                    }
+                    crate::workspace::extensions_changed(state);
+                });
+            });
+            state.extensions.running.borrow_mut().push(extension);
+        }
+        Err(e) => {
+            eprintln!("aquamarine: the extension {id} did not start: {e}");
+            state
+                .extensions
+                .failed
+                .borrow_mut()
+                .insert(id, e.to_string());
+        }
+    }
+}
+
+/// Stops `id` if it runs; its widgets show it is not running.
+pub(crate) fn halt(state: &AppState, id: &str) {
+    state.extensions.failed.borrow_mut().remove(id);
+    state.extensions.running.borrow_mut().retain(|e| {
         let keep = e.manifest().id != id;
         if !keep {
             e.stop();
         }
         keep
     });
-    running.push(extension);
-    Ok(())
 }
 
 /// The widgets running extensions offer, as tray kinds and names.
@@ -334,13 +428,7 @@ fn answer(state: &Rc<AppState>, call: Call) -> Result<Value, String> {
             .into_iter()
             .filter(|p| p.is_note() && !p.locked())
     };
-    let settings_key = || {
-        format!(
-            "ext_settings_{}_{}",
-            store.account().unwrap_or_default(),
-            call.extension
-        )
-    };
+    let settings_key = || settings_key(&store.account().unwrap_or_default(), &call.extension);
     match call.method.as_str() {
         "notes.list" => Ok(Value::Array(notes().map(|p| note(&p, false)).collect())),
         "notes.get" => {

@@ -21,6 +21,7 @@ mod settings_account;
 mod settings_account_key;
 mod settings_ai;
 mod settings_data;
+mod settings_extensions;
 mod settings_integrations;
 mod settings_theme;
 mod task_editor;

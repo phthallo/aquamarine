@@ -14,6 +14,7 @@ import { SettingsNote } from "../settings/note.slint";
 import { Tags } from "../settings/tags.slint";
 import { Connections } from "../settings/connections.slint";
 import { Webhooks } from "../settings/webhooks.slint";
+import { ExtensionsGroup, ExtensionsState } from "../settings/extensions.slint";
 import { MembersGroup } from "../settings/members.slint";
 import { PasskeysGroup } from "../settings/passkeys.slint";
 import { DevicesGroup } from "../settings/devices.slint";
@@ -197,6 +198,9 @@ export component Screen {
                         narrow: root.narrow;
                     }
                     if SettingsState.integrations: Webhooks {
+                        narrow: root.narrow;
+                    }
+                    if SettingsState.integrations && ExtensionsState.shown: ExtensionsGroup {
                         narrow: root.narrow;
                     }
                     if AskKeyState.shown: AskKey {

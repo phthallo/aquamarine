@@ -90,9 +90,18 @@ impl Default for Http {
 
 impl Backend for Http {
     fn send(&self, server: &str, request: Request) -> Reply {
+        self.run(HttpRequest::new(server, request))
+    }
+
+    fn get(&self, url: &str) -> Reply {
+        self.run(HttpRequest::get(url))
+    }
+}
+
+impl Http {
+    fn run(&self, http: HttpRequest) -> Reply {
         let (tx, rx) = futures_channel::oneshot::channel();
         let agent = self.agent.clone();
-        let http = HttpRequest::new(server, request);
         std::thread::spawn(move || {
             let _ = tx.send(send_blocking(&agent, http));
         });
