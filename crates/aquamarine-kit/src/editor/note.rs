@@ -150,7 +150,7 @@ impl NoteEditor {
     /// up, as it is once a window exists.
     pub fn new(source: &str, fonts: EditorFonts, history: SharedHistory) -> NoteEditor {
         let fcx = FontContext {
-            collection: slint::fontique_011::shared_collection(),
+            collection: slint::fontique_012::shared_collection(),
             source_cache: Default::default(),
         };
         NoteEditor::with_font_context(source, fonts, history, fcx)

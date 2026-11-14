@@ -3,7 +3,7 @@
 
 use parley::{
     Alignment, AlignmentOptions, FontContext, InlineBox, InlineBoxKind, Layout, LayoutContext,
-    PositionedLayoutItem, StyleProperty,
+    PositionedLayoutItem, StyleProperty, VerticalAlign,
 };
 
 use super::doc::{ItemKind, Para, Seg};
@@ -159,6 +159,8 @@ impl Shaper {
                 index,
                 width: w,
                 height: 0.0,
+                baseline: None,
+                vertical_align: VerticalAlign::BASELINE,
             });
         }
 
@@ -200,8 +202,8 @@ impl Shaper {
                 top: m.block_min_coord,
                 bottom: m.block_max_coord,
                 baseline: m.baseline,
-                ascent: m.ascent,
-                descent: m.descent,
+                ascent: m.baseline - m.content_block_min_coord,
+                descent: m.content_block_max_coord - m.baseline,
             });
             for item in line.items() {
                 if let PositionedLayoutItem::InlineBox(b) = item {
@@ -327,7 +329,7 @@ impl ParaLayout {
                 if text.trim().is_empty() {
                     continue;
                 }
-                let metrics = run.metrics();
+                let metrics = run.font_metrics();
                 runs.push(Run {
                     x: gr.offset(),
                     y: self.top + gr.baseline() - metrics.ascent,

@@ -1,14 +1,14 @@
 //! Picks the font family Slint draws with from a CSS-style font stack.
 
 use slint::SharedString;
-use slint::fontique_011::fontique::GenericFamily;
+use slint::fontique_012::fontique::GenericFamily;
 
 /// The first family in `stack` that is installed, as a name for Slint's
 /// `font-family`. A sans-serif generic gives the empty string, which is
 /// Slint's default font; serif and monospace generics give the family the
 /// system maps them to. Nothing installed also gives the default font.
 pub fn pick<'a>(stack: impl IntoIterator<Item = &'a str>) -> SharedString {
-    let mut collection = slint::fontique_011::shared_collection();
+    let mut collection = slint::fontique_012::shared_collection();
     for name in stack {
         let generic = match name {
             "sans-serif" | "system-ui" | "ui-sans-serif" => return SharedString::new(),

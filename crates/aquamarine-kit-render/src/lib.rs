@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use image::RgbImage;
-use slint::fontique_011::fontique;
+use slint::fontique_012::fontique;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{
     EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent,
@@ -294,7 +294,7 @@ impl Harness {
         .map_err(|e| Error::Platform(PlatformError::Other(e.to_string())))?;
         installed.set(true);
 
-        let mut collection = slint::fontique_011::shared_collection();
+        let mut collection = slint::fontique_012::shared_collection();
         let mut families = Vec::new();
         for data in [INTER.to_vec(), INTER_ITALIC.to_vec(), emoji] {
             let blob = fontique::Blob::new(Arc::new(data));

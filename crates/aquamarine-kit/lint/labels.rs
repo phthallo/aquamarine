@@ -9,14 +9,11 @@
 
 use i_slint_compiler::diagnostics::BuildDiagnostics;
 use i_slint_compiler::parser::{self, SyntaxKind, SyntaxNode};
+use i_slint_compiler::source_path::SourcePath;
 
 fn parse(source: &str, path: &str) -> SyntaxNode {
     let mut diag = BuildDiagnostics::default();
-    parser::parse(
-        source.to_string(),
-        Some(std::path::Path::new(path)),
-        &mut diag,
-    )
+    parser::parse(source.to_string(), Some(SourcePath::new(path)), &mut diag)
 }
 
 fn first_identifier(node: &SyntaxNode) -> Option<String> {
