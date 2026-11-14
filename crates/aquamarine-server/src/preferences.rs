@@ -139,7 +139,7 @@ fn cast(key: &str, value: Value) -> Value {
 }
 
 /// `ActiveModel::Type::Boolean#cast`, with nil as false.
-fn boolean(value: &Value) -> bool {
+pub(crate) fn boolean(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,

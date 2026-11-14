@@ -273,23 +273,35 @@ query string. The sealed check is in unit 20.
 
 ### Unit 9: Routines and runs
 
-Cases: `routines/show-and-index`, `routines/create`, `routines/update`,
-`routines/archive-restore-destroy`, `routines/runs`. Routines, steps and runs
-record changes. No webhook event is sent for them: `RoutineRun` is not in the
-broadcaster's list.
+Cases: `routines/create`, `routines/refused`, `routines/update`,
+`routines/edit-steps`, `routines/archive-restore-destroy`,
+`routines/show-and-index`, `routines/runs`, `routines/runs-finish`,
+`routines/predictions`, `routines/change-feed`. Routines, steps and runs
+record changes; step runs do not. Rails sends no webhook for them because
+`RoutineRun` is not in `ChangeBroadcaster::STREAMED`, so
+`routine_run.finished` never fires although webhooks can subscribe to it.
+That is a bug the Rust port fixes rather than copies.
 
-- [ ] GET /api/v1/routines
-- [ ] GET /api/v1/routines/:id
-- [ ] POST /api/v1/routines
-- [ ] PATCH /api/v1/routines/:id
-- [ ] DELETE /api/v1/routines/:id
-- [ ] POST /api/v1/routines/:id/archive
-- [ ] POST /api/v1/routines/:id/restore
-- [ ] POST /api/v1/routines/:routine_id/runs
-- [ ] GET /api/v1/routines/:routine_id/runs/:id
-- [ ] POST /api/v1/routines/:routine_id/runs/:id/advance
-- [ ] POST /api/v1/routines/:routine_id/runs/:id/defer
-- [ ] POST /api/v1/routines/:routine_id/runs/:id/abandon
+- [x] GET /api/v1/routines
+- [x] GET /api/v1/routines/:id
+- [x] POST /api/v1/routines
+- [x] PATCH /api/v1/routines/:id
+- [x] DELETE /api/v1/routines/:id
+- [x] POST /api/v1/routines/:id/archive
+- [x] POST /api/v1/routines/:id/restore
+- [x] POST /api/v1/routines/:routine_id/runs
+- [x] GET /api/v1/routines/:routine_id/runs/:id
+- [x] POST /api/v1/routines/:routine_id/runs/:id/advance
+- [x] POST /api/v1/routines/:routine_id/runs/:id/defer
+- [x] POST /api/v1/routines/:routine_id/runs/:id/abandon
+
+Side effects not yet ported:
+
+- `DeliverWebhookJob` for `routine_run.finished`, which Rails never sends.
+  The Rust webhook dispatch must send it whenever a run is saved as
+  finished: `advance` past the last step, or `advance` on a run with no
+  current step (Rails' `complete_current!` finishes any such run, even an
+  abandoned or finished one). Abandoning sends nothing.
 
 ### Unit 10: Calendar, focus sessions and notifications
 

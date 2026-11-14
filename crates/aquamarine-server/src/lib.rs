@@ -34,6 +34,7 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
+        .merge(routes::routines::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);

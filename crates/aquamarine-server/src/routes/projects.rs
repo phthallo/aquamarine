@@ -39,7 +39,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// `Project::COLORS` (`Tag::COLORS`).
-const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "rose", "violet"];
+pub(crate) const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
 const COLUMNS: &str = "id, name, color, keyword, page_id, position, archived_at, updated_at";
 
