@@ -317,9 +317,33 @@ impl FromRequestParts<AppState> for Visitor {
     }
 }
 
+/// `Authentication#resume_session` for the browser controllers under
+/// `ApplicationController`: `Some(user)` for a signed-in request, the user
+/// being `None` before the profile is set up. Only a plain bearer token is
+/// read: Rails' signed `session_token` cookie is not, and an aqm_ token is
+/// ignored there without being counted, as Rails does.
+pub(crate) async fn resume_browser(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<Option<User>>, ApiError> {
+    let token = parts
+        .headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|t| !t.is_empty() && !t.starts_with("aqm_"));
+    let Some(token) = token else { return Ok(None) };
+    let ip = remote_ip(parts).map(|ip| ip.to_string());
+    let Some(session) = resume(&state.pool, token, ip.as_deref()).await? else {
+        return Ok(None);
+    };
+    let (_, user) = identity_user(&state.pool, session.identity_id).await?;
+    Ok(Some(user))
+}
+
 /// A key-carrying token in a URL ends up in proxy and browser logs, so it is
 /// refused before it is checked.
-fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
+pub(crate) fn refuse_token_in_query(parts: &Parts) -> Result<(), ApiError> {
     if parts.uri.query().is_some_and(|q| q.contains("aqm_")) {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -637,9 +661,18 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
 
 /// `SecureRandom.urlsafe_base64(bytes)`, unpadded.
 pub fn random_urlsafe(bytes: usize) -> String {
-    let mut buf = vec![0u8; bytes];
-    getrandom::getrandom(&mut buf).expect("the system random source failed");
-    URL_SAFE_NO_PAD.encode(buf)
+    URL_SAFE_NO_PAD.encode(random_bytes(bytes))
+}
+
+/// `SecureRandom.hex(bytes)`.
+pub fn random_hex(bytes: usize) -> String {
+    hex(&random_bytes(bytes))
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    getrandom::getrandom(&mut bytes).expect("the system random source failed");
+    bytes
 }
 
 /// `request.get? || request.head?`.
@@ -651,6 +684,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+/// `ActiveSupport::SecurityUtils.secure_compare`: the lengths may differ
+/// visibly, the contents only in constant time.
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }

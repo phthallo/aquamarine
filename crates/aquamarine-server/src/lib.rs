@@ -68,11 +68,13 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .merge(routes::settings_devices::router())
         .merge(routes::extensions::router())
         .merge(routes::extension_records::router())
+        .merge(routes::connections::router())
         // Rails routes by method and path together, so a known path with
         // another method is a 404 too.
         .method_not_allowed_fallback(routes::not_found);
     Router::new()
         .route("/up", get(routes::health))
+        .merge(routes::integrations::router())
         .nest("/api/v1", api)
         .fallback(routes::not_found)
         // Method and path only: a query string can carry a token.

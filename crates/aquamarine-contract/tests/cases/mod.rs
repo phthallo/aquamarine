@@ -6,6 +6,7 @@ mod authenticator;
 mod calendar;
 mod extensions;
 mod focus;
+mod integrations;
 mod keys;
 mod pages;
 mod projects;
@@ -52,6 +53,7 @@ pub fn all() -> Vec<Case> {
         focus::CASES,
         extensions::CASES,
         settings::CASES,
+        integrations::CASES,
         ai::CASES,
         keys::CASES,
     ]

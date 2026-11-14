@@ -45,6 +45,11 @@ const SECRET_KEYS: &[&str] = &[
     "wrapped_key",
     "wrapped_signing_key",
     "recovery_check",
+    "secondary_token",
+    "channel_token",
+    "client_secret",
+    "signing_secret",
+    "verifier",
 ];
 
 pub struct Env {
@@ -308,6 +313,48 @@ impl Env {
                 with_headers(builder, &headers).send(&payload.unwrap_or_default()[..])
             }
         };
+        Self::answer(method, path, result)
+    }
+
+    /// A request outside `/api/v1` with only the given headers and a raw
+    /// body, as a browser or a provider sends it. Redirects are answered,
+    /// not followed.
+    pub fn call_out(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<Resp, String> {
+        let url = format!("{}{path}", self.base);
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let result = match (method, body) {
+            ("GET", _) => with_headers(self.agent.get(&url), &headers)
+                .config()
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .build()
+                .call(),
+            ("POST", body) => with_headers(self.agent.post(&url), &headers)
+                .config()
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .build()
+                .send(body.unwrap_or_default()),
+            (other, _) => return Err(format!("call_out does not send {other}")),
+        };
+        // The query can hold a token or an OAuth state.
+        Self::answer(method, path.split('?').next().unwrap_or(path), result)
+    }
+
+    fn answer(
+        method: &str,
+        path: &str,
+        result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<Resp, String> {
         let mut response = result.map_err(|e| format!("{method} {path}: {e}"))?;
         let status = response.status().as_u16();
         let headers = response

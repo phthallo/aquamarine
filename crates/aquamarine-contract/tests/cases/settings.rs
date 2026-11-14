@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::authenticator::{Authenticator, Ceremony};
-use super::{Case, case};
+use super::{Case, case, rust_only};
 
 pub const CASES: &[Case] = &[
     case("settings/devices", devices),
@@ -41,6 +41,15 @@ pub const CASES: &[Case] = &[
     case("settings/export-vault-zip", export_zip),
     case("settings/export-zip-refuses-sealed-pages", export_sealed),
     case("settings/connections", connections),
+    case(
+        "settings/connections-update-sync-and-destroy",
+        connection_lifecycle,
+    ),
+    case("settings/connections-create-refusals", connection_refusals),
+    rust_only(
+        "settings/connections-settings-must-be-an-object",
+        connection_settings_object,
+    ),
 ];
 
 fn devices(env: &Env) -> Outcome {
@@ -1007,4 +1016,83 @@ fn connections(env: &Env) -> Outcome {
         return Err(format!("todoist: {todoist:?}"));
     }
     Ok(())
+}
+
+fn connection_lifecycle(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Deleting a connection to a configured Todoist revokes its token at
+    // Todoist, so the case runs only without Todoist credentials.
+    let index = ws.get("/settings/connections")?;
+    if index.pluck("", "configured")[2] != json!(false) {
+        return Err("start the server without AQUAMARINE_TODOIST_* credentials".into());
+    }
+    let connection = env.insert(
+        sqlx::query("INSERT INTO connections (account_id, provider, settings, created_at, updated_at) VALUES ($1, 'todoist', '{\"team_name\": \"Kim\"}', now(), now()) RETURNING id")
+            .bind(ws.account_id),
+    )?;
+    env.exec(
+        sqlx::query("INSERT INTO sync_links (account_id, connection_id, record_type, record_id, external_id, created_at, updated_at) VALUES ($1, $2, 'Task', $3, 'todoist-1', now(), now())")
+            .bind(ws.account_id)
+            .bind(connection)
+            .bind(Uuid::new_v4()),
+    )?;
+    let updated = ws.put(
+        "/settings/connections/todoist",
+        json!({ "settings": { "push_tasks": "0", "calendar_id": "work", "team_name": "Bo" } }),
+    )?;
+    env.expect(&updated, "settings_connections_update")?;
+    updated.same("/connection/settings", json!({ "push_tasks": false }))?;
+    updated.same("/connection/team_name", json!("Kim"))?;
+    let stored = env.exec(
+        sqlx::query("SELECT 1 FROM connections WHERE id = $1 AND settings = '{\"team_name\": \"Kim\", \"push_tasks\": \"0\"}'::jsonb")
+            .bind(connection),
+    )?;
+    if stored != 1 {
+        return Err("only push_tasks should be merged into the stored settings".into());
+    }
+    ws.post("/settings/connections/todoist/sync", json!({}))?
+        .status(202)?;
+    ws.post("/settings/connections/slack/sync", json!({}))?
+        .status(404)?;
+    ws.delete("/settings/connections/todoist")?.status(204)?;
+    let left = env.exec(
+        sqlx::query("SELECT 1 FROM connections WHERE id = $1 UNION ALL SELECT 1 FROM sync_links WHERE connection_id = $1")
+            .bind(connection),
+    )?;
+    if left != 0 {
+        return Err("the connection and its sync links should be gone".into());
+    }
+    ws.delete("/settings/connections/todoist")?.status(404)
+}
+
+fn connection_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.post("/settings/connections", json!({}))?.status(400)?;
+    ws.post("/settings/connections", json!({ "provider": "github" }))?
+        .refused(422, "Unknown provider.")?;
+    ws.patch("/settings/connections/slack", json!({ "settings": {} }))?
+        .status(404)?;
+    let reader = ws.scoped(&["read:settings"])?;
+    env.call(
+        "POST",
+        "/settings/connections",
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "provider": "slack" })),
+    )?
+    .status(403)
+}
+
+/// Rails calls `permit` on a string and answers 500.
+fn connection_settings_object(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(
+        sqlx::query("INSERT INTO connections (account_id, provider, created_at, updated_at) VALUES ($1, 'todoist', now(), now())")
+            .bind(ws.account_id),
+    )?;
+    ws.patch(
+        "/settings/connections/todoist",
+        json!({ "settings": "push_tasks" }),
+    )?
+    .status(400)
 }

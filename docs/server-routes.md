@@ -640,25 +640,71 @@ none, see the uncovered list).
 
 ### Unit 17: Connections, provider OAuth and inbound webhooks
 
-Cases: `settings/connections` (index, refused create and update only).
-`POST /settings/connections` only returns a start URL. `sync` enqueues
-`Integrations::SyncJob`. `destroy` revokes the token with the provider
-(outbound). The provider callback exchanges the OAuth code with the provider
-and enqueues `Integrations::SyncJob`. Inbound webhooks verify a signature,
-store an `InboundEvent` and enqueue `Integrations::ProcessInboundEventJob`,
-which calls Todoist, Slack or Google. All inbound routes are out of API.
+Cases: `settings/connections`, `settings/connections-update-sync-and-destroy`,
+`settings/connections-create-refusals`,
+`settings/connections-settings-must-be-an-object` (Rust only),
+`integrations/oauth-start-and-callback`, `integrations/slack-events`,
+`integrations/slack-commands`, `integrations/google-notifications`,
+`integrations/todoist-webhooks-need-the-client-secret`.
 
-- [ ] GET /api/v1/settings/connections
-- [ ] POST /api/v1/settings/connections
-- [ ] PATCH /api/v1/settings/connections/:provider
-- [ ] DELETE /api/v1/settings/connections/:provider (outbound revoke)
-- [ ] POST /api/v1/settings/connections/:provider/sync (enqueues `Integrations::SyncJob`)
-- [ ] GET /integrations/:provider/start (out of API)
-- [ ] GET /integrations/:provider/callback (out of API; outbound code exchange, enqueues `Integrations::SyncJob`)
-- [ ] POST /integrations/slack/events (out of API; enqueues `Integrations::ProcessInboundEventJob`)
-- [ ] POST /integrations/slack/commands (out of API; enqueues the same job)
-- [ ] POST /integrations/google_calendar/notifications (out of API; enqueues the same job)
-- [ ] POST /integrations/todoist/webhooks (out of API; enqueues the same job)
+Run both servers with `AQUAMARINE_SLACK_CLIENT_ID=contract-slack-id`,
+`AQUAMARINE_SLACK_CLIENT_SECRET=contract-slack-secret` and
+`AQUAMARINE_SLACK_SIGNING_SECRET=contract-slack-signing-secret`, and without
+any `AQUAMARINE_TODOIST_*` or `AQUAMARINE_GOOGLE_*` credentials: deleting a
+connection to a configured Todoist revokes its token at Todoist. No case
+reaches a provider. The suite never deletes a Slack or Google connection,
+because those revoke even when the provider is not configured.
+
+- [x] GET /api/v1/settings/connections
+- [x] POST /api/v1/settings/connections
+- [x] PATCH /api/v1/settings/connections/:provider
+- [x] DELETE /api/v1/settings/connections/:provider (outbound revoke)
+- [x] POST /api/v1/settings/connections/:provider/sync (enqueues `Integrations::SyncJob`)
+- [x] GET /integrations/:provider/start (out of API)
+- [x] GET /integrations/:provider/callback (out of API; outbound code exchange, enqueues `Integrations::SyncJob`)
+- [x] POST /integrations/slack/events (out of API; enqueues `Integrations::ProcessInboundEventJob`)
+- [x] POST /integrations/slack/commands (out of API; enqueues the same job)
+- [x] POST /integrations/google_calendar/notifications (out of API; enqueues the same job)
+- [x] POST /integrations/todoist/webhooks (out of API; enqueues the same job)
+
+`routes/connections.rs` holds the provider list and the API routes.
+`routes/integrations.rs` holds the browser OAuth routes and the inbound
+webhooks, and `routes/integrations/oauth.rs` holds the authorize URL, the
+code exchange and revoke. These requests go through `outbound::agent` with
+no redirects. Tokens are stored through `encryption.rs`. Signatures are
+compared in constant time, as Rails compares them.
+
+Deferred side effects:
+
+- `Integrations::SyncJob` after `sync` and after a connected callback.
+- `Integrations::ProcessInboundEventJob`: inbound rows stay unprocessed.
+- Token refresh before the jobs call a provider.
+
+Not covered by a case (they would call a provider):
+
+- The successful code exchange for each provider.
+- Revoke for Slack, Google, and a configured Todoist.
+- A signed Todoist delivery. A unit test checks its signature.
+
+Differences from Rails:
+
+- The browser routes accept only a plain bearer token. Rails' signed
+  `session_token` cookie belongs to unit 21. Flash messages are not set, and
+  `allow_browser` is not applied.
+- The pending OAuth attempt (state, PKCE verifier, workspace, user) lives in
+  server memory behind an `aquamarine_oauth` cookie, for an hour, not in the
+  Rails session. A restart drops attempts in flight. The callback also checks
+  that the user who started the attempt is the one finishing it.
+- The start token is signed with a key made at process start, not
+  `secret_key_base`, so a restart voids unused start URLs (they last 10
+  minutes). The start URL uses the configured origin, not the request host.
+- A provider that cannot be reached during the callback redirects to the
+  app. Rails answers 500.
+- A `settings` value that is not an object answers 400. Rails answers 500.
+- A Slack event body that is JSON but not an object answers 400. Rails
+  answers 500 for an array and stores other values.
+- A provider answer whose content type is not JSON reads as empty. The
+  outcome is the same as in Rails: no `access_token`, so connecting fails.
 
 ### Unit 18: Identity key and collection keys (crypto)
 
