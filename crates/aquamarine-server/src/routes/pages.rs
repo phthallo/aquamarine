@@ -26,6 +26,7 @@ use crate::params::{self, Params};
 use crate::webhooks::Events;
 use crate::{ApiError, AppState, site, tags, time};
 
+pub(crate) mod publications;
 mod text;
 pub mod vault;
 mod yaml;
@@ -50,6 +51,7 @@ pub fn router() -> Router<AppState> {
         .route("/pages/{id}/restore", post(restore))
         .route("/pages/{id}/favorite", post(favorite))
         .route("/pages/{id}/duplicate", post(duplicate))
+        .merge(publications::router())
 }
 
 const KINDS: &[&str] = &["page", "folder", "section"];
@@ -207,7 +209,10 @@ impl PublicationRow {
     }
 }
 
-fn live(taken_down_at: Option<NaiveDateTime>, expires_at: Option<NaiveDateTime>) -> bool {
+pub(crate) fn live(
+    taken_down_at: Option<NaiveDateTime>,
+    expires_at: Option<NaiveDateTime>,
+) -> bool {
     taken_down_at.is_none() && expires_at.is_none_or(|at| at > time::now())
 }
 
@@ -725,7 +730,7 @@ pub(crate) async fn webhook_record(
 // ---------------------------------------------------------------------------
 // Routes
 
-fn json_response(status: StatusCode, value: Value) -> Response {
+pub(crate) fn json_response(status: StatusCode, value: Value) -> Response {
     (status, axum::Json(value)).into_response()
 }
 

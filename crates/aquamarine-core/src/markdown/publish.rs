@@ -53,6 +53,18 @@ pub fn view(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
     })
 }
 
+/// The wikilinks the publish check lists (`Publication.check`): those in
+/// `text` outside the code publishing keeps.
+pub fn checked_links(text: &str) -> Vec<WikiLink> {
+    super::wikilinks_outside(text, &super::code_ranges(text, false, Kept::Published))
+}
+
+/// Whether a link title names a file other than a note
+/// (`Publication::FILE`).
+pub fn names_file(title: &str) -> bool {
+    file_extension(title).is_some()
+}
+
 /// HTML for visitors: [`view`] rendered.
 pub fn render(snapshot: &str, resolve: impl Fn(&WikiLink) -> Target) -> String {
     render_html(&view(snapshot, resolve), &RenderOptions::default())

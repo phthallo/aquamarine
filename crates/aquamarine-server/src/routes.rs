@@ -22,6 +22,7 @@ pub mod notifications;
 pub mod onboarding;
 pub mod pages;
 pub mod projects;
+pub mod publishing_domains;
 mod records;
 pub mod routines;
 pub mod sessions;

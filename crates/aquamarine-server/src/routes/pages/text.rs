@@ -64,6 +64,11 @@ pub fn has_frontmatter(body: &str) -> bool {
     FRONTMATTER.is_match(body)
 }
 
+/// `body.sub(Page::FRONTMATTER, "")`.
+pub fn without_frontmatter(body: &str) -> &str {
+    FRONTMATTER.find(body).map_or(body, |m| &body[m.end()..])
+}
+
 /// `Page#inline_tag_names`: `#tag` outside code, after the frontmatter.
 pub fn inline_tag_names(body: &str) -> Vec<String> {
     let after = match FRONTMATTER.find(body) {

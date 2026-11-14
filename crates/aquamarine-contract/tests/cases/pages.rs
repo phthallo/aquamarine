@@ -1,7 +1,7 @@
-//! /pages, publications and publishing domains, for plain pages. Sealed
-//! pages need the end-to-end encryption cases, which are not ported yet
-//! (docs/server-routes.md).
-use aquamarine_contract::{Env, Outcome, Workspace};
+//! /pages, publications and publishing domains. Sealed pages are covered
+//! only where a request needs no key: publishing one from the title and body
+//! its app sends.
+use aquamarine_contract::{Body, Env, Outcome, Workspace};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -35,6 +35,13 @@ pub const CASES: &[Case] = &[
     case("pages/publication-unpublish", unpublish),
     case("pages/publishing-domains", domains),
     case("pages/publishing-domain-check", domain_check),
+    case("pages/publication-refused", publication_refused),
+    case("pages/publication-slug-and-settings", publication_settings),
+    case("pages/publication-unpublish-linked", unpublish_linked),
+    case("pages/publication-check-reasons", check_reasons),
+    case("pages/publication-sealed", publication_sealed),
+    case("pages/publishing-domain-refused", domains_refused),
+    case("pages/publishing-domain-moves", domain_moves),
 ];
 
 fn ideas(ws: &Workspace) -> Result<String, String> {
@@ -512,4 +519,471 @@ fn domain_check(env: &Env) -> Outcome {
     let resp = ws.post(&format!("/publishing_domains/{id}/check"), json!({}))?;
     env.expect(&resp, "publishing_domains_check")?;
     resp.same("/status", json!("pending"))
+}
+
+fn suffix() -> String {
+    Uuid::new_v4().simple().to_string()[..10].to_string()
+}
+
+fn page_changes(ws: &Workspace, page: &str) -> Result<u64, String> {
+    ws.env.exec(
+        sqlx::query(
+            "SELECT 1 FROM changes WHERE account_id = $1 AND record_type = 'Page' \
+             AND record_id = $2::uuid",
+        )
+        .bind(ws.account_id)
+        .bind(page.to_string()),
+    )
+}
+
+/// What cannot be published, and who cannot publish.
+fn publication_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    ws.get(&format!("/pages/{}/publication", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+    ws.get(&path)?.refused(404, "not found")?;
+    ws.patch(&path, json!({ "display": { "badge": false } }))?
+        .refused(404, "not found")?;
+    ws.delete(&path)?.refused(404, "not found")?;
+
+    let folder = ws.create("/pages", json!({ "title": "Journal", "kind": "folder" }))?;
+    ws.put(
+        &format!("/pages/{folder}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "Only pages can be published.")?;
+    let archived = ws.create("/pages", json!({ "title": "Old", "body": "Gone" }))?;
+    ws.made("POST", &format!("/pages/{archived}/archive"), json!({}))?;
+    ws.put(
+        &format!("/pages/{archived}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "Restore the page from the trash before publishing it.")?;
+    let copy = ws.create("/pages", json!({ "title": "Ideas (conflict copy)" }))?;
+    ws.put(
+        &format!("/pages/{copy}/publication"),
+        json!({ "confirm": true }),
+    )?
+    .refused(422, "A conflict copy cannot be published.")?;
+
+    ws.put(&path, json!({ "confirm": true, "password": "abc" }))?
+        .refused(422, "Password is too short (minimum is 4 characters)")?;
+    ws.put(&path, json!({ "confirm": true, "slug": "API" }))?
+        .refused(422, "Slug is reserved")?;
+    ws.put(
+        &path,
+        json!({ "confirm": true, "expires_at": "2020-01-01" }),
+    )?
+    .refused(422, "Expires at must be in the future")?;
+    ws.put(
+        &path,
+        json!({ "confirm": true, "domain_id": Uuid::new_v4().to_string() }),
+    )?
+    .refused(404, "not found")?;
+    // A refused publish leaves nothing behind.
+    ws.get(&path)?.refused(404, "not found")?;
+
+    let reader = ws.scoped(&["read:notes"])?;
+    env.call(
+        "PUT",
+        &path,
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "confirm": true })),
+    )?
+    .refused(403, "scope publish:notes required")?;
+    env.call("GET", &path, Some(&reader), Some(&ws.account()), Body::None)?
+        .refused(404, "not found")?;
+
+    let other = env.workspace()?;
+    other
+        .put(&path, json!({ "confirm": true }))?
+        .refused(404, "not found")
+}
+
+/// A custom slug, the display and access settings, and their refusals.
+fn publication_settings(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let a = ideas(&ws)?;
+    let b = ws.create("/pages", json!({ "title": "Beans", "body": "Sprouts" }))?;
+    let path = format!("/pages/{a}/publication");
+    let slug = format!("garden-{}", suffix());
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "slug": format!("  {}  ", slug.to_uppercase()),
+                "display": { "badge": "0", "outline": [1], "colour": true } }),
+    )?;
+    env.expect(&published, "publication_publish")?;
+    published.same("/slug", json!(slug))?;
+    published.same("/path", json!(format!("/p/{slug}")))?;
+    published.same("/display/badge", json!(false))?;
+    published.same("/display/outline", json!(true))?;
+    published.same("/display/colour", Value::Null)?;
+    published.same("/author_name", json!("Kim"))?;
+    published.same("/password", json!(false))?;
+    published.same("/stale", json!(false))?;
+
+    let other = format!("/pages/{b}/publication");
+    ws.put(&other, json!({ "confirm": true, "slug": slug }))?
+        .refused(422, "Slug is already taken")?;
+    let renamed = format!("beans-{}", suffix());
+    let moved = ws.patch(&path, json!({ "slug": renamed }))?;
+    env.expect(&moved, "publication_update")?;
+    moved.same("/path", json!(format!("/p/{renamed}")))?;
+    // The old slug stays with the page it named.
+    ws.put(&other, json!({ "confirm": true, "slug": slug }))?
+        .refused(422, "Slug is already taken")?;
+
+    ws.patch(&path, json!({ "slug": "ab" }))?
+        .refused(422, "Slug is too short (minimum is 3 characters)")?;
+    ws.patch(&path, json!({ "slug": "a_b" }))?
+        .refused(422, "Slug is invalid")?;
+    ws.patch(&path, json!({ "password": "x".repeat(73) }))?
+        .refused(422, "Password is too long (maximum is 72 characters)")?;
+    ws.patch(&path, json!({ "expires_at": "2020-01-01T00:00:00Z" }))?
+        .refused(422, "Expires at must be in the future")?;
+    ws.patch(&path, json!({ "domain_id": Uuid::new_v4().to_string() }))?
+        .refused(404, "not found")?;
+
+    let locked = ws.patch(&path, json!({ "password": "garden", "domain_id": "" }))?;
+    locked.same("/password", json!(true))?;
+    locked.same("/domain_id", Value::Null)?;
+    let expires = format!("{}T12:00:00Z", today() + chrono::Days::new(10));
+    let opened = ws.patch(&path, json!({ "password": "", "expires_at": expires }))?;
+    opened.same("/password", json!(false))?;
+    opened.same("/live", json!(true))?;
+    let cleared = ws.patch(&path, json!({ "expires_at": "" }))?;
+    cleared.same("/expires_at", Value::Null)?;
+    cleared.same("/slug", json!(renamed))?;
+
+    let page = ws.get(&format!("/pages/{a}"))?;
+    page.same("/publication/path", json!(format!("/p/{renamed}")))?;
+    page.same("/publication/live", json!(true))
+}
+
+/// Taking down a page other live pages link to needs `confirm_takedown`;
+/// republishing keeps the slug.
+fn unpublish_linked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let id = publish_ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let slug = ws.get(&path)?.at("/slug").clone();
+    let diary = ws.create(
+        "/pages",
+        json!({ "title": "Diary", "body": "Met [[Ideas]]" }),
+    )?;
+    // Every link leads to a live page, so nothing needs confirming.
+    ws.put(&format!("/pages/{diary}/publication"), json!({}))?
+        .status(200)?;
+
+    let refused = ws.delete(&path)?;
+    refused.refused(409, "This takes a published page offline.")?;
+    refused.same("/publications/0/title", json!("Ideas"))?;
+    refused.same("/linked_from/0/title", json!("Diary"))?;
+    refused.same(
+        "/linked_from/0/path",
+        json!(
+            ws.get(&format!("/pages/{diary}/publication"))?
+                .at("/path")
+                .clone()
+        ),
+    )?;
+    let down = ws.delete_with(&path, json!({ "confirm_takedown": "1" }))?;
+    env.expect(&down, "publication_unpublish")?;
+    down.same("/live", json!(false))?;
+    down.same("/takedown_reason", json!("unpublished"))?;
+    let again = ws.delete(&path)?;
+    again.same("/taken_down_at", down.at("/taken_down_at").clone())?;
+
+    ws.get(&format!("/pages/{diary}/publication/check"))?.same(
+        "/items",
+        json!([{ "kind": "link", "title": "Ideas", "reason": "taken_down", "blocking": true }]),
+    )?;
+    let back = ws.put(&path, json!({ "confirm": true }))?;
+    back.same("/live", json!(true))?;
+    back.same("/slug", slug)?;
+    back.same("/takedown_reason", Value::Null)?;
+    let logged = page_changes(&ws, &id)?;
+    if logged != 4 {
+        return Err(format!(
+            "create, publish, unpublish and republish logged {logged} page changes"
+        ));
+    }
+    Ok(())
+}
+
+/// Every reason the check gives, in the order the links come.
+fn check_reasons(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    publish_ideas(&ws)?;
+    ws.create("/pages", json!({ "title": "Private" }))?;
+    let archived = ws.create("/pages", json!({ "title": "Archived" }))?;
+    ws.made("POST", &format!("/pages/{archived}/archive"), json!({}))?;
+    let publish = |title: &str, settings: Value| -> Result<String, String> {
+        let id = ws.create("/pages", json!({ "title": title, "body": "Text" }))?;
+        let mut body = json!({ "confirm": true });
+        body.as_object_mut()
+            .expect("an object")
+            .extend(settings.as_object().cloned().unwrap_or_default());
+        ws.made("PUT", &format!("/pages/{id}/publication"), body)?;
+        Ok(id)
+    };
+    publish("Locked", json!({ "password": "garden" }))?;
+    let expires = format!("{}", today() + chrono::Days::new(30));
+    publish("Expiring", json!({ "expires_at": expires }))?;
+    let down = publish("Down", json!({}))?;
+    ws.made(
+        "DELETE",
+        &format!("/pages/{down}/publication"),
+        json!({ "confirm_takedown": true }),
+    )?;
+    let expired = publish("Expired", json!({}))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE publications SET expires_at = now() - interval '1 day' \
+             WHERE page_id = $1::uuid",
+        )
+        .bind(expired),
+    )?;
+    let body = "---\ntags: [reading]\nmood: calm\n---\n\
+                [[Ideas]] [[Private]] [[ Archived ]] [[Locked#Top]] [[Expiring]] [[Down]] \
+                [[Expired]] [[Ghost]] ![[photo.png]] ![[Ghost]] [[Reading list]] [[Private]] \
+                [[Private|again]] %% [[Hidden]] %%\n\n```\n[[In code]]\n```\n";
+    let id = ws.create("/pages", json!({ "title": "Reading list", "body": body }))?;
+    let link = |kind: &str, title: &str, reason: &str| json!({ "kind": kind, "title": title, "reason": reason, "blocking": reason != "password" });
+    let items = json!([
+        link("link", "Private", "private"),
+        link("link", "Archived", "archived"),
+        link("link", "Locked", "password"),
+        link("link", "Expiring", "expires_first"),
+        link("link", "Down", "taken_down"),
+        link("link", "Expired", "expired"),
+        link("link", "Ghost", "missing"),
+        link("embed", "photo.png", "file"),
+        link("embed", "Ghost", "missing"),
+        link("link", "Private", "private"),
+    ]);
+    let path = format!("/pages/{id}/publication");
+    let checked = ws.get(&format!("{path}/check"))?;
+    env.expect(&checked, "publication_check")?;
+    checked.same("/items", items.clone())?;
+    let refused = ws.put(&path, json!({ "confirm": "false" }))?;
+    env.expect(&refused, "publication_publish_conflict")?;
+    refused.same("/items", items.clone())?;
+    ws.get(&path)?.refused(404, "not found")?;
+
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "display": { "properties": true } }),
+    )?;
+    published.same("/display/properties", json!(true))?;
+    let mut with_properties = items.as_array().cloned().unwrap_or_default();
+    with_properties.push(json!({ "kind": "properties", "title": "tags, mood", "reason": "shown", "blocking": false }));
+    ws.post(&format!("{path}/check"), json!({}))?
+        .same("/items", Value::Array(with_properties))
+}
+
+/// A sealed page publishes from the title and body its app sends; the
+/// check resolves links with the targets it sends.
+fn publication_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let ideas = ideas(&ws)?;
+    let sealed = env.insert(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, body, kind, ciphertext, key_version, \
+             created_at, updated_at) \
+             VALUES ($1, '', '', 'page', 'c2VhbGVk', 1, now(), now()) RETURNING id",
+        )
+        .bind(ws.account_id),
+    )?;
+    let path = format!("/pages/{sealed}/publication");
+    let unsent = ws.get(&format!("{path}/check"))?;
+    unsent.refused(
+        403,
+        "this page is end-to-end encrypted; send the title and body to publish it",
+    )?;
+    unsent.same("/locked", json!(true))?;
+    let sent = json!({
+        "title": "Secret plans",
+        "body": "See [[Ideas]] and [[Ghost]] and [[Self]]",
+        "link_targets": { "IDEAS": ideas, "ghost": "nope", "self": sealed.to_string() },
+    });
+    ws.post(&format!("{path}/check"), sent.clone())?.same(
+        "/items",
+        json!([
+            { "kind": "link", "title": "Ideas", "reason": "private", "blocking": true },
+            { "kind": "link", "title": "Ghost", "reason": "missing", "blocking": true },
+        ]),
+    )?;
+    let scoped = ws.scoped(&["read:notes", "publish:notes"])?;
+    env.call(
+        "POST",
+        &format!("{path}/check"),
+        Some(&scoped),
+        Some(&ws.account()),
+        Body::Json(&sent),
+    )?
+    .refused(
+        403,
+        "this page is end-to-end encrypted; publish it from the app",
+    )?;
+    ws.put(
+        &path,
+        json!({ "title": "Secret plans", "body": "", "confirm": true }),
+    )?
+    .refused(403, "this page is end-to-end encrypted")?;
+    ws.put(&path, json!({ "body": "Text", "confirm": true }))?
+        .refused(
+            403,
+            "this page is end-to-end encrypted; send the title and body to publish it",
+        )?;
+
+    let mut publish = sent.clone();
+    publish["confirm"] = json!(true);
+    let published = ws.put(&path, publish)?;
+    published.same("/live", json!(true))?;
+    published.same("/stale", json!(false))?;
+    let slug = published
+        .at("/slug")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if !slug.starts_with("secret-plans-") {
+        return Err(format!("sealed page published as {slug}"));
+    }
+    ws.get(&path)?.same("/stale", json!(false))?;
+    ws.patch(&path, json!({ "display": { "badge": false } }))?
+        .same("/display/badge", json!(false))
+}
+
+/// Hosts that cannot be added, and other workspaces' domains.
+fn domains_refused(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    // Rails in the test environment renders its debug page for these.
+    ws.post("/publishing_domains", json!({}))?.status(400)?;
+    ws.post("/publishing_domains", json!({ "host": " " }))?
+        .status(400)?;
+    ws.post("/publishing_domains", json!({ "host": "not a domain" }))?
+        .refused(422, "Host is not a domain name")?;
+    ws.post("/publishing_domains", json!({ "host": "notes.localhost" }))?
+        .refused(422, "Host is this app's own address")?;
+    let host = host();
+    let created = ws.post(
+        "/publishing_domains",
+        json!({ "host": format!(" {}. ", host.to_uppercase()) }),
+    )?;
+    created.status(201)?;
+    created.same("/host", json!(host))?;
+    created.same("/records/0/name", json!(host))?;
+    created.same("/records/1/name", json!(format!("_aquamarine.{host}")))?;
+    ws.post("/publishing_domains", json!({ "host": host }))?
+        .refused(422, "Host is already added")?;
+
+    let id = aquamarine_contract::id_of(&created.body)?;
+    let reader = ws.scoped(&["read:notes"])?;
+    env.call(
+        "POST",
+        "/publishing_domains",
+        Some(&reader),
+        Some(&ws.account()),
+        Body::Json(&json!({ "host": "other.example.org" })),
+    )?
+    .refused(403, "scope publish:notes required")?;
+    env.call(
+        "GET",
+        &format!("/publishing_domains/{id}"),
+        Some(&reader),
+        Some(&ws.account()),
+        Body::None,
+    )?
+    .status(200)?;
+
+    let other = env.workspace()?;
+    other
+        .get(&format!("/publishing_domains/{id}"))?
+        .refused(404, "not found")?;
+    other
+        .post(&format!("/publishing_domains/{id}/check"), json!({}))?
+        .refused(404, "not found")?;
+    other
+        .delete_with(
+            &format!("/publishing_domains/{id}"),
+            json!({ "confirm": true }),
+        )?
+        .refused(404, "not found")?;
+    // Another workspace may add the same host while neither is verified.
+    other
+        .post("/publishing_domains", json!({ "host": host }))?
+        .status(201)?;
+    ws.get("/publishing_domains/nope")?
+        .refused(404, "not found")
+}
+
+/// A page on a verified domain, and the domain's removal moving it to the
+/// main address. The domain is verified in the database, since no DNS
+/// record can be made for the suite.
+fn domain_moves(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let host = host();
+    let domain = env.insert(
+        sqlx::query(
+            "INSERT INTO publishing_domains (account_id, host, token, status, verified_at, \
+             created_at, updated_at) \
+             VALUES ($1, $2, 'aquamarine-verify=seeded', 'verified', now(), now(), now()) \
+             RETURNING id",
+        )
+        .bind(ws.account_id)
+        .bind(host.clone()),
+    )?;
+    let id = ideas(&ws)?;
+    let path = format!("/pages/{id}/publication");
+    let published = ws.put(
+        &path,
+        json!({ "confirm": true, "domain_id": domain.to_string() }),
+    )?;
+    published.same("/domain", json!(host))?;
+    published.same("/domain_id", json!(domain.to_string()))?;
+    let slug = published
+        .at("/slug")
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    published.same("/path", json!(format!("/{slug}")))?;
+
+    let shown = ws.get(&format!("/publishing_domains/{domain}"))?;
+    env.expect(&shown, "publishing_domains_show")?;
+    shown.same(
+        "/publications",
+        json!([{ "title": "Ideas", "path": format!("/{slug}"), "live": true }]),
+    )?;
+    let checked = ws.post(&format!("/publishing_domains/{domain}/check"), json!({}))?;
+    checked.same("/status", json!("verified"))?;
+    checked.same("/checked_at", Value::Null)?;
+
+    let refused = ws.delete(&format!("/publishing_domains/{domain}"))?;
+    refused.refused(409, "This moves a published page to the main address.")?;
+    refused.same("/publications/0/path", json!(format!("/{slug}")))?;
+    refused.same("/linked_from", json!([]))?;
+    let gone = ws.delete_with(
+        &format!("/publishing_domains/{domain}"),
+        json!({ "confirm": "true" }),
+    )?;
+    env.expect(&gone, "publishing_domains_destroy")?;
+    gone.same("/moved/0/title", json!("Ideas"))?;
+    gone.same("/moved/0/path", json!(format!("/p/{slug}")))?;
+    let moved = ws.get(&path)?;
+    moved.same("/domain", Value::Null)?;
+    moved.same("/path", json!(format!("/p/{slug}")))?;
+    moved.same("/live", json!(true))?;
+    ws.get(&format!("/publishing_domains/{domain}"))?
+        .refused(404, "not found")?;
+    let logged = page_changes(&ws, &id)?;
+    if logged != 3 {
+        return Err(format!(
+            "create, publish and the move logged {logged} page changes"
+        ));
+    }
+    Ok(())
 }

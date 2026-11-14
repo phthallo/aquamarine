@@ -625,46 +625,11 @@ fn require_scope<C: Controller>(session: &Session, method: &Method) -> Result<()
     }
 }
 
-/// `SecureRandom.base58(len)`, as `has_secure_token` makes tokens.
-pub fn random_base58(len: usize) -> String {
-    random_from(
-        b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz",
-        len,
-    )
-}
-
-/// `SecureRandom.alphanumeric(len)`.
-pub fn random_alphanumeric(len: usize) -> String {
-    random_from(
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-        len,
-    )
-}
-
 /// `SecureRandom.urlsafe_base64(bytes)`, unpadded.
 pub fn random_urlsafe(bytes: usize) -> String {
-    URL_SAFE_NO_PAD.encode(random_bytes(bytes))
-}
-
-fn random_bytes(len: usize) -> Vec<u8> {
-    let mut bytes = vec![0u8; len];
-    getrandom::getrandom(&mut bytes).expect("the system random source failed");
-    bytes
-}
-
-/// Uniform picks from `alphabet`: bytes past the last whole multiple of its
-/// length are drawn again.
-fn random_from(alphabet: &[u8], len: usize) -> String {
-    let limit = 256 - 256 % alphabet.len();
-    let mut out = String::with_capacity(len);
-    while out.len() < len {
-        for byte in random_bytes(len) {
-            if usize::from(byte) < limit && out.len() < len {
-                out.push(char::from(alphabet[usize::from(byte) % alphabet.len()]));
-            }
-        }
-    }
-    out
+    let mut buf = vec![0u8; bytes];
+    getrandom::getrandom(&mut buf).expect("the system random source failed");
+    URL_SAFE_NO_PAD.encode(buf)
 }
 
 fn hex(bytes: &[u8]) -> String {

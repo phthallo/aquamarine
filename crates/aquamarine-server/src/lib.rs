@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 
 pub mod auth;
 mod changes;
+mod dns;
 mod encryption;
 mod error;
 mod outbound;
@@ -42,6 +43,7 @@ pub fn app(pool: PgPool) -> Router {
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
+        .merge(routes::publishing_domains::router())
         .merge(routes::routines::router())
         .merge(routes::settings_tags::router())
         .merge(routes::settings_webhooks::router())

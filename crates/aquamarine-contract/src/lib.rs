@@ -591,7 +591,10 @@ fn redact(value: &Value) -> Value {
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(k, v)| {
-                    let hidden = SECRET_KEYS.contains(&k.as_str()) && v.is_string();
+                    // A publishing domain's token is under `value`.
+                    let hidden = (SECRET_KEYS.contains(&k.as_str()) && v.is_string())
+                        || v.as_str()
+                            .is_some_and(|s| s.starts_with("aquamarine-verify="));
                     (
                         k.clone(),
                         if hidden { json!("[hidden]") } else { redact(v) },

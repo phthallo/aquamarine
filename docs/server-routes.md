@@ -299,26 +299,34 @@ variants are in unit 20: until then a request carrying `ciphertext` answers
 
 Cases: `pages/publication-check`, `pages/publication-publish-show-update`,
 `pages/publication-unpublish`, `pages/publication-conflict`,
-`pages/publishing-domains`, `pages/publishing-domain-check`. A publication
-change calls `announce_change` on its page, which records a change and can
+`pages/publishing-domains`, `pages/publishing-domain-check`,
+`pages/publication-refused`, `pages/publication-slug-and-settings`,
+`pages/publication-unpublish-linked`, `pages/publication-check-reasons`,
+`pages/publication-sealed`, `pages/publishing-domain-refused`,
+`pages/publishing-domain-moves`. A publication change calls
+`announce_change` on its page, which records a change and can
 enqueue `DeliverWebhookJob`. Creating a domain enqueues
 `CheckPublishingDomainJob`, which looks up a TXT record with `Resolv::DNS` and
 reschedules itself until the domain is verified or a week has passed.
 `POST .../check` runs the same DNS lookup inside the request. The `POST` check
 for a publication exists because an encrypted page body is too long for a
-query string. The sealed check is in unit 20.
+query string. The sealed check is in unit 20; the Rust server already
+handles the sealed publish and check paths. It runs the domain check schedule
+as an in-process task, so a restart drops it until the next manual check.
+The suite cannot make DNS records, so it never sees a domain verify by
+lookup: `pages/publishing-domain-moves` marks one verified in the database.
 
-- [ ] GET /api/v1/pages/:page_id/publication
-- [ ] PUT /api/v1/pages/:page_id/publication
-- [ ] PATCH /api/v1/pages/:page_id/publication
-- [ ] DELETE /api/v1/pages/:page_id/publication
-- [ ] GET /api/v1/pages/:page_id/publication/check
-- [ ] POST /api/v1/pages/:page_id/publication/check
-- [ ] GET /api/v1/publishing_domains
-- [ ] GET /api/v1/publishing_domains/:id
-- [ ] POST /api/v1/publishing_domains
-- [ ] DELETE /api/v1/publishing_domains/:id
-- [ ] POST /api/v1/publishing_domains/:id/check
+- [x] GET /api/v1/pages/:page_id/publication
+- [x] PUT /api/v1/pages/:page_id/publication
+- [x] PATCH /api/v1/pages/:page_id/publication
+- [x] DELETE /api/v1/pages/:page_id/publication
+- [x] GET /api/v1/pages/:page_id/publication/check
+- [x] POST /api/v1/pages/:page_id/publication/check
+- [x] GET /api/v1/publishing_domains
+- [x] GET /api/v1/publishing_domains/:id
+- [x] POST /api/v1/publishing_domains
+- [x] DELETE /api/v1/publishing_domains/:id
+- [x] POST /api/v1/publishing_domains/:id/check
 
 ### Unit 9: Routines and runs
 

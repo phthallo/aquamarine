@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::auth::{self, Controller, Rule, Signed, Visitor};
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, time};
+use crate::{ApiError, AppState, time, token};
 
 pub struct SessionsController;
 
@@ -137,7 +137,7 @@ async fn code(
          VALUES ($1, $2, 'sign_in', $3, $4, $4)",
     )
     .bind(identity)
-    .bind(auth::random_alphanumeric(8).to_uppercase())
+    .bind(token::alphanumeric(8)?.to_uppercase())
     .bind(now + MAGIC_LINK_LIFETIME)
     .bind(now)
     .execute(&mut *tx)
@@ -193,7 +193,7 @@ async fn issue_device_token(
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
     let name = device_name(params).unwrap_or_else(|| "Device".into());
-    let token = auth::random_base58(36);
+    let token = token::secure_token(36)?;
     let now = time::now();
     let session: Uuid = sqlx::query_scalar(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \

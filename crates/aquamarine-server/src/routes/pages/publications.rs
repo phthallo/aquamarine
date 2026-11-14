@@ -1,0 +1,1241 @@
+//! `/pages/:page_id/publication` (`Api::V1::PublicationsController` and
+//! `Publication`): PUT publishes the page as it is now, PATCH changes the
+//! settings and keeps the snapshot, DELETE takes the public copy down.
+//!
+//! A sealed page is published from the title, body and `link_targets` the
+//! person's own app decrypted and sent; they are used for the check and the
+//! snapshot and never saved to the page.
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+use aquamarine_core::markdown::publish;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get;
+use chrono::{NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::yaml::Yaml;
+use super::{PageRow, json_response, locked, text};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params, boolean};
+use crate::webhooks::Events;
+use crate::{ApiError, AppState, preferences, time, token};
+
+pub struct PublicationsController;
+
+impl Controller for PublicationsController {
+    const PATH: &'static str = "publications";
+    const READ: Rule = Rule::All(&["read:notes"]);
+    const WRITE: Rule = Rule::All(&["publish:notes"]);
+}
+
+type PublicationCtx = Ctx<PublicationsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/pages/{id}/publication",
+            get(show).put(publish_route).patch(update).delete(unpublish),
+        )
+        .route("/pages/{id}/publication/check", get(check).post(check))
+}
+
+/// How long a released slug stays with its publication.
+const HOLD: TimeDelta = TimeDelta::days(30);
+const MAX_BODY_BYTES: usize = 1024 * 1024;
+const DISPLAY: &[&str] = &[
+    "author",
+    "edited",
+    "published",
+    "outline",
+    "counts",
+    "badge",
+    "properties",
+];
+const LOOK_KEYS: &[&str] = &["theme", "accent", "font", "density"];
+/// Paths the app answers itself.
+const RESERVED: &[&str] = &[
+    "p",
+    "docs",
+    "api",
+    "mcp",
+    "session",
+    "profile",
+    "accounts",
+    "integrations",
+    "up",
+    "client",
+    "assets",
+];
+static SLUG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap());
+
+const COLUMNS: &str = "p.id, p.account_id, p.page_id, p.slug, p.author_user_id, p.author_name, \
+                       p.title, p.body, p.link_targets, p.linked_page_ids, p.look, p.display, \
+                       p.edited_at, p.published_at, p.password_digest, p.password_version, \
+                       p.expires_at, p.taken_down_at, p.takedown_reason, p.created_at, \
+                       p.updated_at, p.domain_id, d.host";
+const FROM: &str = "FROM publications p LEFT JOIN publishing_domains d ON d.id = p.domain_id";
+
+fn display_defaults() -> Map<String, Value> {
+    DISPLAY
+        .iter()
+        .map(|key| (key.to_string(), Value::Bool(*key != "properties")))
+        .collect()
+}
+
+/// A publication row with its domain's host.
+#[derive(Clone, PartialEq)]
+struct Stored {
+    id: Uuid,
+    account_id: Uuid,
+    page_id: Option<Uuid>,
+    slug: String,
+    author_user_id: Option<Uuid>,
+    author_name: String,
+    title: String,
+    body: String,
+    link_targets: Value,
+    linked_page_ids: Vec<Uuid>,
+    look: Value,
+    display: Value,
+    edited_at: NaiveDateTime,
+    published_at: NaiveDateTime,
+    password_digest: Option<String>,
+    password_version: i32,
+    expires_at: Option<NaiveDateTime>,
+    taken_down_at: Option<NaiveDateTime>,
+    takedown_reason: Option<String>,
+    created_at: NaiveDateTime,
+    updated_at: NaiveDateTime,
+    domain_id: Option<Uuid>,
+    host: Option<String>,
+}
+
+impl Stored {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            account_id: row.try_get("account_id")?,
+            page_id: row.try_get("page_id")?,
+            slug: row.try_get("slug")?,
+            author_user_id: row.try_get("author_user_id")?,
+            author_name: row.try_get("author_name")?,
+            title: row.try_get("title")?,
+            body: row.try_get("body")?,
+            link_targets: row.try_get("link_targets")?,
+            linked_page_ids: row.try_get("linked_page_ids")?,
+            look: row.try_get("look")?,
+            display: row.try_get("display")?,
+            edited_at: row.try_get("edited_at")?,
+            published_at: row.try_get("published_at")?,
+            password_digest: row.try_get("password_digest")?,
+            password_version: row.try_get("password_version")?,
+            expires_at: row.try_get("expires_at")?,
+            taken_down_at: row.try_get("taken_down_at")?,
+            takedown_reason: row.try_get("takedown_reason")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            domain_id: row.try_get("domain_id")?,
+            host: row.try_get("host")?,
+        })
+    }
+}
+
+/// A publication being changed, as `Publication` tracks it between saves.
+pub(crate) struct Publication {
+    row: Stored,
+    /// The row as last loaded or saved; `None` for a new record.
+    saved: Option<Stored>,
+    /// A password assigned in this request, which is validated.
+    password: Option<String>,
+}
+
+impl Publication {
+    fn new(account: Uuid, page: Uuid, user: Uuid, name: &str) -> Self {
+        let now = time::now();
+        Self {
+            row: Stored {
+                id: Uuid::new_v4(),
+                account_id: account,
+                page_id: Some(page),
+                slug: String::new(),
+                author_user_id: Some(user),
+                author_name: name.to_string(),
+                title: String::new(),
+                body: String::new(),
+                link_targets: json!({}),
+                linked_page_ids: Vec::new(),
+                look: json!({}),
+                display: json!({}),
+                edited_at: now,
+                published_at: now,
+                password_digest: None,
+                password_version: 0,
+                expires_at: None,
+                taken_down_at: None,
+                takedown_reason: None,
+                created_at: now,
+                updated_at: now,
+                domain_id: None,
+                host: None,
+            },
+            saved: None,
+            password: None,
+        }
+    }
+
+    fn loaded(row: Stored) -> Self {
+        Self {
+            saved: Some(row.clone()),
+            row,
+            password: None,
+        }
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        super::live(self.row.taken_down_at, self.row.expires_at)
+    }
+
+    /// `"title", "path", "url"` as `Publication.guard!` lists it.
+    pub(crate) fn link(&self) -> Value {
+        super::link(&self.row.title, &self.row.slug, self.row.host.as_deref())
+    }
+
+    fn host(&self) -> &str {
+        self.row.host.as_deref().unwrap_or("")
+    }
+
+    fn protected(&self) -> bool {
+        self.row
+            .password_digest
+            .as_deref()
+            .is_some_and(|d| !params::blank(d))
+    }
+
+    fn stale(&self, page: &PageRow) -> bool {
+        if !page.readable() {
+            return page.updated_at > self.row.edited_at;
+        }
+        page.display_title() != self.row.title || publish::snapshot(&page.body) != self.row.body
+    }
+
+    fn serialize(&self, page: &PageRow, zone: Tz) -> Value {
+        let row = &self.row;
+        let at = |at: Option<NaiveDateTime>| at.map(|at| time::json(at, zone));
+        json!({
+            "path": super::path(&row.slug, row.host.as_deref()),
+            "domain": row.host,
+            "live": self.live(),
+            "stale": self.stale(page),
+            "published_at": time::json(row.published_at, zone),
+            "id": row.id.to_string(),
+            "slug": row.slug,
+            "author_name": row.author_name,
+            "display": row.display,
+            "edited_at": time::json(row.edited_at, zone),
+            "taken_down_at": at(row.taken_down_at),
+            "takedown_reason": row.takedown_reason,
+            "expires_at": at(row.expires_at),
+            "domain_id": row.domain_id.map(|id| id.to_string()),
+            "password": self.protected(),
+        })
+    }
+
+    /// The validation messages, in the order `Publication` declares them.
+    fn errors(&self) -> Vec<String> {
+        let row = &self.row;
+        let mut out = Vec::new();
+        if params::blank(&row.slug) {
+            out.push("Slug can't be blank".to_string());
+        }
+        let length = row.slug.chars().count();
+        if length < 3 {
+            out.push("Slug is too short (minimum is 3 characters)".into());
+        } else if length > 80 {
+            out.push("Slug is too long (maximum is 80 characters)".into());
+        }
+        if !SLUG.is_match(&row.slug) {
+            out.push("Slug is invalid".into());
+        }
+        if RESERVED.contains(&row.slug.as_str()) {
+            out.push("Slug is reserved".into());
+        }
+        if params::blank(&row.author_name) {
+            out.push("Author name can't be blank".into());
+        }
+        if let Some(password) = &self.password {
+            let length = password.chars().count();
+            if length < 4 {
+                out.push("Password is too short (minimum is 4 characters)".into());
+            } else if length > 72 {
+                out.push("Password is too long (maximum is 72 characters)".into());
+            }
+        }
+        if row.body.len() > MAX_BODY_BYTES {
+            out.push(format!(
+                "Body is {} KB; the limit is {} KB",
+                row.body.len() / 1024,
+                MAX_BODY_BYTES / 1024
+            ));
+        }
+        let expiry_changed = match &self.saved {
+            Some(saved) => saved.expires_at != row.expires_at,
+            None => row.expires_at.is_some(),
+        };
+        if expiry_changed && row.expires_at.is_some_and(|at| at < time::now()) {
+            out.push("Expires at must be in the future".into());
+        }
+        out
+    }
+
+    fn validate(&self) -> Result<(), ApiError> {
+        let errors = self.errors();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// `save!`: validates, then inserts, or updates when anything changed.
+    async fn save(&mut self, conn: &mut PgConnection) -> Result<(), ApiError> {
+        self.validate()?;
+        Ok(self.write(conn).await?)
+    }
+
+    async fn write(&mut self, conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+        let now = time::now();
+        let insert = match &self.saved {
+            None => {
+                self.row.created_at = now;
+                self.row.updated_at = now;
+                true
+            }
+            Some(saved) => {
+                if saved.password_digest != self.row.password_digest {
+                    // Changing or removing the password signs out everyone
+                    // who entered it.
+                    self.row.password_version += 1;
+                }
+                if *saved == self.row {
+                    return Ok(());
+                }
+                self.row.updated_at = now;
+                false
+            }
+        };
+        let sql = if insert {
+            "INSERT INTO publications (account_id, page_id, slug, author_user_id, author_name, \
+             title, body, link_targets, linked_page_ids, look, display, edited_at, published_at, \
+             password_digest, password_version, expires_at, taken_down_at, takedown_reason, \
+             created_at, updated_at, domain_id, id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
+             $18, $19, $20, $21, $22)"
+        } else {
+            "UPDATE publications SET account_id = $1, page_id = $2, slug = $3, \
+             author_user_id = $4, author_name = $5, title = $6, body = $7, link_targets = $8, \
+             linked_page_ids = $9, look = $10, display = $11, edited_at = $12, \
+             published_at = $13, password_digest = $14, password_version = $15, \
+             expires_at = $16, taken_down_at = $17, takedown_reason = $18, created_at = $19, \
+             updated_at = $20, domain_id = $21 WHERE id = $22"
+        };
+        let row = &self.row;
+        sqlx::query(sql)
+            .bind(row.account_id)
+            .bind(row.page_id)
+            .bind(&row.slug)
+            .bind(row.author_user_id)
+            .bind(&row.author_name)
+            .bind(&row.title)
+            .bind(&row.body)
+            .bind(&row.link_targets)
+            .bind(&row.linked_page_ids)
+            .bind(&row.look)
+            .bind(&row.display)
+            .bind(row.edited_at)
+            .bind(row.published_at)
+            .bind(&row.password_digest)
+            .bind(row.password_version)
+            .bind(row.expires_at)
+            .bind(row.taken_down_at)
+            .bind(&row.takedown_reason)
+            .bind(row.created_at)
+            .bind(row.updated_at)
+            .bind(row.domain_id)
+            .bind(row.id)
+            .execute(&mut *conn)
+            .await?;
+        self.saved = Some(self.row.clone());
+        Ok(())
+    }
+
+    /// `after_commit :announce_page_change`, which every save sends.
+    async fn announce(&self, conn: &mut PgConnection) -> Result<Events, ApiError> {
+        match self.row.page_id {
+            Some(page) => super::announce(conn, self.row.account_id, page).await,
+            None => Ok(Events::new(self.row.account_id)),
+        }
+    }
+
+    /// `assign_access`: `password` ("" removes it) and `expires_at` ("" clears
+    /// it) when the keys are sent.
+    async fn assign_access(&mut self, params: &Params, zone: Tz) -> Result<(), ApiError> {
+        if let Some(value) = params.scalar("password") {
+            if params::present(value) {
+                // `has_secure_password` calls `empty?` on what it is given,
+                // which only a string has.
+                let Value::String(password) = value else {
+                    return Err(ApiError::new(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal error",
+                    ));
+                };
+                self.row.password_digest = Some(digest(password.clone()).await?);
+                self.password = Some(password.clone());
+            } else {
+                self.row.password_digest = None;
+            }
+        }
+        if let Some(value) = params.scalar("expires_at") {
+            self.row.expires_at = match value {
+                Value::String(text) if !params::blank(text) => time::parse_time(text, zone),
+                _ => None,
+            };
+        }
+        Ok(())
+    }
+
+    /// `assign_slug`: whether `slug` was sent and differs. The new slug is
+    /// validated with everything else at once.
+    fn assign_slug(&mut self, params: &Params) -> Result<bool, ApiError> {
+        let sent = params.scalar("slug").map(params::to_s).unwrap_or_default();
+        let wanted = params::strip(&sent).to_lowercase();
+        if wanted.is_empty() || wanted == self.row.slug {
+            return Ok(false);
+        }
+        self.row.slug = wanted;
+        self.validate()?;
+        Ok(true)
+    }
+
+    /// `assign_domain`: `domain_id` names one of the workspace's verified
+    /// domains, or "" the main address. Whether it changed.
+    async fn assign_domain(
+        &mut self,
+        conn: &mut PgConnection,
+        params: &Params,
+    ) -> Result<bool, ApiError> {
+        let Some(value) = params.scalar("domain_id") else {
+            return Ok(false);
+        };
+        let wanted = if params::present(value) {
+            let id = Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?;
+            let row = sqlx::query(
+                "SELECT id, host FROM publishing_domains \
+                 WHERE account_id = $1 AND id = $2 AND status = 'verified'",
+            )
+            .bind(self.row.account_id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+            Some((
+                row.try_get::<Uuid, _>("id")?,
+                row.try_get::<String, _>("host")?,
+            ))
+        } else {
+            None
+        };
+        if wanted.as_ref().map(|(id, _)| *id) == self.row.domain_id {
+            return Ok(false);
+        }
+        self.row.domain_id = wanted.as_ref().map(|(id, _)| *id);
+        self.row.host = wanted.map(|(_, host)| host);
+        Ok(true)
+    }
+
+    /// `claim_slug!`: a new publication gets a fresh slug; one that is down
+    /// keeps its slug while it is held and gets a fresh one if someone else
+    /// took it. A `custom` slug someone else holds is refused instead.
+    async fn claim_slug(&mut self, conn: &mut PgConnection, custom: bool) -> Result<(), ApiError> {
+        if params::blank(&self.row.slug) {
+            self.row.slug = default_slug(&self.row.title)?;
+        }
+        let mut held = held_slug(conn, self.host(), &self.row.slug).await?;
+        if let Some(h) = &held {
+            let claimable = h.released_at.is_some_and(|at| at <= time::now() - HOLD);
+            if h.publication_id != Some(self.row.id) && !claimable {
+                if custom {
+                    return Err(slug_taken());
+                }
+                self.row.slug = default_slug(&self.row.title)?;
+                held = None;
+            }
+        }
+        if let Some(h) = held.filter(|h| h.publication_id != Some(self.row.id)) {
+            sqlx::query("DELETE FROM published_slugs WHERE id = $1")
+                .bind(h.id)
+                .execute(&mut *conn)
+                .await?;
+        }
+        if self.saved.is_none() {
+            self.validate()?;
+            self.write(conn).await.map_err(taken_on_conflict)?;
+        }
+        let now = time::now();
+        sqlx::query(
+            "INSERT INTO published_slugs (host, slug, publication_id, released_at, created_at, updated_at) \
+             VALUES ($1, $2, $3, NULL, $4, $4) \
+             ON CONFLICT (host, slug) DO UPDATE SET publication_id = EXCLUDED.publication_id, \
+             released_at = NULL, updated_at = EXCLUDED.updated_at",
+        )
+        .bind(self.host())
+        .bind(&self.row.slug)
+        .bind(self.row.id)
+        .bind(now)
+        .execute(&mut *conn)
+        .await
+        .map_err(taken_on_conflict)?;
+        Ok(())
+    }
+
+    /// `release_slugs`: the slugs start their hold.
+    async fn release_slugs(&self, conn: &mut PgConnection) -> Result<(), ApiError> {
+        sqlx::query(
+            "UPDATE published_slugs SET released_at = $1 \
+             WHERE publication_id = $2 AND released_at IS NULL",
+        )
+        .bind(time::now())
+        .bind(self.row.id)
+        .execute(&mut *conn)
+        .await?;
+        Ok(())
+    }
+
+    /// `move_to_main_host!`, for a domain being removed: the main address,
+    /// keeping the slug unless another page has it there.
+    pub(crate) async fn move_to_main_host(
+        &mut self,
+        conn: &mut PgConnection,
+    ) -> Result<Events, ApiError> {
+        self.row.domain_id = None;
+        self.row.host = None;
+        self.claim_slug(conn, false).await?;
+        if !self.live() {
+            self.release_slugs(conn).await?;
+        }
+        self.save(conn).await?;
+        self.announce(conn).await
+    }
+
+    fn check_publishable(page: &PageRow) -> Result<(), ApiError> {
+        let mut errors = Vec::new();
+        if page.container() {
+            errors.push("Only pages can be published.".to_string());
+        }
+        if page.archived_at.is_some() {
+            errors.push("Restore the page from the trash before publishing it.".into());
+        }
+        if page.title.ends_with("(conflict copy)") {
+            errors.push("A conflict copy cannot be published.".into());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// `take_snapshot`.
+    async fn take_snapshot(
+        &mut self,
+        conn: &mut PgConnection,
+        draft: &Draft,
+        preferences: &Value,
+    ) -> Result<(), ApiError> {
+        let page = &draft.page;
+        self.row.title = page.display_title().to_string();
+        self.row.body = publish::snapshot(&page.body);
+        let targets = resolve_links(conn, self.row.account_id, &self.row.body, draft).await?;
+        let mut linked = Vec::new();
+        for id in targets.iter().filter_map(|(_, id)| *id) {
+            if !linked.contains(&id) {
+                linked.push(id);
+            }
+        }
+        self.row.link_targets = Value::Object(
+            targets
+                .into_iter()
+                .map(|(key, id)| (key, json!(id.map(|id| id.to_string()))))
+                .collect(),
+        );
+        self.row.linked_page_ids = linked;
+        let look: Map<String, Value> = LOOK_KEYS
+            .iter()
+            .map(|key| (key.to_string(), preferences::get(preferences, key)))
+            .collect();
+        self.row.look = json!({
+            "look": look,
+            "tokens": preferences::get(preferences, "theme_tokens"),
+            "css": params::to_s(&preferences::get(preferences, "custom_css")),
+        });
+        self.row.edited_at = page.updated_at;
+        self.row.published_at = time::now();
+        Ok(())
+    }
+}
+
+/// `BCrypt::Password.create` at bcrypt's default cost, off the runtime.
+async fn digest(password: String) -> Result<String, ApiError> {
+    let failed = || {
+        tracing::error!("a publication password could not be hashed");
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    };
+    tokio::task::spawn_blocking(move || bcrypt::hash(password, bcrypt::DEFAULT_COST))
+        .await
+        .map_err(|_| failed())?
+        .map_err(|_| failed())
+}
+
+fn slug_taken() -> ApiError {
+    params::invalid(&["Slug is already taken".to_string()])
+}
+
+/// `rescue ActiveRecord::RecordNotUnique` in `claim_slug!`.
+fn taken_on_conflict(error: sqlx::Error) -> ApiError {
+    match error.as_database_error() {
+        Some(e) if e.is_unique_violation() => slug_taken(),
+        _ => error.into(),
+    }
+}
+
+struct Held {
+    id: Uuid,
+    publication_id: Option<Uuid>,
+    released_at: Option<NaiveDateTime>,
+}
+
+async fn held_slug(
+    conn: &mut PgConnection,
+    host: &str,
+    slug: &str,
+) -> Result<Option<Held>, ApiError> {
+    let row = sqlx::query(
+        "SELECT id, publication_id, released_at FROM published_slugs WHERE host = $1 AND slug = $2",
+    )
+    .bind(host)
+    .bind(slug)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|row| {
+        Ok(Held {
+            id: row.try_get("id")?,
+            publication_id: row.try_get("publication_id")?,
+            released_at: row.try_get("released_at")?,
+        })
+    })
+    .transpose()
+}
+
+/// `Publication.default_slug`: the title parameterized, cut to 60
+/// characters, and six random characters.
+fn default_slug(title: &str) -> Result<String, ApiError> {
+    let parameterized = parameterize(title);
+    let cut: String = parameterized.chars().take(60).collect();
+    let base = cut.strip_suffix('-').unwrap_or(&cut);
+    let base = if params::blank(base) {
+        "untitled"
+    } else {
+        base
+    };
+    Ok(format!("{base}-{}", token::alphanumeric(6)?.to_lowercase()))
+}
+
+/// `String#parameterize`: transliterated with I18n's Latin approximations,
+/// runs of anything but letters, digits, `-` and `_` turned into `-`, no
+/// `-` at either end, lower case. Like Rails, this keeps underscores, which
+/// the slug format then refuses.
+fn parameterize(text: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    let mut push = |c: char, out: &mut String| {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            if gap {
+                out.push('-');
+                gap = false;
+            }
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    };
+    for c in text.chars() {
+        match transliterate(c) {
+            Some(text) => text.chars().for_each(|c| push(c, &mut out)),
+            None => push(c, &mut out),
+        }
+    }
+    if gap {
+        out.push('-');
+    }
+    let mut squeezed = String::with_capacity(out.len());
+    for c in out.chars() {
+        if !(c == '-' && squeezed.ends_with('-')) {
+            squeezed.push(c);
+        }
+    }
+    let trimmed = squeezed.strip_prefix('-').unwrap_or(&squeezed);
+    let trimmed = trimmed.strip_suffix('-').unwrap_or(trimmed);
+    trimmed.to_ascii_lowercase()
+}
+
+/// I18n's approximations for Latin-1 and Latin Extended-A; `None` keeps
+/// the character, which for anything outside ASCII becomes a separator.
+fn transliterate(c: char) -> Option<&'static str> {
+    const LATIN_1: [&str; 64] = [
+        "A", "A", "A", "A", "A", "A", "AE", "C", "E", "E", "E", "E", "I", "I", "I", "I", "D", "N",
+        "O", "O", "O", "O", "O", "x", "O", "U", "U", "U", "U", "Y", "Th", "ss", "a", "a", "a", "a",
+        "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i", "d", "n", "o", "o", "o", "o",
+        "o", "?", "o", "u", "u", "u", "u", "y", "th", "y",
+    ];
+    const LATIN_EXTENDED_A: &str = "A a A a A a C c C c C c C c D d D d E e E e E e E e E e \
+        G g G g G g G g H h H h I i I i I i I i I i IJ ij J j K k k L l L l L l L l L l \
+        N n N n N n 'n NG ng O o O o O o OE oe R r R r R r S s S s S s S s T t T t T t \
+        U u U u U u U u U u U u W w Y y Y Z z Z z Z z ?";
+    let code = u32::from(c);
+    match code {
+        0xC0..=0xFF => Some(LATIN_1[(code - 0xC0) as usize]),
+        0x100..=0x17F => LATIN_EXTENDED_A
+            .split_whitespace()
+            .nth((code - 0x100) as usize),
+        _ => None,
+    }
+}
+
+/// The page as the request has it: a sealed page carries the title and
+/// body its app sent, and the link targets it resolved.
+struct Draft {
+    page: PageRow,
+    stored_body: String,
+    sent_targets: Option<HashMap<String, String>>,
+}
+
+/// `set_page`. `sends` is true for the check and PUT, which publish a
+/// sealed page from what its app sent.
+async fn set_page(
+    conn: &mut PgConnection,
+    ctx: &PublicationCtx,
+    id: &str,
+    params: &Params,
+    sends: bool,
+) -> Result<Draft, ApiError> {
+    let mut page = super::find(conn, ctx.account.id, id).await?;
+    let stored_body = page.body.clone();
+    if page.readable() || !sends {
+        return Ok(Draft {
+            page,
+            stored_body,
+            sent_targets: None,
+        });
+    }
+    let (Some(Value::String(body)), Some(Value::String(title))) =
+        (params.get("body"), params.get("title"))
+    else {
+        return Err(locked(
+            "this page is end-to-end encrypted; send the title and body to publish it",
+        ));
+    };
+    if !ctx.session.full() {
+        return Err(locked(
+            "this page is end-to-end encrypted; publish it from the app",
+        ));
+    }
+    page.title = title.clone();
+    page.body = body.clone();
+    let sent_targets = match params.get("link_targets") {
+        Some(Value::Object(sent)) => sent
+            .iter()
+            .map(|(key, value)| (key.to_lowercase(), params::to_s(value)))
+            .collect(),
+        _ => HashMap::new(),
+    };
+    Ok(Draft {
+        page,
+        stored_body,
+        sent_targets: Some(sent_targets),
+    })
+}
+
+/// `resolve_links`: each lowercased link title in `body` and the note it
+/// goes to. A sealed page's targets come from its app; only the ids of the
+/// workspace's notes are kept.
+async fn resolve_links(
+    conn: &mut PgConnection,
+    account: Uuid,
+    body: &str,
+    draft: &Draft,
+) -> Result<Vec<(String, Option<Uuid>)>, ApiError> {
+    let mut keys: Vec<String> = Vec::new();
+    for title in text::wikilink_titles(body) {
+        let key = title.to_lowercase();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if let Some(sent) = &draft.sent_targets {
+        let ids: Vec<Uuid> = keys
+            .iter()
+            .filter_map(|key| sent.get(key))
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect();
+        let notes: HashSet<String> = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND id = ANY($2)",
+        )
+        .bind(account)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|id| id.to_string())
+        .collect();
+        return Ok(keys
+            .into_iter()
+            .map(|key| {
+                let id = sent
+                    .get(&key)
+                    .filter(|id| notes.contains(*id))
+                    .and_then(|id| Uuid::parse_str(id).ok());
+                (key, id)
+            })
+            .collect());
+    }
+    let mut out = Vec::with_capacity(keys.len());
+    for key in keys {
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM pages WHERE account_id = $1 AND kind = 'page' AND \
+             (LOWER(title) = $2 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE LOWER(a) = $2)) \
+             ORDER BY archived_at IS NOT NULL LIMIT 1",
+        )
+        .bind(account)
+        .bind(&key)
+        .fetch_optional(&mut *conn)
+        .await?;
+        out.push((key, id));
+    }
+    Ok(out)
+}
+
+/// `Publication.check`: what publishing the page as it is now would show
+/// greyed out or leave out. `blocking` items need confirming.
+async fn check_items(
+    conn: &mut PgConnection,
+    account: Uuid,
+    draft: &Draft,
+    existing: Option<&Publication>,
+) -> Result<Vec<Value>, ApiError> {
+    let page = &draft.page;
+    let display = existing
+        .map(|p| &p.row.display)
+        .filter(|d| params::present(d))
+        .cloned()
+        .unwrap_or_else(|| Value::Object(display_defaults()));
+    let shows_properties = display
+        .get("properties")
+        .is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+    let body = publish::snapshot(&page.body);
+    let targets: HashMap<String, Option<Uuid>> = resolve_links(conn, account, &body, draft)
+        .await?
+        .into_iter()
+        .collect();
+    let ids: Vec<Uuid> = targets.values().filter_map(|id| *id).collect();
+    let mut archived: HashMap<Uuid, bool> = HashMap::new();
+    for row in
+        sqlx::query("SELECT id, archived_at FROM pages WHERE account_id = $1 AND id = ANY($2)")
+            .bind(account)
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?
+    {
+        let at: Option<NaiveDateTime> = row.try_get("archived_at")?;
+        archived.insert(row.try_get("id")?, at.is_some());
+    }
+    let found: Vec<Uuid> = archived.keys().copied().collect();
+    let mut published: HashMap<Uuid, Target> = HashMap::new();
+    for row in sqlx::query(
+        "SELECT page_id, taken_down_at, expires_at, password_digest FROM publications \
+         WHERE page_id = ANY($1)",
+    )
+    .bind(&found)
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        let digest: Option<String> = row.try_get("password_digest")?;
+        published.insert(
+            row.try_get("page_id")?,
+            Target {
+                taken_down_at: row.try_get("taken_down_at")?,
+                expires_at: row.try_get("expires_at")?,
+                protected: digest.is_some_and(|d| !params::blank(&d)),
+            },
+        );
+    }
+    let own_expiry = existing.and_then(|p| p.row.expires_at);
+    let shown = if shows_properties {
+        body.as_str()
+    } else {
+        text::without_frontmatter(&body)
+    };
+    let mut seen: Vec<(bool, &str, Option<&str>)> = Vec::new();
+    let links = publish::checked_links(shown);
+    let mut items = Vec::new();
+    for link in &links {
+        // Duplicates are dropped as written, before the title is stripped.
+        let open = link.range.start + if link.embed { 3 } else { 2 };
+        let written = &shown[open..link.range.end];
+        let written = &written[..written.find([']', '|', '#']).unwrap_or(written.len())];
+        let key = (link.embed, written, link.alias.as_deref());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        let target = targets
+            .get(&link.title.to_lowercase())
+            .copied()
+            .flatten()
+            .filter(|id| archived.contains_key(id));
+        let reason = match target {
+            Some(id) if id == page.id => None,
+            None if link.embed && publish::names_file(&link.title) => Some("file"),
+            None => Some("missing"),
+            Some(id) if archived[&id] => Some("archived"),
+            Some(id) => match published.get(&id) {
+                None => Some("private"),
+                Some(p) if p.taken_down_at.is_some() => Some("taken_down"),
+                Some(p) if !super::live(p.taken_down_at, p.expires_at) => Some("expired"),
+                Some(Target {
+                    expires_at: Some(at),
+                    ..
+                }) if own_expiry.is_none_or(|own| *at < own) => Some("expires_first"),
+                Some(p) if p.protected => Some("password"),
+                Some(_) => None,
+            },
+        };
+        if let Some(reason) = reason {
+            items.push(json!({
+                "kind": if link.embed { "embed" } else { "link" },
+                "title": link.title,
+                "reason": reason,
+                "blocking": reason != "password",
+            }));
+        }
+    }
+    if shows_properties {
+        if let Some(Yaml::Map(pairs)) = text::properties(&page.body) {
+            if !pairs.is_empty() {
+                let keys: Vec<String> = pairs.iter().map(|(key, _)| key.to_ruby_s()).collect();
+                items.push(json!({
+                    "kind": "properties",
+                    "title": keys.join(", "),
+                    "reason": "shown",
+                    "blocking": false,
+                }));
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// A linked page's publication, for the check.
+struct Target {
+    taken_down_at: Option<NaiveDateTime>,
+    expires_at: Option<NaiveDateTime>,
+    protected: bool,
+}
+
+async fn load(
+    conn: &mut PgConnection,
+    filter: &str,
+    id: Uuid,
+) -> Result<Vec<Publication>, ApiError> {
+    let rows = sqlx::query(&format!("SELECT {COLUMNS} {FROM} WHERE {filter}"))
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+    rows.iter()
+        .map(|row| Ok(Publication::loaded(Stored::from_row(row)?)))
+        .collect()
+}
+
+async fn of_page(conn: &mut PgConnection, page: Uuid) -> Result<Option<Publication>, ApiError> {
+    Ok(load(conn, "p.page_id = $1", page).await?.pop())
+}
+
+/// A domain's publications (`PublishingDomain#publications`).
+pub(crate) async fn on_domain(
+    conn: &mut PgConnection,
+    domain: Uuid,
+) -> Result<Vec<Publication>, ApiError> {
+    load(conn, "p.domain_id = $1", domain).await
+}
+
+/// `Publication.linking_to`: other live publications whose links lead to
+/// any of `publications`, as `guard!` lists them.
+pub(crate) async fn linking_to(
+    conn: &mut PgConnection,
+    publications: &[&Publication],
+) -> Result<Vec<Value>, ApiError> {
+    let pages: Vec<Uuid> = publications.iter().filter_map(|p| p.row.page_id).collect();
+    let ids: Vec<Uuid> = publications.iter().map(|p| p.row.id).collect();
+    let rows = sqlx::query(
+        "SELECT p.slug, p.title, d.host FROM publications p \
+         LEFT JOIN publishing_domains d ON d.id = p.domain_id \
+         WHERE p.taken_down_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > $1) \
+         AND p.linked_page_ids && $2::uuid[] AND NOT (p.id = ANY($3))",
+    )
+    .bind(time::now())
+    .bind(&pages)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let host: Option<String> = row.try_get("host")?;
+        out.push(super::link(
+            row.try_get("title")?,
+            row.try_get("slug")?,
+            host.as_deref(),
+        ));
+    }
+    Ok(out)
+}
+
+/// `Publication.clean_display`: the display keys sent, each true or false.
+fn clean_display(params: &Params) -> Map<String, Value> {
+    let Some(Value::Object(sent)) = params.get("display") else {
+        return Map::new();
+    };
+    DISPLAY
+        .iter()
+        .filter_map(|key| {
+            let value = sent.get(*key)?;
+            if matches!(value, Value::Array(_) | Value::Object(_)) {
+                return None;
+            }
+            Some((key.to_string(), Value::Bool(boolean(value) == Some(true))))
+        })
+        .collect()
+}
+
+fn confirmed(params: &Params, key: &str) -> bool {
+    params.get(key).and_then(boolean) == Some(true)
+}
+
+/// `GET /pages/:page_id/publication`.
+async fn show(
+    ctx: PublicationCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let draft = set_page(&mut conn, &ctx, &id, &params, false).await?;
+    let publication = of_page(&mut conn, draft.page.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(json_response(
+        StatusCode::OK,
+        publication.serialize(&draft.page, ctx.zone),
+    ))
+}
+
+/// `GET` or `POST /pages/:page_id/publication/check`.
+async fn check(
+    ctx: PublicationCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let draft = set_page(&mut conn, &ctx, &id, &params, true).await?;
+    let existing = of_page(&mut conn, draft.page.id).await?;
+    let items = check_items(&mut conn, ctx.account.id, &draft, existing.as_ref()).await?;
+    Ok(json_response(StatusCode::OK, json!({ "items": items })))
+}
+
+/// `PUT /pages/:page_id/publication` (`Publication.publish_checked!`):
+/// links that would go grey need `confirm`.
+async fn publish_route(
+    ctx: PublicationCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let draft = set_page(&mut tx, &ctx, &id, &params, true).await?;
+    let page = &draft.page;
+    // A sealed page publishes only with the body its app decrypted, so its
+    // public copy never goes blank.
+    if !page.readable() && page.body == draft.stored_body {
+        return Err(locked("this page is end-to-end encrypted"));
+    }
+    let existing = of_page(&mut tx, page.id).await?;
+    let items = check_items(&mut tx, ctx.account.id, &draft, existing.as_ref()).await?;
+    if items.iter().any(|item| item["blocking"] == json!(true)) && !confirmed(&params, "confirm") {
+        return Err(ApiError::with(
+            StatusCode::CONFLICT,
+            json!({ "error": "Some links will not work for visitors.", "items": items }),
+        ));
+    }
+    let mut publication = existing
+        .unwrap_or_else(|| Publication::new(ctx.account.id, page.id, ctx.user.id, &ctx.user.name));
+    Publication::check_publishable(page)?;
+    publication
+        .take_snapshot(&mut tx, &draft, &ctx.account.preferences)
+        .await?;
+    let mut display = display_defaults();
+    if let Value::Object(old) = &publication.row.display {
+        for key in DISPLAY {
+            if let Some(value) = old.get(*key) {
+                display.insert(key.to_string(), value.clone());
+            }
+        }
+    }
+    display.extend(clean_display(&params));
+    publication.row.display = Value::Object(display);
+    publication.assign_access(&params, ctx.zone).await?;
+    let slug = publication.assign_slug(&params)?;
+    let domain = publication.assign_domain(&mut tx, &params).await?;
+    // A republish puts back a page that had expired.
+    if publication
+        .row
+        .expires_at
+        .is_some_and(|at| at < time::now())
+        && params.scalar("expires_at").is_none()
+    {
+        publication.row.expires_at = None;
+    }
+    publication.row.taken_down_at = None;
+    publication.row.takedown_reason = None;
+    publication.claim_slug(&mut tx, slug || domain).await?;
+    publication.save(&mut tx).await?;
+    let events = publication.announce(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(
+        StatusCode::OK,
+        publication.serialize(&draft.page, ctx.zone),
+    ))
+}
+
+/// `PATCH /pages/:page_id/publication` (`update_settings!`): settings only;
+/// the snapshot stays as it is.
+async fn update(
+    ctx: PublicationCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let draft = set_page(&mut tx, &ctx, &id, &params, false).await?;
+    let mut publication = of_page(&mut tx, draft.page.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let mut display = match &publication.row.display {
+        Value::Object(old) => old.clone(),
+        _ => Map::new(),
+    };
+    display.extend(clean_display(&params));
+    publication.row.display = Value::Object(display);
+    publication.assign_access(&params, ctx.zone).await?;
+    let slug = publication.assign_slug(&params)?;
+    let domain = publication.assign_domain(&mut tx, &params).await?;
+    if slug || domain {
+        publication.claim_slug(&mut tx, true).await?;
+        // A page that is down holds its new slug for the hold, like its
+        // old one.
+        if !publication.live() {
+            publication.release_slugs(&mut tx).await?;
+        }
+    }
+    publication.save(&mut tx).await?;
+    let events = publication.announce(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(
+        StatusCode::OK,
+        publication.serialize(&draft.page, ctx.zone),
+    ))
+}
+
+/// `DELETE /pages/:page_id/publication` (`unpublish!`). Other live pages
+/// linking here need `confirm_takedown`.
+async fn unpublish(
+    ctx: PublicationCtx,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let draft = set_page(&mut tx, &ctx, &id, &params, false).await?;
+    let mut publication = of_page(&mut tx, draft.page.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    if publication.row.taken_down_at.is_some() {
+        return Ok(json_response(
+            StatusCode::OK,
+            publication.serialize(&draft.page, ctx.zone),
+        ));
+    }
+    let linked = !linking_to(&mut tx, &[&publication]).await?.is_empty();
+    if linked && publication.live() && !confirmed(&params, "confirm_takedown") {
+        let guarded = super::Publication {
+            id: publication.row.id,
+            slug: publication.row.slug.clone(),
+            title: publication.row.title.clone(),
+            host: publication.row.host.clone(),
+            expires_at: publication.row.expires_at,
+            taken_down_at: publication.row.taken_down_at,
+            takedown_reason: publication.row.takedown_reason.clone(),
+        };
+        return Err(super::guard(&mut tx, &guarded, draft.page.id).await?);
+    }
+    publication.row.taken_down_at = Some(time::now());
+    publication.row.takedown_reason = Some("unpublished".into());
+    publication.save(&mut tx).await?;
+    publication.release_slugs(&mut tx).await?;
+    let events = publication.announce(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(json_response(
+        StatusCode::OK,
+        publication.serialize(&draft.page, ctx.zone),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameterize_matches_rails() {
+        assert_eq!(parameterize("Café au lait!"), "cafe-au-lait");
+        assert_eq!(parameterize("  --Straße  Æon_x--"), "strasse-aeon_x");
+        assert_eq!(parameterize("日本"), "");
+        assert_eq!(parameterize("Œuvre × 2"), "oeuvre-x-2");
+    }
+
+    #[test]
+    fn latin_extended_a_table_is_complete() {
+        assert_eq!(transliterate('\u{17E}'), Some("z"));
+        assert_eq!(transliterate('\u{17F}'), Some("?"));
+        assert_eq!(transliterate('\u{149}'), Some("'n"));
+    }
+}
