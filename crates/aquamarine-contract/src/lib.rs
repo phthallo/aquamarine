@@ -37,6 +37,9 @@ const SECRET_KEYS: &[&str] = &[
     "api_key",
     "header_value",
     "url",
+    "wrapped_key",
+    "wrapped_signing_key",
+    "recovery_check",
 ];
 
 pub struct Env {

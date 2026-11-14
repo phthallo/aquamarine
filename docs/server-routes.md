@@ -563,19 +563,34 @@ which calls Todoist, Slack or Google. All inbound routes are out of API.
 
 ### Unit 18: Identity key and collection keys (crypto)
 
-Needs `aquamarine-core` crypto in the test client. No case yet; see the
-uncovered list.
+Cases: `keys/identity-key-lifecycle`, `keys/identity-key-refusals`,
+`keys/collection-keys`, `keys/collection-keys-refusals`. The test client
+generates its key pairs and wrapped values with `aquamarine-core` on each
+run. Like Rails, the server checks that public keys are P-256 keys, that
+wrapped values are well formed and that signatures verify. It never opens a
+wrapped value. No change rows and no webhooks: none of these models is
+streamed. Revoking sessions on rotate deletes them, and the foreign keys
+cascade to their grants and collection keys as `destroy_all` does.
 
-- [ ] GET /api/v1/identity_key
-- [ ] POST /api/v1/identity_key
-- [ ] DELETE /api/v1/identity_key
-- [ ] PUT /api/v1/identity_key/rotate
-- [ ] POST /api/v1/identity_key/grants
-- [ ] POST /api/v1/identity_key/signatures
-- [ ] GET /api/v1/collection_keys
-- [ ] POST /api/v1/collection_keys
-- [ ] PUT /api/v1/collection_keys/device
-- [ ] POST /api/v1/collection_keys/countersign
+Rust differs where Rails would answer 500: a grant or signature in a list
+that is not an object answers 422 ("each grant must be an object", "each
+signature must be an object").
+
+Lists Rails leaves unordered (collection keys, `people`, `member_tokens`)
+are ordered by `created_at`.
+
+- [x] GET /api/v1/identity_key
+- [x] POST /api/v1/identity_key
+- [x] DELETE /api/v1/identity_key
+- [x] PUT /api/v1/identity_key/rotate
+- [x] POST /api/v1/identity_key/grants
+- [x] POST /api/v1/identity_key/signatures
+- [x] GET /api/v1/collection_keys
+- [x] POST /api/v1/collection_keys
+- [x] PUT /api/v1/collection_keys/device
+- [x] POST /api/v1/collection_keys/countersign
+
+Side effects not yet ported: none.
 
 ### Unit 19: Extension encryption and files (crypto)
 

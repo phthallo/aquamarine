@@ -167,9 +167,12 @@ dependencies = [
 name = "aquamarine-contract"
 version = "0.1.0"
 dependencies = [
+ "aquamarine-core",
  "base64 0.22.1",
  "chrono",
  "hmac",
+ "p256",
+ "rand_core 0.6.4",
  "serde_json",
  "sha2",
  "sqlx",

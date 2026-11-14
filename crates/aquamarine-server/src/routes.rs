@@ -15,6 +15,7 @@ pub mod calendar;
 pub mod captures;
 pub mod export;
 pub mod focus;
+pub mod keys;
 pub mod members;
 pub mod notifications;
 pub mod onboarding;
