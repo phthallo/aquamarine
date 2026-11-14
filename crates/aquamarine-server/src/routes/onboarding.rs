@@ -296,16 +296,18 @@ async fn starter_content(
         conn,
         changes,
         account.id,
-        "Morning",
-        "☀️",
-        "amber",
-        &["monday", "tuesday", "wednesday", "thursday", "friday"],
-        &[
-            ("Water", 60),
-            ("Shower", 600),
-            ("Breakfast", 900),
-            ("Plan the day", 300),
-        ],
+        routines::NewRoutine {
+            name: "Morning",
+            icon: "☀️",
+            color: "amber",
+            days: &["monday", "tuesday", "wednesday", "thursday", "friday"],
+            steps: &[
+                ("Water", 60),
+                ("Shower", 600),
+                ("Breakfast", 900),
+                ("Plan the day", 300),
+            ],
+        },
     )
     .await?;
     Ok(())

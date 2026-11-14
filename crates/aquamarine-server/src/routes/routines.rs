@@ -614,18 +614,29 @@ async fn save(
     Ok(id)
 }
 
-/// `account.routines.create!` and then `routine.steps.create!` for each
-/// `(name, estimated_seconds)`, for routines the server makes itself.
+/// A routine the server makes itself; `steps` are `(name, estimated_seconds)`.
+pub(crate) struct NewRoutine<'a> {
+    pub name: &'a str,
+    pub icon: &'a str,
+    pub color: &'a str,
+    pub days: &'a [&'a str],
+    pub steps: &'a [(&'a str, i64)],
+}
+
+/// `account.routines.create!` and then `routine.steps.create!` for each step.
 pub(crate) async fn create_routine(
     conn: &mut PgConnection,
     changes: &mut Changes,
     account_id: Uuid,
-    name: &str,
-    icon: &str,
-    color: &str,
-    days: &[&str],
-    steps: &[(&str, i64)],
+    new: NewRoutine<'_>,
 ) -> Result<Uuid, ApiError> {
+    let NewRoutine {
+        name,
+        icon,
+        color,
+        days,
+        steps,
+    } = new;
     let routine = Routine {
         id: Uuid::nil(),
         name: Some(name.into()),

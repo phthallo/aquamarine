@@ -272,25 +272,10 @@ impl<'a> Client<'a> {
         let insufficient_scope =
             header("www-authenticate").is_some_and(|h| h.contains("error=\"insufficient_scope\""));
         match status {
-            400 => return Err(message(format!("The {method} request is invalid"))),
             401 if self.bearer.is_some() => return Err(Failure::SignIn),
-            401 => {
-                return Err(message(format!(
-                    "You are unauthorized to make {method} requests"
-                )));
-            }
             403 if self.bearer.is_some() && insufficient_scope => return Err(Failure::SignIn),
-            403 => {
-                return Err(message(format!(
-                    "You are forbidden to make {method} requests"
-                )));
-            }
-            404 => return Err(message(format!("The {method} request is not found"))),
-            422 => {
-                return Err(message(format!("The {method} request is unprocessable")));
-            }
-            400..=599 => return Err(internal()),
             202 => return Ok(None),
+            400..=599 => return Err(refused(status, method)),
             _ => {}
         }
         let content_type = header("content-type");
@@ -349,6 +334,18 @@ impl<'a> Client<'a> {
         }
         Ok(answer)
     }
+}
+
+/// The gem's error for a 4xx or 5xx answer it does not retry.
+fn refused(status: u16, method: &str) -> Failure {
+    message(match status {
+        400 => format!("The {method} request is invalid"),
+        401 => format!("You are unauthorized to make {method} requests"),
+        403 => format!("You are forbidden to make {method} requests"),
+        404 => format!("The {method} request is not found"),
+        422 => format!("The {method} request is unprocessable"),
+        _ => format!("Internal error handling {method} request"),
+    })
 }
 
 /// A read failure: `None` for a transport error, else the gem's message.
