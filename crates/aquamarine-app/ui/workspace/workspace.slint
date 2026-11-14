@@ -7,7 +7,7 @@ import { Theme, Region, IconName, ControlSize, ButtonVariant } from "@aquamarine
 import {
     KitRegion, Tabs, TabItem, IconButton, Button, Resizer, DropZone, DragSource, KitDrag,
     RowList, RowItem, TaskRow, MonthGrid, EmptyState, BodyText, LauncherList, OptionItem, StaticText,
-    Tile, TileSize,
+    Tile, TileSize, ExtensionView,
 } from "@kit/kit.slint";
 
 export struct WidgetTask {
@@ -47,6 +47,9 @@ export struct PaneView {
     busy: [bool],
     // A button under the body, such as "Open".
     action: string,
+    // The extension renderer's view an extension widget draws in; -1 for
+    // the app's own widgets.
+    ext-view: int,
 }
 
 export struct DividerView {
@@ -262,7 +265,18 @@ component WidgetBody {
             }
         }
 
-        if root.pane.text == "" && root.pane.tasks.length == 0 && root.pane.rows.length == 0 && root.pane.empty == "" && !root.pane.calendar: Rectangle {
+        if root.pane.ext-view >= 0: Flickable {
+            vertical-stretch: 1;
+            content-height: max(self.height, ext.preferred-height);
+
+            ext := ExtensionView {
+                width: parent.width;
+                view: root.pane.ext-view;
+                label: root.pane.name;
+            }
+        }
+
+        if root.pane.ext-view < 0 && root.pane.text == "" && root.pane.tasks.length == 0 && root.pane.rows.length == 0 && root.pane.empty == "" && !root.pane.calendar: Rectangle {
             vertical-stretch: 1;
         }
 

@@ -8,6 +8,7 @@ pub mod api;
 pub mod browser;
 mod capture;
 mod drops;
+mod extensions;
 pub mod fields;
 mod gate;
 pub mod keychain;
@@ -143,6 +144,7 @@ impl App {
             gate: RefCell::new(gate::Gate::default()),
             shell: shell::Shell::new(config.os),
             onboarding: onboarding::Onboarding::default(),
+            extensions: extensions::Extensions::new(config.data_dir.join("extensions")),
         });
         apply_theme(
             &window,
@@ -157,6 +159,7 @@ impl App {
         });
         gate::connect(&state, &window);
         shell::connect(&state, &window);
+        extensions::connect(&state, &window);
         workspace::connect(&state, &window);
         task_editor::connect(&state, &window);
         capture::connect(&state, &window);
@@ -188,6 +191,7 @@ pub(crate) struct AppState {
     gate: RefCell<gate::Gate>,
     shell: shell::Shell,
     onboarding: onboarding::Onboarding,
+    extensions: extensions::Extensions,
 }
 
 impl AppState {

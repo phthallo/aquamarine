@@ -21,6 +21,7 @@ use slint::{ComponentHandle, Model, ModelRc, Timer, VecModel};
 use self::layout::{Layout, MIN_SHARE, Part, Side, Target, Widget};
 use self::widgets::{Needs, TRAY};
 use crate::drops::OnDrop;
+use crate::extensions;
 use crate::route::Route;
 use crate::shell::{context, navigate};
 use crate::task_editor::{self, TaskTarget};
@@ -71,6 +72,7 @@ pub(crate) struct Workspace {
     dividers: Rc<VecModel<DividerView>>,
     tabs: Rc<VecModel<TabItem>>,
     narrow_labels: Rc<VecModel<TabItem>>,
+    tray: Rc<VecModel<TrayTile>>,
     handles: RefCell<Vec<BindingHandle>>,
     on_drop: RefCell<Option<Rc<OnDrop>>>,
 }
@@ -78,14 +80,8 @@ pub(crate) struct Workspace {
 pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     let ws = &state.shell.workspace;
     let g = window.global::<WorkspaceState>();
-    g.set_tray(ModelRc::new(VecModel::from(
-        TRAY.iter()
-            .map(|(kind, label, _)| TrayTile {
-                kind: (*kind).into(),
-                label: (*label).into(),
-            })
-            .collect::<Vec<_>>(),
-    )));
+    g.set_tray(ModelRc::from(ws.tray.clone()));
+    set_tray(state);
     g.set_min_share(MIN_SHARE as f32);
     g.set_panes(ModelRc::from(ws.panes.clone()));
     g.set_dividers(ModelRc::from(ws.dividers.clone()));
@@ -250,12 +246,39 @@ pub(crate) fn navigated(state: &Rc<AppState>, route: &Route) {
     render(state);
 }
 
+/// The app's widgets and those of the running extensions.
+fn set_tray(state: &AppState) {
+    let mut tiles: Vec<TrayTile> = TRAY
+        .iter()
+        .map(|(kind, label, _)| TrayTile {
+            kind: (*kind).into(),
+            label: (*label).into(),
+        })
+        .collect();
+    tiles.extend(
+        extensions::tray(state)
+            .into_iter()
+            .map(|(kind, label)| TrayTile {
+                kind: kind.into(),
+                label: label.into(),
+            }),
+    );
+    update(&state.shell.workspace.tray, tiles);
+}
+
+/// An extension started, stopped, or drew a widget again.
+pub(crate) fn extensions_changed(state: &Rc<AppState>) {
+    set_tray(state);
+    render(state);
+}
+
 /// The store's events: a layout from another device, and the records the
 /// tabs and widgets show.
 pub(crate) fn changed(state: &Rc<AppState>, events: &[Event]) {
     if events.is_empty() {
         return;
     }
+    extensions::redraw(state);
     if events
         .iter()
         .any(|e| matches!(e, Event::ProfileChanged | Event::Reloaded))
@@ -725,6 +748,7 @@ fn render(state: &Rc<AppState>) {
         ..TabItem::default()
     }];
     let mut to_load = Vec::new();
+    let mut ext_panes = Vec::new();
     for area in &areas {
         let [x, y, w, h] = area.rect.map(|v| v as f32);
         if area.id == main {
@@ -745,7 +769,13 @@ fn render(state: &Rc<AppState>) {
         else {
             continue;
         };
-        let names: Vec<String> = list.iter().map(|w| widgets::name(&store, w)).collect();
+        let names: Vec<String> = list
+            .iter()
+            .map(|w| {
+                extensions::widget_name(state, layout::kind(w))
+                    .unwrap_or_else(|| widgets::name(&store, w))
+            })
+            .collect();
         for (i, name) in names.iter().enumerate() {
             labels.push((area.id, Some(i)));
             label_items.push(TabItem {
@@ -756,7 +786,21 @@ fn render(state: &Rc<AppState>) {
         }
         let widget = &list[*active];
         let months = ws.months.borrow().get(&area.id).copied().unwrap_or(0);
-        let body = widgets::body(&store, widget, open.as_deref(), months);
+        let kind = layout::kind(widget);
+        let mut ext_view = -1;
+        let body = if kind.starts_with(extensions::PREFIX) {
+            ext_panes.push(area.id);
+            match extensions::widget_view(state, area.id, kind, open.as_deref()) {
+                Ok(Some(view)) => {
+                    ext_view = view;
+                    widgets::Body::default()
+                }
+                Ok(None) => widgets::message("Loading"),
+                Err(text) => widgets::message(text),
+            }
+        } else {
+            widgets::body(&store, widget, open.as_deref(), months)
+        };
         if let Some(id) = &body.load
             && !ws.loading.borrow().contains(id)
         {
@@ -818,6 +862,7 @@ fn render(state: &Rc<AppState>) {
                 .map(|a| a.0.clone())
                 .unwrap_or_default()
                 .into(),
+            ext_view,
         });
         leads.insert(
             area.id,
@@ -868,6 +913,7 @@ fn render(state: &Rc<AppState>) {
     *ws.labels.borrow_mut() = labels;
     *ws.leads.borrow_mut() = leads;
     drop(layout);
+    extensions::keep(state, &ext_panes);
     for id in to_load {
         load(state, id);
     }

@@ -270,6 +270,7 @@ pub(crate) fn open(state: &Rc<AppState>) {
     open_pages(state, &window);
     let route = crate::workspace::opened(state);
     navigate(state, route);
+    crate::extensions::start(state);
     start_sync(state);
 }
 
@@ -278,6 +279,7 @@ fn close(state: &Rc<AppState>) {
     state.shell.timer.stop();
     state.shell.shown.borrow_mut().take();
     state.shell.pages.borrow_mut().take();
+    crate::extensions::stop(state);
     crate::workspace::reset(state);
     onboarding::hide(state);
     if let Some(window) = state.window.upgrade() {
@@ -310,6 +312,13 @@ fn open_pages(state: &Rc<AppState>, window: &AppWindow) {
     );
     state.shell.models.add(&panel);
     *state.shell.pages.borrow_mut() = Some(panel);
+}
+
+impl Shell {
+    /// What the main view shows.
+    pub(crate) fn route(&self) -> Route {
+        self.route.borrow().clone()
+    }
 }
 
 pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {

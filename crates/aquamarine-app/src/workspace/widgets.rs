@@ -141,7 +141,7 @@ impl Month {
     }
 }
 
-fn message(text: &str) -> Body {
+pub fn message(text: &str) -> Body {
     Body {
         message: text.into(),
         ..Body::default()
