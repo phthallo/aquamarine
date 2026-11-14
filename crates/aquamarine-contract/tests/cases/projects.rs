@@ -91,12 +91,11 @@ fn create(env: &Env) -> Outcome {
     resp.same("/position", json!(0))?;
     ws.post("/projects", json!({ "name": "Taxes" }))?
         .same("/position", json!(1))?;
-    let bad = ws.post("/projects", json!({ "name": "", "color": "neon" }))?;
-    bad.status(422)?;
-    if !bad.at("/error").as_str().unwrap_or("").contains("Name") {
-        return Err(format!("error: {}", bad.at("/error")));
-    }
-    Ok(())
+    ws.post("/projects", json!({ "name": " ", "color": "neon" }))?
+        .refused(
+            422,
+            "Name can't be blank and Color is not included in the list",
+        )
 }
 
 fn update(env: &Env) -> Outcome {
@@ -105,10 +104,21 @@ fn update(env: &Env) -> Outcome {
     let resp = ws.patch(&format!("/projects/{id}"), json!({ "name": "Taxes 2026" }))?;
     env.expect(&resp, "projects_update")?;
     resp.same("/name", json!("Taxes 2026"))?;
+    let notes = page(&ws, "Notes")?.to_string();
+    ws.put(&format!("/projects/{id}"), json!({ "page_id": notes }))?
+        .same("/page_id", json!(notes))?;
     let other = env.workspace()?;
-    let their_page = other.create("/pages", json!({ "title": "Their notes" }))?;
+    let their_page = page(&other, "Their notes")?.to_string();
     ws.patch(&format!("/projects/{id}"), json!({ "page_id": their_page }))?
         .refused(404, "not found")
+}
+
+fn page(ws: &Workspace, title: &str) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO pages (account_id, title, created_at, updated_at) VALUES ($1, $2, now(), now()) RETURNING id")
+            .bind(ws.account_id)
+            .bind(title.to_string()),
+    )
 }
 
 fn archive(env: &Env) -> Outcome {

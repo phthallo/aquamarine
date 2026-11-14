@@ -1,18 +1,17 @@
 //! The routes ported so far; docs/server-routes.md lists the rest.
-use std::collections::HashMap;
-
 use aquamarine_core::api::AccountRef;
-use aquamarine_core::api::projects::Project;
 use aquamarine_core::api::workspace::{Account, Me, User};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::StatusCode;
-use chrono::NaiveDateTime;
 use serde_json::{Map, Value};
 use sqlx::Row;
 
 use crate::auth::{Controller, Ctx, Rule};
-use crate::{ApiError, AppState, preferences, time};
+use crate::{ApiError, AppState, preferences};
+
+pub mod projects;
+pub mod tasks;
 
 /// Rails' `/up`: the process answers.
 pub async fn health() -> StatusCode {
@@ -85,54 +84,4 @@ pub async fn me(
         cursor: cursor.unwrap_or(0),
         tag_colors,
     }))
-}
-
-pub struct ProjectsController;
-
-impl Controller for ProjectsController {
-    const PATH: &'static str = "projects";
-    const READ: Rule = Rule::All(&["read:projects"]);
-    const WRITE: Rule = Rule::All(&["write:projects"]);
-}
-
-/// `GET /projects`: active projects; `archived=1` lists the archived ones
-/// with them.
-pub async fn projects(
-    ctx: Ctx<ProjectsController>,
-    State(state): State<AppState>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<Vec<Project>>, ApiError> {
-    let archived = params.get("archived").is_some_and(|v| !v.trim().is_empty());
-    let filter = if archived {
-        ""
-    } else {
-        "AND archived_at IS NULL"
-    };
-    let rows = sqlx::query(&format!(
-        "SELECT id, name, color, keyword, page_id, position, archived_at, updated_at FROM projects \
-         WHERE account_id = $1 {filter} ORDER BY position, created_at"
-    ))
-    .bind(ctx.account.id)
-    .fetch_all(&state.pool)
-    .await?;
-    let projects = rows
-        .iter()
-        .map(|row| {
-            Ok(Project {
-                id: row.try_get::<uuid::Uuid, _>("id")?.to_string(),
-                name: row.try_get("name")?,
-                color: row.try_get("color")?,
-                keyword: row.try_get("keyword")?,
-                page_id: row
-                    .try_get::<Option<uuid::Uuid>, _>("page_id")?
-                    .map(|id| id.to_string()),
-                position: row.try_get::<i32, _>("position")?.into(),
-                archived_at: row
-                    .try_get::<Option<NaiveDateTime>, _>("archived_at")?
-                    .map(|at| time::json(at, ctx.zone)),
-                updated_at: time::json(row.try_get("updated_at")?, ctx.zone),
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
-    Ok(Json(projects))
 }

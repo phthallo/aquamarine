@@ -153,7 +153,7 @@ fn boolean(value: &Value) -> bool {
 }
 
 /// Ruby's `to_i`: a string's leading integer, a number truncated.
-fn integer(value: &Value) -> i64 {
+pub(crate) fn integer(value: &Value) -> i64 {
     match value {
         Value::Number(n) => n
             .as_i64()
@@ -176,7 +176,7 @@ fn integer(value: &Value) -> i64 {
 }
 
 /// Ruby's `to_s` for the scalars JSON holds.
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),

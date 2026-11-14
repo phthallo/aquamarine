@@ -2,7 +2,6 @@
 use aquamarine_contract::{Env, Outcome, Workspace};
 use serde_json::{Value, json};
 
-use super::extensions::person;
 use super::{Case, case, today};
 
 pub const CASES: &[Case] = &[
@@ -17,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("tasks/index", index),
     case("tasks/index-by-reference", index_reference),
     case("tasks/refuse-other-workspaces", other_workspace),
+    case("tasks/change-feed", change_feed),
     case("tasks/captures-create", capture),
     case("tasks/parse", parse),
 ];
@@ -52,7 +52,22 @@ fn create(env: &Env) -> Outcome {
     )?;
     child.status(201)?;
     child.same("/parent_id", resp.at("/id").clone())?;
-    ws.post("/tasks", json!({ "title": "" }))?.status(422)
+    ws.post(
+        "/tasks",
+        json!({ "title": " ", "priority": 7, "duration_minutes": 0, "recurrence": "yearly",
+            "board_column": 9, "record_refs": ["not a ref"] }),
+    )?
+    .refused(
+        422,
+        "Title can't be blank, Record refs must be at most 20 \"<extension>/<record id>\" links, \
+         Priority is not included in the list, Duration minutes must be in 1..1440, \
+         Recurrence is not included in the list, and Board column is not included in the list",
+    )?;
+    ws.post(
+        "/tasks",
+        json!({ "title": "Twice", "tags": ["Home", "home"] }),
+    )?
+    .refused(422, "Taggings is invalid")
 }
 
 fn update(env: &Env) -> Outcome {
@@ -94,6 +109,15 @@ fn complete_reopen(env: &Env) -> Outcome {
     let done = ws.post(&format!("/tasks/{id}/complete"), json!({}))?;
     env.expect(&done, "tasks_complete")?;
     done.same("/status", json!("done"))?;
+    // A recurring task leaves its next occurrence, a week on.
+    let next = ws.get("/tasks?status=inbox")?;
+    next.same("/0/title", json!("Mow the lawn"))?;
+    next.same(
+        "/0/due_on",
+        json!((today() + chrono::Days::new(6)).to_string()),
+    )?;
+    next.same("/0/recurrence", json!("weekly"))?;
+    next.same("/0/tags", json!(["garden"]))?;
     let reopened = ws.post(&format!("/tasks/{id}/reopen"), json!({}))?;
     env.expect(&reopened, "tasks_reopen")?;
     if reopened.at("/status") == &json!("done") {
@@ -121,7 +145,16 @@ fn reorder(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_reorder")?;
     let shown = ws.get(&format!("/tasks/{b}"))?;
     shown.same("/board_column", json!(1))?;
-    shown.same("/position", json!(0))
+    shown.same("/position", json!(0))?;
+    // Moving into the done column completes the task.
+    ws.post("/tasks/reorder", json!({ "ids": [a], "board_column": 3 }))?
+        .status(204)?;
+    let done = ws.get(&format!("/tasks/{a}"))?;
+    done.same("/status", json!("done"))?;
+    if done.at("/completed_at").is_null() {
+        return Err("a move into the done column left completed_at empty".into());
+    }
+    Ok(())
 }
 
 fn autoplan(env: &Env) -> Outcome {
@@ -141,13 +174,17 @@ fn autoplan(env: &Env) -> Outcome {
 fn show_destroy(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let id = plant(&ws)?;
+    let child = ws.create("/tasks", json!({ "title": "Buy stakes", "parent_id": id }))?;
     let resp = ws.get(&format!("/tasks/{id}"))?;
     env.expect(&resp, "tasks_show")?;
     resp.same("/location", json!("Allotment"))?;
-    let gone = ws.create("/tasks", json!({ "title": "Throwaway" }))?;
-    let deleted = ws.delete(&format!("/tasks/{gone}"))?;
+    resp.same("/subtasks/0/id", json!(child))?;
+    // Subtasks go with their task.
+    let deleted = ws.delete(&format!("/tasks/{id}"))?;
     env.expect(&deleted, "tasks_destroy")?;
-    ws.get(&format!("/tasks/{gone}"))?.refused(404, "not found")
+    ws.get(&format!("/tasks/{id}"))?.refused(404, "not found")?;
+    ws.get(&format!("/tasks/{child}"))?
+        .refused(404, "not found")
 }
 
 fn index(env: &Env) -> Outcome {
@@ -161,12 +198,25 @@ fn index(env: &Env) -> Outcome {
     if titles != vec![json!("Call the bank"), json!("Plant tomatoes")] {
         return Err(format!("tasks: {titles:?}"));
     }
+    let titles = |path: &str| ws.get(path).map(|r| r.pluck("", "title"));
+    if titles("/tasks?status=inbox")? != vec![json!("Call the bank")] {
+        return Err(format!("inbox: {:?}", titles("/tasks?status=inbox")?));
+    }
+    let on_day = format!("/tasks?date={}", today());
+    if titles(&on_day)? != vec![json!("Plant tomatoes")] {
+        return Err(format!("scheduled today: {:?}", titles(&on_day)?));
+    }
+    let tomorrow = format!("/tasks?date={}", today() + chrono::Days::new(1));
+    if !titles(&tomorrow)?.is_empty() {
+        return Err(format!("scheduled tomorrow: {:?}", titles(&tomorrow)?));
+    }
     Ok(())
 }
 
 fn index_reference(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let reference = person(&ws)?;
+    // Refs are checked for their form only, so no record is needed.
+    let reference = "people/7f73f511-80dc-46ee-b740-81f42efa8db7";
     ws.create(
         "/tasks",
         json!({ "title": "Call Lee", "record_refs": [reference] }),
@@ -199,6 +249,40 @@ fn other_workspace(env: &Env) -> Outcome {
     )?
     .refused(404, "not found")?;
     ws.get("/tasks")?.same("", json!([]))
+}
+
+/// Every write leaves one row per record in the log `GET /changes` reads.
+fn change_feed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let made = ws.made(
+        "POST",
+        "/tasks",
+        json!({ "title": "Prune", "tags": ["garden"] }),
+    )?;
+    let id = aquamarine_contract::id_of(&made)?;
+    ws.patch(&format!("/tasks/{id}"), json!({ "title": "Prune roses" }))?
+        .status(200)?;
+    ws.delete(&format!("/tasks/{id}"))?.status(204)?;
+    let rows = |record_type: &str, action: &str| {
+        ws.env.exec(
+            sqlx::query(
+                "SELECT 1 FROM changes WHERE account_id = $1 AND record_type = $2 AND action = $3",
+            )
+            .bind(ws.account_id)
+            .bind(record_type.to_string())
+            .bind(action.to_string()),
+        )
+    };
+    let logged = [
+        ("Task", "created", rows("Task", "created")?),
+        ("Task", "updated", rows("Task", "updated")?),
+        ("Task", "deleted", rows("Task", "deleted")?),
+        ("Tag", "created", rows("Tag", "created")?),
+    ];
+    if logged.iter().any(|(_, _, n)| *n != 1) {
+        return Err(format!("changes logged: {logged:?}"));
+    }
+    Ok(())
 }
 
 fn capture(env: &Env) -> Outcome {

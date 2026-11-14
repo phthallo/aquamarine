@@ -11,9 +11,12 @@ use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
 
 pub mod auth;
+mod changes;
 mod error;
+mod params;
 mod preferences;
 mod routes;
+mod tags;
 mod time;
 mod zones;
 
@@ -28,7 +31,11 @@ pub struct AppState {
 pub fn app(pool: PgPool) -> Router {
     let api = Router::new()
         .route("/me", get(routes::me))
-        .route("/projects", get(routes::projects));
+        .merge(routes::projects::router())
+        .merge(routes::tasks::router())
+        // Rails routes by method and path together, so a known path with
+        // another method is a 404 too.
+        .method_not_allowed_fallback(routes::not_found);
     Router::new()
         .route("/up", get(routes::health))
         .nest("/api/v1", api)

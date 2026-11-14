@@ -56,10 +56,11 @@ CONTRACT_BASE_URL=http://127.0.0.1:3997 CONTRACT_DATABASE_URL=postgres://aquamar
   `crates/aquamarine-core/tests/api` by status, key set and JSON types. Ids
   and times are not compared. Each case also makes explicit value assertions.
 
-Current results: Rails passes 104 of 104. Rust passes 15 of 104: all the
-`auth` cases that need only `GET /me` and `GET /projects`, plus
-`workspace/me-show`, `workspace/me-tag-colors-need-read-tags`,
-`projects/index` and `projects/index-is-per-workspace`.
+Current results: Rails passes 105 of 105. Rust passes 33 of 105: the
+`auth` cases that need only `GET /me`, `/projects` and `/tasks`,
+`workspace/me-show`, `workspace/me-tag-colors-need-read-tags`, every
+`projects/` case and every `tasks/` case except `tasks/captures-create` and
+`tasks/parse` (unit 6).
 
 ## Side effects to port with the routes
 
@@ -152,35 +153,50 @@ Cases: `projects/index`, `projects/index-is-per-workspace`,
 enqueue `Integrations::PushJob` when a provider is connected. No webhook event.
 
 - [x] GET /api/v1/projects
-- [ ] GET /api/v1/projects/:id
-- [ ] POST /api/v1/projects
-- [ ] PATCH /api/v1/projects/:id
-- [ ] DELETE /api/v1/projects/:id
-- [ ] POST /api/v1/projects/:id/archive
-- [ ] POST /api/v1/projects/:id/restore
-- [ ] POST /api/v1/projects/reorder
+- [x] GET /api/v1/projects/:id
+- [x] POST /api/v1/projects
+- [x] PATCH /api/v1/projects/:id
+- [x] DELETE /api/v1/projects/:id
+- [x] POST /api/v1/projects/:id/archive
+- [x] POST /api/v1/projects/:id/restore
+- [x] POST /api/v1/projects/reorder
+
+Side effects not yet ported:
+
+- `Integrations::PushJob` (`Synced`) after each project create, update and
+  destroy when the workspace has a connected provider.
 
 ### Unit 5: Tasks
 
 Cases: `tasks/index`, `tasks/index-by-reference`, `tasks/show-and-destroy`,
 `tasks/create`, `tasks/update`, `tasks/complete-and-reopen`,
 `tasks/pause-and-resume`, `tasks/unschedule`, `tasks/reorder`,
-`tasks/autoplan`, `tasks/refuse-other-workspaces`. Writes record changes,
-enqueue `DeliverWebhookJob` for subscribed webhooks and enqueue
-`Integrations::PushJob` when a provider is connected.
+`tasks/autoplan`, `tasks/refuse-other-workspaces`, `tasks/change-feed`.
+Writes record changes, enqueue `DeliverWebhookJob` for subscribed webhooks
+and enqueue `Integrations::PushJob` when a provider is connected.
 
-- [ ] GET /api/v1/tasks
-- [ ] GET /api/v1/tasks/:id
-- [ ] POST /api/v1/tasks
-- [ ] PATCH /api/v1/tasks/:id
-- [ ] DELETE /api/v1/tasks/:id
-- [ ] POST /api/v1/tasks/:id/complete
-- [ ] POST /api/v1/tasks/:id/reopen
-- [ ] POST /api/v1/tasks/:id/pause
-- [ ] POST /api/v1/tasks/:id/resume
-- [ ] POST /api/v1/tasks/:id/unschedule
-- [ ] POST /api/v1/tasks/reorder
-- [ ] POST /api/v1/tasks/autoplan
+- [x] GET /api/v1/tasks
+- [x] GET /api/v1/tasks/:id
+- [x] POST /api/v1/tasks
+- [x] PATCH /api/v1/tasks/:id
+- [x] DELETE /api/v1/tasks/:id
+- [x] POST /api/v1/tasks/:id/complete
+- [x] POST /api/v1/tasks/:id/reopen
+- [x] POST /api/v1/tasks/:id/pause
+- [x] POST /api/v1/tasks/:id/resume
+- [x] POST /api/v1/tasks/:id/unschedule
+- [x] POST /api/v1/tasks/reorder
+- [x] POST /api/v1/tasks/autoplan
+
+Side effects not yet ported:
+
+- `DeliverWebhookJob` (`WebhookDispatcher`) for `task.created`,
+  `task.updated` and `task.completed`, including the next occurrence a
+  recurring task makes on completion and tasks moved by reorder or
+  autoplan. Deleting a task sends no event.
+- `Integrations::PushJob` (`Synced`) after each task create, update and
+  destroy when the workspace has a connected provider, and for each
+  calendar event a task destroy removes.
 
 ### Unit 6: Capture, parse and read-only views
 

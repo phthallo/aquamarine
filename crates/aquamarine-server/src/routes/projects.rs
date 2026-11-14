@@ -1,0 +1,417 @@
+//! `/projects` (`Api::V1::ProjectsController`). Writes log changes; the
+//! provider push Rails' `Synced` enqueues is not ported yet (see
+//! docs/server-routes.md).
+use aquamarine_core::api::projects::Project;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde_json::Value;
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::auth::{Controller, Ctx, Rule};
+use crate::changes::Changes;
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub struct ProjectsController;
+
+impl Controller for ProjectsController {
+    const PATH: &'static str = "projects";
+    const READ: Rule = Rule::All(&["read:projects"]);
+    const WRITE: Rule = Rule::All(&["write:projects"]);
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/projects", get(index).post(create))
+        .route("/projects/reorder", post(reorder))
+        .route(
+            "/projects/{id}",
+            get(show).patch(update).put(update).delete(destroy),
+        )
+        .route("/projects/{id}/archive", post(archive))
+        .route("/projects/{id}/restore", post(restore))
+}
+
+/// `Project::COLORS` (`Tag::COLORS`).
+const COLORS: &[&str] = &["gray", "blue", "teal", "green", "amber", "rose", "violet"];
+
+const COLUMNS: &str = "id, name, color, keyword, page_id, position, archived_at, updated_at";
+
+/// A project as stored, or as a request left it before validation.
+#[derive(Clone)]
+struct Stored {
+    id: Uuid,
+    name: Option<String>,
+    color: Option<String>,
+    keyword: Option<String>,
+    page_id: Option<Uuid>,
+    position: i32,
+    archived_at: Option<NaiveDateTime>,
+    updated_at: NaiveDateTime,
+}
+
+impl Stored {
+    fn from(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            color: row.try_get("color")?,
+            keyword: row.try_get("keyword")?,
+            page_id: row.try_get("page_id")?,
+            position: row.try_get("position")?,
+            archived_at: row.try_get("archived_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        (
+            &self.name,
+            &self.color,
+            &self.keyword,
+            self.page_id,
+            self.position,
+            self.archived_at,
+        ) == (
+            &other.name,
+            &other.color,
+            &other.keyword,
+            other.page_id,
+            other.position,
+            other.archived_at,
+        )
+    }
+
+    fn json(&self, zone: Tz) -> Project {
+        Project {
+            id: self.id.to_string(),
+            name: self.name.clone().unwrap_or_default(),
+            color: self.color.clone().unwrap_or_default(),
+            keyword: self.keyword.clone(),
+            page_id: self.page_id.map(|id| id.to_string()),
+            position: self.position.into(),
+            archived_at: self.archived_at.map(|at| time::json(at, zone)),
+            updated_at: time::json(self.updated_at, zone),
+        }
+    }
+
+    /// `Project`'s validations, in order.
+    fn validate(&self) -> Result<(), ApiError> {
+        let mut errors = Vec::new();
+        let name = self.name.as_deref().unwrap_or("");
+        if params::blank(name) {
+            errors.push("Name can't be blank".to_string());
+        }
+        if name.chars().count() > 80 {
+            errors.push("Name is too long (maximum is 80 characters)".to_string());
+        }
+        if !self.color.as_deref().is_some_and(|c| COLORS.contains(&c)) {
+            errors.push("Color is not included in the list".to_string());
+        }
+        if self
+            .keyword
+            .as_deref()
+            .is_some_and(|k| k.chars().count() > 40)
+        {
+            errors.push("Keyword is too long (maximum is 40 characters)".to_string());
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(params::invalid(&errors))
+        }
+    }
+
+    /// `project_params`: name, color, keyword (stripped, lowercased, nil
+    /// when blank) and a page of this workspace.
+    async fn assign(
+        &mut self,
+        params: &Params,
+        conn: &mut PgConnection,
+        account_id: Uuid,
+    ) -> Result<(), ApiError> {
+        if let Some(value) = params.scalar("name") {
+            self.name = params::string(value);
+        }
+        if let Some(value) = params.scalar("color") {
+            self.color = params::string(value);
+        }
+        if let Some(value) = params.scalar("keyword") {
+            self.keyword = params::string(value)
+                .map(|k| params::strip(&k).to_lowercase())
+                .filter(|k| !params::blank(k));
+        }
+        if let Some(value) = params.scalar("page_id") {
+            self.page_id = if params::present(value) {
+                Some(page_of(conn, account_id, value).await?)
+            } else {
+                None
+            };
+        }
+        Ok(())
+    }
+}
+
+/// The id of the workspace's page a parameter names (`account.pages.find`).
+pub(crate) async fn page_of(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    value: &Value,
+) -> Result<Uuid, ApiError> {
+    let id = Uuid::parse_str(&params::to_s(value)).map_err(|_| ApiError::not_found())?;
+    sqlx::query_scalar("SELECT id FROM pages WHERE account_id = $1 AND id = $2")
+        .bind(account_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+/// `account.projects.find(id)`.
+async fn find(conn: &mut PgConnection, account_id: Uuid, id: &str) -> Result<Stored, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = $2"
+    ))
+    .bind(account_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Stored::from(&row)?)
+}
+
+/// Saves `project` over `before`, touching `updated_at` only when something
+/// changed, and logs the update either way, as `update!` does.
+async fn save(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    before: &Stored,
+    project: Stored,
+) -> Result<Stored, ApiError> {
+    project.validate()?;
+    changes.updated("Project", project.id);
+    if project.same(before) {
+        return Ok(project);
+    }
+    let row = sqlx::query(&format!(
+        "UPDATE projects SET name = $2, color = $3, keyword = $4, page_id = $5, position = $6, \
+         archived_at = $7, updated_at = $8 WHERE id = $1 RETURNING {COLUMNS}"
+    ))
+    .bind(project.id)
+    .bind(&project.name)
+    .bind(&project.color)
+    .bind(&project.keyword)
+    .bind(project.page_id)
+    .bind(project.position)
+    .bind(project.archived_at)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Stored::from(&row)?)
+}
+
+/// `GET /projects`: active projects; `archived=1` lists the archived ones
+/// with them.
+async fn index(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Vec<Project>>, ApiError> {
+    let filter = if params.present("archived") {
+        ""
+    } else {
+        "AND archived_at IS NULL"
+    };
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 {filter} ORDER BY position, created_at"
+    ))
+    .bind(ctx.account.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let projects = rows
+        .iter()
+        .map(|row| Ok(Stored::from(row)?.json(ctx.zone)))
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(Json(projects))
+}
+
+async fn show(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Project>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    Ok(Json(
+        find(&mut conn, ctx.account.id, &id).await?.json(ctx.zone),
+    ))
+}
+
+/// `POST /projects`: placed after every other project, archived ones too.
+async fn create(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<(StatusCode, Json<Project>), ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE account_id = $1")
+        .bind(ctx.account.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let now = time::now();
+    let mut project = Stored {
+        id: Uuid::nil(),
+        name: None,
+        color: Some("blue".into()),
+        keyword: None,
+        page_id: None,
+        position: i32::try_from(count).unwrap_or(i32::MAX),
+        archived_at: None,
+        updated_at: now,
+    };
+    project.assign(&params, &mut tx, ctx.account.id).await?;
+    project.validate()?;
+    let row = sqlx::query(&format!(
+        "INSERT INTO projects (account_id, name, color, keyword, page_id, position, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING {COLUMNS}"
+    ))
+    .bind(ctx.account.id)
+    .bind(&project.name)
+    .bind(&project.color)
+    .bind(&project.keyword)
+    .bind(project.page_id)
+    .bind(project.position)
+    .bind(now)
+    .fetch_one(&mut *tx)
+    .await?;
+    let project = Stored::from(&row)?;
+    let mut changes = Changes::new(ctx.account.id);
+    changes.created("Project", project.id);
+    changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(project.json(ctx.zone))))
+}
+
+/// `PATCH` and `PUT /projects/:id`.
+async fn update(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Project>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let before = find(&mut tx, ctx.account.id, &id).await?;
+    let mut project = before.clone();
+    project.assign(&params, &mut tx, ctx.account.id).await?;
+    let mut changes = Changes::new(ctx.account.id);
+    let project = save(&mut tx, &mut changes, &before, project).await?;
+    changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok(Json(project.json(ctx.zone)))
+}
+
+/// `DELETE /projects/:id`: its tasks stay, without a project.
+async fn destroy(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let project = find(&mut tx, ctx.account.id, &id).await?;
+    sqlx::query("UPDATE tasks SET project_id = NULL WHERE project_id = $1")
+        .bind(project.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM projects WHERE id = $1")
+        .bind(project.id)
+        .execute(&mut *tx)
+        .await?;
+    let mut changes = Changes::new(ctx.account.id);
+    changes.deleted("Project", project.id);
+    changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn archive(
+    ctx: Ctx<ProjectsController>,
+    state: State<AppState>,
+    id: Path<String>,
+) -> Result<Json<Project>, ApiError> {
+    set_archived(ctx, state, id, Some(time::now())).await
+}
+
+async fn restore(
+    ctx: Ctx<ProjectsController>,
+    state: State<AppState>,
+    id: Path<String>,
+) -> Result<Json<Project>, ApiError> {
+    set_archived(ctx, state, id, None).await
+}
+
+async fn set_archived(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    archived_at: Option<NaiveDateTime>,
+) -> Result<Json<Project>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let before = find(&mut tx, ctx.account.id, &id).await?;
+    let mut project = before.clone();
+    project.archived_at = archived_at;
+    let mut changes = Changes::new(ctx.account.id);
+    let project = save(&mut tx, &mut changes, &before, project).await?;
+    changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok(Json(project.json(ctx.zone)))
+}
+
+/// `POST /projects/reorder`: `ids` in their new order; ids of other
+/// workspaces are skipped.
+async fn reorder(
+    ctx: Ctx<ProjectsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<StatusCode, ApiError> {
+    let ids = id_list(params.get("ids"));
+    let uuids: Vec<Uuid> = ids
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect();
+    let mut tx = state.pool.begin().await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM projects WHERE account_id = $1 AND id = ANY($2)"
+    ))
+    .bind(ctx.account.id)
+    .bind(&uuids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changes = Changes::new(ctx.account.id);
+    for row in &rows {
+        let before = Stored::from(row)?;
+        let Some(position) = ids.iter().position(|id| *id == before.id.to_string()) else {
+            continue;
+        };
+        let mut project = before.clone();
+        project.position = i32::try_from(position).unwrap_or(i32::MAX);
+        save(&mut tx, &mut changes, &before, project).await?;
+    }
+    changes.save(&mut tx).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `Array(params[:ids])` as strings: a lone id counts as a list of one.
+pub(crate) fn id_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Array(items)) => items.iter().map(params::to_s).collect(),
+        Some(other) => vec![params::to_s(other)],
+    }
+}
