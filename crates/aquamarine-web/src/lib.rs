@@ -23,8 +23,9 @@ pub fn start() {
     mark("aquamarine-start");
     Os::set_current(platform::device_os());
     platform::spawn_local(async {
-        let (later, first): (Vec<_>, Vec<_>) =
-            page_fonts().into_iter().partition(|f| f.use_ == FontUse::Emoji);
+        let (later, first): (Vec<_>, Vec<_>) = page_fonts()
+            .into_iter()
+            .partition(|f| f.use_ == FontUse::Emoji);
         let stored = platform::BrowserStorage::open().await;
         mark("aquamarine-storage-read");
         // The theme picks the monospace family when the window opens, and
