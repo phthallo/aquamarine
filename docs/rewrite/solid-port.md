@@ -11,11 +11,11 @@ given. Tick an item when it ships.
 - [ ] Conflict copies keep the base body, copy only when the server body differs from both, and rebase the queued edit (core sync.rs:379-398,638-673; Solid store.ts:847-860)
 - [ ] Encrypt page and event text in the saved copy and the outbox for encrypted workspaces (core store/mod.rs:1067-1094; Solid store.ts:1704-1717)
 - [ ] Keep the session token in the system keychain on desktop (app keychain.rs; Solid store.ts:186)
-- [ ] Markdown export built on the device for encrypted workspaces (app settings/data.rs; Solid settings/export.tsx:13)
+- [x] Markdown export built on the device for encrypted workspaces (app settings/data.rs; Solid settings/export.tsx:13)
 - [x] Saving a task with an unchanged title does not parse it again (app task_editor/mod.rs:422-449; Solid task_editor.tsx:101-112,176)
 - [x] The task editor sends only changed fields (app task_editor/values.rs:152-175; Solid task_editor.tsx:139-157,180)
 - [x] Warn with the count of unsent writes before switching workspace or signing out (core store/mod.rs:317-345; Solid store.ts:331-339, settings.tsx:70)
-- [ ] Workspace folder carries renames, deletes and moves into the app (core workspace_folder/mod.rs:61-103; Solid vault.ts:337-345,415-428,657)
+- [x] Workspace folder carries renames, deletes and moves into the app (core workspace_folder/mod.rs:61-103; Solid vault.ts:337-345,415-428,657)
 - [ ] Web sign-out also ends the browser cookie session with `DELETE /session` (Solid store.ts:342-352)
 - [x] An emptied number preference saves nothing; values clamp to min/max (app fields/preference.rs:141-158; Solid preference_control.tsx:65)
 

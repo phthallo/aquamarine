@@ -70,6 +70,15 @@ export function pagePath(page: Page, pages: Map<string, Page>, used = new Map<st
   return path;
 }
 
+// The title a file stands for: its name without ".md" and a trailing " (N)".
+function titleFromPath(path: string) {
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
+}
+
+function dirOf(path: string) {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+}
+
 // A page body with frontmatter: the page's own, or one made from its fields.
 export function pageMarkdown(page: Page) {
   const body = page.body || "";
@@ -272,7 +281,12 @@ export class Vault extends EventTarget {
       // Without a watcher there is no telling when the folder changed.
       if (this.dirty || !this.unwatch) {
         this.dirty = false;
-        await this.pull();
+        try {
+          await this.pull();
+        } catch (e) {
+          this.dirty = true;
+          throw e;
+        }
       }
       if (this.store.stale(generation)) return;
       await this.mirror(generation);
@@ -334,6 +348,7 @@ export class Vault extends EventTarget {
   async adoptIds() {
     const index = await this.index();
     for (const [id, entry] of Object.entries(index.pages)) {
+      if (entry.parent) entry.parent = this.store.serverId(entry.parent);
       const real = this.store.serverId(id);
       if (real === id) continue;
       delete index.pages[id];
@@ -573,29 +588,67 @@ export class Vault extends EventTarget {
     else if (!line.done && task.status === "done") await store.reopenTask(id);
   }
 
-  // Reads every note back: a changed one updates its page, an unknown one
-  // becomes a page under the page its folder is named after.
+  // Reads every note back. A changed file updates its page; a file moved or
+  // renamed renames and moves its note; a deleted file puts its note in the
+  // trash; an unknown file becomes a note under the page its directory is
+  // named after, made as a folder when there is none.
   async pull() {
     const store = this.store;
     const index = await this.index();
     await this.adoptTasks(index);
     await this.pullTasks(index);
+    const files = await this.notes("");
+    // A folder whose disk is not mounted reads as empty; archiving every
+    // note then would empty the workspace.
+    if (!files.length && Object.keys(index.pages).length) throw new Error("The workspace folder has no notes in it. Nothing was changed.");
     let touched = false;
-    for (const rel of await this.notes("")) {
+    const onDisk = new Set(files);
+    const known = new Set(Object.values(index.pages).map((e) => e.path));
+    const missing = Object.keys(index.pages).filter((id) => !onDisk.has(index.pages[id].path));
+    const relocated: string[] = [];
+    const added: [string, string][] = [];
+    for (const rel of files) {
+      if (known.has(rel)) continue;
       const text = await this.fs!.readText(this.file(rel));
-      const entry = Object.entries(index.pages).find(([, e]) => e.path === rel);
-      if (entry) {
-        const [id, e] = entry;
-        if (e.hash === hash(text) || !store.pages.has(id)) continue;
-        const page = await store.updatePage(id, { body: text });
-        e.hash = hash(pageMarkdown(page));
-      } else {
-        const parts = rel.split("/");
-        const title = parts.pop()!.replace(/\.md$/, "").replace(/ \(\d+\)$/, "");
-        const parent = parts.length ? this.parentFor(parts.join("/"), index) : null;
-        const page = store.createPage(title, text, parent);
-        index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent };
-      }
+      // A moved file still holds what was last written to its old path.
+      const at = missing.findIndex((id) => index.pages[id].hash === hash(text));
+      if (at < 0) { added.push([rel, text]); continue; }
+      const [id] = missing.splice(at, 1);
+      index.pages[id].path = rel;
+      relocated.push(id);
+    }
+    for (const id of missing) {
+      delete index.pages[id];
+      const page = store.pages.get(id);
+      if (page && !page.archived_at) await store.archivePage(id);
+      touched = true;
+    }
+    const dirs = this.dirs();
+    for (const id of relocated) {
+      const entry = index.pages[id];
+      const page = store.pages.get(id);
+      touched = true;
+      if (!page) continue;
+      const title = titleFromPath(entry.path);
+      const parent = this.parentFor(dirOf(entry.path), dirs);
+      if (page.title !== title) await store.updatePage(id, { title });
+      if ((page.parent_id ?? null) !== parent) store.movePage(id, parent);
+      const now = store.pages.get(id)!;
+      entry.title = now.title;
+      entry.parent = now.parent_id ?? null;
+    }
+    for (const [rel, text] of added) {
+      const parent = this.parentFor(dirOf(rel), dirs);
+      const page = store.createPage(titleFromPath(rel), text, parent);
+      index.pages[page.id] = { path: rel, hash: hash(text), updated_at: page.updated_at, title: page.title, parent };
+      touched = true;
+    }
+    for (const [id, e] of Object.entries(index.pages)) {
+      if (!onDisk.has(e.path) || !store.pages.has(id)) continue;
+      const text = await this.fs!.readText(this.file(e.path));
+      if (e.hash === hash(text)) continue;
+      const page = await store.updatePage(id, { body: text });
+      e.hash = hash(pageMarkdown(page));
       touched = true;
     }
     if (await this.pullSections(index)) touched = true;
@@ -653,11 +706,31 @@ export class Vault extends EventTarget {
     return true;
   }
 
-  // The folder a directory stands for, or the note it is named after.
-  parentFor(dir: string, index: Index) {
+  // Folders and notes by their directory path, lowercased, since disks may
+  // ignore case. A folder wins over a note of the same path.
+  dirs() {
     const pages = this.store.pages;
-    const folder = [...pages.values()].find((p) => p.kind === "folder" && !p.archived_at && pagePath(p, pages) === `${dir}.md`);
-    return folder?.id ?? Object.entries(index.pages).find(([, e]) => e.path === `${dir}.md`)?.[0] ?? null;
+    const byPath = new Map<string, string>();
+    for (const wantFolder of [true, false]) {
+      for (const page of pages.values()) {
+        if (page.archived_at || page.kind === "section" || (page.kind === "folder") !== wantFolder) continue;
+        const key = pagePath(page, pages).slice(0, -3).toLowerCase();
+        if (!byPath.has(key)) byPath.set(key, page.id);
+      }
+    }
+    return byPath;
+  }
+
+  // The page a directory stands for, made as a folder (with its parents)
+  // when there is none.
+  parentFor(dir: string, dirs: Map<string, string>): string | null {
+    if (!dir) return null;
+    const known = dirs.get(dir.toLowerCase());
+    if (known) return this.store.serverId(known);
+    const parent = this.parentFor(dirOf(dir), dirs);
+    const folder = this.store.createPage(dir.slice(dir.lastIndexOf("/") + 1), "", parent, "folder");
+    dirs.set(dir.toLowerCase(), folder.id);
+    return folder.id;
   }
 
   // Note paths under `dir`, relative to the vault, skipping hidden entries.

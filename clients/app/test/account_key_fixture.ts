@@ -3,6 +3,9 @@
 // src-tauri/src/keys does.
 import * as cc from "../src/collection_crypto";
 import { messages, type IdentityIndex, type IdentityKey, type SignedGrant } from "../src/account_keys";
+import { CORE, keysFor } from "../src/collection_keys";
+import type { Store } from "../src/store";
+import type { fakeServer } from "./fake_server.js";
 
 const subtle = globalThis.crypto.subtle;
 
@@ -63,4 +66,28 @@ export async function identityIndex(owner: Person, key: IdentityKey, device: str
 export async function grant(accountId: string, extensionId: string, collection: string, key: Uint8Array, to: IdentityKey, signer: Person | null, signerId: string): Promise<SignedGrant> {
   const g = await cc.wrap(key, to.encryption_public_key, extensionId, collection, 1);
   return { ...g, identity_key_id: to.id, account_id: accountId, signer_id: signerId, signature: signer ? await signer.sign(messages.collectionGrant(accountId, g, to.encryption_public_key)) : null };
+}
+
+// Plays a desktop that encrypted workspace a1's note bodies and approved
+// this device. The server then holds the encrypted note "Diary" with
+// `body`, and the plain note "Bob".
+export async function encryptPages(server: ReturnType<typeof fakeServer>, store: Store, body: string) {
+  const keys = keysFor(store);
+  await keys.ready(true, true);
+  const me = await person();
+  const key = await identityKey(me, 1);
+  const pagesKey = cc.randomBytes(32);
+  server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
+  server.state.grants.push(await grant("a1", CORE, "pages", pagesKey, key, me, key.id));
+  server.state.encrypted[CORE] = { pages: 1 };
+  const id = crypto.randomUUID();
+  const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ title: "Diary", body }), cc.recordAad("a1", CORE, "pages", id, 1));
+  server.state.pages = [
+    { id, title: null, ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" },
+    { id: "bob", title: "Bob", body: "", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }
+  ];
+  await keys.ready(true);
+  await keys.trustApproval();
+  await store.refresh();
+  return { id, pagesKey };
 }

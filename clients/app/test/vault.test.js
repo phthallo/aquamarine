@@ -40,7 +40,8 @@ const tasks = [
 ];
 
 async function setup() {
-  const server = fakeServer({ tasks, pages, preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
+  // Copies, since the fake server changes the records it is given.
+  const server = fakeServer({ tasks: tasks.map((t) => ({ ...t })), pages: pages.map((p) => ({ ...p })), preferences: { layout: { tabs: [{ route: "today" }], active: 0, root: { type: "main" } }, custom_css: "body { color: red }", theme_tokens: { dark: { bg: "#101010" } } } });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
   await store.refresh();
   const fs = memoryFs();
@@ -151,6 +152,41 @@ describe("vault", () => {
     const writes = server.state.requests.length;
     await vault.run();
     expect(server.state.requests.length - writes).toBe(0);
+  });
+
+  it("renames and moves a note whose file was renamed or moved, making the folder it went into", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    const pageCount = store.pages.size;
+    fs.files.set("/v/Work/Lists/Kit.md", fs.files.get("/v/Trip/Packing.md"));
+    fs.files.delete("/v/Trip/Packing.md");
+    await vault.run();
+    expect(vault.error).toBeNull();
+    const packing = store.pages.get("p2");
+    expect(packing).toMatchObject({ title: "Kit", body: pages[1].body });
+    expect(packing.archived_at).toBeFalsy();
+    const lists = store.pages.get(packing.parent_id);
+    expect(lists).toMatchObject({ title: "Lists", kind: "folder", parent_id: "f1" });
+    // The note itself is not made again; only its new folder is added.
+    expect(store.pages.size).toBe(pageCount + 1);
+    expect(fs.files.get("/v/Work/Lists/Kit.md")).toBe(pages[1].body);
+    expect(fs.files.has("/v/Trip/Packing.md")).toBe(false);
+  });
+
+  it("puts the note of a deleted file in the trash, unless every note file is gone", async () => {
+    const { store, fs, vault } = await setup();
+    await vault.run();
+    fs.files.delete("/v/Trip.md");
+    await vault.run();
+    expect(vault.error).toBeNull();
+    expect(store.pages.get("p1").archived_at).toBeTruthy();
+    expect(fs.files.has("/v/Trip.md")).toBe(false);
+
+    for (const path of ["/v/Trip/Packing.md", "/v/A-B test-.md"]) fs.files.delete(path);
+    await vault.run();
+    expect(vault.error).toMatch(/no notes in it/);
+    expect(store.pages.get("p2").archived_at).toBeFalsy();
+    expect(store.pages.get("p3").archived_at).toBeFalsy();
   });
 
   it("removes the file of a page that is gone", async () => {

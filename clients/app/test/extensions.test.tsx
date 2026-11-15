@@ -14,7 +14,7 @@ import { ExtensionHost, ScopeError } from "../src/extensions/host";
 import { keysFor, CORE } from "../src/collection_keys";
 import { Sealing } from "../src/sealing";
 import * as cc from "../src/collection_crypto";
-import { person, identityKey, identityIndex, grant } from "./account_key_fixture";
+import { person, identityKey, identityIndex, grant, encryptPages } from "./account_key_fixture";
 import { inlineSandbox, workerSource, DENIED_GLOBALS, RELAY } from "../src/extensions/sandbox";
 import { validateManifest, validateIndex } from "../src/extensions/manifest";
 import { sanitizeWidget } from "../src/extensions/widget";
@@ -693,28 +693,9 @@ describe("end-to-end encrypted collections", () => {
 });
 
 describe("end-to-end encrypted note bodies", () => {
-  // Plays a desktop that encrypted the workspace's note bodies and approved
-  // this browser; the one page holds `body`.
   async function encryptedPage(body: string) {
     const { server, store } = await workspace();
-    const keys = keysFor(store);
-    await keys.ready(true, true);
-    const me = await person();
-    const key = await identityKey(me, 1);
-    const pagesKey = cc.randomBytes(32);
-    server.state.identity = await identityIndex(me, key, server.state.devicePublicKey!, "d1");
-    server.state.grants.push(await grant("a1", "aquamarine", "pages", pagesKey, key, me, key.id));
-    server.state.encrypted.aquamarine = { pages: 1 };
-    const id = crypto.randomUUID();
-    const ciphertext = await cc.encrypt(pagesKey, JSON.stringify({ title: "Diary", body }), cc.recordAad("a1", "aquamarine", "pages", id, 1));
-    server.state.pages = [
-      { id, title: null, ciphertext, key_version: 1, tags: ["friends"], links: [], updated_at: "2026-11-01T10:00:00Z" },
-      { id: "bob", title: "Bob", body: "", kind: "page", tags: [], links: [], updated_at: "2026-11-01T10:00:00Z" }
-    ];
-    await keys.ready(true);
-    await keys.trustApproval();
-    await store.refresh();
-    return { server, store, id, pagesKey };
+    return { server, store, ...(await encryptPages(server, store, body)) };
   }
 
   it("opens a title and body on this device, sends edits only as ciphertext, and publishes the decrypted text", async () => {
