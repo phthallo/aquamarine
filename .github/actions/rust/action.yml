@@ -37,7 +37,13 @@ runs:
         rustup toolchain install
         rustc --version
 
+    # Artifacts built on one runner image don't link on another.
+    - name: Read the runner image
+      id: image
+      shell: bash
+      run: echo "name=${ImageOS:-unknown}" >>"$GITHUB_OUTPUT"
+
     - name: Cache cargo
       uses: Swatinem/rust-cache@v2
       with:
-        key: ${{ inputs.cache-key }}
+        key: ${{ inputs.cache-key }}-${{ steps.image.outputs.name }}
