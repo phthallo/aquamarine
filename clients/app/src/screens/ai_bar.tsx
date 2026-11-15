@@ -128,7 +128,7 @@ function Item(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; act
       <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
       <Show when={STATUS[action().status]}><span class="state">{STATUS[action().status]}</span></Show>
       <Show when={Object.keys(action().arguments || {}).length}>
-        <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}>…</button>
+        <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
       </Show>
       <Decide store={props.store} action={action()} icons />
       <Show when={details() || (action().remote && action().status === "proposed")}>
@@ -145,14 +145,27 @@ function Item(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; act
 // A run's changes of one kind, "Add 8 people", as one row with Accept all
 // and Skip all. It opens to one line per change. Accepted ones fold into
 // "6 added · Undo all".
-function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; group: Group }) {
+function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; group: Group; route: () => string }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
   const proposed = () => actions().filter((a) => a.status === "proposed");
   const applied = () => actions().filter((a) => a.status === "applied");
   const undoable = () => applied().filter((a) => a.undoable);
   const running = () => !!store().ai.bulks.get(props.group.key)?.running;
-  const [open, setOpen] = createSignal(props.group.actions.length <= 3);
+  // Where the screen already shows every waiting change in place, if it
+  // does; the group then folds to one line, since the rows are right there.
+  const [shownIn, setShownIn] = createSignal<string | null>(null);
+  createEffect(on([props.route, proposed], ([, waiting]) => {
+    const frame = requestAnimationFrame(() => {
+      const content = document.querySelector(".content");
+      const all = !!content && waiting.length > 0 && waiting.every((a) => content.querySelector(`[data-ai-action="${a.id}"]`));
+      setShownIn(all ? content!.querySelector("h1")?.textContent?.trim() || "this screen" : null);
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
+  }));
+  const [chosen, setChosen] = createSignal<boolean | null>(null);
+  const open = () => chosen() ?? (props.group.actions.length <= 3 && !shownIn());
+  const setOpen = (next: boolean) => setChosen(next);
   const visible = () => actions().filter((a) => a.status !== "applied" || open());
   const bulk = (list: AiAction[], verb: "apply" | "reject" | "undo") => props.store.ai.bulk(props.group.key, list, verb);
   return (
@@ -161,6 +174,7 @@ function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">;
         <div class="ai-group-head">
           <button type="button" class="toggle" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
             <ChevronRight size={12} class="chev" /><span class="label" title={props.group.label}>{props.group.label}</span>
+            <Show when={shownIn()}>{(where) => <span class="where">· shown in {where()}</span>}</Show>
           </button>
           <BulkStatus store={props.store} bulkKey={props.group.key} />
           <Show when={!running() && proposed().length}>
@@ -264,7 +278,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
               <Show when={run.reply}>{(reply) => <Reply text={reply()} />}</Show>
               <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
-              <For each={groupActions(run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group} />}</For>
+              <For each={groupActions(run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group} route={props.route} />}</For>
             </div>
           )}</For>
           <Show when={question()?.options.length}>

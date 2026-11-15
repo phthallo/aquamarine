@@ -968,6 +968,7 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-group-head, .ai-applied { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
 .ai-group-head .toggle { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-group-head .toggle .where { flex: none; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform 120ms var(--ease-out); }
 .ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-applied { padding-left: 16px; color: var(--ink-3); }
@@ -984,6 +985,9 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-item .ai-args { flex-basis: 100%; }
 .ai-more { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
 .ai-more:hover, .ai-more[aria-expanded="true"] { color: var(--ink); background: var(--surface); }
+.ai-more { display: inline-grid; place-items: center; }
+.ai-more .chev { transition: transform 120ms var(--ease-out); }
+.ai-more[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .ai-pill { color: var(--accent) !important; }
 .ai-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
 
@@ -996,8 +1000,14 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-act:disabled { opacity: 0.5; cursor: default; }
 .ai-item .ai-act, .block .ai-act { width: 22px; padding: 0; text-align: center; }
 .ai-pending { border: 1px dashed var(--accent) !important; background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
-.task.ai-pending { border-radius: var(--radius); cursor: default; }
+.ai-pending-group { margin: 0 0 6px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.ai-pending-group > .ai-proposal-bar { margin: 0; border: 0; border-radius: 0; padding: 4px 8px; }
+.task.ai-pending { margin: 0; border: 0 !important; border-radius: 0; background: none !important; cursor: default; }
+.task.ai-pending:hover { background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
 .task.ai-pending .title { color: var(--ink); }
+.task.ai-pending .ai-decide { opacity: 0; }
+.task.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
+@media (hover: none), (max-width: 640px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
 .block.ai-pending { display: flex; flex-direction: column; color: var(--ink); overflow: hidden; }
 .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; }

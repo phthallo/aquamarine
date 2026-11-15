@@ -150,18 +150,24 @@ export function pendingTasks(store: Store, where: (task: Task) => boolean): AiAc
   return store.ai.proposals.filter((a) => a.tool === "tasks_create" && where(pendingTask(a)));
 }
 
-// The proposed new tasks of one list, at its top; two or more get one
-// Accept all bar above them.
+// The proposed new tasks of one list, at its top, in one outlined group;
+// two or more get one Accept all bar above them.
 export function PendingTasks(props: { store: Store; bulkKey: string; where: (task: Task) => boolean; showTime?: boolean }) {
   const store = useStore(props.store);
   const actions = () => pendingTasks(store(), props.where);
+  const bulk = () => {
+    const b = store().ai.bulks.get(props.bulkKey);
+    return !!b && (b.running || b.failed.length > 0);
+  };
   return (
-    <>
-      <Show when={actions().length > 1 || store().ai.bulks.get(props.bulkKey)}>
-        <ProposalBar store={props.store} bulkKey={props.bulkKey} actions={actions()} label={`${actions().length} proposed ${actions().length === 1 ? "task" : "tasks"}`} />
-      </Show>
-      <For each={actions()}>{(a) => <PendingTaskRow store={props.store} action={a} showTime={props.showTime} />}</For>
-    </>
+    <Show when={actions().length || bulk()}>
+      <div class="ai-pending-group" role="group" aria-label="Proposed tasks">
+        <Show when={actions().length > 1 || bulk()}>
+          <ProposalBar store={props.store} bulkKey={props.bulkKey} actions={actions()} label={`${actions().length} proposed ${actions().length === 1 ? "task" : "tasks"}`} />
+        </Show>
+        <For each={actions()}>{(a) => <PendingTaskRow store={props.store} action={a} showTime={props.showTime} />}</For>
+      </div>
+    </Show>
   );
 }
 
