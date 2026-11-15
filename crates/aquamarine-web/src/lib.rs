@@ -159,7 +159,7 @@ fn boot() -> Boot {
         .and_then(|w| w.document())
         .and_then(|d| d.get_element_by_id("boot"))
         .and_then(|e| e.text_content())
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .map(|text| Boot::parse(&text))
         .unwrap_or_default()
 }
 

@@ -281,6 +281,8 @@ pub(crate) fn open(state: &Rc<AppState>) {
     crate::extensions::start(state);
     set_views(state);
     start_sync(state);
+    #[cfg(target_arch = "wasm32")]
+    show_flash(state);
 }
 
 /// Back to sign-in after the server signed this device out.
@@ -363,13 +365,34 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
 }
 
 /// Shows `text` in the toast over every screen.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn toast(state: &AppState, text: &str, kind: ToastKind) {
     raise(state, |g| {
         g.set_note(text.into());
         g.set_note_kind(kind);
         g.set_note_requests(g.get_note_requests() + 1);
     });
+}
+
+/// Shows the page's flash messages as toasts, one after another, once.
+#[cfg(target_arch = "wasm32")]
+fn show_flash(state: &Rc<AppState>) {
+    fn next(state: std::rc::Weak<AppState>, mut rest: std::vec::IntoIter<crate::Flash>) {
+        let (Some(flash), Some(strong)) = (rest.next(), state.upgrade()) else {
+            return;
+        };
+        toast(&strong, &flash.message, flash.kind);
+        // How long the kit's Toast stays up for each kind (overlays.slint).
+        let shown = if flash.kind == ToastKind::Info {
+            2500
+        } else {
+            6000
+        };
+        Timer::single_shot(Duration::from_millis(shown), move || next(state, rest));
+    }
+    let (state, flash) = (Rc::downgrade(state), state.flash.take().into_iter());
+    // The shell's toast is created on its first frame and misses any
+    // request raised before.
+    Timer::single_shot(Duration::from_millis(300), move || next(state, flash));
 }
 
 /// The sidebar's entries for the running extensions' views.

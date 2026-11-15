@@ -350,14 +350,15 @@ trait; that step adds a Worker implementation for wasm.
 
 ## Open items
 
-- [ ] Flash messages in the web app. OAuth and MCP callbacks redirect to
+- [x] Flash messages in the web app. OAuth and MCP callbacks redirect to
       `/:account/app` or one of its settings pages with a flash ("Slack
       connected.", "Slack declined the connection.", errors). Both servers
       put it in the boot JSON as `"flash":[{"kind":…,"message":…}]`, with
       `kind` `notice` or `alert`, and leave the key out when there is none;
-      loading the page uses it up (`site/web-app` checks this). Still to do
-      in `aquamarine-web` and the app: read `flash` and show each message as
-      a toast, an `alert` as an error.
+      loading the page uses it up (`site/web-app` checks this). Done:
+      `aquamarine-app/src/boot.rs` reads `flash`, skipping unknown kinds and
+      entries it cannot read; the shell shows each message once in its
+      toast when it first opens, one after another, an `alert` as an error.
 
 ## Riskiest unknown
 

@@ -5,6 +5,7 @@ slint::include_modules!();
 
 mod ai_bar;
 pub mod api;
+mod boot;
 pub mod browser;
 mod capture;
 mod drops;
@@ -58,6 +59,7 @@ use crate::keys::AppKeys;
 use crate::picker::Picker;
 use crate::storage::{AppStorage, Files};
 
+pub use crate::boot::{Boot, Flash};
 pub(crate) use crate::platform::off_thread;
 
 pub type AppStore = Store<AppStorage, Api, AppKeys, SystemClock>;
@@ -85,6 +87,9 @@ pub struct Config {
     /// The device key and pins. On desktop they are in `keychain`.
     #[cfg(target_arch = "wasm32")]
     pub secrets: platform::WebSecrets,
+    /// Shown as toasts once the shell first opens.
+    #[cfg(target_arch = "wasm32")]
+    pub flash: Vec<Flash>,
 }
 
 impl Config {
@@ -129,22 +134,9 @@ impl Config {
             picker: Rc::new(platform::WebPicker),
             os: Os::current(),
             secrets: stored.secrets,
+            flash: boot.flash,
         }
     }
-}
-
-/// The JSON the server puts in the web app's page, in
-/// `<script type="application/json" id="boot">`. No `Debug`: it holds the
-/// session token.
-#[cfg(target_arch = "wasm32")]
-#[derive(Default, serde::Deserialize)]
-#[serde(default)]
-pub struct Boot {
-    /// Scheme and host, no path.
-    pub server: String,
-    pub token: String,
-    /// The workspace the page was opened for.
-    pub account: Option<String>,
 }
 
 pub struct App {
@@ -184,6 +176,8 @@ impl App {
             shell: shell::Shell::new(config.os),
             onboarding: onboarding::Onboarding::default(),
             extensions: extensions::Extensions::new(config.data_dir.join("extensions")),
+            #[cfg(target_arch = "wasm32")]
+            flash: RefCell::new(config.flash),
         });
         apply_theme(
             &window,
@@ -232,6 +226,8 @@ pub(crate) struct AppState {
     onboarding: onboarding::Onboarding,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     extensions: extensions::Extensions,
+    #[cfg(target_arch = "wasm32")]
+    flash: RefCell<Vec<Flash>>,
 }
 
 impl AppState {

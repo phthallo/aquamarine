@@ -17,7 +17,6 @@ aquamarine-app = { path = "../aquamarine-app" }
 aquamarine-kit = { path = "../aquamarine-kit" }
 # Fonts are added to Slint's collection at start.
 slint = { version = "=1.20.0", default-features = false, features = ["unstable-fontique-012"] }
-serde_json = "1.0.154"
 # Must equal the wasm-bindgen CLI that script/web-build.sh runs.
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4.80"
