@@ -864,6 +864,12 @@ button.page-row:hover { background: var(--surface-2); }
 :is([data-tile="compact"], [data-tile-short]) .settings-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 :is([data-tile="compact"], [data-tile-short]) .settings-tabs button { flex: none; }
 .settings .group { margin-top: 24px; }
+.settings .about .version { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+.settings .about .version, .failure-log { user-select: text; -webkit-user-select: text; }
+.failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
+.failure-log li { padding: 2px 0; }
+.failure-log .at, .failure-log .id { color: var(--ink-3); }
+.failure-log strong { color: var(--danger); font-weight: 500; }
 /* Theme editor */
 .settings .token-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; }
 .settings .token-field { display: grid; grid-template-columns: minmax(0, 1fr) 28px 108px 20px; align-items: center; gap: 6px; min-height: 32px; }

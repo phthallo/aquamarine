@@ -17,6 +17,8 @@ import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { copyDiagnostics } from "./settings/about";
+import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
 import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
@@ -359,6 +361,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
+      { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
         label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: async () => { if (await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }

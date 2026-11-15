@@ -5,6 +5,7 @@ import type {
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
 import type { Sealing } from "./sealing";
+import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
 export class ApiError extends Error {
   status: number;
@@ -83,6 +84,7 @@ export class Api {
     if (this.account) headers["X-Aquamarine-Account"] = this.account;
 
     let response: Response;
+    const started = performance.now();
     try {
       response = await this.fetch(url.toString(), {
         method,
@@ -91,9 +93,11 @@ export class Api {
         signal: AbortSignal.timeout(multipart ? 120000 : 20000)
       });
     } catch {
+      recordRequestFailure(method, url.pathname, 0, null, performance.now() - started);
       throw new ApiError(0, `Could not reach ${this.server}`);
     }
     if (response.status >= 400) {
+      recordRequestFailure(method, url.pathname, response.status, response.headers?.get("x-request-id") ?? null, performance.now() - started);
       let data: any = null;
       try { data = JSON.parse(await response.text()); } catch { /* an error page: the status is the message */ }
       const error = new ApiError(response.status, data && typeof data.error === "string" ? data.error : `Request failed (${response.status})`, data);
@@ -125,6 +129,12 @@ export class Api {
 
   // Sign-in
   serverInfo() { return this.get("/server"); }
+  // Outside /api/v1 and without a token.
+  async serverVersion(): Promise<ServerVersion> {
+    const response = await this.fetch(`${this.server}/version`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw new ApiError(response.status, `Request failed (${response.status})`);
+    return response.json();
+  }
   requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
   redeemCode(code: string, deviceName: string) { return this.post<SignInResult>("/session", { code, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
