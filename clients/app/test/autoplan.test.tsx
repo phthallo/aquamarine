@@ -43,7 +43,9 @@ describe("autoplan preview", () => {
     await wait();
     const proposed = () => [...screen!.el.querySelectorAll<HTMLButtonElement>(".block.proposed")];
     expect(proposed().map((b) => b.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
-    expect(screen.el.querySelector(".left-for-later")!.textContent).toContain("Write the report 10 h, longer than work hours");
+    expect(screen.el.querySelector(".plan-count")!.textContent).toBe("2 blocks · 1 left for later ▸");
+    button(screen.el, "1 left for later ▸")!.click();
+    expect(screen.el.querySelector("#plan-unplaced")!.textContent).toBe("Write the report 10 h, longer than work hours");
     expect(status(server, "a")).toBe("inbox");
 
     proposed()[0].click();
@@ -53,7 +55,7 @@ describe("autoplan preview", () => {
 
     expect(autoplanCalls(server)).toEqual([
       expect.objectContaining({ preview: true }),
-      expect.objectContaining({ ids: ["b"] })
+      expect.objectContaining({ placements: [{ id: "b", scheduled_at: new Date(2026, 10, 2, 9, 35).toISOString() }] })
     ]);
     expect([status(server, "a"), status(server, "b"), status(server, "c")]).toEqual(["inbox", "planned", "inbox"]);
     expect(proposed()).toEqual([]);
@@ -73,8 +75,20 @@ describe("autoplan preview", () => {
     button(sheet, "Add 1 block")!.click();
     await done;
 
-    expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", ids: ["a"] }));
+    expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", placements: [{ id: "a", scheduled_at: new Date(2026, 10, 3, 9).toISOString() }] }));
     expect([status(server, "a"), status(server, "b")]).toEqual(["planned", "inbox"]);
     expect(document.querySelector(".autoplan-sheet")).toBeNull();
+  });
+
+  it("for days that are over, says so and offers nothing to add", async () => {
+    const { store } = await storeWith();
+    const done = autoplanSheet(store, "2026-10-30");
+    await wait();
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    expect(sheet.textContent).toContain("These days are over. Nothing to plan.");
+    expect(sheet.querySelector(".left-for-later")).toBeNull();
+    expect(button(sheet, "Add blocks")!.disabled).toBe(true);
+    button(sheet, "Cancel")!.click();
+    await done;
   });
 });

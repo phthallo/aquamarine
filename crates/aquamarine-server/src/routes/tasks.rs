@@ -1106,7 +1106,9 @@ async fn reorder(
 /// form) and answers what it placed and what it could not. With `preview`
 /// nothing is written. With `ids` only those tasks' placements are kept;
 /// the rest of the plan is still worked out, so the kept ones land where a
-/// preview of the same state showed them.
+/// preview of the same state showed them. With `placements` (id and
+/// `scheduled_at` pairs from a preview) those tasks are kept at those
+/// times while the times are still free, and planned again otherwise.
 async fn autoplan(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
@@ -1117,12 +1119,29 @@ async fn autoplan(
         .get("preview")
         .and_then(params::boolean)
         .unwrap_or(false);
-    let keep: Option<Vec<Uuid>> = params.has("ids").then(|| {
-        id_list(params.get("ids"))
-            .iter()
-            .filter_map(|id| Uuid::parse_str(id).ok())
-            .collect()
-    });
+    let fixed: Vec<(Uuid, NaiveDateTime)> = params
+        .get("placements")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let id = Uuid::parse_str(p.get("id")?.as_str()?).ok()?;
+            let at = time::parse_time(p.get("scheduled_at")?.as_str()?, ws.zone)?;
+            Some((id, at))
+        })
+        .collect();
+    let keep: Option<Vec<Uuid>> = if params.has("ids") {
+        Some(
+            id_list(params.get("ids"))
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect(),
+        )
+    } else if params.has("placements") {
+        Some(fixed.iter().map(|(id, _)| *id).collect())
+    } else {
+        None
+    };
     let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
     let start = ["from", "date"]
         .into_iter()
@@ -1140,7 +1159,7 @@ async fn autoplan(
     let last = from + Days::new(MAX_DAYS - 1);
     let to = to.clamp(from, last);
     let mut tx = state.pool.begin().await?;
-    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to).await?;
+    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to, &fixed).await?;
     if let Some(keep) = &keep {
         proposal.placed.retain(|(task, _)| keep.contains(&task.id));
     }
@@ -1187,7 +1206,13 @@ async fn autoplan(
         "from": from.to_string(),
         "to": to.to_string(),
         "preview": preview,
+        "past": proposal.past,
         "planned": placements.len(),
+        "moved": proposal
+            .placed
+            .iter()
+            .filter(|(task, _)| proposal.moved.contains(&task.id))
+            .count(),
         "placements": placements,
         "unplaced": unplaced,
     })))
@@ -1195,6 +1220,10 @@ async fn autoplan(
 
 /// One day's free time as `Planner#open_day` sees it.
 struct OpenDay {
+    /// The earliest time a placement from a preview may keep: work start,
+    /// or for today one 5-minute step before the plan's start, so a preview
+    /// made just before a step boundary still applies as shown.
+    open: NaiveDateTime,
     cursor: NaiveDateTime,
     end: NaiveDateTime,
     /// Work start to work end, whatever is already on the day.
@@ -1225,19 +1254,25 @@ impl Unplaced {
 
 /// What the planner would do, in the order it decided it.
 struct Proposal {
+    /// Every day asked for is before today; no task was considered.
+    past: bool,
     placed: Vec<(Stored, NaiveDateTime)>,
     unplaced: Vec<(Stored, Unplaced)>,
+    /// Tasks sent with a time that was no longer free.
+    moved: Vec<Uuid>,
 }
 
 /// `Planner#plan!` without the writes: highest priority first, nearest due
 /// date first, undated last; each task takes the earliest day it fits,
-/// days already past skipped.
+/// days already past skipped. With `fixed` times, only those tasks are
+/// planned: each keeps its time while it is free, the rest are placed after.
 async fn plan(
     conn: &mut PgConnection,
     ws: &Ws,
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
+    fixed: &[(Uuid, NaiveDateTime)],
 ) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
     let mut days = Vec::new();
@@ -1245,6 +1280,15 @@ async fn plan(
     while date <= to {
         days.push(open_day(conn, ws, preferences, date, today).await?);
         date = date + Days::new(1);
+    }
+    let mut proposal = Proposal {
+        past: days.is_empty(),
+        placed: vec![],
+        unplaced: vec![],
+        moved: vec![],
+    };
+    if proposal.past {
+        return Ok(proposal);
     }
     // `id` last so ties come out in the same order on every run.
     let candidates = sqlx::query(&format!(
@@ -1255,11 +1299,24 @@ async fn plan(
     .bind(ws.account_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut proposal = Proposal {
-        placed: vec![],
-        unplaced: vec![],
-    };
-    for task in rows(&candidates)? {
+    let mut tasks = rows(&candidates)?;
+    if !fixed.is_empty() {
+        let wanted = |task: &Stored| fixed.iter().find(|(id, _)| *id == task.id).map(|f| f.1);
+        tasks.retain(|task| wanted(task).is_some());
+        let mut rest = Vec::new();
+        for task in tasks {
+            let minutes = TimeDelta::minutes(task.effective_duration(ws));
+            match wanted(&task) {
+                Some(slot) if pin(&mut days, slot, minutes) => proposal.placed.push((task, slot)),
+                _ => {
+                    proposal.moved.push(task.id);
+                    rest.push(task);
+                }
+            }
+        }
+        tasks = rest;
+    }
+    for task in tasks {
         let minutes = TimeDelta::minutes(task.effective_duration(ws));
         match place(&mut days, minutes) {
             Ok(slot) => proposal.placed.push((task, slot)),
@@ -1269,6 +1326,20 @@ async fn plan(
     Ok(proposal)
 }
 
+/// Marks `minutes` from `at` busy when that time is inside a day's open
+/// hours and free.
+fn pin(days: &mut [OpenDay], at: NaiveDateTime, minutes: TimeDelta) -> bool {
+    let finish = at + minutes;
+    let Some(day) = days.iter_mut().find(|d| d.open <= at && finish <= d.end) else {
+        return false;
+    };
+    if day.busy.iter().any(|(s, e)| *s < finish && *e > at) {
+        return false;
+    }
+    day.busy.push((at, finish));
+    true
+}
+
 /// Takes the first free gap of `minutes` across `days` and marks it busy.
 fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
     let found = days
@@ -1276,7 +1347,7 @@ fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unpl
         .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
     let Some((day, slot)) = found else {
         let fits = days.iter().any(|d| d.window >= minutes);
-        return Err(if fits || days.is_empty() {
+        return Err(if fits {
             Unplaced::NoRoom
         } else {
             Unplaced::TooLong
@@ -1301,15 +1372,10 @@ async fn open_day(
         time::local(ws.zone, date.and_time(clock))
     };
     let (start, end) = (at("work_start"), at("work_end"));
-    let cursor = if date == today {
-        let now = time::now();
-        let minute = now
-            .with_second(0)
-            .and_then(|n| n.with_nanosecond(0))
-            .unwrap_or(now);
-        start.max(minute)
+    let (open, cursor) = if date == today {
+        todays_start(start, time::now())
     } else {
-        start
+        (start, start)
     };
     let (day_start, day_end) = day_range(date, ws.zone);
     let mut busy = Vec::new();
@@ -1365,6 +1431,7 @@ async fn open_day(
         }
     }
     Ok(OpenDay {
+        open,
         cursor,
         end,
         window: end - start,
@@ -1406,12 +1473,72 @@ fn free_slot(
     }
 }
 
+/// Today's `OpenDay::open` and cursor for a work day starting at `start`.
+fn todays_start(start: NaiveDateTime, now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    let next = round_up(now, GAP);
+    (start.max(next - GAP), start.max(next))
+}
+
+/// `at` moved up to the next multiple of `step` past the hour, so a plan
+/// for today starts at the same time for every request in that window.
+fn round_up(at: NaiveDateTime, step: TimeDelta) -> NaiveDateTime {
+    let step = step.num_seconds();
+    let into = (i64::from(at.minute()) * 60 + i64::from(at.second())) % step;
+    let floor = at
+        .with_second(0)
+        .and_then(|t| t.with_nanosecond(0))
+        .unwrap_or(at)
+        - TimeDelta::seconds(into - i64::from(at.second()));
+    if floor == at {
+        at
+    } else {
+        floor + TimeDelta::seconds(step)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(text: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    #[test]
+    fn todays_start_rounds_up_to_the_next_five_minutes() {
+        assert_eq!(
+            round_up(at("2026-11-12 10:05"), GAP),
+            at("2026-11-12 10:05")
+        );
+        assert_eq!(
+            round_up(at("2026-11-12 10:06"), GAP),
+            at("2026-11-12 10:10")
+        );
+        let late = at("2026-11-12 10:59") + TimeDelta::seconds(30);
+        assert_eq!(round_up(late, GAP), at("2026-11-12 11:00"));
+        let just_past = at("2026-11-12 10:05") + TimeDelta::milliseconds(1);
+        assert_eq!(round_up(just_past, GAP), at("2026-11-12 10:10"));
+    }
+
+    #[test]
+    fn a_previewed_time_still_applies_after_the_next_five_minute_boundary() {
+        let work = at("2026-11-12 09:00");
+        let (_, previewed) = todays_start(work, at("2026-11-12 10:04"));
+        assert_eq!(previewed, at("2026-11-12 10:05"));
+        let (open, cursor) = todays_start(work, at("2026-11-12 10:06"));
+        let mut days = [OpenDay {
+            open,
+            cursor,
+            end: at("2026-11-12 17:00"),
+            window: TimeDelta::hours(8),
+            busy: vec![(at("2026-11-12 11:00"), at("2026-11-12 12:00"))],
+        }];
+        let mut pins = |t: NaiveDateTime| pin(&mut days, t, TimeDelta::minutes(30));
+        assert!(pins(previewed));
+        assert!(!pins(at("2026-11-12 10:00")), "two steps back");
+        assert!(!pins(at("2026-11-12 10:20")), "overlaps the pin");
+        assert!(!pins(at("2026-11-12 11:30")), "overlaps busy");
+        assert!(!pins(at("2026-11-12 16:45")), "past work end");
     }
 
     #[test]

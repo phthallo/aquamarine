@@ -198,6 +198,18 @@ pub struct AutoplanRequest {
     /// worked out, so they land where a preview showed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<String>>,
+    /// Save these tasks at these times, as a preview showed them; one whose
+    /// time is no longer free is planned again. Without `ids`, these are
+    /// the tasks kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placements: Option<Vec<PlacementTime>>,
+}
+
+/// A kept task and the time a preview gave it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlacementTime {
+    pub id: String,
+    pub scheduled_at: String,
 }
 
 /// `POST /tasks/autoplan`: the tasks given a time, or that would be with
@@ -209,8 +221,13 @@ pub struct Autoplan {
     pub from: String,
     pub to: String,
     pub preview: bool,
+    /// Every day asked for is before today, so nothing was considered.
+    pub past: bool,
     /// The length of `placements`.
     pub planned: i64,
+    /// Placements sent in the request whose time was taken, so they were
+    /// planned again at another time.
+    pub moved: i64,
     pub placements: Vec<Placement>,
     pub unplaced: Vec<Unplaced>,
 }

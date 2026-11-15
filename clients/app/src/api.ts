@@ -300,8 +300,8 @@ export class Api {
   reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
   // Schedules unscheduled open tasks into the free time of the days from
   // `from` to `to` (default: today only). With `preview` nothing is saved;
-  // with `ids` only those tasks' placements are.
-  autoplan(from?: string, to?: string, options: { preview?: boolean; ids?: string[] } = {}) {
+  // with `placements` only those tasks are, at those times while free.
+  autoplan(from?: string, to?: string, options: { preview?: boolean; placements?: { id: string; scheduled_at: string }[] } = {}) {
     return this.post<Autoplan>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }), ...options });
   }
 

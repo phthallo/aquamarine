@@ -14,7 +14,7 @@ import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
-import { LeftForLater, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
+import { PAST, UnplacedList, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -22,7 +22,7 @@ import { coreRef } from "../links";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { atMost, useTileSize } from "~/ui/responsive";
 import { fmtFullDate, fmtRange, fmtTime, fmtWeekday, isoDate, parseTime } from "../format";
-import { HOUR_HEIGHT, addDays, blockStyle, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
+import { HOUR_HEIGHT, addDays, blockStyle, isShort, lanes, offsetOf, parsedEventTimes, slotAt, slotRange, visibleHours, weekStart, type Timed } from "../calendar";
 
 type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
@@ -121,6 +121,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [plan, setPlan] = createSignal<Autoplan | null>(null);
   const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
   const [planning, setPlanning] = createSignal(false);
+  const [showUnplaced, setShowUnplaced] = createSignal(false);
+  const planCount = (kept: number, all: number) =>
+    !all ? "No task fits the free time" : kept === all ? `${all} ${all === 1 ? "block" : "blocks"}` : `${kept} of ${all} blocks`;
   const kept = () => (plan()?.placements || []).filter((p) => !dropped().has(p.id));
   const toggleDrop = (id: string) => {
     const next = new Set(dropped());
@@ -135,13 +138,14 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     setPlanning(false);
     if (range().from !== from || range().to !== to) return;
     setDropped(new Set<string>());
+    setShowUnplaced(false);
     setPlan(next);
   };
   const addPlan = async () => {
     const p = plan();
     if (!p) return;
     setPlanning(true);
-    const ok = await applyPlan(props.store, p.from, p.to, kept().map((k) => k.id));
+    const ok = await applyPlan(props.store, p.from, p.to, kept());
     setPlanning(false);
     if (ok) { setPlan(null); reload(); }
   };
@@ -384,14 +388,22 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         <section class="plan-bar" aria-label="Autoplan preview">
           <div class="plan-actions">
             <span class="plan-count" aria-live="polite">
-              {p().placements.length ? `${kept().length} of ${p().placements.length} kept` : "No task fits the free time"}
+              <Show when={!p().past} fallback={PAST}>
+                {planCount(kept().length, p().placements.length)}
+                <Show when={p().unplaced.length}>
+                  {" · "}
+                  <button type="button" class="link" aria-expanded={showUnplaced()} aria-controls="plan-unplaced" onClick={() => setShowUnplaced(!showUnplaced())}>
+                    {p().unplaced.length} left for later {showUnplaced() ? "▾" : "▸"}
+                  </button>
+                </Show>
+              </Show>
             </span>
             <Button size="sm" variant="outline" onClick={() => setPlan(null)}>Cancel</Button>
-            <Show when={p().placements.length}>
-              <Button size="sm" disabled={planning() || !kept().length} onClick={addPlan}>{addLabel(kept().length)}</Button>
-            </Show>
+            <Button size="sm" disabled={planning() || !kept().length} onClick={addPlan}>{addLabel(kept().length)}</Button>
           </div>
-          <LeftForLater unplaced={p().unplaced} />
+          <Show when={showUnplaced() && p().unplaced.length}>
+            <div class="left-for-later"><UnplacedList id="plan-unplaced" unplaced={p().unplaced} /></div>
+          </Show>
         </section>
       )}</Show>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
@@ -457,9 +469,10 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                     <button
                       type="button"
                       class="block proposed"
-                      classList={{ dropped: off() }}
+                      classList={{ dropped: off(), short: isShort(block, hourHeight()) }}
                       style={blockStyle(block, firstHour(), hourHeight())}
                       aria-pressed={!off()}
+                      aria-label={`${p.title || "Untitled"}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
                       title={off() ? "Put back in the plan" : "Drop from the plan"}
                       onClick={() => open(block.item)}
                     >
@@ -471,10 +484,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)
-                      + tagClass(blockTags(block.item), store().tagColors)}
+                      + tagClass(blockTags(block.item), store().tagColors)
+                      + (isShort(block, hourHeight()) ? " short" : "")}
                     data-tag-menu={menuTag(blockTags(block.item), store().tagColors)}
                     style={blockStyle(block, firstHour(), hourHeight())}
-                    title={block.item.kind === "event" ? block.item.event.title : block.item.task.title}
+                    title={`${block.item.kind === "event" ? block.item.event.title : block.item.task.title}, ${fmtTime(block.start.toISOString(), store().timeFormat)}`}
                     data-ref={block.item.kind === "event" ? `event:${block.item.event.id}` : undefined}
                     onClick={() => open(block.item)}
                     {...(block.item.kind === "task" ? draggable({ type: "task", task_id: block.item.task.id }, block.item.task.title) : {})}

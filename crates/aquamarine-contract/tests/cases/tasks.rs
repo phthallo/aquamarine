@@ -13,6 +13,7 @@ pub const CASES: &[Case] = &[
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
     case("tasks/autoplan-preview", autoplan_preview),
+    case("tasks/autoplan-apply-times", autoplan_apply_times),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/index", index),
     case("tasks/index-by-reference", index_reference),
@@ -223,7 +224,76 @@ fn autoplan_preview(env: &Env) -> Outcome {
         ));
     }
     ws.get(&format!("/tasks/{first}"))?
-        .same("/scheduled_at", Value::Null)
+        .same("/scheduled_at", Value::Null)?;
+
+    // Days that are over: nothing planned, nothing listed as left over.
+    let gone = (today() - chrono::Days::new(3)).to_string();
+    let over = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": gone, "to": gone, "preview": true }),
+    )?;
+    env.expect(&over, "tasks_autoplan_preview")?;
+    over.same("/past", json!(true))?;
+    over.same("/placements", json!([]))?;
+    over.same("/unplaced", json!([]))?;
+    preview.same("/past", json!(false))
+}
+
+/// Applying with the preview's placements saves them at the previewed
+/// times even when a fresh plan would shift them; one whose time was taken
+/// meanwhile is planned again and counted in `moved`.
+fn autoplan_apply_times(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
+    )?;
+    let second = ws.create(
+        "/tasks",
+        json!({ "title": "Book the dentist", "duration_minutes": 30, "priority": 2 }),
+    )?;
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let preview = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": day, "to": day, "preview": true }),
+    )?;
+    if preview.pluck("/placements", "id") != vec![json!(first), json!(second)] {
+        return Err(format!("placements: {}", preview.at("/placements")));
+    }
+    let taken = preview.at("/placements/0/scheduled_at").clone();
+    let start = time_of(&taken).ok_or("first placement has no time")?;
+    ws.create(
+        "/calendar_events",
+        json!({ "title": "Standup", "starts_at": taken,
+            "ends_at": (start + chrono::TimeDelta::minutes(30)).to_rfc3339() }),
+    )?;
+    let sent: Vec<Value> = [0, 1]
+        .iter()
+        .map(|i| {
+            json!({ "id": preview.at(&format!("/placements/{i}/id")),
+                "scheduled_at": preview.at(&format!("/placements/{i}/scheduled_at")) })
+        })
+        .collect();
+    let applied = ws.post(
+        "/tasks/autoplan",
+        json!({ "from": day, "to": day, "placements": sent }),
+    )?;
+    env.expect(&applied, "tasks_autoplan")?;
+    applied.same("/planned", json!(2))?;
+    applied.same("/moved", json!(1))?;
+    let kept = ws.get(&format!("/tasks/{second}"))?;
+    if time_of(kept.at("/scheduled_at")) != time_of(preview.at("/placements/1/scheduled_at")) {
+        return Err(format!(
+            "saved at {}, previewed at {}",
+            kept.at("/scheduled_at"),
+            preview.at("/placements/1/scheduled_at")
+        ));
+    }
+    let moved = time_of(ws.get(&format!("/tasks/{first}"))?.at("/scheduled_at"));
+    if moved.is_none() || moved == Some(start) {
+        return Err(format!("first task saved at {moved:?}, its time was taken"));
+    }
+    Ok(())
 }
 
 fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {

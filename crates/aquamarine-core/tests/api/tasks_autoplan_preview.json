@@ -15,7 +15,9 @@
     "from": "2026-11-12",
     "to": "2026-11-12",
     "preview": true,
+    "past": false,
     "planned": 1,
+    "moved": 0,
     "placements": [
       {
         "id": "0b6a3c1e-7a51-4f43-9d3e-2b8c5f1a9e10",

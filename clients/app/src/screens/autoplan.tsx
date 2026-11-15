@@ -13,6 +13,7 @@ const REASONS: Record<string, string> = {
 };
 
 export const addLabel = (n: number) => (n ? `Add ${n} ${n === 1 ? "block" : "blocks"}` : "Add blocks");
+export const PAST = "These days are over. Nothing to plan.";
 
 export function placementEnd(p: AutoplanPlacement) {
   return new Date(new Date(p.scheduled_at).getTime() + p.duration_minutes * 60000).toISOString();
@@ -29,25 +30,36 @@ export async function previewPlan(store: Store, from?: string, to?: string): Pro
     note((e as Error)?.message || "That didn't work. Try again.", "error");
     return null;
   }
-  if (!plan.placements.length && !plan.unplaced.length) {
+  if (!plan.past && !plan.placements.length && !plan.unplaced.length) {
     note("Nothing left to plan.");
     return null;
   }
   return plan;
 }
 
-// Saves the placements of `ids` from a preview of `from`..`to`. Resolves
-// true when the request went through.
-export function applyPlan(store: Store, from: string, to: string, ids: string[]) {
+// Saves the kept placements from a preview of `from`..`to` at their
+// previewed times. Resolves true when the request went through.
+export function applyPlan(store: Store, from: string, to: string, kept: AutoplanPlacement[]) {
   return attempt(async () => {
-    const planned = await store.autoplan(from, to, ids);
+    const { planned, moved } = await store.autoplan(from, to, kept);
     const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
-    if (planned < ids.length) note(`Planned ${planned} of ${tasks(ids.length)}. The free time changed since the preview.`, "warning");
+    if (planned < kept.length) note(`Planned ${planned} of ${tasks(kept.length)}. The free time changed since the preview.`, "warning");
+    else if (moved) note(`Planned ${tasks(planned)}. ${moved} moved because the previewed time was taken.`, "warning");
     else note(planned ? `Planned ${tasks(planned)}` : "Nothing left to plan.");
   });
 }
 
 // The tasks a plan could not place, each with why.
+export function UnplacedList(props: { unplaced: AutoplanUnplaced[]; id?: string }) {
+  return (
+    <ul id={props.id}>
+      <For each={props.unplaced}>{(u) => (
+        <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}, {REASONS[u.reason] || u.reason}</span></li>
+      )}</For>
+    </ul>
+  );
+}
+
 export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
   const SHORT = 3;
   const [all, setAll] = createSignal(false);
@@ -56,11 +68,7 @@ export function LeftForLater(props: { unplaced: AutoplanUnplaced[] }) {
     <Show when={props.unplaced.length}>
       <section class="left-for-later" aria-label="Left for later">
         <h3>Left for later</h3>
-        <ul>
-          <For each={shown()}>{(u) => (
-            <li><span class="n">{u.title || "Untitled"}</span> <span class="why">{fmtMinutes(u.duration_minutes)}, {REASONS[u.reason] || u.reason}</span></li>
-          )}</For>
-        </ul>
+        <UnplacedList unplaced={shown()} />
         <Show when={props.unplaced.length > SHORT}>
           <button type="button" class="link" aria-expanded={all()} onClick={() => setAll(!all())}>
             {all() ? "Show fewer" : `${props.unplaced.length - SHORT} more`}
@@ -90,7 +98,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
       const close = () => { queueMicrotask(dispose); resolve(); };
       const add = async () => {
         setBusy(true);
-        const ok = await applyPlan(store, plan.from, plan.to, kept().map((p) => p.id));
+        const ok = await applyPlan(store, plan.from, plan.to, kept());
         setBusy(false);
         if (ok) close();
       };
@@ -99,7 +107,7 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
         <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
           <DialogContent class="autoplan-sheet">
             <DialogTitle>Autoplan</DialogTitle>
-            <Show when={plan.placements.length} fallback={<p class="muted">No task fits the free time.</p>}>
+            <Show when={plan.placements.length} fallback={<p class="muted">{plan.past ? PAST : "No task fits the free time."}</p>}>
               <ul class="plan-list">
                 <For each={plan.placements}>{(p) => (
                   <li>
@@ -114,10 +122,10 @@ export async function autoplanSheet(store: Store, from?: string, to?: string) {
             </Show>
             <LeftForLater unplaced={plan.unplaced} />
             <div class="form-actions">
-              <Show when={plan.placements.length}>
+              <Show when={plan.placements.length || plan.past}>
                 <Button disabled={busy() || !kept().length} onClick={add}>{addLabel(kept().length)}</Button>
               </Show>
-              <Button variant="outline" onClick={close}>{plan.placements.length ? "Cancel" : "Close"}</Button>
+              <Button variant="outline" onClick={close}>{plan.placements.length || plan.past ? "Cancel" : "Close"}</Button>
             </div>
           </DialogContent>
         </Dialog>

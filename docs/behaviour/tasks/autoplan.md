@@ -6,9 +6,9 @@ Autoplan gives a scheduled time to the tasks that have none. The user presses "A
 
 ## The simple case
 
-On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" lists three blocks, each with a checkbox, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block and presses "Add 2 blocks". A note shows "Planned 2 tasks". Two tasks that were in the inbox now have blocks on today's timeline, one after another from the current minute, each with a 5 minute gap after the one before. The Inbox count on Today drops by two.
+On Today, the user presses "Autoplan" in the header menu. A dialog titled "Autoplan" lists three blocks, each with a checkbox, its time range and the task title, and under them "Left for later" with a task that did not fit and why. The user unticks one block and presses "Add 2 blocks". A note shows "Planned 2 tasks". Two tasks that were in the inbox now have blocks on today's timeline, one after another from the current time rounded up to 5 minutes, each with a 5 minute gap after the one before. The Inbox count on Today drops by two.
 
-On the Calendar, the same press draws the proposed blocks dashed over the grid instead, with events and existing blocks still solid. A bar above the grid shows "3 of 3 kept", "Cancel" and "Add 3 blocks", and the "Left for later" list. Clicking a dashed block drops it (it fades and its title is struck through); clicking it again puts it back.
+On the Calendar, the same press draws the proposed blocks dashed over the grid instead, with events and existing blocks still solid. One line above the grid shows "3 blocks · 1 left for later ▸", "Cancel" and "Add 3 blocks"; pressing "1 left for later" opens the list of what did not fit and why. Clicking a dashed block drops it (it fades and its title is struck through); clicking it again puts it back.
 
 ## The interaction, event by event
 
@@ -38,17 +38,17 @@ There is no keyboard shortcut and no palette entry. Offline, the button is disab
 
 ### Ending at once
 
-If no open task is unscheduled, the note reads "Nothing left to plan." and nothing opens. If there are tasks but none fits, the preview opens with "No task fits the free time." (on Today and Tasks, with a "Close" button instead of "Add") and the "Left for later" list.
+If no open task is unscheduled, the note reads "Nothing left to plan." and nothing opens. If there are tasks but none fits, the preview opens with "No task fits the free time." (on Today and Tasks, with a "Close" button instead of "Add") and the "Left for later" list. If every day asked for is over, the preview shows only "These days are over. Nothing to plan." with "Add blocks" disabled.
 
 ### The preview
 
-The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, or "no free gap that long" when the days asked for have no gap that size. Only the first three are shown, then "N more".
+The server works out the plan by the rules under Finishing and answers without saving anything. Each task it could not place is listed under "Left for later" with its length and a reason: "longer than work hours" when it is longer than the work window, or "no free gap that long" when the days asked for have no gap that size. In the dialog only the first three are shown, then "N more"; on the Calendar the list stays closed until "N left for later" is pressed.
 
 On Today and Tasks the preview is a dialog with one checkbox per block. On the Calendar the blocks are dashed over the grid; each is a button that can be reached by Tab and toggled with Enter or Space. "Add N blocks" counts the blocks still kept and is disabled when none are. While the Calendar asks for a preview, its "Autoplan" button is disabled.
 
 ### Becoming extended
 
-"Add N blocks" sends the ids of the kept blocks to the server, which works out the same plan again and saves only those. A kept block lands where the preview showed it unless something changed in the meantime (see Edge cases). In the dialog the button is disabled while the request runs.
+"Add N blocks" sends each kept block's task and previewed time to the server. The server saves each one at that time if the time is still free, and plans the others again among the kept tasks only (see Edge cases). In the dialog the button is disabled while the request runs.
 
 ### While extended
 
@@ -56,14 +56,14 @@ The user can keep working. Edits made while the request runs may not be in what 
 
 ### Finishing
 
-The server answers with the number of tasks it placed. The device then fetches all tasks and the Today data again and replaces what it has. Not confirmed how a change still waiting in the outbox for one of these tasks is kept. The note reads "Planned 1 task" or "Planned N tasks", or, when fewer were placed than were kept, "Planned X of N tasks. The free time changed since the preview." The preview closes and the Calendar reloads.
+The server answers with the number of tasks it placed. The device then fetches all tasks and the Today data again and replaces what it has. Not confirmed how a change still waiting in the outbox for one of these tasks is kept. The note reads "Planned 1 task" or "Planned N tasks", or, when fewer were placed than were kept, "Planned X of N tasks. The free time changed since the preview." When all were placed but some had to move, it reads "Planned N tasks. M moved because the previewed time was taken." The preview closes and the Calendar reloads.
 
 The rules, per request:
 
-1. The days are the range asked for, cut to 31 days. A day before today is skipped. If every day is in the past, nothing is planned.
+1. The days are the range asked for, cut to 31 days. A day before today is skipped. If every day is in the past, nothing is planned and no task is listed as left over.
 2. The tasks are the open tasks with no scheduled time and no parent, in the order: highest priority, then earliest due date (tasks without one last), then list position. The filter on the Tasks screen, projects and tags do not narrow them. Paused tasks are included.
 3. Each task takes its length from the task, or else from "Default task length" (30 minutes unless changed).
-4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or at the current minute today if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
+4. For each task, in that order, the server tries the days from the first and takes the first day with a gap long enough. On a day, the gap is searched from a point that starts at the work start, or today at the current time rounded up to 5 minutes if that is later, and moves forward only. It skips over anything already on that day: scheduled tasks (done ones too) and calendar events that are not linked to a task. Routines do not block.
 5. After a task is placed, the point on that day moves to the end of the task plus 5 minutes. After a clash, it moves to the end of the clashing item plus 5 minutes.
 6. A task that fits on no day is left in the inbox, is not counted, and is listed under "Left for later". Tasks with the same priority, due date and position are taken in a fixed order, so the same data always gives the same plan.
 7. A placed task gets the scheduled time, becomes planned and keeps its due date. Its length is saved on it, so a task without a length now has the default length. The due date is not checked: a task may be planned after it is due.
@@ -135,11 +135,12 @@ After any of these the user is on the same screen and no task is half-scheduled.
 
 ## Edge cases
 
-- **Planning late in the day.** Today's search starts at the current minute and ends at the work end. After the work end, nothing is placed today and tasks go to the next day in the range, or stay in the inbox.
+- **Planning late in the day.** Today's search starts at the current time, rounded up to 5 minutes, and ends at the work end. After the work end, nothing is placed today and tasks go to the next day in the range, or stay in the inbox.
 - **A task longer than the window** is never placed.
 - **A small task after a large gap** may not use the gap before an earlier placed task, because the search point only moves forward.
-- **Start times are not rounded.** A plan made at 10:07 starts at 10:07. Because today's search starts at the current minute, a block added a few minutes after the preview of today starts that much later than shown.
-- **Data changed after the preview.** Adding works the plan out again. A kept task scheduled elsewhere in the meantime is skipped, and a new event can move or push out kept blocks; the note then says how many were placed.
+- **Today's start is rounded up to 5 minutes.** A plan made at 10:07 starts at 10:10.
+- **Adding after the next 5 minutes.** A previewed time on today is kept while it is no more than one 5-minute step before the current start: a preview made at 10:04 shows a block at 10:05; pressing Add at 10:08 still saves it at 10:05, and pressing Add at 10:11 plans it again.
+- **Data changed after the preview.** A kept task scheduled elsewhere in the meantime is skipped. A kept block whose time an event or another block now covers is planned again in the free time left; the note says how many moved, or how many were placed when some no longer fit.
 - **The Calendar's range** is whatever days the screen shows; the server never plans more than 31 days.
 - **Recurring tasks** are planned like any other, and their next occurrences too once they exist ([recurrence](recurrence.md)).
 

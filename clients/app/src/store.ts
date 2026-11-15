@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
+import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
@@ -1187,16 +1187,18 @@ export class Store extends EventTarget {
 
   // Schedules unscheduled open tasks into the free time of the days from
   // `from` to `to` on the server and takes the result; answers how many
-  // were placed. With `ids`, only those tasks are placed, where a preview
-  // of the same state showed them.
-  async autoplan(from?: string, to?: string, ids?: string[]) {
-    const result = await this.api.autoplan(from, to, ids ? { ids } : {});
+  // were placed and how many of `placements` had to move. With
+  // `placements` from a preview, only those tasks are placed, at those
+  // times while they are still free.
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[]) {
+    const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
+    const result = await this.api.autoplan(from, to, sent ? { placements: sent } : {});
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;
     this.snapshot();
     this.changed();
-    return result.planned;
+    return { planned: result.planned, moved: result.moved };
   }
 
   private patchTask(id: string, attrs: Partial<Task>): Task {

@@ -398,7 +398,8 @@ export function fakeServer(options = {}) {
       const end = new Date(y, m - 1, d, 17).getTime();
       const placements = [];
       const unplaced = [];
-      const candidates = state.tasks
+      const past = (body.to || from) < "2026-11-03";
+      const candidates = past ? [] : state.tasks
         .filter((t) => t.status === "inbox" && !t.scheduled_at && !t.parent_id)
         .sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.position || 0) - (b.position || 0));
       for (const t of candidates) {
@@ -411,11 +412,12 @@ export function fakeServer(options = {}) {
           cursor += (minutes + 5) * 60000;
         }
       }
-      const kept = body.ids ? placements.filter((p) => body.ids.includes(p.id)) : placements;
+      const sent = body.placements && new Map(body.placements.map((p) => [p.id, p.scheduled_at]));
+      const kept = sent ? placements.filter((p) => sent.has(p.id)).map((p) => ({ ...p, scheduled_at: sent.get(p.id) })) : placements;
       if (!body.preview) {
         for (const p of kept) Object.assign(state.tasks.find((t) => t.id === p.id), { status: "planned", scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
       }
-      return json({ date: from, from, to: body.to || from, preview: !!body.preview, planned: kept.length, placements: kept, unplaced });
+      return json({ date: from, from, to: body.to || from, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {

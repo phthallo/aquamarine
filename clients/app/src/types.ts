@@ -46,7 +46,11 @@ export interface Autoplan {
   from: string;
   to: string;
   preview: boolean;
+  // Every day asked for is before today, so nothing was planned.
+  past: boolean;
   planned: number;
+  // Sent placements whose time was taken, so they were planned again.
+  moved: number;
   placements: AutoplanPlacement[];
   unplaced: AutoplanUnplaced[];
 }
