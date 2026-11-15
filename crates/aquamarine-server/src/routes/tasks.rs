@@ -1103,13 +1103,26 @@ async fn reorder(
 
 /// `POST /tasks/autoplan`: schedules unscheduled open tasks into the free
 /// time of the days from `from` to `to` (`date` is the older single-day
-/// form) and answers how many it placed.
+/// form) and answers what it placed and what it could not. With `preview`
+/// nothing is written. With `ids` only those tasks' placements are kept;
+/// the rest of the plan is still worked out, so the kept ones land where a
+/// preview of the same state showed them.
 async fn autoplan(
     ctx: Ctx<TasksController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
     let ws = Ws::of(&ctx);
+    let preview = params
+        .get("preview")
+        .and_then(params::boolean)
+        .unwrap_or(false);
+    let keep: Option<Vec<Uuid>> = params.has("ids").then(|| {
+        id_list(params.get("ids"))
+            .iter()
+            .filter_map(|id| Uuid::parse_str(id).ok())
+            .collect()
+    });
     let bad = || ApiError::new(StatusCode::BAD_REQUEST, "dates must be YYYY-MM-DD");
     let start = ["from", "date"]
         .into_iter()
@@ -1127,24 +1140,56 @@ async fn autoplan(
     let last = from + Days::new(MAX_DAYS - 1);
     let to = to.clamp(from, last);
     let mut tx = state.pool.begin().await?;
-    let mut changes = Changes::new(ws.account_id);
-    let planned = plan(
-        &mut tx,
-        &mut changes,
-        &ws,
-        &ctx.account.preferences,
-        from,
-        to,
-    )
-    .await?;
-    let events = changes.save(&mut tx).await?;
-    tx.commit().await?;
-    events.send(&state.pool);
+    let mut proposal = plan(&mut tx, &ws, &ctx.account.preferences, from, to).await?;
+    if let Some(keep) = &keep {
+        proposal.placed.retain(|(task, _)| keep.contains(&task.id));
+    }
+    if !preview {
+        let mut changes = Changes::new(ws.account_id);
+        for (before, slot) in &proposal.placed {
+            let mut task = before.clone();
+            task.f.scheduled_at = Some(*slot);
+            task.f.duration_minutes = Some(before.effective_duration(&ws));
+            task.f.status = "planned".into();
+            save(&mut tx, &mut changes, &ws, before, task, None).await?;
+        }
+        let events = changes.save(&mut tx).await?;
+        tx.commit().await?;
+        events.send(&state.pool);
+    }
+    let title = |task: &Stored| task.f.title.clone().unwrap_or_default();
+    let placements: Vec<Value> = proposal
+        .placed
+        .iter()
+        .map(|(task, slot)| {
+            json!({
+                "id": task.id.to_string(),
+                "title": title(task),
+                "scheduled_at": time::json(*slot, ws.zone),
+                "duration_minutes": task.effective_duration(&ws),
+            })
+        })
+        .collect();
+    let unplaced: Vec<Value> = proposal
+        .unplaced
+        .iter()
+        .map(|(task, reason)| {
+            json!({
+                "id": task.id.to_string(),
+                "title": title(task),
+                "duration_minutes": task.effective_duration(&ws),
+                "reason": reason.code(),
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "date": from.to_string(),
         "from": from.to_string(),
         "to": to.to_string(),
-        "planned": planned,
+        "preview": preview,
+        "planned": placements.len(),
+        "placements": placements,
+        "unplaced": unplaced,
     })))
 }
 
@@ -1152,23 +1197,48 @@ async fn autoplan(
 struct OpenDay {
     cursor: NaiveDateTime,
     end: NaiveDateTime,
+    /// Work start to work end, whatever is already on the day.
+    window: TimeDelta,
     busy: Vec<(NaiveDateTime, NaiveDateTime)>,
 }
 
 /// `Planner::GAP`.
 const GAP: TimeDelta = TimeDelta::minutes(5);
 
-/// `Planner#plan!`: highest priority first, nearest due date first,
-/// undated last; each task takes the earliest day it fits, days already
-/// past skipped.
+/// Why the planner left a task unscheduled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unplaced {
+    /// Longer than the work hours of every day in the range.
+    TooLong,
+    /// No day in the range has a free gap that long.
+    NoRoom,
+}
+
+impl Unplaced {
+    fn code(self) -> &'static str {
+        match self {
+            Unplaced::TooLong => "too_long",
+            Unplaced::NoRoom => "no_room",
+        }
+    }
+}
+
+/// What the planner would do, in the order it decided it.
+struct Proposal {
+    placed: Vec<(Stored, NaiveDateTime)>,
+    unplaced: Vec<(Stored, Unplaced)>,
+}
+
+/// `Planner#plan!` without the writes: highest priority first, nearest due
+/// date first, undated last; each task takes the earliest day it fits,
+/// days already past skipped.
 async fn plan(
     conn: &mut PgConnection,
-    changes: &mut Changes,
     ws: &Ws,
     preferences: &Value,
     from: NaiveDate,
     to: NaiveDate,
-) -> Result<i64, ApiError> {
+) -> Result<Proposal, ApiError> {
     let today = time::today(ws.zone);
     let mut days = Vec::new();
     let mut date = from.max(today);
@@ -1176,33 +1246,45 @@ async fn plan(
         days.push(open_day(conn, ws, preferences, date, today).await?);
         date = date + Days::new(1);
     }
+    // `id` last so ties come out in the same order on every run.
     let candidates = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
          AND status <> 'done' AND scheduled_at IS NULL \
-         ORDER BY priority DESC, due_on ASC NULLS LAST, position ASC"
+         ORDER BY priority DESC, due_on ASC NULLS LAST, position ASC, id ASC"
     ))
     .bind(ws.account_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut planned = 0;
-    for before in rows(&candidates)? {
-        let minutes = TimeDelta::minutes(before.effective_duration(ws));
-        let Some((day, slot)) = days
-            .iter_mut()
-            .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)))
-        else {
-            continue;
-        };
-        let mut task = before.clone();
-        task.f.scheduled_at = Some(slot);
-        task.f.duration_minutes = Some(before.effective_duration(ws));
-        task.f.status = "planned".into();
-        save(conn, changes, ws, &before, task, None).await?;
-        day.busy.push((slot, slot + minutes));
-        day.cursor = slot + minutes + GAP;
-        planned += 1;
+    let mut proposal = Proposal {
+        placed: vec![],
+        unplaced: vec![],
+    };
+    for task in rows(&candidates)? {
+        let minutes = TimeDelta::minutes(task.effective_duration(ws));
+        match place(&mut days, minutes) {
+            Ok(slot) => proposal.placed.push((task, slot)),
+            Err(reason) => proposal.unplaced.push((task, reason)),
+        }
     }
-    Ok(planned)
+    Ok(proposal)
+}
+
+/// Takes the first free gap of `minutes` across `days` and marks it busy.
+fn place(days: &mut [OpenDay], minutes: TimeDelta) -> Result<NaiveDateTime, Unplaced> {
+    let found = days
+        .iter_mut()
+        .find_map(|d| free_slot(d.cursor, d.end, &d.busy, minutes).map(|slot| (d, slot)));
+    let Some((day, slot)) = found else {
+        let fits = days.iter().any(|d| d.window >= minutes);
+        return Err(if fits || days.is_empty() {
+            Unplaced::NoRoom
+        } else {
+            Unplaced::TooLong
+        });
+    };
+    day.busy.push((slot, slot + minutes));
+    day.cursor = slot + minutes + GAP;
+    Ok(slot)
 }
 
 async fn open_day(
@@ -1282,7 +1364,12 @@ async fn open_day(
             }
         }
     }
-    Ok(OpenDay { cursor, end, busy })
+    Ok(OpenDay {
+        cursor,
+        end,
+        window: end - start,
+        busy,
+    })
 }
 
 /// `advance(years:)` in `zone`: Feb 29 falls back to Feb 28.

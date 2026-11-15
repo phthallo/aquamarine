@@ -37,9 +37,9 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
         to: Option<&str>,
     ) -> Result<i64, ApiError> {
         let request = AutoplanRequest {
-            date: None,
             from: from.map(str::to_string),
             to: to.map(str::to_string),
+            ..AutoplanRequest::default()
         };
         let plan = self.autoplan(&request).await?;
         self.sync().await;
@@ -191,16 +191,48 @@ pub struct AutoplanRequest {
     pub from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+    /// Work out the plan without saving it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    /// Save only these tasks' placements; the rest of the plan is still
+    /// worked out, so they land where a preview showed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
 }
 
-/// `POST /tasks/autoplan`: how many tasks were given a time.
+/// `POST /tasks/autoplan`: the tasks given a time, or that would be with
+/// `preview`, and the ones left unscheduled.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Autoplan {
     /// The same as `from`.
     pub date: String,
     pub from: String,
     pub to: String,
+    pub preview: bool,
+    /// The length of `placements`.
     pub planned: i64,
+    pub placements: Vec<Placement>,
+    pub unplaced: Vec<Unplaced>,
+}
+
+/// A task Autoplan schedules.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Placement {
+    pub id: String,
+    pub title: String,
+    pub scheduled_at: String,
+    pub duration_minutes: i64,
+}
+
+/// A task Autoplan could not schedule.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Unplaced {
+    pub id: String,
+    pub title: String,
+    pub duration_minutes: i64,
+    /// "too_long" (longer than the work hours of every day in the range)
+    /// or "no_room" (no free gap that long).
+    pub reason: String,
 }
 
 /// `POST /parse` and `POST /captures`.

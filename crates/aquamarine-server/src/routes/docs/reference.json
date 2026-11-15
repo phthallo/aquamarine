@@ -299,7 +299,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits, and answers how many were placed. `date` is accepted in place of `from`."
+          "description": "Schedules unscheduled open tasks into the free time of the days `from` to `to` (default today; at most 31 days, past days skipped), each into the earliest day it fits. Answers `placements` (`id`, `title`, `scheduled_at`, `duration_minutes`), `planned` (their count) and `unplaced` (`id`, `title`, `duration_minutes`, `reason`: `too_long` when longer than the work hours, `no_room` when no free gap is long enough). With `preview: true` nothing is saved. With `ids`, only those tasks' placements are saved and returned; the rest of the plan is still worked out, so they land where a preview of the same state showed them. `date` is accepted in place of `from`."
         },
         {
           "verbs": [

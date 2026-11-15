@@ -10,6 +10,23 @@
     "date": "2026-11-12",
     "from": "2026-11-12",
     "to": "2026-11-13",
-    "planned": 3
+    "preview": false,
+    "planned": 1,
+    "placements": [
+      {
+        "id": "0b6a3c1e-7a51-4f43-9d3e-2b8c5f1a9e10",
+        "title": "Call the bank",
+        "scheduled_at": "2026-11-12T09:00:00.000Z",
+        "duration_minutes": 30
+      }
+    ],
+    "unplaced": [
+      {
+        "id": "5d2f8e47-1c6b-4a90-8f3d-7e4b2a6c1d58",
+        "title": "Write the report",
+        "duration_minutes": 600,
+        "reason": "too_long"
+      }
+    ]
   }
 }

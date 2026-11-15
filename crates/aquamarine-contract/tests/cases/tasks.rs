@@ -12,6 +12,7 @@ pub const CASES: &[Case] = &[
     case("tasks/unschedule", unschedule),
     case("tasks/reorder", reorder),
     case("tasks/autoplan", autoplan),
+    case("tasks/autoplan-preview", autoplan_preview),
     case("tasks/show-and-destroy", show_destroy),
     case("tasks/index", index),
     case("tasks/index-by-reference", index_reference),
@@ -170,6 +171,63 @@ fn autoplan(env: &Env) -> Outcome {
     env.expect(&resp, "tasks_autoplan")?;
     resp.same("/from", json!(from))?;
     resp.same("/to", json!(to))
+}
+
+/// A preview saves nothing; applying the ids kept from it saves exactly
+/// those placements, at the times the preview showed.
+fn autoplan_preview(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let first = ws.create(
+        "/tasks",
+        json!({ "title": "Call the bank", "duration_minutes": 30, "priority": 3 }),
+    )?;
+    let second = ws.create(
+        "/tasks",
+        json!({ "title": "Book the dentist", "duration_minutes": 30, "priority": 2 }),
+    )?;
+    let long = ws.create(
+        "/tasks",
+        json!({ "title": "Write the report", "duration_minutes": 600 }),
+    )?;
+    // Two days ahead in any zone, so the plan starts at work start rather
+    // than the current minute.
+    let day = (today() + chrono::Days::new(2)).to_string();
+    let range = json!({ "from": day, "to": day, "preview": true });
+    let preview = ws.post("/tasks/autoplan", range.clone())?;
+    env.expect(&preview, "tasks_autoplan_preview")?;
+    preview.same("/preview", json!(true))?;
+    if preview.pluck("/placements", "id") != vec![json!(first), json!(second)] {
+        return Err(format!("placements: {}", preview.at("/placements")));
+    }
+    preview.same("/unplaced/0/id", json!(long))?;
+    preview.same("/unplaced/0/reason", json!("too_long"))?;
+    for id in [&first, &second] {
+        ws.get(&format!("/tasks/{id}"))?
+            .same("/scheduled_at", Value::Null)?;
+    }
+
+    let mut keep = range;
+    keep["preview"] = json!(false);
+    keep["ids"] = json!([second]);
+    let applied = ws.post("/tasks/autoplan", keep)?;
+    env.expect(&applied, "tasks_autoplan")?;
+    applied.same("/planned", json!(1))?;
+    applied.same("/placements/0", preview.at("/placements/1").clone())?;
+    let kept = ws.get(&format!("/tasks/{second}"))?;
+    kept.same("/status", json!("planned"))?;
+    if time_of(kept.at("/scheduled_at")) != time_of(preview.at("/placements/1/scheduled_at")) {
+        return Err(format!(
+            "saved at {}, previewed at {}",
+            kept.at("/scheduled_at"),
+            preview.at("/placements/1/scheduled_at")
+        ));
+    }
+    ws.get(&format!("/tasks/{first}"))?
+        .same("/scheduled_at", Value::Null)
+}
+
+fn time_of(value: &Value) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(value.as_str()?).ok()
 }
 
 fn show_destroy(env: &Env) -> Outcome {
