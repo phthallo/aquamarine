@@ -3,7 +3,8 @@
 This swaps the Rails app for `crates/aquamarine-server` in one step. There is
 no shared session, no reverse-proxy split and no data migration (see "Single
 cutover" in [rust-slint-rewrite.md](../rust-slint-rewrite.md), Phase 5). The
-Rust server uses the Rails schema as it is and adds two tables of its own.
+Rust server owns the schema. Its first migration is a baseline equal to the
+final Rails schema, and its second adds two queue tables.
 
 Steps marked **needs the owner's OK** must not run without it.
 
@@ -97,26 +98,72 @@ the image, put them in the deployment yourself.
 
 ## 2. Schema (needs the owner's OK)
 
-The Rust server has one migration of its own,
-`crates/aquamarine-server/migrations/20261114120000_create_queue_jobs.sql`.
-It creates `queue_jobs` and `queue_recurring_runs` and nothing else. It does
-not touch any Rails table.
+The Rust server has two migrations in `crates/aquamarine-server/migrations/`:
 
-`migrate.rs` applies it when the server starts. It records version
-`20261114120000` in `schema_migrations`, in the same transaction and under an
-advisory lock, the way `migrate.rs` says Rails' `db:prepare` does. There are
-two ways to do this step:
+- `20261114110000_create_baseline.sql` (the baseline) equals the primary
+  database schema Rails made at its last migration, `20261111210000`: 43
+  tables, 97 indexes, 42 foreign keys, 1 check constraint and the `pgcrypto`
+  extension. It leaves out Rails' `ar_internal_metadata`, which Rust never
+  reads. The Solid Cache and Solid Queue tables are not in the primary
+  database (they live in `aquamarine_production_cache` and
+  `aquamarine_production_queue`), so they are not in the baseline either.
+  `schema_migrations` is created by `migrate.rs` itself, with the definition
+  Rails uses.
+- `20261114120000_create_queue_jobs.sql` creates `queue_jobs` and
+  `queue_recurring_runs` and nothing else.
 
-- Let the first start of the Rust server in step 3 apply it. This needs no
+`migrate.rs` applies them when the server starts, under an advisory lock. It
+creates `schema_migrations` with `CREATE TABLE IF NOT EXISTS`, then handles the
+baseline in one transaction:
+
+- Version `20261114110000` already recorded: skip.
+- Table `accounts` exists (Rails built the database): check that
+  `20261111210000` is recorded, then insert only the row `20261114110000` into
+  `schema_migrations`. No DDL runs. The log says "schema exists; recorded the
+  baseline without running it". If `20261111210000` is missing, the server
+  stops with an error that says to run Rails' migrations first, and writes
+  nothing.
+- Empty database: run the baseline SQL and record the version. The log says
+  "created the schema from the baseline".
+
+Then it runs the queue migration if `20261114120000` is not recorded, and
+records it.
+
+On the first start against production (`aquamarine_production`, built by
+Rails):
+
+1. `schema_migrations` already exists, so `CREATE TABLE IF NOT EXISTS` does
+   nothing.
+2. `accounts` exists and `20261111210000` is recorded, so the baseline's only
+   effect is one `INSERT` of version `20261114110000` into `schema_migrations`.
+   The baseline creates, alters, renames or drops no table, column, index or
+   constraint.
+3. The queue migration creates `queue_jobs` and `queue_recurring_runs`. These
+   are two new tables, and no existing table is touched. It records
+   `20261114120000`.
+
+Checked on 2026-11-14 against `aquamarine_contract`, which Rails built and
+which already had the queue migration: `pg_dump --schema-only` before and
+after the start was identical, and `schema_migrations` gained the one row
+`20261114110000`. A fresh database the server built dumps the same as that
+one except for `ar_internal_metadata`, and the full contract suite passes on
+it (227 of 227).
+
+There are two ways to do this step:
+
+- Let the first start of the Rust server in step 3 do it. This needs no
   separate action, but the change happens at the switch.
 - Apply it ahead of the switch, to the `aquamarine_production` database
-  (not the queue database):
-  1. Run the SQL file in one transaction.
-  2. In the same transaction, run
+  (not the queue database), in one transaction:
+  1. Run
+     `INSERT INTO schema_migrations (version) VALUES ('20261114110000')`.
+     Run no baseline SQL.
+  2. Run the queue SQL file.
+  3. Run
      `INSERT INTO schema_migrations (version) VALUES ('20261114120000')`.
-  3. Commit.
+  4. Commit.
 
-  After that, the server finds the version recorded and skips the file.
+  After that, the server finds both versions recorded and skips them.
 
 The old `solid_queue_*` tables stay in `aquamarine_production_queue`. Rust
 does not read or write them. Drop them later, after the rollback window.
@@ -133,9 +180,10 @@ Solid Queue are not run by the Rust server.
 3. Start `aquamarine-server` with the environment from step 1 and
    `AQUAMARINE_WEB_CLIENT=slint`. There is no separate worker. The server
    runs its job runner and recurring scheduler in the same process.
-4. Read the log. It should show `listening`, and `applied migrations` if step
-   2 left the migration to the server. Any line starting with "cannot" or a
-   missing-variable error means stop and see step 5.
+4. Read the log. It should show `listening`. If step 2 left the migrations to
+   the server, it should also show "schema exists; recorded the baseline
+   without running it" and `applied migrations`. Any line starting with
+   "cannot" or a missing-variable error means stop and see step 5.
 
 In production, steps 1 to 3 are the Coolify changes below. Switching the app
 to the new image replaces Rails and its worker in one deploy.
@@ -215,9 +263,10 @@ In Coolify, switch the app's build pack back to Dockerfile (the root
 still there.
 
 `queue_jobs` and `queue_recurring_runs` can stay. Rails does not know about
-them, and the `schema_migrations` row should be harmless to Rails. This was not
-checked against a Rails run. Jobs sitting in `queue_jobs` are not run
-while Rails is back, so webhooks and mail queued after the switch are lost
+them. The two extra `schema_migrations` rows (`20261114110000` and
+`20261114120000`) should be harmless to Rails, which only checks for its own
+versions. This was not checked against a Rails run. Jobs sitting in
+`queue_jobs` are not run while Rails is back, so webhooks and mail queued after the switch are lost
 unless you re-enqueue them. Writes made while the Rust server was live remain
 in the database and Rails reads them.
 

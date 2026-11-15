@@ -19,7 +19,9 @@ the dev database.
 docker exec aquamarine-pg psql -U aquamarine -d postgres -c 'CREATE DATABASE aquamarine_contract'
 ```
 
-Load the schema:
+The Rust server creates the schema in an empty database when it starts, so
+start it against the new database (see below). To run the suite against Rails
+as well, load Rails' schema instead:
 
 ```
 RAILS_ENV=test DATABASE_URL=postgres://aquamarine:aquamarine@127.0.0.1:54329/aquamarine_contract bin/rails db:schema:load
@@ -1194,10 +1196,11 @@ dispatch, `SessionCleanupJob`), `mailer.rs`, `reports.rs` (the report data
 
 The queue:
 
-- Its tables (`queue_jobs`, `queue_recurring_runs`) are the server's one
-  migration. `migrate::run` applies it at start, recording the version in
-  Rails' `schema_migrations` under an advisory lock, so several processes
-  can start together. `db/schema.rb` does not list these tables.
+- Its tables (`queue_jobs`, `queue_recurring_runs`) are the server's second
+  migration, after the baseline. `migrate::run` applies it at start,
+  recording the version in `schema_migrations` under an advisory lock, so
+  several processes can start together. `db/schema.rb` does not list these
+  tables.
 - A job is enqueued in the caller's transaction, so it exists only if the
   write commits. The webhook and push jobs from `Changes::save` events are
   enqueued in a task spawned after commit, as `after_commit` does; a crash

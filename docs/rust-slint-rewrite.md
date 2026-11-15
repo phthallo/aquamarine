@@ -534,6 +534,10 @@ time with the Slint builds.
       from the final Rails schema, and background jobs move to the Rust
       queue at the same time. There is no data migration, since the schema
       does not change.
+      Result: the baseline migration exists
+      (`crates/aquamarine-server/migrations/20261114110000_create_baseline.sql`),
+      and Rails is no longer needed to build a database. On a database Rails
+      built, the server records the baseline without running it.
       Deploy (owner, 2026-11-14): Coolify pulls the prebuilt image from
       ghcr.io; the steps are in `docs/rewrite/cutover.md`.
 - [x] Replacements: webauthn gem to `webauthn-rs`; mcp gem to `rmcp`;
