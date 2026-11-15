@@ -10,6 +10,7 @@ import { draggable } from "../dnd";
 import { fmtRelative, isoDate } from "../format";
 import { render, outline } from "../markdown";
 import { TaskRow } from "./tasks";
+import { projectEditor, projectTasks } from "./projects";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
@@ -60,7 +61,8 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
   { kind: "routine", name: "Routine", icon: "M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3", needs: "routine", component: RoutineWidget },
   { kind: "counts", name: "Counts", icon: "M4 9h16M4 15h16M10 3L8 21M16 3l-2 18", component: CountsWidget },
-  { kind: "recent", name: "Recent pages", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget }
+  { kind: "recent", name: "Recent pages", icon: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2", component: RecentWidget },
+  { kind: "projects", name: "Projects", icon: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z", component: ProjectsWidget }
 ];
 
 export function widgetByKind(kind: string) {
@@ -347,6 +349,34 @@ function CountsWidget(props: WidgetProps) {
         <Count n={open().length} label="Open" route="tasks/list" />
         <Count n={store().pageList.length} label="Pages" route="pages" />
       </div>
+    </div>
+  );
+}
+
+// Active projects with their open tasks. A compact tile lists them; a wider
+// one lays them out in columns.
+function ProjectsWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const add = () => projectEditor(props.store).then((id) => { if (id) props.nav.go(`project/${id}`); });
+  return (
+    <div class="widget-body">
+      <Show when={store().projectList.length} fallback={
+        <div class="empty project-empty">No projects yet <Button size="sm" variant="outline" onClick={add}>New project</Button></div>
+      }>
+        <ul class="project-list" data-size={props.size()}>
+          <For each={store().projectList}>{(p) => {
+            const route = `project/${p.id}`;
+            const open = () => projectTasks(store(), p.id).open.length;
+            return (
+              <li>
+                <a class={`c-${p.color || "gray"}`} href={`#/${route}`} onClick={(e) => { e.preventDefault(); props.nav.open(route); }} {...draggable({ type: "route", route }, p.name)}>
+                  <span class="dot" /><span class="name">{p.name}</span><span class="count">{open()} open</span>
+                </a>
+              </li>
+            );
+          }}</For>
+        </ul>
+      </Show>
     </div>
   );
 }

@@ -99,9 +99,10 @@ describe("app", () => {
     store.stop();
   });
 
-  it("resumes onboarding at the step another device reached", async () => {
+  it("resumes onboarding at the step another device reached, with its answers", async () => {
     const server = fakeServer({ onboarded: false });
     server.state.onboardingStep = "look";
+    server.state.onboardingAnswers = { uses: ["study"], hours: "evenings" };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
@@ -110,8 +111,16 @@ describe("app", () => {
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(container.querySelector("h1")?.textContent).toBe("Projects and Today");
+    expect([...container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value)).toEqual(["Study"]);
+    expect(container.textContent).toContain("Add a sample page and a task");
     expect(server.state.onboardingStep).toBe("first");
     expect(store.needsOnboarding).toBe(true);
+    fireEvent.click(button(container, "Back"));
+    fireEvent.click(button(container, "Back"));
+    fireEvent.click(button(container, "Back"));
+    const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!.checked;
+    expect(checked("Study")).toBe(true);
+    expect(checked("Evenings")).toBe(true);
     store.stop();
   });
 
@@ -180,7 +189,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
     const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true });
+    expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true, answers: { uses: [], hours: null } });
     expect(container.querySelector(".side .workspace .name")?.textContent).toBe("Personal");
     expect(store.projects.get("pr1")?.name).toBe("Work");
     store.stop();
@@ -209,6 +218,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Next"));
     fireEvent.click(button(container, "Next"));
     await wait();
+    expect(server.state.onboardingAnswers).toEqual({ uses: ["study", "personal", "writing"], hours: "evenings" });
     expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences)
       .toMatchObject({ work_start: "18:00", work_end: "22:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] });
     fireEvent.click(button(container, "Next"));
@@ -216,21 +226,24 @@ describe("app", () => {
     expect(checked("Due today")).toBe(true);
     expect(checked("Recent pages")).toBe(true);
     expect(checked("Routines")).toBe(true);
+    expect(checked("Projects")).toBe(true);
+    expect(checked("Add 2 sample pages, a task and a morning routine")).toBe(true);
 
     // Each suggestion can be edited or removed.
     fireEvent.input(container.querySelector("input[aria-label='Project 1']")!, { target: { value: "Thesis" } });
     fireEvent.click(container.querySelector("button[aria-label='Remove Health']")!);
     choose("Routines");
-    choose("Add a sample page");
+    choose("Add 2 sample pages");
     fireEvent.click(button(container, "Next"));
     expect(container.querySelector(".onb-summary")?.textContent).toContain("Thesis, Home, Writing");
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
 
-    expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis", "Home", "Writing"], starter: false });
+    const answers = { uses: ["study", "personal", "writing"], hours: "evenings" };
+    expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis", "Home", "Writing"], starter: false, answers });
     expect(location.hash).toBe("#/today");
     const cards = [...container.querySelectorAll(".dashboard > .card")].map((c) => c.className.match(/kind-(\w+)/)![1]);
-    expect(cards).toEqual(["summary", "next", "schedule", "due", "overdue", "recent", "week"]);
+    expect(cards).toEqual(["summary", "next", "schedule", "due", "overdue", "recent", "projects", "week"]);
     expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH" && r.body.preferences.today_dashboard)).toBe(true);
     store.stop();
   });
@@ -242,9 +255,10 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.trim() === "Work")!.querySelector("input")!);
-    fireEvent.click(button(container, "Skip setup"));
+    fireEvent.click(button(container, "Skip setup and go to Today"));
     await wait(50);
-    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", projects: [], starter: false }]);
+    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body))
+      .toEqual([{ step: "first", projects: [], starter: false, answers: { uses: ["work"], hours: null } }]);
     expect(server.state.requests.some((r) => r.path === "/me" && r.method === "PATCH")).toBe(false);
     expect(store.needsOnboarding).toBe(false);
     expect(container.querySelector(".side nav a[aria-current=page]")?.textContent).toContain("Today");

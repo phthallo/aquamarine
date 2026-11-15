@@ -7,7 +7,13 @@
     "preferences": {
       "work_start": "08:00"
     },
-    "at": "look"
+    "at": "look",
+    "answers": {
+      "uses": [
+        "study"
+      ],
+      "hours": "evenings"
+    }
   },
   "response": {
     "done": true,
@@ -32,6 +38,12 @@
     "projects": [
       "Taxes 2026",
       "Garden"
-    ]
+    ],
+    "answers": {
+      "uses": [
+        "study"
+      ],
+      "hours": "evenings"
+    }
   }
 }

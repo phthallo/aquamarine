@@ -168,6 +168,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body:not(.screen) a { display: block; padding: 2px 0; color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .widget-body:not(.screen) a:hover { color: var(--ink); }
 .widget-body:not(.screen) .prose a { display: inline; padding: 0; white-space: normal; }
+.project-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0 20px; }
+.project-list[data-size="compact"] { grid-template-columns: minmax(0, 1fr); }
+.widget-body:not(.screen) .project-list a { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 0; }
+.project-list .dot { flex: none; background: var(--c); }
+.project-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-list .count { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.project-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .widget-body:not(.screen) a.missing { color: var(--ink-3); }
 .widget-body .toc .l2 { padding-left: 10px; }
 .widget-body .toc .l3 { padding-left: 20px; }
@@ -1531,6 +1538,8 @@ button.page-row:hover { background: var(--surface-2); }
 .onb-summary dt { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .onb-summary dd { margin: 0; font-size: 14px; min-width: 0; overflow-wrap: anywhere; }
 .onb-summary .onb-change { height: auto; min-height: 24px; padding: 0; }
+.onboarding .onb-skip { align-self: flex-start; height: auto; min-height: 24px; padding: 0; font-weight: 400; color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; }
+.onboarding .onb-skip:hover { color: var(--ink-2); }
 .onb-actions .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; margin: 0; animation: spin 0.8s linear infinite; }
 @media (max-width: 480px) {
   .onb-gate .card { padding: 20px 16px; }

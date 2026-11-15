@@ -313,15 +313,31 @@ export interface Me {
 }
 
 // Onboarding state: the step last reached on any device, the preferences its
-// steps edit and the projects made so far.
+// steps edit, the projects made so far and the first step's answers.
 export interface Onboarding {
   done: boolean;
   step: OnboardingStep;
   preferences: Record<string, unknown>;
   projects: string[];
+  answers: OnboardingAnswers;
+}
+
+// Ids from USES and HOURS in onboarding_plan.ts.
+export interface OnboardingAnswers {
+  uses: string[];
+  hours: string | null;
 }
 
 export type OnboardingStep = "workday" | "look" | "first";
+
+// `answers` saves alongside any step.
+export interface OnboardingUpdate {
+  preferences?: Record<string, unknown>;
+  projects?: string[];
+  starter?: boolean;
+  at?: OnboardingStep;
+  answers?: OnboardingAnswers;
+}
 
 // Where a GitHub sign-in through the system browser starts: the page to open
 // and the code the client polls with.

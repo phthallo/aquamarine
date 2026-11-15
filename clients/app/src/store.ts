@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { ImportResult, OnboardingStep, PagePublication, Publication, PublicationSettings } from "./types";
+import type { ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
@@ -1623,7 +1623,7 @@ export class Store extends EventTarget {
   // fetches with a refresh.
   onboarding() { return this.api.onboarding(); }
 
-  async onboardingStep(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
+  async onboardingStep(step: OnboardingStep | null, body: OnboardingUpdate) {
     const state = await this.api.updateOnboarding(step, body);
     if (this.me) this.me = { ...this.me, account: { ...this.me.account, onboarded: state.done, preferences: { ...this.me.account.preferences, ...state.preferences } } };
     this.changed();

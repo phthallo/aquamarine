@@ -11,6 +11,10 @@ pub const CASES: &[Case] = &[
     case("workspace/onboarding-show", onboarding_show),
     case("workspace/onboarding-update", onboarding_update),
     case("workspace/onboarding-first-step", onboarding_first),
+    case(
+        "workspace/onboarding-starter-follows-uses",
+        onboarding_starter,
+    ),
     case("workspace/onboarding-validates", onboarding_invalid),
     case("workspace/today-show", today_show),
     case("workspace/search-show", search_show),
@@ -103,20 +107,39 @@ fn me_update(env: &Env) -> Outcome {
 fn onboarding_show(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.create("/projects", json!({ "name": "Garden" }))?;
+    let fresh = ws.get("/onboarding")?;
+    fresh.same("/answers", json!({ "uses": [], "hours": null }))?;
+    ws.patch(
+        "/onboarding",
+        json!({ "answers": { "uses": ["writing", "work"], "hours": "weekdays" } }),
+    )?
+    .status(200)?;
     let resp = ws.get("/onboarding")?;
     env.expect(&resp, "onboarding_show")?;
     resp.same("/done", json!(true))?;
-    resp.same("/projects", json!(["Garden"]))
+    resp.same("/projects", json!(["Garden"]))?;
+    resp.same(
+        "/answers",
+        json!({ "uses": ["work", "writing"], "hours": "weekdays" }),
+    )
 }
 
+/// Answers save alongside any step; a key left out keeps its saved value.
 fn onboarding_update(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let resp = ws.patch(
         "/onboarding",
-        json!({ "step": "workday", "preferences": { "work_start": "08:00" }, "at": "look" }),
+        json!({ "step": "workday", "preferences": { "work_start": "08:00" }, "at": "look",
+                "answers": { "uses": ["study"], "hours": "evenings" } }),
     )?;
     env.expect(&resp, "onboarding_update")?;
-    resp.same("/preferences/work_start", json!("08:00"))
+    resp.same("/preferences/work_start", json!("08:00"))?;
+    resp.same(
+        "/answers",
+        json!({ "uses": ["study"], "hours": "evenings" }),
+    )?;
+    ws.patch("/onboarding", json!({ "answers": { "hours": null } }))?
+        .same("/answers", json!({ "uses": ["study"], "hours": null }))
 }
 
 /// The last step makes up to five projects, the starter content, and
@@ -166,10 +189,104 @@ fn onboarding_first(env: &Env) -> Outcome {
     .same("/projects", json!(["Garden", "A", "B", "C", "D"]))
 }
 
+/// The starter content follows the saved uses; none chosen gives the full
+/// set.
+fn onboarding_starter(env: &Env) -> Outcome {
+    struct Starter {
+        uses: &'static [&'static str],
+        pages: &'static [&'static str],
+        tasks: &'static [&'static str],
+        routines: &'static [&'static str],
+    }
+    let expected = [
+        Starter {
+            uses: &[],
+            pages: &["Start here", "Weekly review"],
+            tasks: &["Plan tomorrow", "Try a focus session"],
+            routines: &["Morning"],
+        },
+        Starter {
+            uses: &["work"],
+            pages: &["Start here", "Weekly review"],
+            tasks: &["Plan tomorrow"],
+            routines: &[],
+        },
+        Starter {
+            uses: &["study"],
+            pages: &["Start here"],
+            tasks: &["Plan a study session"],
+            routines: &[],
+        },
+        Starter {
+            uses: &["personal"],
+            pages: &["Start here"],
+            tasks: &[],
+            routines: &["Morning"],
+        },
+        Starter {
+            uses: &["writing"],
+            pages: &["Drafts", "Start here"],
+            tasks: &[],
+            routines: &[],
+        },
+        Starter {
+            uses: &["study", "writing"],
+            pages: &["Drafts", "Start here"],
+            tasks: &["Plan a study session"],
+            routines: &[],
+        },
+    ];
+    for Starter {
+        uses,
+        pages,
+        tasks,
+        routines,
+    } in expected
+    {
+        let ws = env.workspace()?;
+        env.exec(
+            sqlx::query("UPDATE accounts SET onboarded_at = NULL WHERE id = $1")
+                .bind(ws.account_id),
+        )?;
+        ws.patch("/onboarding", json!({ "answers": { "uses": uses } }))?
+            .status(200)?;
+        ws.patch("/onboarding", json!({ "step": "first", "starter": true }))?
+            .status(200)?;
+        let sorted = |mut names: Vec<serde_json::Value>| {
+            names.sort_by_key(|v| v.to_string());
+            names
+        };
+        let got = (
+            sorted(ws.get("/pages")?.pluck("", "title")),
+            sorted(ws.get("/tasks")?.pluck("", "title")),
+            sorted(ws.get("/routines")?.pluck("", "name")),
+        );
+        let want = (
+            sorted(pages.iter().map(|t| json!(t)).collect()),
+            sorted(tasks.iter().map(|t| json!(t)).collect()),
+            sorted(routines.iter().map(|t| json!(t)).collect()),
+        );
+        if got != want {
+            return Err(format!("starter for {uses:?}: got {got:?}, want {want:?}"));
+        }
+    }
+    Ok(())
+}
+
 fn onboarding_invalid(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     ws.patch("/onboarding", json!({ "at": "nowhere" }))?
         .refused(422, "Onboarding step is not included in the list")?;
+    ws.patch(
+        "/onboarding",
+        json!({ "at": "look", "answers": { "uses": ["work", "gaming"], "hours": "night" } }),
+    )?
+    .refused(
+        422,
+        "Onboarding uses is not included in the list and Onboarding hours is not included in the list",
+    )?;
+    ws.get("/onboarding")?
+        .same("/answers", json!({ "uses": [], "hours": null }))?;
     ws.patch(
         "/onboarding",
         json!({ "step": "workday", "preferences": { "work_start": "9am", "timezone": "Mars/Olympus" } }),

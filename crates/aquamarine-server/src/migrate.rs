@@ -26,6 +26,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261115110000",
         include_str!("../migrations/20261115110000_add_loaded_tools_to_ai_runs.sql"),
     ),
+    (
+        "20261115120000",
+        include_str!("../migrations/20261115120000_add_onboarding_answers_to_accounts.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.

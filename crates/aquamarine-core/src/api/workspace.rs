@@ -154,6 +154,16 @@ pub struct Onboarding {
     pub preferences: Map<String, Value>,
     /// Project names.
     pub projects: Vec<String>,
+    pub answers: OnboardingAnswers,
+}
+
+/// The first step's answers, which pre-fill the later steps.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct OnboardingAnswers {
+    /// Any of "work", "study", "personal" and "writing".
+    pub uses: Vec<String>,
+    /// "weekdays", "early", "evenings" or "every_day".
+    pub hours: Option<String>,
 }
 
 /// `PATCH /onboarding`: saves one step ("workday", "look" or "first").
@@ -172,6 +182,10 @@ pub struct OnboardingUpdate {
     /// The "first" step: add the starter pages and tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starter: Option<bool>,
+    /// Saves the first step's answers, whatever `step` is; the server keeps
+    /// the saved value of a key left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<OnboardingAnswers>,
 }
 
 /// `GET /today`.

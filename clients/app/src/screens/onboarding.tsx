@@ -11,13 +11,15 @@ import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference
 import { fileName } from "../vault";
 import { PRESETS, activeScheme, isStyle, matchingPreset, presetPrefs, schemePreset, type Scheme } from "../theme";
 import { PresetButton } from "./settings/theme";
-import { CARD_CHOICES, HOURS, USES, clock, daysText, dashboardFor, hoursPreset, suggestedCards, suggestedProjects, type Hours, type Use } from "../onboarding_plan";
+import { CARD_CHOICES, HOURS, USES, clock, daysText, dashboardFor, hoursPreset, starterContent, suggestedCards, suggestedProjects, type Hours, type Use } from "../onboarding_plan";
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // First run of a new workspace: what it is for, workday, look, projects and
-// Today cards, then a summary. The first answers only pre-fill the later
-// steps. The workday saves in the background on Next, look changes as they
-// are made, and finishing creates the projects and marks the workspace
-// onboarded.
+// Today cards, then a summary. The first answers pre-fill the later steps and
+// are saved, so a resumed onboarding suggests the same. The workday saves in
+// the background on Next, look changes as they are made, and finishing
+// creates the projects and marks the workspace onboarded.
 
 type Step = "about" | OnboardingStep | "summary";
 const STEPS: Step[] = ["about", "workday", "look", "first", "summary"];
@@ -85,13 +87,18 @@ export function Onboarding(props: { store: Store }) {
 
   const firstName = () => (store().me?.user.name || "").trim().split(/\s+/)[0];
 
-  // The page opens on the first step at once; the server only says whether
-  // another device got further.
+  // The page opens on the first step at once; the server says whether
+  // another device got further and what was answered there.
   async function load() {
     setLoadError("");
     try {
       const state = await props.store.onboarding();
-      if (!answered && step() === "about" && (state.step === "look" || state.step === "first")) setStep(state.step);
+      if (answered) return;
+      if (state.answers) {
+        setHours(hoursPreset(state.answers.hours as Hours)?.id ?? null);
+        applyUses(state.answers.uses as Use[]);
+      }
+      if (state.step === "look" || state.step === "first") setStep(state.step);
     } catch (e) {
       setLoadError((e as Error)?.message || "Couldn't load where you left off.");
     }
@@ -102,20 +109,33 @@ export function Onboarding(props: { store: Store }) {
     if (await confirmLeave(props.store, "Sign out")) props.store.signOut();
   }
 
-  // The step is recorded so another device opens onboarding where this one
-  // is; failing to record it only loses that, so it fails quietly.
+  // The step, and on leaving the first step its answers, are recorded so
+  // another device opens onboarding where this one is; failing to record
+  // them only loses that, so it fails quietly.
   function go(next: Step) {
     answered = true;
+    const leaving = step();
     setStep(next);
-    if ((SERVER_STEPS as Step[]).includes(next)) props.store.onboardingStep(null, { at: next as OnboardingStep }).catch(() => {});
+    if (!(SERVER_STEPS as Step[]).includes(next)) return;
+    const saved = leaving === "about" ? { answers: answers() } : {};
+    props.store.onboardingStep(null, { at: next as OnboardingStep, ...saved }).catch(() => {});
+  }
+
+  const answers = () => ({ uses: uses(), hours: hours() });
+
+  function applyUses(next: Use[]) {
+    setUses(USES.map((u) => u.id).filter((u) => next.includes(u)));
+    if (!projectsEdited) setProjects(suggestedProjects(uses()));
+    suggestCards();
+  }
+
+  function suggestCards() {
+    if (!cardsEdited) setCards(suggestedCards(uses(), projectNames().length > 0));
   }
 
   function toggleUse(id: Use, on: boolean) {
     answered = true;
-    const next = on ? [...uses(), id] : uses().filter((u) => u !== id);
-    setUses(USES.map((u) => u.id).filter((u) => next.includes(u)));
-    if (!projectsEdited) setProjects(suggestedProjects(uses()));
-    if (!cardsEdited) setCards(suggestedCards(uses()));
+    applyUses(on ? [...uses(), id] : uses().filter((u) => u !== id));
   }
 
   function pickHours(id: Hours) {
@@ -155,6 +175,7 @@ export function Onboarding(props: { store: Store }) {
   function editProjects(next: string[]) {
     projectsEdited = true;
     setProjects(next);
+    suggestCards();
   }
 
   let projectList: HTMLDivElement | undefined;
@@ -168,7 +189,9 @@ export function Onboarding(props: { store: Store }) {
     setCards(on ? [...cards(), kind] : cards().filter((k) => k !== kind));
   }
 
-  // Lands on Today. A failed finish leaves the person on the summary.
+  // Lands on Today. A failed finish leaves the person on the summary. The
+  // answers go again in case their background save failed, since the server
+  // picks the sample content from them.
   async function finish(names: string[], withStarter: boolean, dashboard: ReturnType<typeof dashboardFor>) {
     setFinishing(true);
     if (workdaySave && !(await workdaySave)) {
@@ -177,7 +200,7 @@ export function Onboarding(props: { store: Store }) {
     }
     if (dashboard) void props.store.updatePreferences({ today_dashboard: dashboard });
     location.hash = "#/today";
-    if (!(await attempt(() => props.store.onboardingStep("first", { projects: names, starter: withStarter })))) setFinishing(false);
+    if (!(await attempt(() => props.store.onboardingStep("first", { projects: names, starter: withStarter, answers: answers() })))) setFinishing(false);
   }
 
   const openToday = () => finish(projectNames(), starter(), dashboardFor(cards()));
@@ -202,12 +225,16 @@ export function Onboarding(props: { store: Store }) {
   };
 
   const actions = (primary: JSX.Element, back?: Step, canSkip = true) => (
-    <div class="row onb-actions">
-      {primary}
-      <Show when={back}><Button variant="ghost" size="sm" onClick={() => go(back!)} disabled={finishing()}>Back</Button></Show>
-      <Show when={canSkip}><Button variant="ghost" size="sm" onClick={skip} disabled={finishing()}>Skip setup</Button></Show>
-      <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
-    </div>
+    <>
+      <div class="row onb-actions">
+        {primary}
+        <Show when={back}><Button variant="ghost" size="sm" onClick={() => go(back!)} disabled={finishing()}>Back</Button></Show>
+        <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
+      </div>
+      <Show when={canSkip}>
+        <Button variant="link" size="sm" class="onb-skip" onClick={skip} disabled={finishing()}>Skip setup and go to Today</Button>
+      </Show>
+    </>
   );
 
   const index = () => STEPS.indexOf(step());
@@ -220,7 +247,7 @@ export function Onboarding(props: { store: Store }) {
     { label: "Look", value: lookName(), step: "look" as Step },
     { label: "Projects", value: projectNames().join(", ") || "None", step: "first" as Step },
     { label: "Today", value: cardNames().join(", ") || "No cards", step: "first" as Step },
-    { label: "Sample content", value: starter() ? "A page, a routine and two tasks" : "None", step: "first" as Step }
+    { label: "Sample content", value: starter() ? capitalize(starterContent(uses())) : "None", step: "first" as Step }
   ];
 
   return (
@@ -330,7 +357,7 @@ export function Onboarding(props: { store: Store }) {
               </fieldset>
               <label class="check">
                 <input type="checkbox" checked={starter()} onChange={(e) => setStarter(e.currentTarget.checked)} />
-                Add a sample page, routine and two tasks
+                Add {starterContent(uses())}
               </label>
               {actions(<Button onClick={() => go("summary")}>Next</Button>, "look")}
             </div>

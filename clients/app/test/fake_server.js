@@ -34,7 +34,8 @@ export function fakeServer(options = {}) {
     requests: /** @type {{ method: string, path: string, query: string, body: any, headers: any }[]} */ ([]),
     unauthorized: false,
     down: false,
-    onboardingStep: /** @type {string | null} */ (null)
+    onboardingStep: /** @type {string | null} */ (null),
+    onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null })
   };
   const me = {
     user: { id: "u1", name: "Ada" },
@@ -78,11 +79,12 @@ export function fakeServer(options = {}) {
       if (state.githubPolls <= state.githubReady) return json({ status: "pending" }, 202);
       return json({ token: "tok", user: options.newUser ? null : me.user, accounts: options.newUser ? [] : me.accounts }, 201);
     }
-    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name) });
+    const onboarding = () => ({ done: me.account.onboarded !== false, step: state.onboardingStep || "workday", preferences: me.account.preferences, projects: state.projects.map((p) => p.name), answers: state.onboardingAnswers });
     if (path === "/onboarding" && method === "GET") return json(onboarding());
     if (path === "/onboarding" && method === "PATCH") {
       Object.assign(me.account.preferences, body.preferences || {});
       if (body.at) state.onboardingStep = body.at;
+      if (body.answers) state.onboardingAnswers = { ...state.onboardingAnswers, ...body.answers };
       if (body.step === "first") {
         for (const name of body.projects || []) state.projects.push({ id: `pr${state.projects.length + 1}`, name, color: "gray", keyword: null, archived_at: null, position: state.projects.length });
         if (body.starter) state.pages.push({ id: "seed", title: "Start here", icon: null, updated_at: "2026-11-01T10:00:00Z" });

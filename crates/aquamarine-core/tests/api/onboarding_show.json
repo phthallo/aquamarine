@@ -26,6 +26,13 @@
     "projects": [
       "Taxes 2026",
       "Garden"
-    ]
+    ],
+    "answers": {
+      "uses": [
+        "work",
+        "writing"
+      ],
+      "hours": "weekdays"
+    }
   }
 }

@@ -2,7 +2,7 @@ import type {
   Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
-import type { GithubWebStart, Onboarding, OnboardingStep, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
+import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
 import type { Sealing } from "./sealing";
 
@@ -151,7 +151,7 @@ export class Api {
   onboarding() { return this.get<Onboarding>("/onboarding"); }
   // `step` saves that step's answers; `at` records the step now shown. A
   // call with only `at` saves nothing else.
-  updateOnboarding(step: OnboardingStep | null, body: { preferences?: Record<string, unknown>; projects?: string[]; starter?: boolean; at?: OnboardingStep }) {
+  updateOnboarding(step: OnboardingStep | null, body: OnboardingUpdate) {
     return this.patch<Onboarding>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
 
