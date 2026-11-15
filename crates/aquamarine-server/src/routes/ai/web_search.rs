@@ -309,6 +309,15 @@ pub(super) fn run(search: &Stored, query: &str, count: usize) -> Result<Vec<Hit>
             ("Authorization", format!("Bearer {key}")),
             json!({ "query": query, "max_results": count }),
         ),
+        // Exa proxies such as Hack Club AI take the key as a bearer token.
+        "exa" if search.base_url.is_some() => post(
+            ("Authorization", format!("Bearer {key}")),
+            json!({
+                "query": query,
+                "numResults": count,
+                "contents": { "text": { "maxCharacters": SNIPPET_LIMIT } },
+            }),
+        ),
         "exa" => post(
             ("x-api-key", key),
             json!({
