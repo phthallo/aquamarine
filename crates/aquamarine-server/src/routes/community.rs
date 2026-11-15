@@ -1,7 +1,7 @@
 //! The community extension index: `/extensions/*` serves the files in
 //! `community/` (Rails' `public/extensions` links to it), the index, each
 //! entry's manifest.json and main file, as Rails' static file server does,
-//! with the CORS headers config/initializers/cors.rb adds to them. The
+//! with the CORS headers from `crate::cors`. The
 //! folder is read from `AQUAMARINE_COMMUNITY_DIR` (default `community`) on
 //! each request.
 use std::path::PathBuf;
@@ -39,21 +39,5 @@ async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
     if ok && let Some(cache) = public_cache_control() {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
-    // rack-cors: `origins "*"`, GET and OPTIONS, no credentials.
-    if headers.contains_key(header::ORIGIN) {
-        out.insert(
-            header::ACCESS_CONTROL_ALLOW_ORIGIN,
-            HeaderValue::from_static("*"),
-        );
-        out.insert(
-            header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, OPTIONS"),
-        );
-        out.insert(
-            header::ACCESS_CONTROL_MAX_AGE,
-            HeaderValue::from_static("7200"),
-        );
-    }
-    out.append(header::VARY, HeaderValue::from_static("Origin"));
     response
 }

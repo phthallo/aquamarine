@@ -15,6 +15,7 @@ pub mod at_rest;
 pub mod auth;
 mod browser;
 mod changes;
+mod cors;
 mod dns;
 mod encryption;
 mod error;
@@ -113,6 +114,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
             state,
             routes::published::custom_domain,
         ))
+        .layer(axum::middleware::from_fn(cors::cors))
         // Method and path only: a query string can carry a token.
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
             let id = request
