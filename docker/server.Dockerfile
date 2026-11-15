@@ -44,7 +44,8 @@ COPY script/web-build.sh script/
 ENV WEB_TOOLS=/web-tools \
     CARGO_BUILD_JOBS=1 \
     CARGO_INCREMENTAL=0
-RUN script/web-build.sh --locked
+# target/ goes in the same step, so the cache export leaves out its gigabytes.
+RUN script/web-build.sh --locked && rm -rf target
 
 FROM toolchain AS server
 # Taken from the web stage first, so BuildKit runs the two builds one after
@@ -57,7 +58,9 @@ COPY crates crates
 # Pages the server embeds with include_str!.
 COPY docs/extensions docs/extensions
 COPY community community
-RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server
+RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server && \
+    install -D target/release/aquamarine-server /out/aquamarine-server && \
+    rm -rf target
 
 FROM docker.io/library/debian:trixie-slim
 
@@ -70,7 +73,7 @@ RUN groupadd --system --gid 1000 aquamarine && \
     useradd aquamarine --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin
 
 WORKDIR /app
-COPY --from=server /src/target/release/aquamarine-server /usr/local/bin/aquamarine-server
+COPY --from=server /out/aquamarine-server /usr/local/bin/aquamarine-server
 COPY --from=server /src/clients/web/dist clients/web/dist
 COPY community community
 

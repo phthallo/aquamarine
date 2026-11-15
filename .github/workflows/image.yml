@@ -6,9 +6,11 @@ on:
   push:
     # feat/rust-slint until it merges: Coolify runs its sha tag from the cutover on.
     branches: [ main, feat/rust-slint ]
+    # A commit that only bumps the tag Coolify deploys builds nothing.
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
   # Pull requests build the image without pushing it.
   pull_request:
-    paths: [ 'docker/**', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
   workflow_dispatch:
 
 concurrency:
@@ -18,6 +20,8 @@ concurrency:
 jobs:
   image:
     name: Build and push the server image
+    # feat/rust-slint's pushes already build the same commit.
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
