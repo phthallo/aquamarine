@@ -1,0 +1,12 @@
+# cargo audit: run by the audit job in .github/workflows/ci.yml. Keep in step
+# with the [advisories] ignore list in deny.toml.
+
+[advisories]
+ignore = [
+  # crypto-bigint 0.5 via p256 0.13: the fix is only in 0.7, which needs p256 0.14.
+  "RUSTSEC-2026-0387",
+  # rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys.
+  "RUSTSEC-2023-0071",
+  # libsqlite3-sys via sqlx-sqlite: in Cargo.lock only, sqlx is built with postgres alone.
+  "RUSTSEC-2026-0459",
+]

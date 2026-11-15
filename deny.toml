@@ -6,6 +6,16 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
+# Keep in step with .cargo/audit.toml.
+ignore = [
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 via p256 0.13: the fix is only in 0.7, which needs p256 0.14" },
+  { id = "RUSTSEC-2023-0071", reason = "rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys" },
+  { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained, pulled in by Slint, no replacement release" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, pulled in by winit through Slint, no replacement release" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
+]
 
 [licenses]
 version = 2
