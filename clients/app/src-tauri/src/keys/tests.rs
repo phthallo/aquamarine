@@ -38,7 +38,7 @@ fn reads_what_the_server_side_crypto_wrote() {
 
 // The "rust" vector; test/models/collection_crypto_test.rb verifies its
 // signature. ECDSA here is deterministic, so the bytes must not change.
-const SHARED: &str = include_str!("../../../../../test/fixtures/files/collection_crypto_vectors.json");
+const SHARED: &str = include_str!("../../../../../crates/aquamarine-core/tests/fixtures/collection_crypto_vectors.json");
 
 #[test]
 fn signs_a_grant_the_way_the_server_verifies_it() {

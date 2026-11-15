@@ -1,8 +1,0 @@
-<% page_title "Workspaces" %>
-<h1>Workspaces</h1>
-<ul class="stack tight" style="margin-top:16px">
-  <% @accounts.each do |account| %>
-    <li><%= link_to account.name, account_start_path(account), class: "btn", style: "width:100%;justify-content:flex-start" %></li>
-  <% end %>
-</ul>
-<p style="margin-top:16px"><%= link_to "New workspace", new_account_path %></p>

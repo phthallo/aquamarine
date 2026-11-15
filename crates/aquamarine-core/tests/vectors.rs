@@ -5,7 +5,7 @@ use serde_json::Value;
 
 // Made by app/models/collection_crypto.rb, clients/app/test/make_crypto_vector.ts
 // and the desktop's Rust key core. Rails, vitest and src-tauri read the same files.
-const SHARED: &str = include_str!("../../../test/fixtures/files/collection_crypto_vectors.json");
+const SHARED: &str = include_str!("fixtures/collection_crypto_vectors.json");
 const RUBY: &str = include_str!("../../../clients/app/src-tauri/src/keys/ruby_vectors.json");
 
 fn vectors(json: &str) -> Value {

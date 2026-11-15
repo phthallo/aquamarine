@@ -1,8 +1,0 @@
-Week of <%= @report.week.start.strftime("%-d %B") %>
-
-<%= @report.flow_sessions.size %> flow sessions, <%= @report.focus_minutes %> focused minutes, <%= @report.completed_tasks.size %> tasks done.
-<% @report.by_project.each do |name, minutes, count| %>
-- <%= name %>: <%= count %> tasks, <%= minutes %> min
-<% end %>
-
-<%= account_app_url(@account, anchor: "/report") %>

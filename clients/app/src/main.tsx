@@ -1,4 +1,4 @@
-import "../../../app/assets/stylesheets/application.css";
+import "./styles/application.css";
 import "./styles/app.css";
 import "./styles/ui.css";
 import { render } from "solid-js/web";

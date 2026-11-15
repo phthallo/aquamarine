@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 # check=error=true
 
-# The Rust server image that replaces the Rails one at the cutover
-# (docs/rewrite/cutover.md). Built from the repo root:
+# The server image. Built from the repo root:
 #   docker build -f docker/server.Dockerfile .
 # The context is filtered by docker/server.Dockerfile.dockerignore.
 #
@@ -45,8 +44,6 @@ WORKDIR /client
 RUN npm install -g pnpm@10
 COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
-# The client imports the shared stylesheet from app/assets/stylesheets.
-COPY app/assets/stylesheets /app/assets/stylesheets
 COPY clients/app .
 RUN pnpm build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
 
@@ -87,7 +84,7 @@ COPY --from=built /src/clients/app/dist clients/app/dist
 COPY community community
 
 # Docker lets unprivileged users bind ports below 1024 inside the container
-# (net.ipv4.ip_unprivileged_port_start=0), as the Rails image relies on too.
+# (net.ipv4.ip_unprivileged_port_start=0).
 ENV AQUAMARINE_ENV=production \
     AQUAMARINE_BIND=0.0.0.0:80 \
     AQUAMARINE_WEB_DIST=/app/clients/app/dist \

@@ -1,4 +1,4 @@
-import "../../../app/assets/stylesheets/application.css";
+import "./styles/application.css";
 import "./styles/published.css";
 import { render } from "./markdown";
 import { applyTheme, snapshotPrefs, type ThemeSnapshot } from "./theme";

@@ -548,7 +548,7 @@ fn community_index(env: &Env) -> Outcome {
     }
 
     fetch("/extensions/word-count/missing.js")?.status(404)?;
-    // community/../Gemfile exists, so these fail only at the traversal guard.
-    fetch("/extensions/%2e%2e/Gemfile")?.status(404)?;
-    fetch("/extensions/..%2fGemfile")?.status(404)
+    // community/../Cargo.toml exists, so these fail only at the traversal guard.
+    fetch("/extensions/%2e%2e/Cargo.toml")?.status(404)?;
+    fetch("/extensions/..%2fCargo.toml")?.status(404)
 }

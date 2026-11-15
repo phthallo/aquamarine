@@ -1,6 +1,6 @@
 // The recovery code window. Its capability allows only keys_recovery_code
 // and closing itself, and the code goes straight to the Rust key store.
-import "../../../app/assets/stylesheets/application.css";
+import "./styles/application.css";
 import "./styles/ui.css";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";

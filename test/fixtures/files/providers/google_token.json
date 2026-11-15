@@ -1,7 +1,0 @@
-{
-  "access_token": "ya29.recorded-access-token",
-  "expires_in": 3599,
-  "refresh_token": "1//recorded-refresh-token",
-  "scope": "https://www.googleapis.com/auth/calendar.events",
-  "token_type": "Bearer"
-}

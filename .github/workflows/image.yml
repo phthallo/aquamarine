@@ -7,10 +7,10 @@ on:
     # feat/rust-server until it merges: Coolify runs its sha tag from the cutover on.
     branches: [ main, feat/rust-server ]
     # A commit that only bumps the tag Coolify deploys builds nothing.
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'app/assets/stylesheets/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   # Pull requests build the image without pushing it.
   pull_request:
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'app/assets/stylesheets/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   workflow_dispatch:
 
 concurrency:
@@ -22,8 +22,7 @@ permissions:
 
 jobs:
   # The client build (clients/app), served at /:account/app. It is cached by
-  # its inputs: the client without the Tauri shell, and the stylesheet it
-  # imports.
+  # its inputs: the client without the Tauri shell.
   web:
     name: Build the web app
     # feat/rust-server's pushes already build the same commit.
@@ -39,7 +38,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: clients/app/dist
-          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**', 'app/assets/stylesheets/**') }}
+          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**') }}
 
       - name: Set up pnpm
         if: steps.dist.outputs.cache-hit != 'true'

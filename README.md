@@ -1,9 +1,9 @@
 # Aquamarine
 
-A hosted workspace for tasks, pages, calendar and routines. A Rails JSON API
-serves a SolidJS client, built once for the web app and the Tauri desktop app,
-plus a browser extension. Each workspace is a tenant, and a person can belong
-to several.
+A hosted workspace for tasks, pages, calendar and routines. A Rust server
+(axum and sqlx, on Postgres) serves a JSON API and a SolidJS client, built once
+for the web app and the Tauri desktop app, plus a browser extension. Each
+workspace is a tenant, and a person can belong to several.
 
 ![Today](docs/images/today.png)
 
@@ -16,38 +16,61 @@ to Obsidian vaults. Ask, an optional AI page, is off by default (`docs/no-ai.md`
 
 ## Run it locally
 
-Needs Ruby 3.4, Postgres 16 or 17, Node 22 and pnpm.
+Needs the Rust toolchain in `rust-toolchain.toml` (installed by rustup), Postgres
+16 or 17, Node 22 and pnpm.
 
 ```
 cp .env.example .env
-bin/setup --skip-server
-bin/dev
+(cd clients/app && pnpm install && pnpm build)
+set -a && . ./.env && set +a
+export AQUAMARINE_DATABASE_NAME=aquamarine_development AQUAMARINE_MAIL_DIR=/tmp/aquamarine-mail
+createdb -h 127.0.0.1 -p 54329 -U aquamarine "$AQUAMARINE_DATABASE_NAME"
+cargo run -p aquamarine-server
 ```
 
-`bin/setup` creates the database and, in development, seeds a demo workspace
-for `sam@aquamarine.test`. `bin/dev` runs Rails and a Vite watcher that
-rebuilds `clients/app/dist`. Reload the browser after a rebuild. The web app
-at `/:account/app` returns 503 until the first build finishes.
+The server does not load `.env` itself, so export it as above. It does not
+create the database, only the schema: it applies any migrations that have not
+run every time it starts. It listens on `127.0.0.1:3000` (`AQUAMARINE_BIND`).
+The web app at `/:account/app` is read from `clients/app/dist`
+(`AQUAMARINE_WEB_DIST`), so run `pnpm build` again after changing the client.
+With `pnpm dev` in `clients/app`, Vite serves the client on its own.
+
+Outside production the encryption keys and `SECRET_KEY_BASE` fall back to
+fixed development values. Production refuses to start without them.
 
 Sign-in uses GitHub when `AQUAMARINE_GITHUB_CLIENT_ID` and
-`AQUAMARINE_GITHUB_CLIENT_SECRET` are set, and emailed codes otherwise. In
-development the code is printed in the server log. `.env.example` lists the
-GitHub OAuth app settings.
+`AQUAMARINE_GITHUB_CLIENT_SECRET` are set, and emailed codes otherwise. Outside
+production nothing is sent. With `AQUAMARINE_MAIL_DIR` set, each message is
+written to a file named after its recipient in that directory, so read the
+sign-in code from there. Without it the log says only that a message was made.
+`.env.example` lists the GitHub OAuth app settings.
 
 ## Configuration
 
 Deploy-time settings are environment variables, listed in `.env.example`.
-Slack, Google Calendar and Todoist credentials are read only from the
-environment. Everything else a person chooses is per workspace, in Settings.
+`AQUAMARINE_ENV` is `development` by default; the image sets it to `production`.
+The server also reads `DATABASE_URL` (instead of the `AQUAMARINE_DATABASE_*`
+parts), `AQUAMARINE_DB_POOL`, `AQUAMARINE_LOG`, `SECRET_KEY_BASE` and the
+`AQUAMARINE_ENCRYPTION_*` keys, which production requires. Slack, Google
+Calendar and Todoist credentials are read only from the environment. Everything
+else a person chooses is per workspace, in Settings.
 
 ## Tests
 
 ```
-bin/rails test
-bin/rubocop
-bin/brakeman
+cargo fmt --all --check
+cargo clippy -p aquamarine-core -p aquamarine-server -p aquamarine-contract --all-targets -- -D warnings
+cargo test -p aquamarine-core
+cargo test -p aquamarine-server --lib
 (cd clients/app && pnpm test && pnpm check)
 ```
+
+The contract suite (`crates/aquamarine-contract`) sends HTTP requests to a
+running server and checks the responses against the fixtures in
+`crates/aquamarine-core/tests/api/`. It needs a throwaway database whose name
+contains "contract", and skips without `CONTRACT_BASE_URL`. CI starts the
+server against that database and runs it, with the steps in
+`.github/workflows/ci.yml`; `docs/server-routes.md` has the setup.
 
 ## Clients
 
@@ -60,6 +83,15 @@ bin/brakeman
 
 ## Deploying
 
-Build the `Dockerfile` and set the variables from `.env.example` plus
-`RAILS_MASTER_KEY`. Set `SOLID_QUEUE_IN_PUMA=1` to run background jobs inside
-the web process, or run `bin/jobs` separately.
+`docker/server.Dockerfile` builds an image with the server binary, the client
+build and `community/`. The Image workflow (`.github/workflows/image.yml`)
+builds the server and the client outside Docker and pushes the image to
+`ghcr.io/phthallo/aquamarine`, tagged with the commit sha. The host never
+compiles: `docker/coolify.Dockerfile` only pulls that image, so bump its tag to
+deploy.
+
+The image listens on port 80 and answers `/up` for health checks. Set the
+variables from `.env.example` on the host, plus `SECRET_KEY_BASE`,
+`AQUAMARINE_ENCRYPTION_PRIMARY_KEY`, `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`
+and, to send sign-in email, `AQUAMARINE_SMTP_*`. The server applies migrations
+when it starts and runs background jobs in the same process.

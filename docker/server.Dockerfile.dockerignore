@@ -6,7 +6,6 @@
 !rust-toolchain.toml
 !crates
 !clients/app
-!app/assets/stylesheets
 !community
 !docs/extensions
 !ci-out
