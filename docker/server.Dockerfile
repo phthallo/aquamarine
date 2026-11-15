@@ -14,10 +14,20 @@ RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y ca-certificates curl pkg-config && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
 COPY rust-toolchain.toml ./
-RUN rustup toolchain install
+RUN rustup toolchain install && \
+    cargo install --locked cargo-chef --version 0.1.78
 
-# The Slint web app in clients/web/dist, served at /:account/app.
-FROM toolchain AS web
+# cargo-chef's recipe: the manifests and Cargo.lock with every source file
+# left out, so the dependency layers below rebuild only when it changes.
+FROM toolchain AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+RUN cargo chef prepare --recipe-path recipe.json
+
+# Third-party crates for both builds, cooked one after the other to fit in RAM.
+# Each cook takes the profile, target and package of the build it serves, or
+# that build compiles them again.
+FROM toolchain AS deps
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y brotli fonts-noto-color-emoji && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
@@ -35,24 +45,33 @@ RUN curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0
     tar -xzf binaryen-version_133-x86_64-linux.tar.gz -C binaryen-133 && \
     rm ./*.tar.gz
 WORKDIR /src
+ENV CARGO_INCREMENTAL=0
+COPY --from=planner /src/recipe.json recipe.json
+# One job: the web profile's fat LTO peaks at about 6.4 GB in one rustc,
+# which leaves no room for a second job on a 7 GB GitHub runner.
+RUN CARGO_BUILD_JOBS=1 cargo chef cook --locked --recipe-path recipe.json \
+      --profile web --target wasm32-unknown-unknown -p aquamarine-web
+RUN CARGO_BUILD_JOBS=2 cargo chef cook --locked --recipe-path recipe.json \
+      --release -p aquamarine-server --bin aquamarine-server
+
+# The Slint web app in clients/web/dist, served at /:account/app.
+FROM deps AS web
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY clients/web clients/web
 COPY script/web-build.sh script/
-# One job: the web profile's fat LTO peaks at about 6.4 GB in one rustc,
-# which leaves no room for a second job on a 7 GB GitHub runner.
 ENV WEB_TOOLS=/web-tools \
-    CARGO_BUILD_JOBS=1 \
-    CARGO_INCREMENTAL=0
-# target/ goes in the same step, so the cache export leaves out its gigabytes.
+    CARGO_BUILD_JOBS=1
+# target/ goes in the same step, so the cache export leaves out the copy this
+# layer makes of it.
 RUN script/web-build.sh --locked && rm -rf target
 
-FROM toolchain AS server
+FROM deps AS server
 # Taken from the web stage first, so BuildKit runs the two builds one after
-# the other instead of side by side in the same RAM.
+# the other instead of side by side in the same RAM. The dependencies are
+# already in deps, so a new web build does not recompile them.
 COPY --from=web /src/clients/web/dist clients/web/dist
-ENV CARGO_BUILD_JOBS=2 \
-    CARGO_INCREMENTAL=0
+ENV CARGO_BUILD_JOBS=2
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 # Pages the server embeds with include_str!.
