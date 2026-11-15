@@ -21,7 +21,7 @@ env:
 
 jobs:
   scan_ruby:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
@@ -39,7 +39,7 @@ jobs:
         run: bin/bundler-audit
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       RUBOCOP_CACHE_ROOT: tmp/rubocop
     steps:
@@ -65,7 +65,7 @@ jobs:
         run: bin/rubocop -f github
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -105,7 +105,7 @@ jobs:
 
   rust:
     name: Rust
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-rust
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -137,7 +137,7 @@ jobs:
   # compiler (no renderer), which may not fit the runner's 7 GB.
   ext:
     name: Rust (aquamarine-ext)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-ext
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -162,7 +162,7 @@ jobs:
 
   contract:
     name: Contract
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-contract
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -320,7 +320,7 @@ jobs:
 
   api_fixtures:
     name: API fixtures
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     services:
       postgres:
@@ -388,7 +388,7 @@ jobs:
 
   deny:
     name: cargo deny
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-deny
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -410,7 +410,7 @@ jobs:
 
   audit:
     name: cargo audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-audit
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -435,7 +435,7 @@ jobs:
     # Reports surviving mutants without blocking the pull request.
     continue-on-error: true
     timeout-minutes: 120
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-mutants
       cancel-in-progress: true
