@@ -72,6 +72,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .app > .status .sync.error { color: var(--danger); }
 .app > .status .sync.offline { color: var(--warn); }
 .app > .status .spin { animation: spin 1s linear infinite; }
+.app > .status .update .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .app > .side {
   position: relative;
   display: flex;

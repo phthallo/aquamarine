@@ -6,7 +6,7 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { inTauri, reloadApp } from "../../platform";
 import {
-  CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, short, staleClient, versionLine,
+  CLIENT_VERSION, clearFailures, diagnosticsReport, onFailures, recentFailures, serverNewer, short, staleClient, versionLine,
   type Failure, type ServerVersion
 } from "../../diagnostics";
 import { Row } from "./row";
@@ -22,6 +22,29 @@ export function reportFor(store: Store, server: ServerVersion | null) {
     syncedAt: store.syncedAt,
     pending: store.pending
   });
+}
+
+const [serverVersion, setServerVersion] = createSignal<ServerVersion | null>(null);
+const [serverVersionFailed, setServerVersionFailed] = createSignal(false);
+let checkedAt = 0;
+
+// Shared by About and the status bar: at most one request per five minutes
+// unless forced.
+export function checkServerVersion(store: Store, force = false) {
+  if (!force && Date.now() - checkedAt < 5 * 60_000) return;
+  checkedAt = Date.now();
+  Promise.resolve().then(() => store.api.serverVersion()).then(
+    (v) => { setServerVersion(v); setServerVersionFailed(false); },
+    () => setServerVersionFailed(true)
+  );
+}
+
+// A desktop build ships on its own schedule, so only a web tab is stale.
+export const updateAvailable = () => staleClient(serverVersion()) && !inTauri();
+
+export function versionsTitle() {
+  const server = serverVersion();
+  return `Client ${versionLine(CLIENT_VERSION)} · Server ${server ? versionLine(server) : "unknown"}`;
 }
 
 export async function copyDiagnostics(store: Store, server?: ServerVersion | null) {
@@ -48,26 +71,24 @@ function FailureLine(props: { failure: Failure }) {
 
 export function About(props: { store: Store }) {
   const store = useStore(props.store);
-  const [server, setServer] = createSignal<ServerVersion | null>(null);
-  const [serverError, setServerError] = createSignal(false);
+  const server = serverVersion;
   const [failures, setFailures] = createSignal(recentFailures());
-  onMount(async () => {
-    try { setServer(await props.store.api.serverVersion()); } catch { setServerError(true); }
-  });
+  onMount(() => checkServerVersion(props.store, true));
   onCleanup(onFailures(() => setFailures(recentFailures())));
-  // A desktop build ships on its own schedule, so only a web tab is stale.
-  const stale = () => !inTauri() && staleClient(server());
   return (
     <>
       <div class="group about">
         <Row label="Client"><span class="version">{versionLine(CLIENT_VERSION)}</span></Row>
         <Row label="Server">
-          <span class="version">{server() ? versionLine(server()!) : serverError() ? "Unreachable" : "Loading"}</span>
+          <span class="version">{server() ? versionLine(server()!) : serverVersionFailed() ? "Unreachable" : "Loading"}</span>
         </Row>
-        <Show when={stale()}>
+        <Show when={updateAvailable()}>
           <Row label="The server has a different version" hint={`This tab runs ${short(CLIENT_VERSION.commit)}; the server has ${short(server()!.web_commit || server()!.commit)}.`}>
             <Button size="sm" onClick={reloadApp}>Reload</Button>
           </Row>
+        </Show>
+        <Show when={inTauri() && serverNewer(server())}>
+          <Row label="The server is newer than this app" />
         </Show>
       </div>
       <div class="group about">

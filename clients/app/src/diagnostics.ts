@@ -116,6 +116,15 @@ export function staleClient(server: ServerVersion | null) {
   return short(served) !== short(CLIENT_VERSION.commit);
 }
 
+// For the desktop app, which cannot reload into the server's build: a
+// different server commit built after this app was.
+export function serverNewer(server: ServerVersion | null) {
+  if (!server?.built_at || !CLIENT_VERSION.builtAt) return false;
+  if (server.commit === "dev" || CLIENT_VERSION.commit === "dev") return false;
+  if (short(server.commit) === short(CLIENT_VERSION.commit)) return false;
+  return Date.parse(server.built_at) > Date.parse(CLIENT_VERSION.builtAt);
+}
+
 export interface ReportContext {
   platform: string;
   userAgent: string;
