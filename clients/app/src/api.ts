@@ -1,5 +1,5 @@
 import type {
-  Answer, AskSettings, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
+  Answer, AskSettings, Autoplan, Calendar, CalendarEvent, Change, Device, FocusSession, FocusThen,ImportResult, Me, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
@@ -299,9 +299,10 @@ export class Api {
   // Ids in their new order; with a board column the tasks move into it too.
   reorderTasks(ids: string[], boardColumn?: number) { return this.post("/tasks/reorder", boardColumn == null ? { ids } : { ids, board_column: boardColumn }); }
   // Schedules unscheduled open tasks into the free time of the days from
-  // `from` to `to` (default: today only).
-  autoplan(from?: string, to?: string) {
-    return this.post<{ from: string; to: string; planned: number }>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }) });
+  // `from` to `to` (default: today only). With `preview` nothing is saved;
+  // with `ids` only those tasks' placements are.
+  autoplan(from?: string, to?: string, options: { preview?: boolean; ids?: string[] } = {}) {
+    return this.post<Autoplan>("/tasks/autoplan", { ...(from && { from }), ...(to && { to }), ...options });
   }
 
   startRun(routineId: string, finishBy?: string | null) { return this.post(`/routines/${routineId}/runs`, finishBy ? { finish_by: finishBy } : {}); }

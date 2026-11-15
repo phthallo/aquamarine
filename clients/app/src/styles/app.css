@@ -582,6 +582,28 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .week .allday button.block { width: 100%; }
 .week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); box-shadow: inset 3px 0 0 var(--c); }
 .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); }
+/* Autoplan preview: proposed blocks are dashed; a dropped one fades until
+   it is clicked back in. */
+.week button.block.proposed { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent); cursor: pointer; z-index: 1; transition: opacity 150ms ease-out, background-color 150ms ease-out; }
+.week button.block.proposed:hover { background: var(--accent-soft); }
+.week button.block.proposed:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); opacity: 0.6; }
+.week button.block.proposed.dropped .n { text-decoration: line-through; }
+.plan-bar { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-count { margin-right: auto; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.left-for-later { font-size: 13px; }
+.left-for-later h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.left-for-later ul { list-style: none; margin: 0; padding: 0; }
+.left-for-later li { padding: 2px 0; overflow-wrap: anywhere; }
+.left-for-later .why { color: var(--ink-3); }
+.left-for-later button.link { margin-top: 2px; font: inherit; }
+.autoplan-sheet .plan-list { list-style: none; margin: 0; padding: 0; }
+.autoplan-sheet .plan-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.autoplan-sheet .plan-list .t { flex: none; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.autoplan-sheet .plan-list .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoplan-sheet .plan-list label.dropped .n { color: var(--ink-3); text-decoration: line-through; }
+.autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
 /* Routine run */
 .focus { text-align: center; padding-top: 24px; }

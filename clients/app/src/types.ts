@@ -28,6 +28,29 @@ export interface Task {
   [key: string]: unknown;
 }
 
+// `POST /tasks/autoplan`: the tasks given a time (or that would be, in a
+// preview) and the ones left without one.
+export interface AutoplanPlacement {
+  id: string;
+  title: string;
+  scheduled_at: string;
+  duration_minutes: number;
+}
+export interface AutoplanUnplaced {
+  id: string;
+  title: string;
+  duration_minutes: number;
+  reason: "too_long" | "no_room" | string;
+}
+export interface Autoplan {
+  from: string;
+  to: string;
+  preview: boolean;
+  planned: number;
+  placements: AutoplanPlacement[];
+  unplaced: AutoplanUnplaced[];
+}
+
 // What the server's capture parser reads out of a title.
 export interface Parsed {
   title: string;

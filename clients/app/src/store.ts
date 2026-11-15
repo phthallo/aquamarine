@@ -1179,11 +1179,18 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "task.reorder", ids });
   }
 
+  // What Autoplan would place in the days from `from` to `to`, saving
+  // nothing.
+  autoplanPreview(from?: string, to?: string) {
+    return this.api.autoplan(from, to, { preview: true });
+  }
+
   // Schedules unscheduled open tasks into the free time of the days from
   // `from` to `to` on the server and takes the result; answers how many
-  // were placed.
-  async autoplan(from?: string, to?: string) {
-    const result = await this.api.autoplan(from, to);
+  // were placed. With `ids`, only those tasks are placed, where a preview
+  // of the same state showed them.
+  async autoplan(from?: string, to?: string, ids?: string[]) {
+    const result = await this.api.autoplan(from, to, ids ? { ids } : {});
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;

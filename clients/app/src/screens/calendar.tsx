@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import type { Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -14,7 +14,7 @@ import { confirm } from "./confirm";
 import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_fields";
 import { taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
-import { autoplan } from "./tasks";
+import { LeftForLater, addLabel, applyPlan, placementEnd, previewPlan } from "./autoplan";
 import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -28,7 +28,8 @@ type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
 const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "Week" };
 const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
-type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task };
+// "proposed" is a block an Autoplan preview would add.
+type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
 // A block takes the colour of its first coloured tag, and right-clicking it
 // opens that tag's menu (or the first tag's, when none is coloured).
@@ -36,7 +37,7 @@ function tagClass(tags: string[] | undefined, colors: Record<string, string>) {
   const color = (tags || []).map((t) => colors[t]).find(Boolean);
   return color ? ` tagged c-${color}` : "";
 }
-const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.task.tags);
+const blockTags = (item: Item) => (item.kind === "event" ? item.event.tags : item.kind === "task" ? item.task.tags : undefined);
 function menuTag(tags: string[] | undefined, colors: Record<string, string>) {
   return (tags || []).find((t) => colors[t]) || tags?.[0];
 }
@@ -114,6 +115,41 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
 
   const reload = () => setVersion((v) => v + 1);
   const step = (by: number) => setAnchor(addDays(range().from, by * DAYS[mode()]));
+
+  // An Autoplan preview of the days shown: its blocks are drawn dashed over
+  // the calendar until it is added or cancelled. Showing other days drops it.
+  const [plan, setPlan] = createSignal<Autoplan | null>(null);
+  const [dropped, setDropped] = createSignal<ReadonlySet<string>>(new Set());
+  const [planning, setPlanning] = createSignal(false);
+  const kept = () => (plan()?.placements || []).filter((p) => !dropped().has(p.id));
+  const toggleDrop = (id: string) => {
+    const next = new Set(dropped());
+    if (!next.delete(id)) next.add(id);
+    setDropped(next);
+  };
+  createEffect(on(range, () => setPlan(null), { defer: true }));
+  const planRange = async () => {
+    setPlanning(true);
+    const { from, to } = range();
+    const next = await previewPlan(props.store, from, to);
+    setPlanning(false);
+    if (range().from !== from || range().to !== to) return;
+    setDropped(new Set<string>());
+    setPlan(next);
+  };
+  const addPlan = async () => {
+    const p = plan();
+    if (!p) return;
+    setPlanning(true);
+    const ok = await applyPlan(props.store, p.from, p.to, kept().map((k) => k.id));
+    setPlanning(false);
+    if (ok) { setPlan(null); reload(); }
+  };
+  const onPlanKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && plan() && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setPlan(null);
+  };
+  window.addEventListener("keydown", onPlanKey);
+  onCleanup(() => window.removeEventListener("keydown", onPlanKey));
   const switchMode = (next: Mode) => { lastMode = next; setPicked(next); };
 
   const timed = (day: CalendarDay): Timed<Item>[] => {
@@ -128,6 +164,11 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
       const start = parseTime(task.scheduled_at);
       const end = parseTime(task.scheduled_end) || (start && new Date(start.getTime() + Number(task.duration_minutes || 30) * 60000));
       if (start && end) out.push({ item: { kind: "task", task }, start, end });
+    }
+    for (const placement of plan()?.placements || []) {
+      const start = parseTime(placement.scheduled_at);
+      const end = parseTime(placementEnd(placement));
+      if (start && end && isoDate(start) === day.date) out.push({ item: { kind: "proposed", placement }, start, end });
     }
     return out;
   };
@@ -192,7 +233,8 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     eventEditor(props.store, { ...options, locations }).then((changed) => { if (changed) reload(); });
   };
   const open = (item: Item) => {
-    if (item.kind === "task") props.nav.task(item.task.id);
+    if (item.kind === "proposed") toggleDrop(item.placement.id);
+    else if (item.kind === "task") props.nav.task(item.task.id);
     else if (item.event.extension_id && item.event.record_id) openRecord(props.store, props.nav, item.event.extension_id, item.event.record_id);
     else editEvent({ event: item.event });
   };
@@ -272,11 +314,6 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     props.nav.go("focus");
   });
 
-  const planRange = async () => {
-    await autoplan(props.store, range().from, range().to);
-    reload();
-  };
-
   const newEvent = () => {
     const [hh, mm] = store().pref("work_start").split(":").map(Number);
     const start = localDate(mode() === "day" ? anchor() : today());
@@ -322,7 +359,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                   <DropdownMenuSeparator />
                 </Show>
                 <DropdownMenuCheckboxItem checked={fit()} onChange={toggleFit}>Fit day</DropdownMenuCheckboxItem>
-                <DropdownMenuItem disabled={store().offline} onSelect={planRange}>Autoplan</DropdownMenuItem>
+                <DropdownMenuItem disabled={store().offline || planning()} onSelect={planRange}>Autoplan</DropdownMenuItem>
                 <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
                 <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setSourcesOpen(true)}>Calendars</DropdownMenuItem>
@@ -330,7 +367,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             </DropdownMenu>
           }>
             <Button size="sm" variant="ghost" aria-pressed={fit()} title="Fit the whole day in the pane" onClick={toggleFit}>Fit day</Button>
-            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline} onClick={planRange}>Autoplan</Button>
+            <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline || planning()} onClick={planRange}>Autoplan</Button>
             <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
             <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
             <Button size="sm" variant="ghost" onClick={() => setSourcesOpen(true)}>Calendars</Button>
@@ -343,6 +380,20 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
           <CalendarSources store={props.store} onSynced={reload} />
         </DialogContent>
       </Dialog>
+      <Show when={plan()}>{(p) => (
+        <section class="plan-bar" aria-label="Autoplan preview">
+          <div class="plan-actions">
+            <span class="plan-count" aria-live="polite">
+              {p().placements.length ? `${kept().length} of ${p().placements.length} kept` : "No task fits the free time"}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => setPlan(null)}>Cancel</Button>
+            <Show when={p().placements.length}>
+              <Button size="sm" disabled={planning() || !kept().length} onClick={addPlan}>{addLabel(kept().length)}</Button>
+            </Show>
+          </div>
+          <LeftForLater unplaced={p().unplaced} />
+        </section>
+      )}</Show>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
         <div class="week-wrap">
           <div
@@ -399,7 +450,24 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <Show when={nowOffset(date) !== null}>
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
-                <For each={blocksOf(date)}>{(block) => (
+                <For each={blocksOf(date)}>{(block) => block.item.kind === "proposed" ? (() => {
+                  const p = block.item.placement;
+                  const off = () => dropped().has(p.id);
+                  return (
+                    <button
+                      type="button"
+                      class="block proposed"
+                      classList={{ dropped: off() }}
+                      style={blockStyle(block, firstHour(), hourHeight())}
+                      aria-pressed={!off()}
+                      title={off() ? "Put back in the plan" : "Drop from the plan"}
+                      onClick={() => open(block.item)}
+                    >
+                      <span class="n">{p.title || "Untitled"}</span>
+                      <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    </button>
+                  );
+                })() : (
                   <button
                     type="button"
                     class={(block.item.kind === "event" ? "block event" : `block${block.item.task.status === "done" ? " done" : ""}`)

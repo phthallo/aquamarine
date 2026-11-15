@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Store } from "../src/store";
+import { fakeServer, memoryStorage } from "./fake_server.js";
+import { calendarScreen } from "../src/screens/calendar";
+import { autoplanSheet } from "../src/screens/autoplan";
+import type { Nav, Screen } from "../src/screens/shell";
+
+const wait = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const button = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+const TASKS = [
+  { id: "a", title: "Call the bank", status: "inbox", priority: 2, position: 1, tags: [] },
+  { id: "b", title: "Book the dentist", status: "inbox", priority: 1, position: 2, tags: [] },
+  { id: "c", title: "Write the report", status: "inbox", duration_minutes: 600, position: 3, tags: [] }
+];
+
+async function storeWith() {
+  const server = fakeServer({ tasks: structuredClone(TASKS) });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+  await store.refresh();
+  return { store, server };
+}
+const autoplanCalls = (server: ReturnType<typeof fakeServer>) =>
+  server.state.requests.filter((r: { path: string }) => r.path === "/tasks/autoplan").map((r: { body: unknown }) => r.body);
+const status = (server: ReturnType<typeof fakeServer>, id: string) => server.state.tasks.find((t: { id: string }) => t.id === id)!.status;
+
+let screen: Screen | null = null;
+beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }));
+afterEach(() => {
+  screen?.dispose?.();
+  screen = null;
+  vi.unstubAllGlobals();
+});
+
+describe("autoplan preview", () => {
+  it("on the calendar, shows dashed blocks, drops the one clicked and adds only the rest", async () => {
+    const { store, server } = await storeWith();
+    screen = calendarScreen(store, {} as Nav);
+    document.body.append(screen.el);
+    await wait();
+
+    button(screen.el, "Autoplan")!.click();
+    await wait();
+    const proposed = () => [...screen!.el.querySelectorAll<HTMLButtonElement>(".block.proposed")];
+    expect(proposed().map((b) => b.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
+    expect(screen.el.querySelector(".left-for-later")!.textContent).toContain("Write the report 10 h, longer than work hours");
+    expect(status(server, "a")).toBe("inbox");
+
+    proposed()[0].click();
+    expect(proposed()[0].getAttribute("aria-pressed")).toBe("false");
+    button(screen.el, "Add 1 block")!.click();
+    await wait();
+
+    expect(autoplanCalls(server)).toEqual([
+      expect.objectContaining({ preview: true }),
+      expect.objectContaining({ ids: ["b"] })
+    ]);
+    expect([status(server, "a"), status(server, "b"), status(server, "c")]).toEqual(["inbox", "planned", "inbox"]);
+    expect(proposed()).toEqual([]);
+    expect(screen.el.querySelector(".plan-bar")).toBeNull();
+    expect(store.tasks.get("b")!.status).toBe("planned");
+  });
+
+  it("from Today, lists the blocks with a checkbox each and adds the ones kept", async () => {
+    const { store, server } = await storeWith();
+    const done = autoplanSheet(store, "2026-11-03");
+    await wait();
+    const sheet = document.querySelector<HTMLElement>(".autoplan-sheet")!;
+    const rows = [...sheet.querySelectorAll<HTMLInputElement>(".plan-list input[type=checkbox]")];
+    expect(rows.map((r) => r.closest("label")!.querySelector(".n")!.textContent)).toEqual(["Call the bank", "Book the dentist"]);
+
+    rows[1].click();
+    button(sheet, "Add 1 block")!.click();
+    await done;
+
+    expect(autoplanCalls(server)[1]).toEqual(expect.objectContaining({ from: "2026-11-03", ids: ["a"] }));
+    expect([status(server, "a"), status(server, "b")]).toEqual(["planned", "inbox"]);
+    expect(document.querySelector(".autoplan-sheet")).toBeNull();
+  });
+});
