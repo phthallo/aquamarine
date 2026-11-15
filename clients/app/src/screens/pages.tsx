@@ -346,6 +346,14 @@ function PageEditor(props: PageViewProps) {
       <Show when={page()?.locked}>
         <div class="empty">This note is end-to-end encrypted and this device has no key for it. Approve this device under Settings, Account key.</div>
       </Show>
+      <Show when={page() && store().conflictCopiesOf(page()!)[0]}>
+        {(copy) => (
+          <div class="conflict-notice" role="status">
+            <p><b>Conflict copy</b> Another device changed this note at the same time. Its version was kept as “{copy().title}”.</p>
+            <Button size="sm" variant="outline" onClick={() => { flush(); props.nav.page(copy().id); }}>Open conflict copy</Button>
+          </div>
+        )}
+      </Show>
       <Show
         when={mode() !== "read" && !page()?.locked}
         fallback={

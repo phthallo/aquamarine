@@ -122,6 +122,19 @@ describe("page", () => {
     await vi.waitFor(() => expect(store.pending).toBe(0));
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
   });
+
+  it("shows a note's newest conflict copy and opens it", async () => {
+    const { screen, el } = await open([
+      { id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Home (conflict copy)", body: "older", updated_at: "2026-11-02T10:00:00Z" },
+      { id: "p3", title: "Home (conflict copy)", body: "newer", updated_at: "2026-11-03T10:00:00Z" }
+    ], "p1");
+    const notice = q<HTMLElement>(el, ".conflict-notice");
+    expect(notice.textContent).toContain("Another device changed this note at the same time.");
+    q<HTMLButtonElement>(notice, "button").click();
+    expect(nav.page).toHaveBeenLastCalledWith("p3");
+    screen.dispose!();
+  });
 });
 
 describe("pages tree", () => {

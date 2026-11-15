@@ -743,6 +743,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
 .doc .title-input { font-size: 32px; font-weight: 700; border: 0; background: none; width: 100%; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; }
 .doc .title-input::placeholder { color: var(--ink-3); }
+.doc .conflict-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: var(--radius); background: var(--warn-bg); font-size: 14px; }
+.doc .conflict-notice p { margin: 0; color: var(--ink); }
+.doc .conflict-notice b { color: var(--warn); font-weight: 600; margin-right: 4px; }
 .doc .toolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 20px; font-size: 13px; color: var(--ink-3); }
 .doc .toolbar .spacer { flex: 1; }
 .doc .toolbar .mode { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -998,6 +1001,10 @@ button.page-row:hover { background: var(--surface-2); }
 .dns-records th:first-child { width: 56px; }
 .dns-records td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .dns-records code { overflow-wrap: anywhere; user-select: all; }
+.import-plan-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.import-plan-table th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
+.import-plan-table td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.import-plan .import-warning { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn); font-size: 13px; }
 .publish-check { padding: 8px 10px; border-radius: var(--radius); background: var(--warn-bg); }
 .publish-check p { margin: 0 0 6px; }
 .publish-check .publish-check-note { margin: 6px 0 0; color: var(--ink-2); }

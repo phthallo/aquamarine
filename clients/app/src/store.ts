@@ -7,7 +7,7 @@ import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
 import { forgetLinkIndex } from "./link_index";
 import { EVENT_FIELDS, PAGE_FIELDS, Sealing } from "./sealing";
 import { derivedFields, linkTargets } from "./markdown";
-import { readVault } from "./vault_import";
+import { readVault, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import type { PublishedText } from "./api";
 
@@ -17,6 +17,7 @@ const SYNC_EVERY = 30000;
 // prunes the change feed after 90 days, and the page list is capped.
 const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 const CALENDARS_KEPT = 12;
+const CONFLICT_COPY = " (conflict copy)";
 // A focus session started without a task or a length.
 export const FOCUS_MINUTES = 25;
 // A scheduled task without a length, as the calendar draws it.
@@ -958,7 +959,7 @@ export class Store extends EventTarget {
         if (entry.attrs.body != null && entry.base_body != null) {
           const current = await api.page(entry.id);
           if (current.body != null && current.body !== entry.base_body && current.body !== entry.attrs.body) {
-            const copy = await api.createPage(`${current.title} (conflict copy)`, current.body);
+            const copy = await api.createPage(`${current.title}${CONFLICT_COPY}`, current.body);
             this.pages.set(copy.id, copy);
             entry.base_body = current.body;
             this.snapshot();
@@ -1407,18 +1408,8 @@ export class Store extends EventTarget {
       if (result.created || result.updated) await this.refresh();
       return result;
     }
-    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
-    const { notes, skipped } = await readVault(files);
-    // Titles and bodies are only known once the encrypted pages are open here.
-    await this._encryptedLoad;
-    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
-    const folders = new Map<string, Page>();
-    const existing = new Map<string, Page>();
-    for (const p of this.pages.values()) {
-      if (p.archived_at) continue;
-      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
-      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
-    }
+    const { notes, skipped } = await this.readImport(files, true);
+    const { folders, existing, key } = this.importIndex();
     const result: ImportResult = { created: 0, updated: 0, skipped };
     this._batching = true;
     try {
@@ -1449,6 +1440,59 @@ export class Store extends EventTarget {
     }
     await this.flush();
     return result;
+  }
+
+  // What importNotes(files) would do with each file, by path, without
+  // writing anything.
+  async previewImport(files: File[]): Promise<ImportPlanItem[]> {
+    const { notes, rejected } = await this.readImport(files, await this.encryptsPages());
+    const { folders, existing, key } = this.importIndex();
+    const items: ImportPlanItem[] = rejected.map(({ path, reason }) => ({ path, outcome: reason }));
+    // Lowercased folders and title to the item planned for them, the note
+    // it writes (null: a new one) and that note's text before the import.
+    const planned = new Map<string, { item: ImportPlanItem; page: Page | null; base: string | undefined }>();
+    for (const note of notes) {
+      const id = [...note.folders, note.title].map((s) => s.toLowerCase()).join("\n");
+      const earlier = planned.get(id);
+      let page: Page | null, base: string | undefined;
+      if (earlier) {
+        earlier.item.outcome = "replaced";
+        ({ page, base } = earlier);
+      } else {
+        // undefined once a folder on the path does not exist yet.
+        let parent: string | null | undefined = null;
+        for (const name of note.folders) parent = parent === undefined ? undefined : folders.get(key(parent, name))?.id;
+        page = parent === undefined ? null : existing.get(key(parent, note.title)) ?? null;
+        base = page ? (page.body ?? (await this.loadPage(page.id).catch(() => undefined))?.body ?? undefined) : undefined;
+      }
+      const item: ImportPlanItem = { path: note.path, outcome: !page ? "create" : base === note.body ? "unchanged" : "overwrite" };
+      planned.set(id, { item, page, base });
+      items.push(item);
+    }
+    return items.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  private async readImport(files: File[], encrypted: boolean) {
+    if (!encrypted) return readVault(files);
+    if (!keysFor(this).holds(CORE, "pages")) throw new ApiError(403, "Notes are end-to-end encrypted and this device has no key for them.");
+    const read = await readVault(files);
+    // Titles and bodies are only known once the encrypted pages are open here.
+    await this._encryptedLoad;
+    return read;
+  }
+
+  // Active folders and notes by parent and lowercased title, as an import
+  // matches them.
+  private importIndex() {
+    const key = (parent: string | null, title: string) => `${parent ?? ""}\n${title.toLowerCase()}`;
+    const folders = new Map<string, Page>();
+    const existing = new Map<string, Page>();
+    for (const p of this.pages.values()) {
+      if (p.archived_at) continue;
+      if (p.kind === "folder" || isNote(p)) { const k = key(p.parent_id ?? null, p.title.trim()); if (!folders.has(k)) folders.set(k, p); }
+      if (isNote(p)) { const k = key(p.parent_id ?? null, p.title); if (!existing.has(k)) existing.set(k, p); }
+    }
+    return { folders, existing, key };
   }
 
   private patchPage(id: string, attrs: Partial<Page>): Page {
@@ -1799,6 +1843,14 @@ export class Store extends EventTarget {
     return [...this.pages.values()]
       .filter((p) => p.id !== page.id && [...namesOf(p).links].some((name) => names.get(name) === page.id))
       .sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  // The copies kept of `page` when another device's body would have been
+  // overwritten, newest first. A copy is titled with the note's title when
+  // it was made, so one made before a rename is not found.
+  conflictCopiesOf(page: Page): Page[] {
+    const wanted = `${page.title}${CONFLICT_COPY}`;
+    return this.pageList.filter((p) => p.title === wanted);
   }
 
   // Lowercased name => note id, ranked as linkTarget says.

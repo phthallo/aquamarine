@@ -53,7 +53,7 @@ export function fakeServer(options = {}) {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/api\/v1/, "");
     const method = init.method || "GET";
-    const body = init.body ? JSON.parse(init.body) : {};
+    const body = init.body instanceof FormData ? init.body : init.body ? JSON.parse(init.body) : {};
     state.requests.push({ method, path, query: u.search, body, headers: init.headers });
     if (state.hold) await state.hold;
     if (state.down) throw new TypeError("fetch failed");
@@ -101,6 +101,7 @@ export function fakeServer(options = {}) {
       Object.assign(me.account.preferences, body.preferences);
       return json({ ...me, cursor: state.cursor });
     }
+    if (path === "/settings/import" && method === "POST") return json({ created: 0, updated: 0, skipped: 0 });
     if (path === "/settings/connections" && method === "GET") return json(state.connections);
     const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
     if (connectionSync && method === "POST") return json({ ok: true }, 202);

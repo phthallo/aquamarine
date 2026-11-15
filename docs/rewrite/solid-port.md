@@ -22,8 +22,8 @@ given. Tick an item when it ships.
 ## Features
 
 - [x] Renaming a note rewrites `[[Old title]]` links, skipping code, aliases and locked notes (core links.rs:401-470; Solid page_tree.tsx:72)
-- [ ] Import preview before writing (core workspace_folder/import.rs:153,246; Solid settings/import.tsx:19-27)
-- [ ] Conflict-copy notice on the note with a button that opens the copy (app screens/page.rs:580-605; core notes.rs:71)
+- [x] Import preview before writing (core workspace_folder/import.rs:153,246; Solid settings/import.tsx:42-100, store.ts:1447)
+- [x] Conflict-copy notice on the note with a button that opens the copy (app screens/page.rs:580-605; core notes.rs:71; Solid pages.tsx:349-356, store.ts:1849)
 - [x] Inbox screen: open tasks by due date, overdue highlight, Done today with reopen (app screens/tasks.rs:103-165)
 - [x] Quick capture ignores Enter during IME composition
 - [x] Quick capture parse preview (app capture.rs:66-155; Solid screens/tasks.tsx:110-140)
