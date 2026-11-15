@@ -39,7 +39,7 @@ Required in production:
 | Variable | What reads it |
 | --- | --- |
 | `AQUAMARINE_ENV` | Set to `production`. Rust's counterpart of `RAILS_ENV` (`site.rs`). Unset means `development`, which turns on the fixed fallback keys. |
-| `DATABASE_URL` | Server start (`lib.rs`). Required. Point it at `aquamarine_production`, not at the queue or cache database. |
+| `DATABASE_URL` | Server start (`lib.rs`). When unset, the server builds it from Rails' `AQUAMARINE_DATABASE_HOST`, `_USER`, `_PASSWORD`, `_PORT` (default 5432) and `_NAME` (default `aquamarine_production`), so Coolify needs no new variable. Must point at `aquamarine_production`, not at the queue or cache database. |
 | `SECRET_KEY_BASE` | Browser cookies and OAuth start tokens (`verifier.rs`). Must be the same value Rails uses, or every session cookie stops working. The server refuses to start in production without it. |
 | `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` | At-rest column encryption (`at_rest.rs`). Must equal Rails' value. |
 | `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` | Same. Must equal Rails' value. |
@@ -79,8 +79,6 @@ Variables the Rust server does not read:
   `config/initializers/encryption.rb`. Keep it set for the rollback.
 - `RAILS_MASTER_KEY`, `RAILS_LOG_LEVEL`, `JOB_CONCURRENCY`,
   `SOLID_QUEUE_IN_PUMA`, `RAILS_MAX_THREADS`.
-- `AQUAMARINE_DATABASE_HOST`, `_PORT`, `_USER` and `_PASSWORD`. Those build
-  Rails' connection in `config/database.yml`. Rust takes one `DATABASE_URL`.
 - `AQUAMARINE_MAIL_DIR`. It applies outside production only.
 
 ### Files the server reads from disk
@@ -207,18 +205,18 @@ The owner does these by hand in the `aquamarine` app.
 5. Set the environment variables. The "Environment for the Rust server"
    tables in step 1 say what each one is for.
    - Required: `AQUAMARINE_ENV` (the image already sets `production`),
-     `DATABASE_URL`, `SECRET_KEY_BASE`, `AQUAMARINE_ENCRYPTION_PRIMARY_KEY`,
+     `DATABASE_URL` or the `AQUAMARINE_DATABASE_*` parts, `SECRET_KEY_BASE`,
+     `AQUAMARINE_ENCRYPTION_PRIMARY_KEY`,
      `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, `AQUAMARINE_HOST`,
      `AQUAMARINE_SMTP_ADDRESS`, `AQUAMARINE_SMTP_PORT`,
      `AQUAMARINE_SMTP_USER`, `AQUAMARINE_SMTP_PASSWORD`.
    - Optional: `AQUAMARINE_MAIL_FROM`, the provider OAuth variables,
      `AQUAMARINE_GITHUB_CLIENT_ID` and `AQUAMARINE_GITHUB_CLIENT_SECRET`,
      `ANTHROPIC_BASE_URL`.
-   - `DATABASE_URL` must be added. Coolify's Rails setup uses
-     `AQUAMARINE_DATABASE_HOST`, `_PORT`, `_USER` and `_PASSWORD`, which the
-     Rust server does not read. Point it at the primary database
-     `aquamarine_production`, not the queue or cache database.
-   - sqlx is built without TLS, so `DATABASE_URL` must not require it.
+   - Coolify's Rails setup already has `AQUAMARINE_DATABASE_HOST`, `_PORT`,
+     `_USER` and `_PASSWORD`. With `DATABASE_URL` unset, the server builds
+     its URL from them for the primary database `aquamarine_production`.
+   - sqlx is built without TLS, so a `DATABASE_URL` must not require it.
      `sslmode=require` fails. Coolify's internal network connection is plain.
    - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_CLIENT`,
      `AQUAMARINE_WEB_DIST` and `AQUAMARINE_COMMUNITY_DIR`. Leave them unset

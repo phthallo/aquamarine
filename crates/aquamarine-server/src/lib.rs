@@ -126,14 +126,14 @@ pub struct Config {
 }
 
 impl Config {
-    /// `DATABASE_URL` (required), `AQUAMARINE_BIND` (default
-    /// 127.0.0.1:3000), `AQUAMARINE_DB_POOL` (default 5), the at-rest
-    /// encryption keys (`at_rest::Key::from_env`) and `SECRET_KEY_BASE`,
-    /// which production must set.
+    /// `DATABASE_URL` (or the `AQUAMARINE_DATABASE_*` parts, see
+    /// `database_url`), `AQUAMARINE_BIND` (default 127.0.0.1:3000),
+    /// `AQUAMARINE_DB_POOL` (default 5), the at-rest encryption keys
+    /// (`at_rest::Key::from_env`) and `SECRET_KEY_BASE`, which production
+    /// must set.
     pub fn from_env() -> Result<Self, String> {
         verifier::check_secret_key_base()?;
-        let database_url =
-            std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_string())?;
+        let database_url = database_url(|name| std::env::var(name).ok())?;
         let bind = std::env::var("AQUAMARINE_BIND").unwrap_or_else(|_| "127.0.0.1:3000".into());
         let bind = bind
             .parse()
@@ -150,5 +150,80 @@ impl Config {
             pool_size,
             at_rest: at_rest::Key::from_env()?,
         })
+    }
+}
+
+/// `DATABASE_URL`, or else a URL built from the variables the Rails app
+/// reads: `AQUAMARINE_DATABASE_HOST`, `_USER` and `_PASSWORD` (required),
+/// `_PORT` (default 5432) and `_NAME` (default `aquamarine_production`).
+/// Errors never include the password.
+fn database_url(var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    if let Some(url) = var("DATABASE_URL") {
+        return Ok(url);
+    }
+    let Some(host) = var("AQUAMARINE_DATABASE_HOST") else {
+        return Err("DATABASE_URL is not set".into());
+    };
+    let required = |name: &str| var(name).ok_or_else(|| format!("{name} is not set"));
+    let user = required("AQUAMARINE_DATABASE_USER")?;
+    let password = required("AQUAMARINE_DATABASE_PASSWORD")?;
+    let port = match var("AQUAMARINE_DATABASE_PORT") {
+        Some(port) => port
+            .parse::<u16>()
+            .map_err(|_| format!("AQUAMARINE_DATABASE_PORT is not a port: {port}"))?,
+        None => 5432,
+    };
+    let name = var("AQUAMARINE_DATABASE_NAME").unwrap_or_else(|| "aquamarine_production".into());
+    let mut url = url::Url::parse(&format!("postgres://{host}"))
+        .map_err(|_| format!("AQUAMARINE_DATABASE_HOST is not a host name: {host}"))?;
+    // The setters percent-encode, so a password with `@` or `/` stays intact.
+    let parts_ok = url.set_username(&user).is_ok()
+        && url.set_password(Some(&password)).is_ok()
+        && url.set_port(Some(port)).is_ok();
+    if !parts_ok {
+        return Err("AQUAMARINE_DATABASE_* does not form a URL".into());
+    }
+    url.set_path(&name);
+    Ok(url.into())
+}
+
+#[cfg(test)]
+mod database_url_tests {
+    use super::database_url;
+    use std::collections::HashMap;
+
+    fn from(pairs: &[(&str, &str)]) -> Result<String, String> {
+        let vars: HashMap<String, String> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        database_url(|name| vars.get(name).cloned())
+    }
+
+    #[test]
+    fn database_url_wins_over_parts() {
+        let url = from(&[("DATABASE_URL", "postgres://a/b"), ("AQUAMARINE_DATABASE_HOST", "h")]);
+        assert_eq!(url.unwrap(), "postgres://a/b");
+    }
+
+    #[test]
+    fn builds_from_parts_and_encodes_the_password() {
+        let url = from(&[
+            ("AQUAMARINE_DATABASE_HOST", "db.internal"),
+            ("AQUAMARINE_DATABASE_USER", "aqua"),
+            ("AQUAMARINE_DATABASE_PASSWORD", "p@ss/w:rd"),
+        ])
+        .unwrap();
+        assert_eq!(url, "postgres://aqua:p%40ss%2Fw%3Ard@db.internal:5432/aquamarine_production");
+    }
+
+    #[test]
+    fn missing_password_names_the_variable_only() {
+        let err = from(&[("AQUAMARINE_DATABASE_HOST", "h"), ("AQUAMARINE_DATABASE_USER", "u")])
+            .unwrap_err();
+        assert_eq!(err, "AQUAMARINE_DATABASE_PASSWORD is not set");
+    }
+
+    #[test]
+    fn nothing_set_asks_for_database_url() {
+        assert_eq!(from(&[]).unwrap_err(), "DATABASE_URL is not set");
     }
 }
