@@ -17,6 +17,7 @@ export function fakeServer(options = {}) {
     events: options.events || [],
     devices: options.devices || [{ id: "d1", kind: "device", name: "This desktop", user_agent: null, ip_address: null, last_used_at: null, created_at: "2026-11-01T10:00:00Z", current: true }],
     webhooks: options.webhooks || [],
+    connections: options.connections || [],
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
     passkeys: options.passkeys || [],
@@ -100,6 +101,9 @@ export function fakeServer(options = {}) {
       Object.assign(me.account.preferences, body.preferences);
       return json({ ...me, cursor: state.cursor });
     }
+    if (path === "/settings/connections" && method === "GET") return json(state.connections);
+    const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
+    if (connectionSync && method === "POST") return json({ ok: true }, 202);
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
     if (path === "/settings/devices" && method === "POST") {
       const device = { id: `d${state.devices.length + 1}`, kind: body.kind || "device", name: body.name || "Device", scopes: body.scopes || null, extension_id: body.extension_id || null, user_agent: null, ip_address: null, last_used_at: null, created_at: new Date().toISOString(), current: false };

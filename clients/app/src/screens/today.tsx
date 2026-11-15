@@ -17,7 +17,6 @@ import {
   type Card, type Dashboard
 } from "../today_dashboard";
 import { WeekCard } from "./week_card";
-import { INBOX_FILTER } from "../merged_routes";
 import { attempt } from "../notify";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
@@ -202,7 +201,7 @@ function SummaryCard(props: CardProps) {
       <div class="counts">
         <Stat n={stats().left} label="Left today" onClick={() => props.nav.open("tasks/list", { filter: { from: props.day.date, to: props.day.date } })} />
         <Stat n={stats().overdue} label="Overdue" warn onClick={() => props.nav.open("tasks/list", { filter: { to: dayBefore(props.day.date) } })} />
-        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("tasks/list", { filter: { ...INBOX_FILTER } })} />
+        <Stat n={stats().inbox} label="Inbox" onClick={() => props.nav.open("inbox")} />
         <Stat n={fmtMinutes(stats().planned) || "0 min"} label="Planned" />
       </div>
     </div>

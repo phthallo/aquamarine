@@ -12,7 +12,6 @@ import { render, outline } from "../markdown";
 import { TaskRow } from "./tasks";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
-import { INBOX_FILTER } from "../merged_routes";
 import { taskDay, type ViewId } from "../views/task_views";
 import { Dialog, DialogContent } from "~/ui/dialog";
 import { Button } from "~/ui/button";
@@ -310,7 +309,12 @@ function RoutineWidget(props: WidgetProps) {
       <Show when={routine()} fallback={<Empty text="This routine was deleted." />}>{(r) => (
         <>
           <ol class="steps">
-            <For each={(r().steps || []) as { icon?: string; name: string }[]}>{(s) => <li>{s.icon ? `${s.icon} ` : ""}{s.name}</li>}</For>
+            <For each={r().steps || []}>{(s) => (
+              <li>
+                {s.icon ? `${s.icon} ` : ""}{s.name}
+                <Show when={s.estimated_seconds > 0}><span class="dur">{Math.ceil(s.estimated_seconds / 60)} min</span></Show>
+              </li>
+            )}</For>
           </ol>
           <Button size="sm" onClick={() => props.nav.routine(r().id)}>Start</Button>
         </>
@@ -337,7 +341,7 @@ function CountsWidget(props: WidgetProps) {
   return (
     <div class="widget-body">
       <div class="counts">
-        <Count n={store().inbox.length} label="Inbox" route="tasks/list" filter={{ ...INBOX_FILTER }} />
+        <Count n={store().inbox.length} label="Inbox" route="inbox" />
         <Count n={dueToday()} label="Today" route="tasks/list" filter={{ from: today(), to: today() }} />
         <Count n={overdue()} label="Overdue" route="tasks/list" filter={{ to: fmtPrev(today()) }} />
         <Count n={open().length} label="Open" route="tasks/list" />

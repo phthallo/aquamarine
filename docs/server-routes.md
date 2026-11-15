@@ -966,8 +966,10 @@ token returns to `/:account_id/app/settings/integrations` or `/settings/ai`.
 `routes/web_app.rs` holds the page and the asset files. The page is read per
 request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/app/dist`,
 relative to the working directory); a missing build answers 503. The boot
-script is `AppController#bootstrap` byte for byte, and the page leaves the
-flash in the session, as `AppController` does. The relay script's hash is
+script is `AppController#bootstrap` plus one line: the page takes the
+session's flash and, when there is any, puts it in the boot JSON as
+`"flash":[{"kind":"notice"|"alert","message":…}]`, which the script hands
+the client as `window.aquamarineFlash` to show as toasts. The relay script's hash is
 taken from `clients/app/src/extensions/relay.js` at compile time.
 
 `routes/home.rs` holds the site layout (`SiteController`'s nonce policy,

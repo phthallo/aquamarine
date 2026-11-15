@@ -13,8 +13,8 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
 
-const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
-const REPEATS = [["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
+export const PRIORITIES = [["0", "No priority"], ["1", "Low priority"], ["2", "Medium priority"], ["3", "High priority"]];
+export const REPEATS =[["", "Does not repeat"], ["daily", "Every day"], ["weekdays", "Every weekday"], ["weekly", "Every week"], ["monthly", "Every month"]];
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
 // The preset lengths, plus the task's own when it is none of them.

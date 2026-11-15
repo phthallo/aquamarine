@@ -108,6 +108,20 @@ describe("page", () => {
     expect(store.outbox.map((e) => ("attrs" in e ? e.attrs : e.kind))).toEqual([{ title: "Home base", body: "Hi" }]);
     screen.dispose!();
   });
+
+  it("keeps a body that arrives from another device mid-edit as a conflict copy", async () => {
+    const { server, store, screen, el } = await open([{ id: "p1", title: "Home", body: "Hi", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(el, "Hi from here");
+    const theirs = { ...server.state.pages.find((p: { id: string }) => p.id === "p1"), body: "Hi from there", updated_at: "2026-11-03T12:00:00Z" };
+    server.state.pages = [theirs];
+    server.change("Page", theirs);
+    await store.sync();
+    screen.dispose!();
+    await vi.waitFor(() => expect(store.pending).toBe(0));
+    expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
+  });
 });
 
 describe("pages tree", () => {
@@ -154,6 +168,32 @@ describe("pages tree", () => {
     await store.updatePreferences({ double_click_new_tab: false });
     row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     expect(editing()).not.toBeNull();
+    screen.dispose!();
+  });
+
+  it("renaming a note rewrites links to its title in other notes, not links by an alias or in locked notes", async () => {
+    const server = fakeServer({ pages: [
+      { id: "plan", kind: "page", title: "Plan", body: "---\naliases: P\n---\n", aliases: ["P"], updated_at: at },
+      { id: "a", kind: "page", title: "A", body: "[[plan#Goals|the plan]] `[[Plan]]`", links: ["plan"], updated_at: at },
+      { id: "c", kind: "page", title: "C", body: "[[P]]", links: ["P"], updated_at: at },
+      { id: "l", kind: "page", title: "Locked", locked: true, links: ["Plan"], updated_at: at }
+    ] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const screen = pagesScreen(store, nav);
+    document.body.append(screen.el);
+    await wait(20);
+    const row = [...screen.el.querySelectorAll<HTMLElement>(".tree-row.note")].find((r) => r.textContent?.includes("Plan"))!;
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+    const input = q<HTMLInputElement>(screen.el, ".page-tree input");
+    input.value = "Roadmap";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(20);
+
+    expect(store.pages.get("plan")?.title).toBe("Roadmap");
+    expect(store.pages.get("a")?.body).toBe("[[Roadmap#Goals|the plan]] `[[Plan]]`");
+    expect(server.state.requests.filter((r) => r.method === "PATCH").map((r) => r.path).sort()).toEqual(["/pages/a", "/pages/plan"]);
+    expect(document.body.textContent).toContain("1 note still links to [[Plan]]");
     screen.dispose!();
   });
 

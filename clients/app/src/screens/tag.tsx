@@ -4,8 +4,9 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { CalendarEvent, TagUse } from "../types";
 import { attempt } from "../notify";
+import { Button } from "~/ui/button";
 import { ColorSwatches } from "./shared_fields";
-import { TAG_COLORS } from "./settings/tags";
+import { TAG_COLORS, confirmTagDelete } from "./settings/tags";
 import { TaskRow } from "./tasks";
 import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
@@ -33,6 +34,32 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     const next = await props.store.api.updateTag(t.id, { color });
     props.store.setTagColor(next.name, next.color);
   });
+  // Tasks and pages carry the new name after a sync, so the store refreshes
+  // before the screen moves to the renamed tag.
+  async function rename(t: TagUse, input: HTMLInputElement) {
+    const name = input.value.trim();
+    if (!name || name === t.name) {
+      input.value = t.name;
+      return;
+    }
+    const ok = await attempt(async () => {
+      const next = await props.store.api.updateTag(t.id, { name });
+      props.store.setTagColor(t.name, null);
+      props.store.setTagColor(next.name, next.color);
+      await props.store.refresh();
+      props.nav.replace(tagRoute(next.name));
+    });
+    if (!ok) input.value = t.name;
+  }
+  async function remove(t: TagUse) {
+    if (!(await confirmTagDelete(t))) return;
+    await attempt(async () => {
+      await props.store.api.deleteTag(t.id);
+      props.store.setTagColor(t.name, null);
+      await props.store.refresh();
+      props.nav.go("today");
+    });
+  }
 
   const openEvent = (event: CalendarEvent) => eventEditor(props.store, { event }).then((changed) => { if (changed) refetch(); });
 
@@ -46,6 +73,13 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
           </div>
         )}</Show>
       </header>
+      <Show when={tag()} fallback={<Show when={!tag.loading}><p class="hint">Save something with this tag to rename or colour it.</p></Show>}>{(t) => (
+        <div class="row tag-edit">
+          <input type="text" maxlength={40} aria-label="Name" value={t().name} onChange={(e) => rename(t(), e.currentTarget)} />
+          <span class="hint">{t().uses} {t().uses === 1 ? "use" : "uses"}</span>
+          <Button size="sm" variant="destructive" onClick={() => remove(t())}>Delete tag</Button>
+        </div>
+      )}</Show>
       <Show when={total() === 0 && !events.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
       <Show when={tasks().length}>
         <section class="section">

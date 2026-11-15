@@ -8,6 +8,10 @@ import { ColorSwatches } from "../shared_fields";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
+export function confirmTagDelete(tag: TagUse) {
+  return confirm(`Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, { action: "Delete", danger: true });
+}
+
 export function Tags(props: { store: Store }) {
   const [tags, setTags] = createSignal<TagUse[] | null>(null);
   const [error, setError] = createSignal<string | null>(null);
@@ -38,7 +42,7 @@ export function Tags(props: { store: Store }) {
     });
   }
   async function remove(tag: TagUse) {
-    if (!(await confirm(`Delete #${tag.name} from ${tag.uses} ${tag.uses === 1 ? "item" : "items"}?`, { action: "Delete", danger: true }))) return;
+    if (!(await confirmTagDelete(tag))) return;
     if (await attempt(() => props.store.api.deleteTag(tag.id))) {
       setTags((list) => (list || []).filter((t) => t.id !== tag.id));
       props.store.setTagColor(tag.name, null);

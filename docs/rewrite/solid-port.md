@@ -8,28 +8,28 @@ given. Tick an item when it ships.
 ## Correctness and privacy
 
 - [x] Load every note, not the first 200: page `/pages?archived=1&offset=n` (core store/sync.rs:1059-1087; Solid api.ts:202, store.ts:418)
-- [ ] Conflict copies keep the base body, copy only when the server body differs from both, and rebase the queued edit (core sync.rs:379-398,638-673; Solid store.ts:847-860)
-- [ ] Encrypt page and event text in the saved copy and the outbox for encrypted workspaces (core store/mod.rs:1067-1094; Solid store.ts:1704-1717)
-- [ ] Keep the session token in the system keychain on desktop (app keychain.rs; Solid store.ts:186)
+- [x] Conflict copies keep the base body, copy only when the server body differs from both, and rebase the queued edit (core sync.rs:379-398,638-673; Solid store.ts:847-860)
+- [x] Encrypt page and event text in the saved copy and the outbox for encrypted workspaces (core store/mod.rs:1067-1094; Solid store.ts:1704-1717)
+- [x] Keep the session token in the system keychain on desktop (app keychain.rs; Solid store.ts:186)
 - [x] Markdown export built on the device for encrypted workspaces (app settings/data.rs; Solid settings/export.tsx:13)
 - [x] Saving a task with an unchanged title does not parse it again (app task_editor/mod.rs:422-449; Solid task_editor.tsx:101-112,176)
 - [x] The task editor sends only changed fields (app task_editor/values.rs:152-175; Solid task_editor.tsx:139-157,180)
 - [x] Warn with the count of unsent writes before switching workspace or signing out (core store/mod.rs:317-345; Solid store.ts:331-339, settings.tsx:70)
 - [x] Workspace folder carries renames, deletes and moves into the app (core workspace_folder/mod.rs:61-103; Solid vault.ts:337-345,415-428,657)
-- [ ] Web sign-out also ends the browser cookie session with `DELETE /session` (Solid store.ts:342-352)
+- [x] Web sign-out also ends the browser cookie session with `DELETE /session` (Solid store.ts:342-352)
 - [x] An emptied number preference saves nothing; values clamp to min/max (app fields/preference.rs:141-158; Solid preference_control.tsx:65)
 
 ## Features
 
-- [ ] Renaming a note rewrites `[[Old title]]` links, skipping code, aliases and locked notes (core links.rs:401-470; Solid page_tree.tsx:72)
+- [x] Renaming a note rewrites `[[Old title]]` links, skipping code, aliases and locked notes (core links.rs:401-470; Solid page_tree.tsx:72)
 - [ ] Import preview before writing (core workspace_folder/import.rs:153,246; Solid settings/import.tsx:19-27)
 - [ ] Conflict-copy notice on the note with a button that opens the copy (app screens/page.rs:580-605; core notes.rs:71)
-- [ ] Inbox screen: open tasks by due date, overdue highlight, Done today with reopen (app screens/tasks.rs:103-165)
+- [x] Inbox screen: open tasks by due date, overdue highlight, Done today with reopen (app screens/tasks.rs:103-165)
 - [x] Quick capture ignores Enter during IME composition
-- [ ] Quick capture parse preview (app capture.rs:66-155; Solid screens/tasks.tsx:110-140)
-- [ ] Routine widget shows each step's minutes (app workspace/widgets.rs:345-366; Solid screens/widgets.tsx:305-319)
-- [ ] Onboarding shows an error with Retry, and Back and Sign out on every step (app onboarding.rs:93-110,214-235; Solid onboarding.tsx:48,127)
-- [ ] Projects screen with progress cards, project page and archived projects (app screens/projects.rs)
-- [ ] Tag screen renames and deletes the tag (app screens/tag.rs:238-310; Solid tag.tsx:32-45)
-- [ ] Calendars dialog with Sync now on the calendar screen (app screens/calendar/mod.rs:93,152)
-- [ ] Web OAuth and MCP sign-ins return to the settings tab; boot flash messages show as toasts
+- [x] Quick capture parse preview (app capture.rs:66-155; Solid screens/tasks.tsx:110-140)
+- [x] Routine widget shows each step's minutes (app workspace/widgets.rs:345-366; Solid screens/widgets.tsx:305-319)
+- [x] Onboarding shows an error with Retry, and Back and Sign out on every step (app onboarding.rs:93-110,214-235; Solid onboarding.tsx:48,127)
+- [x] Projects screen with progress cards, project page and archived projects (app screens/projects.rs)
+- [x] Tag screen renames and deletes the tag (app screens/tag.rs:238-310; Solid tag.tsx:32-45)
+- [x] Calendars dialog with Sync now on the calendar screen (app screens/calendar/mod.rs:93,152)
+- [x] Web OAuth and MCP sign-ins return to the settings tab; boot flash messages show as toasts

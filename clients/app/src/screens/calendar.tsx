@@ -15,6 +15,7 @@ import { EditorRow, Field, LocationField, TagsField, splitTags } from "./shared_
 import { taskEditor } from "./task_editor";
 import { openRecord } from "./open_reference";
 import { autoplan } from "./tasks";
+import { CalendarSources } from "./settings/connections";
 import { Clock, Ellipsis, Link2, MapPin, Tag, Trash2, Video } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
@@ -81,6 +82,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   const [data, setData] = createSignal<Calendar | null>(null);
   const [error, setError] = createSignal("");
   const [version, setVersion] = createSignal(0);
+  const [sourcesOpen, setSourcesOpen] = createSignal(false);
   const measure = (el: HTMLElement) => {
     head = el;
     const observer = new ResizeObserver(() => setWidth(el.clientWidth));
@@ -323,6 +325,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <DropdownMenuItem disabled={store().offline} onSelect={planRange}>Autoplan</DropdownMenuItem>
                 <DropdownMenuItem onSelect={focusNow}>Focus</DropdownMenuItem>
                 <DropdownMenuItem onSelect={newEvent}>New event</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSourcesOpen(true)}>Calendars</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           }>
@@ -330,9 +333,16 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
             <Button size="sm" variant="ghost" title={store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into the free time of the days shown"} disabled={store().offline} onClick={planRange}>Autoplan</Button>
             <Button size="sm" variant="ghost" title="Focus on the task scheduled now" onClick={focusNow}>Focus</Button>
             <Button size="sm" variant="outline" onClick={newEvent}>New event</Button>
+            <Button size="sm" variant="ghost" onClick={() => setSourcesOpen(true)}>Calendars</Button>
           </Show>
         </div>
       </header>
+      <Dialog open={sourcesOpen()} onOpenChange={setSourcesOpen}>
+        <DialogContent>
+          <DialogTitle>Calendars</DialogTitle>
+          <CalendarSources store={props.store} onSynced={reload} />
+        </DialogContent>
+      </Dialog>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
         <div class="week-wrap">
           <div

@@ -93,15 +93,28 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
             return Ok(response);
         };
         let token = web_app_token(&state, &b, identity).await?;
+        let flashes: Vec<serde_json::Value> = b
+            .take_flashes()
+            .into_iter()
+            .map(|(kind, message)| serde_json::json!({ "kind": kind, "message": message }))
+            .collect();
+        let flash = if flashes.is_empty() {
+            String::new()
+        } else {
+            format!(r#","flash":{}"#, serde_json::Value::Array(flashes))
+        };
         let boot = format!(
-            r#"{{"server":{},"token":{},"account":{}}}"#,
+            r#"{{"server":{},"token":{},"account":{}{flash}}}"#,
             serde_json::Value::String(b.base_url()),
             serde_json::Value::String(token),
             serde_json::Value::String(account.to_string()),
         );
         let nonce = nonce();
+        // Signing out ends this cookie session with `DELETE /session`,
+        // which needs the CSRF token.
         let head = format!(
-            "<head><base href=\"/client/\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script>",
+            "<head><base href=\"/client/\"><meta name=\"csrf-token\" content=\"{}\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script>",
+            b.csrf_token(),
             bootstrap(&json_escape(&boot))
         );
         let mut response = html(page.replacen("<head>", &head, 1));
@@ -123,6 +136,7 @@ fn bootstrap(boot: &str) -> String {
   ls.setItem("server", boot.server);
   ls.setItem("token", boot.token);
   ls.setItem("needs_profile", "false");
+  if (boot.flash) window.aquamarineFlash = boot.flash;
   if (ls.getItem("account") !== boot.account) {{
     ls.removeItem("snapshot");
     ls.setItem("cursor", "0");

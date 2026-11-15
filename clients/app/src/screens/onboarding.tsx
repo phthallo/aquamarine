@@ -64,12 +64,24 @@ export function Onboarding(props: { store: Store }) {
   const [projects, setProjects] = createSignal(PLACEHOLDERS.map(() => ""));
   const [starter, setStarter] = createSignal(true);
   const [busy, setBusy] = createSignal(false);
+  const [loadError, setLoadError] = createSignal("");
 
-  attempt(async () => {
-    const state = await props.store.onboarding();
-    setWorkday(Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, state.preferences[f.key]])));
-    if (STEPS.includes(state.step)) setStep(state.step);
-  });
+  async function load() {
+    setLoadError("");
+    try {
+      const state = await props.store.onboarding();
+      setWorkday(Object.fromEntries(WORKDAY_FIELDS.map((f) => [f.key, state.preferences[f.key]])));
+      if (STEPS.includes(state.step)) setStep(state.step);
+    } catch (e) {
+      setLoadError((e as Error)?.message || "Couldn't load your workday settings.");
+    }
+  }
+  load();
+
+  async function signOut() {
+    if (await confirmLeave(props.store, "Sign out")) props.store.signOut();
+  }
+  const signOutButton = () => <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>;
 
   // The step is recorded so another device opens onboarding where this one
   // is; failing to record it only loses that, so it fails quietly.
@@ -125,13 +137,24 @@ export function Onboarding(props: { store: Store }) {
           <Match when={step() === "workday"}>
             <h1>Your workday</h1>
             <div class="brand">{store().workspaceName}</div>
-            <Show when={workday()} fallback={<div class="muted"><span class="spinner" />Loading</div>}>
+            <Show when={workday()} fallback={
+              <div class="stack">
+                <Show when={loadError()} fallback={<div class="muted"><span class="spinner" />Loading</div>}>
+                  <div class="error">{loadError()}</div>
+                  <div class="row">
+                    <Button onClick={load}>Try again</Button>
+                    {signOutButton()}
+                  </div>
+                </Show>
+              </div>
+            }>
               {(prefs) => (
                 <div class="stack">
                   <For each={WORKDAY_FIELDS}>{(f) => field(f, () => prefs()[f.key], (value) => setWorkday({ ...prefs(), [f.key]: value }))}</For>
                   <div class="row">
                     <Button onClick={saveWorkday} disabled={busy()}>Next</Button>
                     <Button variant="ghost" size="sm" onClick={() => finish([], false)} disabled={busy()}>Skip for now</Button>
+                    {signOutButton()}
                   </div>
                 </div>
               )}
@@ -157,6 +180,7 @@ export function Onboarding(props: { store: Store }) {
                 <Button onClick={() => go("first")}>Next</Button>
                 <Button variant="ghost" size="sm" onClick={() => go("workday")}>Back</Button>
                 <Button variant="ghost" size="sm" onClick={() => finish([], false)} disabled={busy()}>Skip for now</Button>
+                {signOutButton()}
               </div>
             </div>
           </Match>
@@ -183,6 +207,7 @@ export function Onboarding(props: { store: Store }) {
               <div class="row">
                 <Button onClick={() => finish(projects().map((p) => p.trim()).filter(Boolean), starter())} disabled={busy()}>Open workspace</Button>
                 <Button variant="ghost" size="sm" onClick={() => go("look")} disabled={busy()}>Back</Button>
+                {signOutButton()}
               </div>
             </div>
           </Match>

@@ -196,6 +196,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body .recent > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .widget-body .recent .when { color: var(--ink-3); font-size: 12px; flex: none; }
 .widget-body .steps { margin: 0 0 8px; padding-left: 18px; }
+.widget-body .steps .dur { float: right; margin-left: 8px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .widget-body .prose { font-size: 13px; line-height: 1.5; }
 .widget-body .prose > :first-child { margin-top: 0; }
 .widget-body a.open { color: var(--accent); margin-top: 6px; }
@@ -507,6 +508,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .task.done .title { color: var(--ink-3); text-decoration: line-through; }
 .task .meta { font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
 .task .flag { color: var(--warn); font-size: 12px; }
+.task.overdue .due { color: var(--danger); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
 
 /* Today */
@@ -697,6 +699,26 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .project-bar .chip.drop-after { box-shadow: 3px 0 0 var(--accent); }
 .project-bar .project-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 :is(.project-bar, .linked-chips) .chip.project .dot, .project-row .dot { background: var(--c); }
+
+/* Projects screen */
+.project-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.project-cards > .empty { grid-column: 1 / -1; }
+.project-card > header h2 a { color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+.project-card > header .count { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+:is(.project-card, .project-title) .dot { background: var(--c); }
+.project-title { display: flex; align-items: center; gap: 10px; }
+.project-title .dot { width: 10px; height: 10px; }
+.project-progress { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); margin: 0 0 12px; }
+.project-progress progress { flex: 1; min-width: 60px; height: 6px; appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.project-progress progress::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
+.project-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.project-progress progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+.project-progress span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.project-card .project-progress { margin: 0; }
+
+/* Tag screen */
+.tag-edit { margin: 0 0 12px; }
+.tag-edit input { flex: 0 1 240px; min-width: 0; }
 .project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .project-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
 .project-link { cursor: pointer; }
@@ -886,6 +908,7 @@ button.page-row:hover { background: var(--surface-2); }
 /* Capture and palette dialogs */
 .capture textarea { width: 100%; min-height: 72px; font-size: 15px; resize: vertical; }
 .capture .hint { font-size: 12px; color: var(--ink-3); }
+.capture .preview { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
 
 /* Palette, search and AI bar: one field across the top, results below. */
 /* application.css styles the web palette with its own width and margin. */

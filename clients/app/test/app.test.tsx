@@ -115,6 +115,29 @@ describe("app", () => {
     store.stop();
   });
 
+  it("shows an onboarding load failure with Try again instead of loading forever", async () => {
+    const server = fakeServer({ onboarded: false });
+    let failing = true;
+    const fetch = (url: RequestInfo | URL, init?: RequestInit) =>
+      failing && new URL(String(url)).pathname.endsWith("/onboarding") && (init?.method ?? "GET") === "GET"
+        ? Promise.resolve(new Response(JSON.stringify({ error: "Server error" }), { status: 500, headers: { "Content-Type": "application/json" } }))
+        : server.fetch(String(url), init);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
+    const { container } = render(() => <App store={store} />);
+    await store.refresh();
+    await wait();
+    expect(container.querySelector(".onboarding .error")?.textContent).toBeTruthy();
+    expect(container.querySelector(".onboarding .spinner")).toBeNull();
+    button(container, "Sign out");
+
+    failing = false;
+    fireEvent.click(button(container, "Try again"));
+    await wait();
+    expect(container.querySelector(".onboarding .error")).toBeNull();
+    button(container, "Next");
+    store.stop();
+  });
+
   it("walks a new workspace through onboarding before the shell", async () => {
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
