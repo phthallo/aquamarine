@@ -25,7 +25,9 @@ use crate::extensions;
 use crate::route::Route;
 use crate::shell::{context, navigate};
 use crate::task_editor::{self, TaskTarget};
-use crate::{AppState, AppWindow, DividerView, PaneView, TrayTile, WidgetTask, WorkspaceState};
+use crate::{
+    AppState, AppWindow, DividerView, PaneView, TileSize, TrayTile, WidgetTask, WorkspaceState,
+};
 
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 const PREFERENCE: &str = "layout";
@@ -65,6 +67,8 @@ pub(crate) struct Workspace {
     labels: RefCell<Vec<(u64, Option<usize>)>>,
     leads: RefCell<HashMap<u64, Leads>>,
     months: RefCell<HashMap<u64, i32>>,
+    /// Each pane's size class, as its tile measured it.
+    sizes: RefCell<HashMap<u64, TileSize>>,
     loading: RefCell<HashSet<String>>,
     pending: RefCell<Option<Pending>>,
     timer: Timer,
@@ -138,6 +142,12 @@ pub(crate) fn connect(state: &Rc<AppState>, window: &AppWindow) {
     g.on_month(with!(s, pane, delta => {
         *s.shell.workspace.months.borrow_mut().entry(pane as u64).or_default() += delta;
         render(&s);
+    }));
+    g.on_tile_sized(with!(s, pane, size => {
+        let ws = &s.shell.workspace;
+        if ws.sizes.borrow_mut().insert(pane as u64, size) != Some(size) {
+            render(&s);
+        }
     }));
 
     let weak = Rc::downgrade(state);
@@ -221,6 +231,7 @@ pub(crate) fn reset(state: &AppState) {
     ws.route.borrow_mut().take();
     ws.pending.borrow_mut().take();
     ws.months.borrow_mut().clear();
+    ws.sizes.borrow_mut().clear();
     ws.loading.borrow_mut().clear();
     *ws.layout.borrow_mut() = Layout::default();
 }
@@ -269,6 +280,7 @@ fn set_tray(state: &AppState) {
 /// An extension started, stopped, or drew a widget again.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn extensions_changed(state: &Rc<AppState>) {
+    crate::shell::set_views(state);
     set_tray(state);
     render(state);
 }
@@ -279,7 +291,11 @@ pub(crate) fn changed(state: &Rc<AppState>, events: &[Event]) {
     if events.is_empty() {
         return;
     }
-    extensions::redraw(state);
+    // A redraw replaces what was typed into a view's form, so a sync status
+    // alone does not cause one.
+    if events.iter().any(|e| !matches!(e, Event::Status(_))) {
+        extensions::redraw(state);
+    }
     if events
         .iter()
         .any(|e| matches!(e, Event::ProfileChanged | Event::Reloaded))
@@ -722,7 +738,17 @@ fn render(state: &Rc<AppState>) {
         _ => None,
     };
     let layout = ws.layout.borrow();
-    let names: Vec<String> = layout.tabs.iter().map(|t| tabs::name(&store, t)).collect();
+    let views = extensions::views(state);
+    let view_name = |route: &str| {
+        let view: Vec<&str> = route.splitn(4, '/').take(3).collect();
+        let view = view.join("/");
+        views.iter().find(|v| v.0 == view).map(|v| v.1.clone())
+    };
+    let names: Vec<String> = layout
+        .tabs
+        .iter()
+        .map(|t| view_name(&t.route).unwrap_or_else(|| tabs::name(&store, t)))
+        .collect();
     update(
         &ws.tabs,
         names
@@ -791,7 +817,10 @@ fn render(state: &Rc<AppState>) {
         let mut ext_view = -1;
         let body = if kind.starts_with(extensions::PREFIX) {
             ext_panes.push(area.id);
-            match extensions::widget_view(state, area.id, kind, open.as_deref()) {
+            // A pane not yet measured reports full, as its tile does.
+            let size = ws.sizes.borrow().get(&area.id).copied();
+            let size = size.unwrap_or(TileSize::Full);
+            match extensions::widget_view(state, area.id, kind, open.as_deref(), size) {
                 Ok(Some(view)) => {
                     ext_view = view;
                     widgets::Body::default()
@@ -915,6 +944,9 @@ fn render(state: &Rc<AppState>) {
     *ws.leads.borrow_mut() = leads;
     drop(layout);
     extensions::keep(state, &ext_panes);
+    ws.sizes
+        .borrow_mut()
+        .retain(|pane, _| areas.iter().any(|a| a.id == *pane));
     for id in to_load {
         load(state, id);
     }

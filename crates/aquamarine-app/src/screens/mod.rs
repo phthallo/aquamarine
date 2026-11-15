@@ -28,7 +28,7 @@ macro_rules! screens {
     };
 }
 
-screens! { calendar, focus, page, projects, routines, search, settings, tag, tasks, today }
+screens! { calendar, ext, focus, page, projects, routines, search, settings, tag, tasks, today }
 
 pub(crate) use settings::TABS as SETTINGS_TABS;
 

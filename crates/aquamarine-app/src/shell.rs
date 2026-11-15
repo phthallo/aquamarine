@@ -11,7 +11,7 @@ use aquamarine_kit::shortcuts::{
     BindingHandle, KeyEvent, Os, Registry, ScopeHandle, ScopeId, ScopeKind, SlintModifiers,
 };
 use serde_json::json;
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::drops::Drops;
 use crate::models::Models;
@@ -23,7 +23,7 @@ use crate::screens::{self, Context, Shown};
 use crate::sidebar::page_tree::Panel;
 use crate::{
     AiBarState, AppState, AppStore, AppWindow, CaptureState, KitShortcuts, NavEntry, ShellState,
-    SyncTone, SystemClock, capture, gate, look,
+    SyncTone, SystemClock, ToastKind, capture, gate, look,
 };
 
 /// Where the sidebar width is kept on this device.
@@ -279,6 +279,7 @@ pub(crate) fn open(state: &Rc<AppState>) {
     let route = crate::workspace::opened(state);
     navigate(state, state.shell.history.start().unwrap_or(route));
     crate::extensions::start(state);
+    set_views(state);
     start_sync(state);
 }
 
@@ -288,6 +289,7 @@ fn close(state: &Rc<AppState>) {
     state.shell.shown.borrow_mut().take();
     state.shell.pages.borrow_mut().take();
     crate::extensions::stop(state);
+    set_views(state);
     crate::workspace::reset(state);
     onboarding::hide(state);
     if let Some(window) = state.window.upgrade() {
@@ -339,14 +341,52 @@ pub(crate) fn navigate(state: &Rc<AppState>, route: Route) {
     if let Some(pages) = pages {
         pages.show_route(&route);
     }
+    // An extension view's sidebar entry is `ext/<extension>/<view>`.
+    let current = match &route {
+        Route::Extension(rest) => {
+            let view: Vec<&str> = rest.splitn(3, '/').take(2).collect();
+            format!("ext/{}", view.join("/"))
+        }
+        _ => route.nav().unwrap_or("").to_string(),
+    };
     raise(state, |g| {
-        g.set_current(route.nav().unwrap_or("").into());
+        g.set_current(current.into());
         g.set_screen(route.screen().into());
         g.set_title(route.title().into());
     });
+    // Before the screen opens, so an extension view renders after its
+    // extension heard of the route.
+    crate::extensions::navigated(state, &route);
     *state.shell.shown.borrow_mut() = screens::open(&cx, &route);
     crate::workspace::navigated(state, &route);
     state.shell.history.shown(&route);
+}
+
+/// Shows `text` in the toast over every screen.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn toast(state: &AppState, text: &str, kind: ToastKind) {
+    raise(state, |g| {
+        g.set_note(text.into());
+        g.set_note_kind(kind);
+        g.set_note_requests(g.get_note_requests() + 1);
+    });
+}
+
+/// The sidebar's entries for the running extensions' views.
+pub(crate) fn set_views(state: &AppState) {
+    let views: Vec<NavEntry> = crate::extensions::views(state)
+        .into_iter()
+        .map(|(route, label, icon)| NavEntry {
+            route: route.into(),
+            label: label.into(),
+            icon,
+        })
+        .collect();
+    raise(state, |g| {
+        if !g.get_views().iter().eq(views.iter().cloned()) {
+            g.set_views(ModelRc::new(VecModel::from(views)));
+        }
+    });
 }
 
 /// What a screen or dialog gets to write and move between routes; `None`

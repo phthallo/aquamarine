@@ -117,6 +117,8 @@ export global WorkspaceState {
     callback day(pane: int, day: int);
     callback month(pane: int, delta: int);
     callback action(pane: int);
+    // A pane's size class, for its extension widget.
+    callback tile-sized(pane: int, size: TileSize);
 }
 
 // The edges of a pane, and its middle when it holds widgets, as drop
@@ -297,6 +299,18 @@ component Pane inherits KitRegion {
     in property <PaneView> pane;
     in property <bool> narrow;
     region: Region.main;
+    property <int> pane-id: root.pane.id;
+    property <TileSize> tile-size: tile.size;
+
+    init => {
+        WorkspaceState.tile-sized(root.pane.id, tile.size);
+    }
+    changed pane-id => {
+        WorkspaceState.tile-sized(root.pane.id, root.tile-size);
+    }
+    changed tile-size => {
+        WorkspaceState.tile-sized(root.pane.id, root.tile-size);
+    }
 
     Rectangle {
         border-width: 1px;

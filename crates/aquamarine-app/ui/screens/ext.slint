@@ -1,0 +1,66 @@
+// An extension's view (`ext/<extension>/<view>/<path>`): the kit tree its
+// render returned, drawn by the kit's extension renderer
+// (docs/behaviour/extensions/extension-views-and-widgets.md).
+// `aquamarine_app::extensions` fills ExtScreenState.
+
+import { Tile, TileSize, ExtensionView, EmptyState, LoadingRow } from "@kit/kit.slint";
+
+export global ExtScreenState {
+    // The renderer's view number, or -1 before the first tree arrives.
+    in property <int> view: -1;
+    in property <string> label;
+    // Why nothing shows, such as the extension not running.
+    in property <string> problem;
+
+    // The view's size class; the view draws again when it changes.
+    callback sized(size: TileSize);
+}
+
+export component Screen {
+    property <bool> narrow: root.width < 640px;
+    property <length> gutter: root.narrow ? 16px : 24px;
+    property <TileSize> size: tile.size;
+
+    init => {
+        ExtScreenState.sized(tile.size);
+    }
+    changed size => {
+        ExtScreenState.sized(root.size);
+    }
+
+    tile := Tile {
+        width: 100%;
+        height: 100%;
+
+        if ExtScreenState.problem != "": EmptyState {
+            width: 100%;
+            height: 100%;
+            text: ExtScreenState.problem;
+        }
+
+        if ExtScreenState.problem == "" && ExtScreenState.view < 0: VerticalLayout {
+            width: 100%;
+            height: 100%;
+            padding: root.gutter;
+            alignment: start;
+            LoadingRow { }
+        }
+
+        if ExtScreenState.problem == "" && ExtScreenState.view >= 0: Flickable {
+            width: 100%;
+            height: 100%;
+            content-height: max(self.height, body.preferred-height);
+
+            body := VerticalLayout {
+                width: parent.width;
+                padding: root.gutter;
+                alignment: start;
+
+                ExtensionView {
+                    view: ExtScreenState.view;
+                    label: ExtScreenState.label;
+                }
+            }
+        }
+    }
+}

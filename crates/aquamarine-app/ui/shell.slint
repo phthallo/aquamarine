@@ -5,7 +5,7 @@
 import { Theme, Region, IconName, ButtonVariant, NoticeKind, ControlSize } from "@aquamarine_kit";
 import {
     KitRegion, ShortcutScope, Button, IconButton, NavItem, Resizer, SidebarHeading, EmptyState, Notice,
-    Drawer, StaticText,
+    Drawer, StaticText, Toast, ToastKind,
 } from "@kit/kit.slint";
 import { ScreenHost } from "@screens";
 import { PageTreePanel, PageTreeOverlays } from "sidebar/page_tree.slint";
@@ -28,6 +28,8 @@ export global ShellState {
     in property <int> drawer-scope;
     in property <string> workspace;
     in property <[NavEntry]> nav;
+    // The views of the running extensions, under the app's entries.
+    in property <[NavEntry]> views;
     // The nav entry of the current route, such as "tasks" for tasks/list.
     in property <string> current;
     // The file name in ui/screens of the current route's screen.
@@ -50,6 +52,11 @@ export global ShellState {
     // Raised by Rust to close the drawer from a shortcut; the shell reacts
     // to each change.
     in property <int> drawer-close-requests;
+    // A toast over every screen, such as an extension's; shown on each
+    // change of note-requests.
+    in property <string> note;
+    in property <ToastKind> note-kind;
+    in property <int> note-requests;
 
     callback go(route: string);
     callback sync-now();
@@ -124,6 +131,15 @@ component Sidebar inherits KitRegion {
                 activated => {
                     root.picked();
                     ShellState.go("page/daily");
+                }
+            }
+            for entry in ShellState.views: NavItem {
+                label: entry.label;
+                icon: entry.icon;
+                current: ShellState.current == entry.route;
+                activated => {
+                    root.picked();
+                    ShellState.go(entry.route);
                 }
             }
         }
@@ -364,5 +380,17 @@ export component Shell {
     PageTreeOverlays {
         width: root.width;
         height: root.height;
+    }
+
+    toast := Toast {
+        width: 100%;
+        height: 100%;
+        message: ShellState.note;
+        kind: ShellState.note-kind;
+    }
+
+    property <int> note-requests: ShellState.note-requests;
+    changed note-requests => {
+        toast.show();
     }
 }

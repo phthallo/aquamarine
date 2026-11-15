@@ -36,6 +36,11 @@ pub(crate) enum Action {
     /// Starts a focus session, or stops the running one.
     Focus,
     AskAi,
+    /// A running extension's command.
+    Command {
+        extension: String,
+        id: String,
+    },
 }
 
 #[derive(Clone)]
@@ -133,6 +138,7 @@ fn run(state: &Rc<AppState>, action: Action) {
         Action::Capture => shell::open_capture(state),
         Action::Notifications => notifications::open(state),
         Action::AskAi => shell::ask_ai(state, false),
+        Action::Command { extension, id } => crate::extensions::run_command(state, &extension, &id),
         Action::Focus => {
             let Some(cx) = shell::context(state) else {
                 return;
@@ -232,6 +238,17 @@ fn commands(state: &Rc<AppState>) -> Vec<Row> {
                 .keys("ai.ask")
                 .aliases(&["assistant"]),
         );
+    }
+    for (route, name, icon) in crate::extensions::views(state) {
+        rows.push(Row::new(name, "Go", icon, Action::Go(Route::parse(&route))));
+    }
+    for (extension, id, name) in crate::extensions::commands(state) {
+        rows.push(Row::new(
+            name,
+            "Do",
+            IconName::ArrowRight,
+            Action::Command { extension, id },
+        ));
     }
     rows
 }

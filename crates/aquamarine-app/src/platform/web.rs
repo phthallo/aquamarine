@@ -848,7 +848,10 @@ pub(crate) mod extensions {
     use std::path::PathBuf;
     use std::rc::Rc;
 
-    use crate::{AppState, AppWindow};
+    use aquamarine_kit::IconName;
+
+    use crate::route::Route;
+    use crate::{AppState, AppWindow, TileSize};
 
     pub(crate) const PREFIX: &str = "ext:";
 
@@ -879,6 +882,7 @@ pub(crate) mod extensions {
         _pane: u64,
         _kind: &str,
         _open: Option<&str>,
+        _tile: TileSize,
     ) -> Result<Option<i32>, &'static str> {
         Err("Extensions are not available on the web.")
     }
@@ -886,6 +890,31 @@ pub(crate) mod extensions {
     pub(crate) fn keep(_state: &AppState, _panes: &[u64]) {}
 
     pub(crate) fn redraw(_state: &AppState) {}
+
+    pub(crate) fn navigated(_state: &AppState, _route: &Route) {}
+
+    pub(crate) fn views(_state: &AppState) -> Vec<(String, String, IconName)> {
+        Vec::new()
+    }
+
+    pub(crate) fn commands(_state: &AppState) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+
+    pub(crate) fn run_command(_state: &Rc<AppState>, _id: &str, _command: &str) {}
+
+    /// `None`: the ext screen says extensions are not available.
+    pub(crate) fn app() -> Option<Rc<AppState>> {
+        None
+    }
+
+    pub(crate) fn open_view(_state: &AppState, _rest: &str) -> u64 {
+        0
+    }
+
+    pub(crate) fn close_view(_state: &AppState, _serial: u64) {}
+
+    pub(crate) fn view_sized(_state: &AppState, _tile: TileSize) {}
 
     pub(crate) fn sign_out(_state: &AppState) -> impl Future<Output = ()> + 'static {
         async {}

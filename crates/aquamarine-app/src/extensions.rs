@@ -1,10 +1,11 @@
 //! Installed extensions: started from the data folder when a workspace
-//! opens, answering their `aquamarine.*` calls from the store, and shown in
-//! panes as `ext:<extension>:<widget>` widgets through the kit's extension
-//! renderer.
+//! opens, answering their `aquamarine.*` calls from the store, and shown
+//! through the kit's extension renderer, in panes as
+//! `ext:<extension>:<widget>` widgets and on the ext screen as
+//! `ext/<extension>/<view>/<path>` routes.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -12,25 +13,25 @@ use std::time::Instant;
 
 use aquamarine_core::crypto;
 use aquamarine_core::store::{Encryption, Keys, Method, uuid};
-use aquamarine_ext::{Bundle, Call, Error, Extension, Host, Size, View, WidgetContext};
+use aquamarine_ext::{
+    Bundle, Call, Error, Extension, Host, Notice, Outcome, Size, View, WidgetContext,
+};
+use aquamarine_kit::IconName;
 use aquamarine_kit::extension::{Event, ExtensionHost, Node};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use slint::ComponentHandle;
 use zeroize::Zeroizing;
 
 use crate::keychain::Keychain;
 use crate::route::Route;
-use crate::{AppState, AppStore, AppWindow};
+use crate::{AppState, AppStore, AppWindow, ExtScreenState, TileSize, ToastKind};
 
 /// The widget kind prefix of an extension's widgets.
 pub(crate) const PREFIX: &str = "ext:";
-
-/// Panes do not report their tile size to Rust yet, so widgets draw for
-/// the medium size.
-const SIZE: Size = Size::Medium;
 
 thread_local! {
     /// The app the extensions' threads reach through the event loop.
@@ -40,12 +41,20 @@ thread_local! {
 pub(crate) struct Extensions {
     pub(crate) dir: PathBuf,
     running: RefCell<Vec<Extension>>,
+    /// The running extensions whose code has finished loading.
+    loaded: RefCell<HashSet<String>>,
     /// Extension id to why it did not start, since the last start.
     failed: RefCell<HashMap<String, String>>,
     renderer: RefCell<Option<ExtensionHost>>,
     /// Per pane: what its extension widget was last asked to draw, and the
     /// renderer's view number once it has drawn.
     panes: RefCell<HashMap<u64, Drawn>>,
+    /// The view the ext screen shows.
+    page: RefCell<Option<Page>>,
+    /// The ext screen's size class, as last measured.
+    page_size: Cell<Size>,
+    /// How many times the ext screen opened.
+    openings: Cell<u64>,
     later: Later,
     /// Taken by [`connect`], which runs what [`Later`] sends.
     jobs: RefCell<Option<UnboundedReceiver<Job>>>,
@@ -67,7 +76,21 @@ impl Later {
 
 struct Drawn {
     key: String,
+    size: Size,
     view: Option<i32>,
+}
+
+struct Page {
+    /// Tells this opening of the screen from later ones.
+    serial: u64,
+    extension: String,
+    view: String,
+    /// The part of the route after the view.
+    path: String,
+    /// Counts the draw requests, so only the latest answer shows.
+    asked: u64,
+    /// The renderer's view number once it has drawn.
+    drawn: Option<i32>,
 }
 
 impl Extensions {
@@ -76,9 +99,13 @@ impl Extensions {
         Extensions {
             dir,
             running: RefCell::default(),
+            loaded: RefCell::default(),
             failed: RefCell::default(),
             renderer: RefCell::default(),
             panes: RefCell::default(),
+            page: RefCell::default(),
+            page_size: Cell::new(Size::Full),
+            openings: Cell::new(0),
             later: Later(later),
             jobs: RefCell::new(Some(jobs)),
         }
@@ -200,11 +227,18 @@ pub(crate) fn stop(state: &AppState) {
     for extension in state.extensions.running.borrow_mut().drain(..) {
         extension.stop();
     }
+    state.extensions.loaded.borrow_mut().clear();
     let renderer = state.extensions.renderer.borrow();
     for (_, drawn) in state.extensions.panes.borrow_mut().drain() {
         if let (Some(renderer), Some(view)) = (renderer.as_ref(), drawn.view) {
             renderer.remove(view);
         }
+    }
+    if let Some(page) = state.extensions.page.borrow_mut().as_mut()
+        && let (Some(renderer), Some(view)) = (renderer.as_ref(), page.drawn.take())
+    {
+        renderer.remove(view);
+        screen(state, |g| g.set_view(-1));
     }
 }
 
@@ -228,18 +262,34 @@ pub(crate) fn run(state: &AppState, bundle: Bundle) {
             let loaded = id.clone();
             extension.loaded(move |result| {
                 later.run(move |state| {
-                    if let Err(e) = result {
-                        eprintln!("aquamarine: the extension {loaded} failed to start: {e}");
-                        state
-                            .extensions
-                            .failed
-                            .borrow_mut()
-                            .insert(loaded, e.to_string());
+                    let running = state.extensions.find(&loaded).is_some();
+                    match result {
+                        Err(e) => {
+                            eprintln!("aquamarine: the extension {loaded} failed to start: {e}");
+                            state
+                                .extensions
+                                .failed
+                                .borrow_mut()
+                                .insert(loaded.clone(), e.to_string());
+                        }
+                        Ok(()) if running => {
+                            state.extensions.loaded.borrow_mut().insert(loaded.clone());
+                        }
+                        Ok(()) => {}
+                    }
+                    if showing(state, &loaded) {
+                        draw_view(state);
                     }
                     crate::workspace::extensions_changed(state);
                 });
             });
             state.extensions.running.borrow_mut().push(extension);
+            if showing(state, &id) {
+                screen(state, |g| {
+                    g.set_problem("".into());
+                    g.set_view(-1);
+                });
+            }
         }
         Err(e) => {
             eprintln!("aquamarine: the extension {id} did not start: {e}");
@@ -255,6 +305,7 @@ pub(crate) fn run(state: &AppState, bundle: Bundle) {
 /// Stops `id` if it runs; its widgets show it is not running.
 pub(crate) fn halt(state: &AppState, id: &str) {
     state.extensions.failed.borrow_mut().remove(id);
+    state.extensions.loaded.borrow_mut().remove(id);
     state.extensions.running.borrow_mut().retain(|e| {
         let keep = e.manifest().id != id;
         if !keep {
@@ -262,6 +313,9 @@ pub(crate) fn halt(state: &AppState, id: &str) {
         }
         keep
     });
+    if showing(state, id) {
+        draw_view(state);
+    }
 }
 
 /// Removes the extension's registration and its tools from the server,
@@ -350,27 +404,40 @@ pub(crate) fn widget_name(state: &AppState, kind: &str) -> Option<String> {
         .map(|w| w.name)
 }
 
+fn size(tile: TileSize) -> Size {
+    match tile {
+        TileSize::Compact => Size::Compact,
+        TileSize::Medium => Size::Medium,
+        _ => Size::Full,
+    }
+}
+
 /// The renderer's view number for pane `pane`'s extension widget `kind`, or
 /// `None` until it has drawn. Asks the extension to draw again when the
-/// widget or the open page changed, or after `redraw`.
+/// widget, the open page or the pane's size class changed, or after
+/// `redraw`.
 pub(crate) fn widget_view(
     state: &AppState,
     pane: u64,
     kind: &str,
     open: Option<&str>,
+    tile: TileSize,
 ) -> Result<Option<i32>, &'static str> {
     let not_running = "This widget's extension is not running.";
     let (id, widget) = split(kind).ok_or(not_running)?;
     let extension = state.extensions.find(id).ok_or(not_running)?;
-    let key = format!("{kind}|{}", open.unwrap_or(""));
+    let size = size(tile);
+    let key = format!("{kind}|{}|{size:?}", open.unwrap_or(""));
     let mut panes = state.extensions.panes.borrow_mut();
     let drawn = panes.entry(pane).or_insert(Drawn {
         key: String::new(),
+        size,
         view: None,
     });
     if drawn.key != key {
         drawn.key = key.clone();
-        let context = widget_context(state, open);
+        drawn.size = size;
+        let context = widget_context(state, open, size);
         let name = widget.to_string();
         let later = state.extensions.later.clone();
         extension.render_widget(widget, &context, move |tree| {
@@ -393,17 +460,34 @@ pub(crate) fn keep(state: &AppState, panes: &[u64]) {
     });
 }
 
-/// Every extension widget draws again on its next layout.
+/// Every extension widget draws again on its next layout, and the shown
+/// view now.
 pub(crate) fn redraw(state: &AppState) {
     for drawn in state.extensions.panes.borrow_mut().values_mut() {
         drawn.key.clear();
     }
     for extension in state.extensions.running.borrow().iter() {
-        extension.notify(&aquamarine_ext::Notice::Changed);
+        extension.notify(&Notice::Changed);
+    }
+    draw_view(state);
+}
+
+/// The main view moved to `route`: extensions with `read:workspace` hear
+/// of it.
+pub(crate) fn navigated(state: &AppState, route: &Route) {
+    let view = View {
+        route: route.path(),
+        page_id: match route {
+            Route::Page(id) => Some(id.clone()),
+            _ => None,
+        },
+    };
+    for extension in state.extensions.running.borrow().iter() {
+        extension.notify(&Notice::View(view.clone()));
     }
 }
 
-fn widget_context(state: &AppState, open: Option<&str>) -> WidgetContext {
+fn widget_context(state: &AppState, open: Option<&str>, size: Size) -> WidgetContext {
     let note = open
         .and_then(|id| state.store()?.page(id))
         .filter(|p| !p.locked())
@@ -414,15 +498,20 @@ fn widget_context(state: &AppState, open: Option<&str>) -> WidgetContext {
             page_id: open.map(str::to_string),
         },
         note,
-        size: SIZE,
+        size,
     }
 }
 
-fn show(state: &Rc<AppState>, pane: u64, key: &str, widget: &str, tree: Result<Node, Error>) {
-    let tree = tree.unwrap_or_else(|e| {
+/// The tree, or a notice of why the render failed.
+fn or_notice(tree: Result<Node, Error>) -> Node {
+    tree.unwrap_or_else(|e| {
         let text = json!({ "notice": { "kind": "error", "text": e.to_string() } });
         Node::from_value(&text).unwrap_or_else(|_| fallback())
-    });
+    })
+}
+
+fn show(state: &Rc<AppState>, pane: u64, key: &str, widget: &str, tree: Result<Node, Error>) {
+    let tree = or_notice(tree);
     {
         let renderer = state.extensions.renderer.borrow();
         let Some(renderer) = renderer.as_ref() else {
@@ -452,8 +541,7 @@ fn show(state: &Rc<AppState>, pane: u64, key: &str, widget: &str, tree: Result<N
 }
 
 fn fallback() -> Node {
-    Node::from_json(r#"{ "text": { "text": "This widget could not be shown." } }"#)
-        .expect("a valid tree")
+    Node::from_json(r#"{ "text": { "text": "This could not be shown." } }"#).expect("a valid tree")
 }
 
 fn used(state: &Rc<AppState>, pane: u64, kind: &str, widget: &str, event: &Event) {
@@ -461,17 +549,278 @@ fn used(state: &Rc<AppState>, pane: u64, kind: &str, widget: &str, event: &Event
     let Some(extension) = state.extensions.find(id) else {
         return;
     };
+    let size = state
+        .extensions
+        .panes
+        .borrow()
+        .get(&pane)
+        .map_or(Size::Full, |d| d.size);
     let later = state.extensions.later.clone();
-    extension.widget_event(widget, event, SIZE, move |result| {
-        later.run(move |state| {
-            if let Err(e) = result {
-                eprintln!("aquamarine: an extension's action failed: {e}");
-            }
-            if let Some(drawn) = state.extensions.panes.borrow_mut().get_mut(&pane) {
-                drawn.key.clear();
-            }
-            crate::workspace::extensions_changed(state);
+    let id = id.to_string();
+    extension.widget_event(widget, event, size, move |result| {
+        later.run(move |state| finish(state, &id, None, result));
+    });
+}
+
+/// After an action or command of extension `id`: shows its toast, goes
+/// where it said and draws its widgets and view again. A `go` from a view
+/// is a path of that view; from a widget or command, of the extension's
+/// first view.
+fn finish(state: &Rc<AppState>, id: &str, view: Option<&str>, result: Result<Outcome, Error>) {
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            eprintln!("aquamarine: the extension {id}'s action failed: {e}");
+            crate::shell::toast(state, &e.to_string(), ToastKind::Error);
+            Outcome::default()
+        }
+    };
+    let prefix = format!("{PREFIX}{id}:");
+    for drawn in state.extensions.panes.borrow_mut().values_mut() {
+        if drawn.key.starts_with(&prefix) {
+            drawn.key.clear();
+        }
+    }
+    let view = view.map(str::to_string).or_else(|| {
+        let extension = state.extensions.find(id)?;
+        extension
+            .registrations()
+            .views
+            .first()
+            .map(|v| v.id.clone())
+    });
+    match (outcome.go, view) {
+        (Some(go), Some(view)) => {
+            let path = go.trim_matches('/');
+            let rest = if path.is_empty() {
+                format!("{id}/{view}")
+            } else {
+                format!("{id}/{view}/{path}")
+            };
+            crate::shell::navigate(state, Route::Extension(rest));
+        }
+        _ if showing(state, id) => draw_view(state),
+        _ => {}
+    }
+    if let Some(text) = outcome.toast {
+        crate::shell::toast(state, &text, ToastKind::Info);
+    }
+    crate::workspace::extensions_changed(state);
+}
+
+/// The ext screen shows a view of extension `id`.
+fn showing(state: &AppState, id: &str) -> bool {
+    state
+        .extensions
+        .page
+        .borrow()
+        .as_ref()
+        .is_some_and(|p| p.extension == id)
+}
+
+fn screen(state: &AppState, f: impl FnOnce(&ExtScreenState)) {
+    if let Some(window) = state.window.upgrade() {
+        f(&window.global::<ExtScreenState>());
+    }
+}
+
+/// The views of the running extensions, as routes, names and icons.
+pub(crate) fn views(state: &AppState) -> Vec<(String, String, IconName)> {
+    state
+        .extensions
+        .running
+        .borrow()
+        .iter()
+        .flat_map(|e| {
+            let id = e.manifest().id.clone();
+            e.registrations().views.into_iter().map(move |v| {
+                // The kit has no glyphs for most view icons yet.
+                let icon = match v.icon.as_str() {
+                    "box" => IconName::Folder,
+                    _ => IconName::File,
+                };
+                (format!("ext/{id}/{}", v.id), v.name, icon)
+            })
+        })
+        .collect()
+}
+
+/// The commands of the running extensions, as extension ids, command ids
+/// and names.
+pub(crate) fn commands(state: &AppState) -> Vec<(String, String, String)> {
+    state
+        .extensions
+        .running
+        .borrow()
+        .iter()
+        .flat_map(|e| {
+            let id = e.manifest().id.clone();
+            e.registrations()
+                .commands
+                .into_iter()
+                .map(move |c| (id.clone(), c.id, c.name))
+        })
+        .collect()
+}
+
+/// Runs command `command` of extension `id`, chosen in the palette.
+pub(crate) fn run_command(state: &Rc<AppState>, id: &str, command: &str) {
+    let Some(extension) = state.extensions.find(id) else {
+        return;
+    };
+    let later = state.extensions.later.clone();
+    let id = id.to_string();
+    extension.run_command(command, move |result| {
+        later.run(move |state| finish(state, &id, None, result));
+    });
+}
+
+/// Shows the view `<extension>/<view>/<path>`; answers the opening's
+/// serial for `close_view`.
+pub(crate) fn open_view(state: &AppState, rest: &str) -> u64 {
+    let mut parts = rest.splitn(3, '/');
+    let mut part = || parts.next().unwrap_or("").to_string();
+    let serial = state.extensions.openings.get() + 1;
+    state.extensions.openings.set(serial);
+    let page = Page {
+        serial,
+        extension: part(),
+        view: part(),
+        path: part(),
+        asked: 0,
+        drawn: None,
+    };
+    let open = state.extensions.page.borrow().as_ref().map(|p| p.serial);
+    if let Some(open) = open {
+        close_view(state, open);
+    }
+    *state.extensions.page.borrow_mut() = Some(page);
+    screen(state, |g| {
+        g.set_problem("".into());
+        g.set_label("".into());
+    });
+    draw_view(state);
+    serial
+}
+
+/// The ext screen of opening `serial` closed. The next route's screen
+/// opens before the last one closes, so a later opening is left alone.
+pub(crate) fn close_view(state: &AppState, serial: u64) {
+    let mut page = state.extensions.page.borrow_mut();
+    if page.as_ref().is_none_or(|p| p.serial != serial) {
+        return;
+    }
+    let drawn = page.take().and_then(|p| p.drawn);
+    drop(page);
+    if let (Some(view), Some(renderer)) = (drawn, state.extensions.renderer.borrow().as_ref()) {
+        renderer.remove(view);
+    }
+    screen(state, |g| g.set_view(-1));
+}
+
+/// The ext screen measured its size class; the view draws again for a new
+/// one.
+pub(crate) fn view_sized(state: &AppState, tile: TileSize) {
+    if state.extensions.page_size.replace(size(tile)) != size(tile) {
+        draw_view(state);
+    }
+}
+
+/// Asks the shown view's extension to render it, or says why it cannot.
+fn draw_view(state: &AppState) {
+    let mut page = state.extensions.page.borrow_mut();
+    let Some(page) = page.as_mut() else { return };
+    let id = page.extension.as_str();
+    let failed = state.extensions.failed.borrow().get(id).cloned();
+    let extension = state.extensions.find(id);
+    let problem = match (&extension, failed) {
+        (_, Some(e)) => Some(format!("This view's extension did not start: {e}")),
+        (None, None) => Some("This view's extension is not running.".to_string()),
+        (Some(_), None) => None,
+    };
+    if let Some(problem) = problem {
+        screen(state, |g| g.set_problem(problem.into()));
+        return;
+    }
+    let Some(extension) = extension else { return };
+    if !state.extensions.loaded.borrow().contains(id) {
+        screen(state, |g| g.set_problem("".into()));
+        return;
+    }
+    let registrations = extension.registrations();
+    let Some(registered) = registrations.views.iter().find(|v| v.id == page.view) else {
+        screen(state, |g| {
+            g.set_problem("This extension has no such view.".into());
         });
+        return;
+    };
+    let name = registered.name.clone();
+    screen(state, |g| {
+        g.set_problem("".into());
+        g.set_label(name.as_str().into());
+    });
+    if let Some(window) = state.window.upgrade() {
+        window
+            .global::<crate::ShellState>()
+            .set_title(name.as_str().into());
+    }
+    page.asked += 1;
+    let (serial, asked) = (page.serial, page.asked);
+    let later = state.extensions.later.clone();
+    let size = state.extensions.page_size.get();
+    extension.render_view(&page.view, &page.path, size, move |tree| {
+        later.run(move |state| view_drawn(state, serial, asked, tree));
+    });
+}
+
+fn view_drawn(state: &Rc<AppState>, serial: u64, asked: u64, tree: Result<Node, Error>) {
+    let tree = or_notice(tree);
+    let renderer = state.extensions.renderer.borrow();
+    let Some(renderer) = renderer.as_ref() else {
+        return;
+    };
+    let mut page = state.extensions.page.borrow_mut();
+    // A newer request, or the screen closed.
+    let Some(page) = page
+        .as_mut()
+        .filter(|p| p.serial == serial && p.asked == asked)
+    else {
+        return;
+    };
+    let view = match page.drawn {
+        Some(view) => {
+            renderer.replace(view, &tree);
+            view
+        }
+        None => {
+            let later = state.extensions.later.clone();
+            let view = renderer.show(&tree, move |event| {
+                later.run(move |state| view_used(state, serial, &event));
+            });
+            page.drawn = Some(view);
+            view
+        }
+    };
+    screen(state, |g| g.set_view(view));
+}
+
+/// A person used the shown view's tree; `serial` is the page it was drawn
+/// for.
+fn view_used(state: &Rc<AppState>, serial: u64, event: &Event) {
+    let (id, view, path) = {
+        let page = state.extensions.page.borrow();
+        let Some(page) = page.as_ref().filter(|p| p.serial == serial) else {
+            return;
+        };
+        (page.extension.clone(), page.view.clone(), page.path.clone())
+    };
+    let Some(extension) = state.extensions.find(&id) else {
+        return;
+    };
+    let later = state.extensions.later.clone();
+    let shown = view.clone();
+    extension.view_event(&view, &path, event, move |result| {
+        later.run(move |state| finish(state, &id, Some(&shown), result));
     });
 }
 
@@ -1051,256 +1400,4 @@ fn local(state: &Rc<AppState>, store: &AppStore, call: &Call) -> Result<Value, S
 
 fn to_json(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
-}
-
-/// The community extensions run in the real runtime with this host, signed
-/// in against a fake server.
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::path::PathBuf;
-    use std::rc::Rc;
-    use std::sync::{Arc, mpsc};
-    use std::time::{Duration, Instant};
-
-    use aquamarine_core::store::{Method, Request, Response, Unreachable};
-    use aquamarine_kit::extension::Event;
-    use serde_json::{Value, json};
-
-    use crate::api::{Backend, Reply};
-    use crate::browser::Browser;
-    use crate::keychain::{Keychain, MemoryKeychain};
-    use crate::picker::{Picked, PickedFile, Picker};
-    use crate::storage::Files;
-    use crate::{App, Config};
-
-    const SERVER: &str = "https://notes.test";
-    const PERSON: &str = "0b5c3a52-7d1e-4f0a-9c55-3f1d2e4a6b70";
-    const RECIPE: &str = "5e2f8c1a-3b4d-4e6f-8a9b-0c1d2e3f4a5b";
-
-    /// Answers the paths in `answers`; anything else, such as the shell's
-    /// sync, is unreachable.
-    struct Server {
-        answers: Vec<(Method, String, Value)>,
-        /// Each answered request's method, path and bearer token.
-        log: RefCell<Vec<(Method, String, String)>>,
-    }
-
-    impl Backend for Server {
-        fn send(&self, server: &str, request: Request) -> Reply {
-            let found = self
-                .answers
-                .iter()
-                .find(|(m, p, _)| *m == request.method && *p == request.path)
-                .filter(|_| server == SERVER);
-            let answer = match found {
-                Some((_, _, body)) => {
-                    self.log
-                        .borrow_mut()
-                        .push((request.method, request.path, request.token));
-                    Ok(Response {
-                        status: 200,
-                        body: body.to_string(),
-                    })
-                }
-                None => Err(Unreachable),
-            };
-            Box::pin(async move { answer })
-        }
-
-        fn get(&self, _url: &str) -> Reply {
-            Box::pin(async { Err(Unreachable) })
-        }
-    }
-
-    struct Nothing;
-
-    impl Browser for Nothing {
-        fn open(&self, _url: &str) -> Result<(), String> {
-            Ok(())
-        }
-    }
-
-    impl Picker for Nothing {
-        fn files(&self, _: &str, _: &[&str]) -> Picked<Result<Vec<PickedFile>, String>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-        fn folder(&self, _: &str) -> Picked<Option<PathBuf>> {
-            Box::pin(async { None })
-        }
-        fn save_bytes(
-            &self,
-            _: &str,
-            _: &str,
-            _: Vec<u8>,
-        ) -> Picked<Result<Option<String>, String>> {
-            Box::pin(async { Ok(None) })
-        }
-    }
-
-    struct Dir(PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// The app signed in to workspace "a1" with community extension `id`
-    /// installed and turned on with the token "ext-token-<id>".
-    fn running(
-        id: &str,
-        answers: Vec<(Method, String, Value)>,
-    ) -> (Dir, Rc<Server>, aquamarine_kit_render::Live<App>) {
-        let dir =
-            std::env::temp_dir().join(format!("aquamarine-ext-host-{id}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let dir = Dir(dir);
-        let community = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../community");
-        let folder = dir.0.join("extensions").join(id);
-        std::fs::create_dir_all(&folder).unwrap();
-        for file in ["manifest.json", "main.js"] {
-            std::fs::copy(community.join(id).join(file), folder.join(file)).unwrap();
-        }
-        let manifest: Value =
-            serde_json::from_str(&std::fs::read_to_string(folder.join("manifest.json")).unwrap())
-                .unwrap();
-        let files = Files::new(&dir.0);
-        let server_file = json!({ "address": SERVER, "github": false, "email": true });
-        files.set("server", &server_file.to_string()).unwrap();
-        let grants = json!({ id: { "session": "s1", "scopes": manifest["scopes"] } });
-        files
-            .set("extensions_enabled_a1", &grants.to_string())
-            .unwrap();
-        let keychain = MemoryKeychain::default();
-        let session = json!({ "token": "device-token", "account": "a1" });
-        keychain.set("session", &session.to_string()).unwrap();
-        keychain
-            .set(&super::token_slot("a1", id), &format!("ext-token-{id}"))
-            .unwrap();
-        let server = Rc::new(Server {
-            answers,
-            log: RefCell::default(),
-        });
-        let backend = server.clone();
-        let app = aquamarine_kit_render::live(|| {
-            App::new(Config {
-                data_dir: dir.0.clone(),
-                files,
-                backend,
-                keychain: Arc::new(keychain),
-                browser: Rc::new(Nothing),
-                picker: Rc::new(Nothing),
-                os: aquamarine_kit::shortcuts::Os::Linux,
-            })
-        })
-        .unwrap();
-        wait("the extension to load", || {
-            super::app()
-                .and_then(|state| state.extensions.find(id))
-                .is_some_and(|e| !e.registrations().views.is_empty())
-        });
-        (dir, server, app)
-    }
-
-    fn wait(what: &str, mut done: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !done() {
-            aquamarine_kit_render::run_pending().unwrap();
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    /// Waits for `rx` while the event loop answers the extension's calls.
-    fn answered<T>(rx: mpsc::Receiver<T>) -> T {
-        let mut answer = None;
-        wait("the extension", || {
-            answer = answer.take().or_else(|| rx.try_recv().ok());
-            answer.is_some()
-        });
-        answer.unwrap()
-    }
-
-    fn rendered(id: &str, view: &str, path: &str) -> String {
-        let extension = super::app().unwrap().extensions.find(id).unwrap();
-        let (tx, rx) = mpsc::channel();
-        extension.render_view(view, path, aquamarine_ext::Size::Medium, move |tree| {
-            let _ = tx.send(tree.map(|t| format!("{t:?}")).map_err(|e| e.to_string()));
-        });
-        answered(rx).unwrap()
-    }
-
-    fn path(method: Method, path: &str) -> (Method, String) {
-        (method, path.to_string())
-    }
-
-    #[test]
-    fn people_saves_a_person_and_reads_their_calendar_with_its_own_token() {
-        let created = json!({
-            "id": PERSON, "extension_id": "people", "collection": "people",
-            "created_at": "2026-11-14T09:00:00Z", "updated_at": "2026-11-14T09:00:00Z",
-            "data": { "name": "Ada" },
-        });
-        let events = format!("/calendar_events?extension_id=people&record_id={PERSON}");
-        let (_dir, server, _app) = running(
-            "people",
-            vec![
-                (
-                    Method::Get,
-                    "/extensions/people/records/people".into(),
-                    json!([]),
-                ),
-                (
-                    Method::Post,
-                    "/extensions/people/records/people".into(),
-                    created,
-                ),
-                (Method::Get, events.clone(), json!([])),
-            ],
-        );
-        rendered("people", "people", "new");
-
-        let extension = super::app().unwrap().extensions.find("people").unwrap();
-        let save = Event {
-            node: "/form".into(),
-            action: "save".into(),
-            value: json!({ "full_name": "Ada" }).to_string(),
-        };
-        let (tx, rx) = mpsc::channel();
-        extension.view_event("people", "new", &save, move |outcome| {
-            let _ = tx.send(outcome.map(|o| o.go).map_err(|e| e.to_string()));
-        });
-        assert_eq!(answered(rx).unwrap().as_deref(), Some(PERSON));
-
-        let log = server.log.borrow();
-        let sent: Vec<(Method, String)> = log.iter().map(|(m, p, _)| (*m, p.clone())).collect();
-        assert!(sent.contains(&path(Method::Post, "/extensions/people/records/people")));
-        assert!(sent.contains(&path(Method::Get, &events)));
-        assert!(
-            log.iter().all(|(_, _, token)| token == "ext-token-people"),
-            "every call carries the extension's token, not the app's session"
-        );
-    }
-
-    #[test]
-    fn recipes_lists_its_records() {
-        let soup = json!({
-            "id": RECIPE, "extension_id": "recipes", "collection": "recipes",
-            "created_at": "2026-11-14T09:00:00Z", "updated_at": "2026-11-14T09:00:00Z",
-            "data": { "name": "Tomato soup", "steps": [{ "instruction": "Simmer" }] },
-        });
-        let (_dir, server, _app) = running(
-            "recipes",
-            vec![(
-                Method::Get,
-                "/extensions/recipes/records/recipes".into(),
-                json!([soup]),
-            )],
-        );
-        assert!(rendered("recipes", "recipes", "").contains("Tomato soup"));
-        assert!(server.log.borrow().iter().any(|(m, p, t)| *m == Method::Get
-            && p == "/extensions/recipes/records/recipes"
-            && t == "ext-token-recipes"));
-    }
 }

@@ -5,6 +5,7 @@ mod common;
 mod ai_bar;
 mod app;
 mod calendar;
+mod extension_views;
 mod fields;
 mod focus;
 mod models;

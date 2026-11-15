@@ -395,13 +395,17 @@ impl Extension {
     }
 
     /// Runs command `id`, which the person chose.
-    pub fn run_command(&self, id: &str, done: impl FnOnce(Result<(), Error>) + Send + 'static) {
+    pub fn run_command(
+        &self,
+        id: &str,
+        done: impl FnOnce(Result<Outcome, Error>) + Send + 'static,
+    ) {
         self.send(
             "command",
             json!({ "id": id }),
             COMMAND_TIME,
             true,
-            move |r| done(r.map(|_| ())),
+            move |r| done(r.map(|json| outcome(&json))),
         );
     }
 

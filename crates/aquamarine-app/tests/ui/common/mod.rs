@@ -73,6 +73,8 @@ pub struct FakeServer {
     pub run: Option<Value>,
     /// Each call after the gate: method, path and body.
     pub log: RefCell<Vec<(Method, String, String)>>,
+    /// Each call after the gate: method, path and bearer token.
+    pub tokens: RefCell<Vec<(Method, String, String)>>,
     /// Status and body for a method and path, ahead of everything else.
     /// Several for one call answer in turn; the last repeats.
     pub answers: RefCell<Vec<(Method, String, u16, Value)>>,
@@ -345,6 +347,11 @@ impl Backend for FakeServer {
                         request.method,
                         request.path.clone(),
                         request.body.clone().unwrap_or_default(),
+                    ));
+                    self.tokens.borrow_mut().push((
+                        request.method,
+                        request.path.clone(),
+                        request.token.clone(),
                     ));
                     self.sync(&request)
                 }
