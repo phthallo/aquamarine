@@ -345,6 +345,27 @@ fn render_leaves_out_frontmatter_scripts_and_unsafe_urls() {
         "{html}"
     );
     assert!(html.contains("<b>ok</b>"), "{html}");
+
+    for (markdown, kept) in [
+        ("[Zq](https://example.org/x)", true),
+        ("[Zq](HTTP://example.org)", true),
+        ("[Zq](mailto:kim@example.org)", true),
+        ("[Zq](/p/beans#top)", true),
+        ("[Zq](notes/a:b)", true),
+        ("![Zq](data:image/png;base64,iVBO)", true),
+        ("[Zq](<java\tscript:alert(1)>)", false),
+        ("[Zq](&#106;avascript:alert(1))", false),
+        ("[Zq](<\u{1}vbscript:x>)", false),
+        ("[Zq](ftp://example.org)", false),
+        ("[Zq](data:image/png;base64,iVBO)", false),
+        ("![Zq](data:image/svg+xml,%3Csvg%3E)", false),
+        ("![Zq](javascript:alert(1))", false),
+    ] {
+        let html = render_html(markdown, &RenderOptions::default());
+        let linked = html.contains("<a ") || html.contains("<img ");
+        assert_eq!(linked, kept, "{markdown} gave {html}");
+        assert!(html.contains("Zq"), "{markdown} lost its text: {html}");
+    }
 }
 
 #[test]

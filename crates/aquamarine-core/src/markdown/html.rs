@@ -35,7 +35,9 @@ impl Default for RenderOptions<'_> {
 
 /// HTML for a note, without its frontmatter. Comments are never part of it.
 /// Raw HTML is shown as text, except a few formatting tags without
-/// attributes and the muted spans the published view writes.
+/// attributes and the muted spans the published view writes. A link or image
+/// with an address other than http, https, mailto, a relative one or a raster
+/// data image is shown as its text.
 pub fn render_html(source: &str, opts: &RenderOptions<'_>) -> String {
     let body = &source[scan::frontmatter_len(source).unwrap_or(0)..];
     let (text, tokens) = settle(
@@ -52,6 +54,7 @@ pub fn render_html(source: &str, opts: &RenderOptions<'_>) -> String {
     let arena = Arena::new();
     let options = options();
     let root = parse_document(&arena, &text, &options);
+    unwrap_unsafe_urls(root);
     plain_tokens_where_no_html(root, &plain);
     let mut out = String::new();
     Formatter::format_document(root, &options, &mut out, Ctx { links })
@@ -97,6 +100,7 @@ fn token_html(token: &Token, opts: &RenderOptions<'_>) -> String {
                 push_escaped(&mut out, link.text());
                 out.push_str("</a>");
             }
+            LinkView::Href(href) if !safe_url(&href, false) => push_escaped(&mut out, link.text()),
             LinkView::Href(href) => {
                 out.push_str("<a href=\"");
                 escape_href(&mut out, &href, false).expect("writing to a String");
@@ -122,6 +126,61 @@ fn span(out: &mut String, class: &str, text: &str) {
 
 fn push_escaped(out: &mut String, text: &str) {
     escape(out, text).expect("writing to a String");
+}
+
+/// Links and images whose address [`safe_url`] refuses become their text.
+fn unwrap_unsafe_urls<'a>(root: &'a AstNode<'a>) {
+    let refused: Vec<&'a AstNode<'a>> = root
+        .descendants()
+        .filter(|node| match &node.data().value {
+            NodeValue::Link(link) => !safe_url(&link.url, false),
+            NodeValue::Image(image) => !safe_url(&image.url, true),
+            _ => false,
+        })
+        .collect();
+    for node in refused {
+        let children: Vec<_> = node.children().collect();
+        for child in children {
+            node.insert_before(child);
+        }
+        node.detach();
+    }
+}
+
+/// Whether a link or image address is kept: http, https and mailto, a
+/// reference, an address without a scheme, and for images a PNG, GIF, JPEG
+/// or WebP data URL. The scheme is read the way browsers read it: tabs and
+/// newlines dropped, leading spaces and control characters trimmed.
+fn safe_url(url: &str, image: bool) -> bool {
+    if reference(url).is_some() {
+        return true;
+    }
+    let cleaned: String = url
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+    let cleaned = cleaned.trim_start_matches(|c: char| c <= ' ');
+    let Some((scheme, _)) = cleaned.split_once(':') else {
+        return true;
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !is_scheme {
+        return true;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" | "mailto" => true,
+        "data" if image => ["png", "gif", "jpeg", "webp"].iter().any(|kind| {
+            lower
+                .strip_prefix("data:image/")
+                .and_then(|rest| rest.strip_prefix(kind))
+                .is_some_and(|rest| rest.starts_with([';', ',']))
+        }),
+        _ => false,
+    }
 }
 
 /// Code and image descriptions are written without the formatter, so a
