@@ -30,6 +30,11 @@ pub const CASES: &[Case] = &[
     case("ai/ask-refusals", ask_refusals),
     // Rails' test adapter never runs the job that calls the model.
     rust_only("ai/run-against-a-local-model", run_against_local_model),
+    rust_only("ai/instructions-and-memory", instructions_and_memory),
+    rust_only(
+        "ai/find-tools-loads-other-services",
+        find_tools_loads_other_services,
+    ),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -1152,6 +1157,213 @@ fn listen_with(
     }))
 }
 
+/// The run once it stops running, or as it is after 20 seconds.
+fn finished(ws: &Workspace, run: &str) -> Result<aquamarine_contract::Resp, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let shown = ws.get(&format!("/ai/runs/{run}"))?;
+        if shown.at("/status") != &json!("running") || std::time::Instant::now() > deadline {
+            return Ok(shown);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A model that replies at once.
+const REPLY: &[&str] = &[
+    r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#,
+];
+
+/// The settings answer the default instructions until the user saves their
+/// own, and a run's system prompt carries them and the "memory" note.
+fn instructions_and_memory(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_in_turn(3991, requests.clone(), stop.clone(), REPLY)?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let shown = ws.get("/ai/settings")?;
+        if !shown
+            .at("/ai_instructions")
+            .as_str()
+            .is_some_and(|s| s.starts_with("i have adhd and juggle many projects."))
+        {
+            return Err(format!(
+                "default instructions: {}",
+                shown.at("/ai_instructions")
+            ));
+        }
+        ws.patch(
+            "/ai/settings",
+            json!({ "ai_instructions": "x".repeat(10_001) }),
+        )?
+        .refused(
+            422,
+            "Ai instructions is too long (maximum is 10000 characters)",
+        )?;
+        let updated = ws.patch(
+            "/ai/settings",
+            json!({ "ai_instructions": "Answer in French." }),
+        )?;
+        env.expect(&updated, "ai_settings_update")?;
+        updated.same("/ai_instructions", json!("Answer in French."))?;
+        ws.get("/ai/settings")?
+            .same("/ai_instructions", json!("Answer in French."))?;
+
+        let remembered = format!("likes tea{}", "m".repeat(2_100));
+        ws.create("/pages", json!({ "title": "Memory", "body": remembered }))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3991/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Hi" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/status", json!("done"))?;
+        let requests = requests.lock().unwrap();
+        let first: Value = serde_json::from_str(&requests.first().ok_or("no request")?.body)
+            .map_err(|e| e.to_string())?;
+        let system = first["messages"][0]["content"].as_str().unwrap_or_default();
+        let kept: String = remembered.chars().take(2_000).collect();
+        if !system.contains("Answer in French.")
+            || !system.contains(&format!("<memory>\n{kept}\n</memory>"))
+        {
+            return Err(format!(
+                "system prompt: {}",
+                aquamarine_contract::excerpt(&first)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// The names of the tools in an OpenAI request.
+fn tool_names(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// Another service's tools are not sent until find_tools loads them; then
+/// they stay loaded for the rest of the run and for a reply in the same
+/// conversation.
+fn find_tools_loads_other_services(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let mcp_requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mcp = super::settings::listen_answering(mcp_requests, stop.clone(), MCP_ANSWER)?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let server = ws.create(
+            "/ai/servers",
+            json!({ "name": "Local tools", "url": "http://127.0.0.1:3989/mcp", "auth_kind": "header", "header_name": "X-Key", "header_value": "contract-key" }),
+        )?;
+        ws.post(&format!("/ai/servers/{server}/refresh"), json!({}))?
+            .same("/status", json!("ready"))?;
+        let prefix = format!("local_tools_{}__", &server[..4]);
+        let search = format!("{prefix}search");
+        let answers: Vec<&'static str> = vec![
+            format!(
+                r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":null,"tool_calls":[{{"id":"call_early","type":"function","function":{{"name":"{search}","arguments":"{{}}"}}}}]}},"finish_reason":"tool_calls"}}]}}"#
+            ),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_find","type":"function","function":{"name":"find_tools","arguments":"{\"query\":\"pages\"}"}}]},"finish_reason":"tool_calls"}]}"#.into(),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Found it."},"finish_reason":"stop"}]}"#.into(),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#.into(),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3992,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3992/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "Look it up" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        finished(&ws, &run)?.same("/reply", json!("Found it."))?;
+        let reply = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Thanks", "conversation_id": run }),
+        )?;
+        let reply = aquamarine_contract::id_of(&reply.body)?;
+        finished(&ws, &reply)?.same("/reply", json!("OK"))?;
+
+        let requests = requests.lock().unwrap();
+        let bodies: Vec<Value> = requests
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [early, finding, found, replied] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        let remote = |r: &Value| -> Vec<String> {
+            tool_names(r)
+                .into_iter()
+                .filter(|n| n.starts_with(&prefix))
+                .collect()
+        };
+        let system = early["messages"][0]["content"].as_str().unwrap_or_default();
+        if !tool_names(early).contains(&"find_tools".to_string())
+            || !remote(early).is_empty()
+            || !system.contains(&format!(
+                "- Local tools ({prefix}): 2 tools, including search, write"
+            ))
+        {
+            return Err(format!(
+                "first request: {}",
+                aquamarine_contract::excerpt(early)
+            ));
+        }
+        let refused = finding["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .cloned()
+            .unwrap_or_default();
+        if refused["content"]
+            != json!(format!(
+                "Error: {search} is not loaded. Load it with find_tools first."
+            ))
+            || !remote(finding).is_empty()
+        {
+            return Err(format!(
+                "second request: {}",
+                aquamarine_contract::excerpt(finding)
+            ));
+        }
+        if remote(found) != [search.clone()] || remote(replied) != [search.clone()] {
+            return Err(format!(
+                "after find_tools: {:?}, in the reply: {:?}",
+                remote(found),
+                remote(replied)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = mcp.join();
+    if let Some(model) = model {
+        let _ = model.join();
+    }
+    result
+}
+
 /// A model that reads the tasks and proposes one, then replies.
 const TURNS: &[&str] = &[
     r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_list","type":"function","function":{"name":"tasks_list","arguments":"{}"}},{"id":"call_make","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"Weed\",\"color\":\"red\"}"}}]},"finish_reason":"tool_calls"}]}"#,
@@ -1181,14 +1393,7 @@ fn run_against_local_model(env: &Env) -> Outcome {
         )?;
         started.status(202)?;
         let run = aquamarine_contract::id_of(&started.body)?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let finished = loop {
-            let shown = ws.get(&format!("/ai/runs/{run}"))?;
-            if shown.at("/status") != &json!("running") || std::time::Instant::now() > deadline {
-                break shown;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        };
+        let finished = finished(&ws, &run)?;
         finished.same("/status", json!("done"))?;
         finished.same("/reply", json!("Proposed a weeding task."))?;
         finished.same("/conversation_id", json!(run))?;
@@ -1206,9 +1411,12 @@ fn run_against_local_model(env: &Env) -> Outcome {
         }
         let first: Value = serde_json::from_str(&first.body).map_err(|e| e.to_string())?;
         let second: Value = serde_json::from_str(&second.body).map_err(|e| e.to_string())?;
+        let asked = first["messages"][1]["content"].as_str().unwrap_or_default();
         if first["messages"][0]["role"] != json!("system")
-            || first["messages"][1]["content"]
-                != json!("Add weeding\n\n<selection>\nthe beds\n</selection>")
+            || first["messages"][0]["content"]
+                .as_str()
+                .is_none_or(|s| s.contains("Now is"))
+            || !asked.starts_with("Add weeding\n\n<selection>\nthe beds\n</selection>\n\nNow is ")
             || first["tools"][0]["function"]["name"] != json!("ask_user")
         {
             return Err(format!(

@@ -497,6 +497,9 @@ pub struct AiSettings {
     pub providers: Vec<Provider>,
     pub servers: Vec<McpServer>,
     pub web_search: Option<WebSearch>,
+    /// Added to the assistant's system prompt; the default ones until the
+    /// user saves their own.
+    pub ai_instructions: String,
 }
 
 /// `PATCH /ai/settings`.
@@ -504,6 +507,8 @@ pub struct AiSettings {
 pub struct AiSettingsInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_instructions: Option<String>,
 }
 
 /// `POST /ask`: a question answered from the workspace's notes.

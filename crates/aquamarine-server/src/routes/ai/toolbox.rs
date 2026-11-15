@@ -17,6 +17,7 @@ use crate::routes::tasks::Ws;
 use crate::{ApiError, params, time};
 
 pub(super) const ASK: &str = "ask_user";
+pub(super) const FIND_TOOLS: &str = "find_tools";
 const WEB_SEARCH: &str = "web_search";
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
@@ -120,6 +121,7 @@ async fn extension_tools(
         .map(|t| t.name.to_string())
         .collect();
     taken.insert(ASK.into());
+    taken.insert(FIND_TOOLS.into());
     taken.insert(WEB_SEARCH.into());
     let mut tools = Vec::new();
     for declared in extension_tools::declared(conn, account).await? {
@@ -168,8 +170,59 @@ pub(super) struct Author {
     pub(super) preferences: Value,
 }
 
+/// `find_tools`: loads other services' tools for the rest of the run.
+fn find_definition() -> Value {
+    json!({
+        "name": FIND_TOOLS,
+        "description": "Search the tools of the user's other services (listed in the system prompt) by name and description. Matching tools can be called for the rest of the conversation.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Words to look for, such as a service name or an action" },
+            },
+            "required": ["query"],
+        },
+    })
+}
+
+/// Tools that `find_tools` answers at most per call.
+const FOUND_LIMIT: usize = 10;
+
+/// The tools of `remote` that best match `query`: every word of the query
+/// found in a tool's name or description counts once.
+fn matching<'a>(remote: &'a [Tool], query: &str) -> Vec<&'a Tool> {
+    let words: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut scored: Vec<(usize, &Tool)> = remote
+        .iter()
+        .filter_map(|tool| {
+            let text = format!(
+                "{} {}",
+                tool.name.replace(['_', '-'], " "),
+                tool.description
+            )
+            .to_lowercase();
+            let score = words.iter().filter(|w| text.contains(w.as_str())).count();
+            (score > 0).then_some((score, tool))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored
+        .into_iter()
+        .take(FOUND_LIMIT)
+        .map(|(_, t)| t)
+        .collect()
+}
+
 pub(super) struct Toolbox {
     tools: Vec<Tool>,
+    /// Other services' tools; only those in `loaded` are offered.
+    remote: Vec<Tool>,
+    loaded: Vec<String>,
     search: Option<web_search::Stored>,
     author: Author,
 }
@@ -203,6 +256,7 @@ impl Toolbox {
             .chain(extension.iter().map(|t| t.name.clone()))
             .collect();
         taken.insert(ASK.into());
+        taken.insert(FIND_TOOLS.into());
         taken.insert(WEB_SEARCH.into());
         tools.extend(extension);
         let search = web_search::find(conn, user).await?;
@@ -224,6 +278,7 @@ impl Toolbox {
                 extension: None,
             });
         }
+        let mut others = Vec::new();
         for server in servers::of_user(conn, user).await? {
             if !server.enabled || !server.authorized() {
                 continue;
@@ -251,7 +306,7 @@ impl Toolbox {
                         .map(params::to_s)
                         .unwrap_or_default()
                 );
-                tools.push(Tool {
+                others.push(Tool {
                     name,
                     description: description.chars().take(1_000).collect(),
                     input_schema: tool
@@ -268,21 +323,116 @@ impl Toolbox {
         }
         Ok(Self {
             tools,
+            remote: others,
+            loaded: Vec::new(),
             search,
             author,
         })
     }
 
+    /// The tools sent to the model: `ask_user`, the workspace's own tools,
+    /// and, when other services are connected, `find_tools` and the tools it
+    /// loaded.
     pub(super) fn definitions(&self) -> Vec<Value> {
+        let definition = |t: &Tool| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema });
         let mut out = vec![ask_definition()];
-        out.extend(self.tools.iter().map(|t| {
-            json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema })
-        }));
+        out.extend(self.tools.iter().map(definition));
+        if !self.remote.is_empty() {
+            out.push(find_definition());
+        }
+        out.extend(self.loaded_tools().map(definition));
         out
     }
 
+    fn loaded_tools(&self) -> impl Iterator<Item = &Tool> {
+        self.loaded
+            .iter()
+            .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
+    }
+
+    /// A tool the model was offered.
     pub(super) fn find(&self, name: &str) -> Option<&Tool> {
-        self.tools.iter().find(|t| t.name == name)
+        self.tools
+            .iter()
+            .find(|t| t.name == name)
+            .or_else(|| self.loaded_tools().find(|t| t.name == name))
+    }
+
+    /// Whether `name` is another service's tool that is not loaded yet.
+    pub(super) fn unloaded(&self, name: &str) -> bool {
+        self.remote.iter().any(|t| t.name == name) && !self.loaded.iter().any(|n| n == name)
+    }
+
+    /// The names `find_tools` loaded, in the order it loaded them.
+    pub(super) fn loaded(&self) -> &[String] {
+        &self.loaded
+    }
+
+    /// Loads tools a previous run in the conversation loaded, skipping
+    /// those the user's services no longer offer.
+    pub(super) fn carry(&mut self, names: &[String]) {
+        for name in names {
+            if self.unloaded(name) {
+                self.loaded.push(name.clone());
+            }
+        }
+    }
+
+    /// `find_tools`: loads the matching tools and lists them.
+    pub(super) fn find_tools(&mut self, input: &Value) -> (String, bool) {
+        let query = input.get("query").map(params::to_s).unwrap_or_default();
+        if params::blank(&query) {
+            return ("Give words to search for.".into(), true);
+        }
+        let found: Vec<(String, String)> = matching(&self.remote, &query)
+            .into_iter()
+            .map(|t| (t.name.clone(), t.description.clone()))
+            .collect();
+        if found.is_empty() {
+            return (format!("No tools match {query}."), false);
+        }
+        let mut lines = Vec::new();
+        for (name, description) in found {
+            if !self.loaded.contains(&name) {
+                self.loaded.push(name.clone());
+            }
+            lines.push(format!("{name}: {description}"));
+        }
+        (
+            format!(
+                "Loaded these tools; call them directly.\n{}",
+                lines.join("\n")
+            ),
+            false,
+        )
+    }
+
+    /// One line per connected service for the system prompt: its name,
+    /// tool prefix, and a few of its tools.
+    pub(super) fn services(&self) -> Vec<String> {
+        let mut lines: Vec<(Uuid, String, Vec<&str>)> = Vec::new();
+        for tool in &self.remote {
+            let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) else {
+                continue;
+            };
+            match lines.iter_mut().find(|(id, _, _)| *id == server.id) {
+                Some((_, _, names)) => names.push(remote),
+                None => lines.push((
+                    server.id,
+                    format!("{} ({}__)", server.name(), server.slug()),
+                    vec![remote],
+                )),
+            }
+        }
+        lines
+            .into_iter()
+            .map(|(_, label, names)| {
+                let count = names.len();
+                let some = names.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+                let noun = if count == 1 { "tool" } else { "tools" };
+                format!("- {label}: {count} {noun}, including {some}")
+            })
+            .collect()
     }
 
     /// Runs a read now: the text, cut to `RESULT_LIMIT`, and whether it
@@ -609,5 +759,37 @@ mod tests {
             fields(json!({ "id": "x" }).as_object().unwrap()),
             "no changes"
         );
+    }
+
+    #[test]
+    fn find_tools_ranks_tools_by_the_query_words_they_contain() {
+        let tool = |name: &str, description: &str| Tool {
+            name: name.into(),
+            description: description.into(),
+            input_schema: json!({ "type": "object" }),
+            write: false,
+            server: None,
+            remote_name: None,
+            extension: None,
+        };
+        let remote = [
+            tool("slack__post_message", "[Slack] Post a message to a channel"),
+            tool("slack__search", "[Slack] Search messages"),
+            tool("github__create_issue", "[GitHub] Open an issue"),
+        ];
+        let names = |query: &str| -> Vec<String> {
+            matching(&remote, query)
+                .into_iter()
+                .map(|t| t.name.clone())
+                .collect()
+        };
+        assert_eq!(
+            names("search Slack messages"),
+            ["slack__search", "slack__post_message"]
+        );
+        assert_eq!(names("CREATE issue"), ["github__create_issue"]);
+        assert_eq!(names("calendar"), Vec::<String>::new());
+        let many: Vec<Tool> = (0..15).map(|i| tool(&format!("x__t{i}"), "[X]")).collect();
+        assert_eq!(matching(&many, "x").len(), FOUND_LIMIT);
     }
 }

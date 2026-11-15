@@ -102,11 +102,11 @@ The run ends when the assistant gives its answer, which shows as text in the con
 
 **Extensions.** An extension's tools are offered as tools; its screen supplies context.
 
-**AI and MCP.** This is the AI feature. Remote servers add tools ([models and servers](models-and-servers.md)).
+**AI and MCP.** This is the AI feature. Remote servers add tools ([models and servers](models-and-servers.md)). Their tools are not sent with every request: the assistant sees one line per connected server and loads the tools it needs with `find_tools`, which searches their names and descriptions. Loaded tools stay loaded for the rest of the conversation. Their writes are still proposed changes.
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
-**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md).
+**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). Until the user saves their own instructions, the server's default ones are shown and sent.
 
 ## Edge cases
 

@@ -189,10 +189,11 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "tasks_list",
             "read:tasks",
-            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
+            "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50.",
             json!({
                 "status": { "type": "string", "enum": STATUSES },
                 "date": { "type": "string", "description": "YYYY-MM-DD" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
             }),
             &[],
         ),
@@ -764,13 +765,14 @@ async fn result(
                 "SELECT {} FROM tasks WHERE account_id = $1 AND parent_id IS NULL \
                  AND ($2::text IS NULL OR status = $2) \
                  AND ($3::timestamp IS NULL OR scheduled_at BETWEEN $3 AND $4) \
-                 ORDER BY position, created_at LIMIT 500",
+                 ORDER BY position, created_at LIMIT $5",
                 tasks::COLUMNS
             ))
             .bind(account)
             .bind(status)
             .bind(range.map(|r| r.0))
             .bind(range.map(|r| r.1))
+            .bind(arg(args, "limit").map_or(50, to_i).clamp(1, 200))
             .fetch_all(&mut *conn)
             .await?;
             task_values(conn, ws, &tasks::rows(&rows)?).await?

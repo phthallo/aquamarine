@@ -472,6 +472,7 @@ export interface AiSettings {
   providers: AiProvider[];
   servers: AiServer[];
   web_search: AiWebSearch | null;
+  ai_instructions: string;
 }
 
 export interface AiAction {

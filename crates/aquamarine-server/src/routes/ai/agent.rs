@@ -3,13 +3,14 @@
 //! every write becomes a proposed action and the model is told it waits for
 //! the user. A reply continues the conversation's last finished transcript.
 //! The prompt, the transcript and the provider key are never logged.
-use chrono::TimeZone;
+use chrono::{NaiveDateTime, TimeZone};
+use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
-use super::toolbox::{self, ASK, Author, Toolbox};
+use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -21,6 +22,7 @@ pub(super) const MAX_TURNS: usize = 10;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
 const CONTEXT_RECORDS: usize = 20;
 const MAX_TOKENS: i64 = 16_000;
+const MEMORY_LIMIT: usize = 2_000;
 
 fn status_words(status: &str) -> &str {
     match status {
@@ -161,7 +163,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         created_at: row.try_get("created_at")?,
     };
     let mut transcript = Vec::new();
-    let outcome = drive(pool, &run, &mut transcript).await;
+    let mut loaded = Vec::new();
+    let outcome = drive(pool, &run, &mut transcript, &mut loaded).await;
     let mut conn = pool.acquire().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
@@ -173,7 +176,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     };
     sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
-         question = COALESCE($5, question), error = $6, updated_at = $7 WHERE id = $1",
+         question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8 \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(Value::Array(transcript))
@@ -182,6 +186,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .bind(question)
     .bind(error)
     .bind(time::now())
+    .bind(json!(loaded))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -192,6 +197,7 @@ async fn drive(
     pool: &PgPool,
     run: &Run,
     transcript: &mut Vec<Value>,
+    loaded: &mut Vec<String>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
     let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
@@ -229,13 +235,18 @@ async fn drive(
         name: user_name.clone(),
         preferences: account.preferences.clone(),
     };
-    let tools = Toolbox::load(&mut conn, author, run.account_id).await?;
+    let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
+    tools.carry(&carried_tools(&mut conn, run).await?);
+    *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
+    let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
+    let memory = memory(&mut conn, run.account_id).await?;
     drop(conn);
-    let system = system_prompt(&account.name, &user_name, &timezone, &ws);
-    let definitions = tools.definitions();
+    let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
+        + &personal_prompt(&instructions, memory.as_deref());
 
     for _ in 0..MAX_TURNS {
+        let definitions = tools.definitions();
         let turn = turn(&provider, &system, transcript, &definitions).await?;
         transcript.push(turn.message.clone());
         if turn.calls.is_empty() {
@@ -253,7 +264,13 @@ async fn drive(
         let mut conn = pool.acquire().await?;
         let mut results = Vec::new();
         for call in calls {
-            results.push(handle(&mut conn, &ws, run, &tools, call).await?);
+            if call.name == FIND_TOOLS {
+                let (text, error) = tools.find_tools(&call.input);
+                *loaded = tools.loaded().to_vec();
+                results.push(result(&call.id, text, error));
+            } else {
+                results.push(handle(&mut conn, &ws, run, &tools, call).await?);
+            }
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -286,14 +303,43 @@ async fn turn(
     tools: &[Value],
 ) -> Result<Turn, Stop> {
     let anthropic = provider.kind() == "anthropic";
-    let body = if anthropic {
+    let body = request_body(provider.kind(), provider.model(), system, transcript, tools);
+    let provider = provider.clone();
+    tokio::task::spawn_blocking(move || {
+        if anthropic {
+            anthropic_messages(&provider, &body).map(anthropic_turn)?
+        } else {
+            openai_turn(provider.name(), &openai_chat(&provider, &body)?)
+        }
+    })
+    .await
+    .map_err(|_| Stop::Broken("the provider call panicked"))?
+    .map_err(Stop::Provider)
+}
+
+/// The request for one turn. Anthropic caches the prefix up to each
+/// `cache_control` mark, so the tools and the system prompt carry one and
+/// nothing in them changes from turn to turn.
+fn request_body(
+    kind: &str,
+    model: &str,
+    system: &str,
+    transcript: &[Value],
+    tools: &[Value],
+) -> Value {
+    let cached = json!({ "type": "ephemeral" });
+    if kind == "anthropic" {
         let mut body = json!({
-            "model": provider.model(),
+            "model": model,
             "max_tokens": MAX_TOKENS,
-            "system": system,
+            "system": [{ "type": "text", "text": system, "cache_control": cached }],
             "messages": transcript,
         });
         if !tools.is_empty() {
+            let mut tools = tools.to_vec();
+            if let Some(Value::Object(last)) = tools.last_mut() {
+                last.insert("cache_control".into(), cached);
+            }
             body["tools"] = json!(tools);
         }
         body
@@ -301,7 +347,7 @@ async fn turn(
         let mut messages = vec![json!({ "role": "system", "content": system })];
         messages.extend(transcript.iter().cloned());
         let mut body = json!({
-            "model": provider.model(),
+            "model": model,
             "max_tokens": MAX_TOKENS,
             "messages": messages,
         });
@@ -316,18 +362,7 @@ async fn turn(
                 .collect();
         }
         body
-    };
-    let provider = provider.clone();
-    tokio::task::spawn_blocking(move || {
-        if anthropic {
-            anthropic_messages(&provider, &body).map(anthropic_turn)?
-        } else {
-            openai_turn(provider.name(), &openai_chat(&provider, &body)?)
-        }
-    })
-    .await
-    .map_err(|_| Stop::Broken("the provider call panicked"))?
-    .map_err(Stop::Provider)
+    }
 }
 
 /// `Ai::AnthropicClient#turn`, from the parsed message.
@@ -483,13 +518,14 @@ async fn opening(
     .bind(run.created_at)
     .fetch_optional(&mut *conn)
     .await?;
+    let now = now_line(ws.zone, time::now());
     let Some(previous) = previous else {
-        return Ok(vec![user_message(user_text(conn, ws, run).await?)]);
+        return Ok(vec![user_message(user_text(conn, ws, run).await? + &now)]);
     };
     let kind: Option<String> = previous.try_get("provider_kind")?;
     if kind.as_deref() != Some(provider.kind()) {
         let text = format!(
-            "{}\n\n{}",
+            "{}\n\n{}{now}",
             retold(conn, run).await?,
             user_text(conn, ws, run).await?
         );
@@ -510,14 +546,43 @@ async fn opening(
                 .unwrap_or_default();
             results.push(result(
                 question.get("call_id").unwrap_or(&Value::Null),
-                format!("The user answered: {}{changes}", run.prompt),
+                format!("The user answered: {}{changes}{now}", run.prompt),
                 false,
             ));
             transcript.extend(tool_result_messages(provider.kind(), &results));
         }
-        _ => transcript.push(user_message(format!("{}{changes}", run.prompt))),
+        _ => transcript.push(user_message(format!("{}{changes}{now}", run.prompt))),
     }
     Ok(transcript)
+}
+
+/// The tools `find_tools` loaded in the run `opening` continues.
+async fn carried_tools(conn: &mut PgConnection, run: &Run) -> Result<Vec<String>, sqlx::Error> {
+    let loaded: Option<Value> = sqlx::query_scalar(
+        "SELECT loaded_tools FROM ai_runs \
+         WHERE conversation_id = $1 AND user_id = $2 AND status = 'done' AND created_at < $3 \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(run.conversation_id)
+    .bind(run.user_id)
+    .bind(run.created_at)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(loaded
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect())
+}
+
+/// The current time, which ends each user message so that the system
+/// prompt stays the same from one request to the next.
+fn now_line(zone: Tz, at: NaiveDateTime) -> String {
+    let now = zone.from_utc_datetime(&at).format("%A %-d %B %Y, %H:%M");
+    format!("\n\nNow is {now}.")
 }
 
 /// `ask_question`.
@@ -619,6 +684,16 @@ async fn handle(
     call: &Call,
 ) -> Result<Value, Stop> {
     let Some(tool) = tools.find(&call.name) else {
+        if tools.unloaded(&call.name) {
+            return Ok(result(
+                &call.id,
+                format!(
+                    "{} is not loaded. Load it with find_tools first.",
+                    call.name
+                ),
+                true,
+            ));
+        }
         return Ok(result(
             &call.id,
             format!("There is no tool called {}.", call.name),
@@ -666,21 +741,26 @@ async fn handle(
 }
 
 /// `system_prompt`.
-fn system_prompt(workspace: &str, user: &str, timezone: &str, ws: &Ws) -> String {
-    let now = ws
-        .zone
-        .from_utc_datetime(&time::now())
-        .format("%A %-d %B %Y, %H:%M");
+fn system_prompt(workspace: &str, user: &str, timezone: &str, services: &[String]) -> String {
+    let services = if services.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Other services' tools load with find_tools. Use them when they help with the request, not only when the user
+names the service. The user's other services:\n{}\n",
+            services.join("\n")
+        )
+    };
     format!(
         "You are the assistant inside Aquamarine, a notes, tasks and calendar app. You act in the workspace \"{workspace}\" for {user}.
-Now is {now} ({timezone}); read and write times in that zone.
+The user's time zone is {timezone}; read and write times in that zone. Each user message ends with the current time.
 
 Use the tools to look things up before changing them, and use ids the tools gave you. Tools that change anything are not run
 when you call them: each call becomes a proposed change the user reviews, so propose exactly the changes they asked for,
 once each. Besides notes, tasks and events, the workspace holds records of installed extensions (such as people or recipes),
 which their own tools read and change. Tools whose names start with another service's prefix act on that service, not on
-Aquamarine; use them only when the user names that service.
-
+Aquamarine.
+{services}
 The <context> says which screen the user is on. When it names an extension, a request there is about that extension's
 records unless the user says otherwise. When you still cannot tell which kind of record a request is about, or a detail
 you need is missing or looks wrong, call ask_user with options instead of guessing or asking in your reply.
@@ -691,6 +771,37 @@ selection, work on that text. When asked to write or rewrite text for a page, pr
 Finish with a short reply saying what you found or proposed. It may use Markdown.
 "
     )
+}
+
+/// The user's instructions and their memory note, after the fixed prompt.
+fn personal_prompt(instructions: &str, memory: Option<&str>) -> String {
+    let mut out = String::new();
+    if !params::blank(instructions) {
+        out.push_str(&format!(
+            "\nThe user's instructions for you:\n{}\n",
+            instructions.trim_end()
+        ));
+    }
+    if let Some(memory) = memory {
+        out.push_str(&format!("\n<memory>\n{}\n</memory>\n", memory.trim_end()));
+    }
+    out
+}
+
+/// The body of the workspace's active note titled "memory", cut to
+/// `MEMORY_LIMIT` characters.
+async fn memory(conn: &mut PgConnection, account: Uuid) -> Result<Option<String>, sqlx::Error> {
+    let body: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND lower(btrim(title)) = 'memory' ORDER BY updated_at DESC, id LIMIT 1",
+    )
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(body
+        .flatten()
+        .filter(|b| !params::blank(b))
+        .map(|b| b.chars().take(MEMORY_LIMIT).collect()))
 }
 
 /// `user_text`: the prompt, the selection and the records in context.
@@ -870,6 +981,54 @@ mod tests {
             ask_question(&blank, Vec::new())["text"],
             "Can you tell me more?"
         );
+    }
+
+    #[test]
+    fn anthropic_requests_mark_the_tools_and_system_prompt_for_caching() {
+        let tools = [
+            json!({ "name": "notes_list", "input_schema": {} }),
+            json!({ "name": "tasks_list", "input_schema": {} }),
+        ];
+        let transcript = [user_message(
+            "Hi\n\nNow is Sunday 15 November 2026, 13:40.".into(),
+        )];
+        let body = request_body("anthropic", "m", "fixed", &transcript, &tools);
+        assert_eq!(
+            body["system"],
+            json!([{ "type": "text", "text": "fixed", "cache_control": { "type": "ephemeral" } }])
+        );
+        assert_eq!(body["tools"][0].get("cache_control"), None);
+        assert_eq!(
+            body["tools"][1]["cache_control"],
+            json!({ "type": "ephemeral" })
+        );
+        assert_eq!(body["messages"], json!(transcript));
+
+        let openai = request_body("openai", "m", "fixed", &transcript, &tools);
+        assert_eq!(
+            openai["messages"][0],
+            json!({ "role": "system", "content": "fixed" })
+        );
+        assert!(!openai.to_string().contains("cache_control"));
+    }
+
+    #[test]
+    fn the_time_goes_in_the_user_message_not_the_system_prompt() {
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 15)
+            .unwrap()
+            .and_hms_opt(12, 40, 0)
+            .unwrap();
+        assert_eq!(
+            now_line(chrono_tz::Europe::Berlin, at),
+            "\n\nNow is Sunday 15 November 2026, 13:40."
+        );
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &[]);
+        assert!(system.contains("The user's time zone is Europe/Berlin;"));
+        assert!(!system.contains("Now is"));
+        assert!(!system.contains("find_tools"));
+        let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &services);
+        assert!(system.contains("Other services' tools load with find_tools. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
     }
 
     #[test]
