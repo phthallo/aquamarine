@@ -4,7 +4,8 @@ name: Image
 # ghcr.io, where Coolify pulls it. The production server never compiles.
 on:
   push:
-    branches: [ main ]
+    # feat/rust-slint until it merges: Coolify runs its sha tag from the cutover on.
+    branches: [ main, feat/rust-slint ]
   # Pull requests build the image without pushing it.
   pull_request:
     paths: [ 'docker/**', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
