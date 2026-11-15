@@ -35,6 +35,7 @@ mod tags;
 mod time;
 mod token;
 mod verifier;
+mod version;
 mod webauthn;
 mod webhooks;
 mod zones;
@@ -91,6 +92,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
     };
     let site = Router::new()
         .route("/up", get(routes::health))
+        .route("/version", get(version::show))
         .merge(routes::site_assets::router())
         .merge(routes::integrations::router())
         .merge(routes::sign_in::router())
@@ -113,8 +115,15 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         ))
         // Method and path only: a query string can carry a token.
         .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
-            tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
+            let id = request
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            tracing::info_span!("request", method = %request.method(), path = %request.uri().path(), request_id = %id)
         }))
+        // Outside the trace layer, so its span has the id.
+        .layer(axum::middleware::from_fn(version::request_id))
 }
 
 /// Settings from the environment. `DATABASE_URL` holds a password, so this

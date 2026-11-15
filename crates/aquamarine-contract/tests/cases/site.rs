@@ -402,5 +402,8 @@ fn web_app_assets(env: &Env) -> Outcome {
     if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
         return Err(format!("{js}: no length or last-modified"));
     }
-    status(&env.call_out("GET", "/client/assets/missing.js", &[], None)?, 404)
+    status(
+        &env.call_out("GET", "/client/assets/missing.js", &[], None)?,
+        404,
+    )
 }

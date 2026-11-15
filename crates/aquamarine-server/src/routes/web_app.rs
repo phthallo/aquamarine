@@ -43,7 +43,7 @@ static RELAY_HASH: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-fn dist() -> PathBuf {
+pub(crate) fn dist() -> PathBuf {
     std::env::var("AQUAMARINE_WEB_DIST")
         .unwrap_or_else(|_| "clients/app/dist".into())
         .into()
