@@ -109,11 +109,18 @@ fn request_id(env: &Env) -> Outcome {
     if replaced == "two words" || Uuid::parse_str(&replaced).is_err() {
         return Err(format!("unsafe x-request-id was kept: {replaced}"));
     }
-    // An API error answers with one too.
-    let refused = env.call("GET", "/me", None, None, Body::None)?;
+    // API errors answer with one too.
+    let refused = env.call("GET", "/tasks", None, None, Body::None)?;
     refused.status(401)?;
-    if refused.header("x-request-id").is_none() {
-        return Err("a 401 has no x-request-id".into());
+    let missing = env.call("GET", "/no-such-route", None, None, Body::None)?;
+    missing.status(404)?;
+    for resp in [&refused, &missing] {
+        if resp.header("x-request-id").is_none() || resp.header("x-aquamarine-version").is_none() {
+            return Err(format!(
+                "{} has no x-request-id or x-aquamarine-version",
+                resp.path
+            ));
+        }
     }
     Ok(())
 }
