@@ -510,6 +510,8 @@ fn collection_problems(collections: &Value, problems: &mut Vec<String>) {
             "schema may only reference itself"
         } else if !json_schema::valid_schema(schema) {
             "schema is not a valid JSON Schema"
+        } else if schema.pointer("/properties/tags").is_some() {
+            "schema must not declare tags, which every record has"
         } else {
             continue;
         };

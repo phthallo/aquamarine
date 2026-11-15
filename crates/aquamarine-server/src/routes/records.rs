@@ -700,10 +700,11 @@ pub(crate) async fn by_ids(
         // `data` is Active Record encrypted; until that is ported (with the
         // extension records routes) a plain record answers it as null.
         "ExtensionRecord" => {
-            let rows = fetch!(
-                "SELECT id, extension_id, collection, created_at, updated_at, ciphertext, key_version \
-                 FROM extension_records WHERE id = ANY($1)"
-            )
+            let rows = fetch!(format!(
+                "SELECT id, extension_id, collection, created_at, updated_at, ciphertext, key_version, \
+                 {} FROM extension_records WHERE id = ANY($1)",
+                super::extension_records::TAG_NAMES
+            ))
             .fetch_all(&mut *conn)
             .await?;
             let values = rows
@@ -716,6 +717,7 @@ pub(crate) async fn by_ids(
                         "collection": row.try_get::<String, _>("collection")?,
                         "created_at": time::json(row.try_get("created_at")?, zone),
                         "updated_at": time::json(row.try_get("updated_at")?, zone),
+                        "tags": row.try_get::<Vec<String>, _>("tags")?,
                     });
                     if sealed(&ciphertext) {
                         value["ciphertext"] = json!(ciphertext);
