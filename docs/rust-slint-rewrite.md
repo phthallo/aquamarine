@@ -591,9 +591,10 @@ Rails tests, plus these Rust jobs:
       from the distribution package (`fonts-noto-color-emoji` on Ubuntu); the
       repo carries only Inter.
       Result: the Kit gallery job; CI has not run it yet.
-- [ ] While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
+- [x] While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
       against a throwaway database and fail if any fixture changes, so the API
       types cannot drift from the server.
+      Result: the API fixtures job, under faketime with ids, slugs, ciphertexts and times of day normalized; CI has not run it yet.
 
 ## Checks on every change
 

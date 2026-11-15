@@ -4,11 +4,11 @@
   "status": 200,
   "request": null,
   "response": {
-    "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+    "identity_id": "00000000-0000-4000-8000-000000000008",
     "keys": [
       {
-        "id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-        "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+        "id": "00000000-0000-4000-8000-000000000007",
+        "identity_id": "00000000-0000-4000-8000-000000000008",
         "version": 1,
         "encryption_public_key": "fake-encryption-public-key",
         "signing_public_key": "fake-signing-public-key",
@@ -20,17 +20,17 @@
       }
     ],
     "grant": {
-      "id": "6791b40c-5762-4a41-bb92-df809328eb2a",
-      "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-      "session_id": "7dfadf17-285d-4ffc-b69d-45c01e717c4c",
+      "id": "00000000-0000-4000-8000-000000000082",
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
+      "session_id": "00000000-0000-4000-8000-000000000001",
       "ephemeral_public_key": "fake-ephemeral-public-key",
       "wrapped_key": "fake-wrapped-key",
       "wrapped_signing_key": "fake-wrapped-signing-key",
       "certificate": "fake-certificate"
     },
     "recovery_grant": {
-      "id": "150bd8ba-2b1a-445f-9ec0-246eb183961c",
-      "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+      "id": "00000000-0000-4000-8000-000000000083",
+      "identity_key_id": "00000000-0000-4000-8000-000000000007",
       "session_id": null,
       "ephemeral_public_key": "fake-ephemeral-public-key",
       "wrapped_key": "fake-wrapped-key",
@@ -39,26 +39,26 @@
     },
     "devices": [
       {
-        "id": "7dfadf17-285d-4ffc-b69d-45c01e717c4c",
+        "id": "00000000-0000-4000-8000-000000000001",
         "kind": "device",
         "name": "Desktop",
         "user_agent": null,
         "public_key": "fake-public-key",
-        "created_at": "2026-11-12T09:11:53.354Z",
-        "last_used_at": "2026-11-12T09:11:53.392Z",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "last_used_at": "2026-11-12T00:00:00.000Z",
         "current": true,
         "approved": true,
         "signing": true,
         "certificate": "fake-certificate"
       },
       {
-        "id": "64525edf-3826-4996-a905-b952de1d3b62",
+        "id": "00000000-0000-4000-8000-000000000009",
         "kind": "device",
         "name": "Laptop",
         "user_agent": null,
         "public_key": "fake-public-key",
-        "created_at": "2026-11-12T09:11:53.652Z",
-        "last_used_at": "2026-11-12T09:11:53.669Z",
+        "created_at": "2026-11-12T00:00:00.000Z",
+        "last_used_at": "2026-11-12T00:00:00.000Z",
         "current": false,
         "approved": true,
         "signing": false,
@@ -67,13 +67,13 @@
     ],
     "members": [
       {
-        "identity_id": "50e37f8d-ecd8-4c62-aa4d-5a4dbef9f9c8",
+        "identity_id": "00000000-0000-4000-8000-000000000080",
         "name": "Ana",
         "email_address": "ana@example.com",
         "keys": [
           {
-            "id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
-            "identity_id": "50e37f8d-ecd8-4c62-aa4d-5a4dbef9f9c8",
+            "id": "00000000-0000-4000-8000-000000000011",
+            "identity_id": "00000000-0000-4000-8000-000000000080",
             "version": 1,
             "encryption_public_key": "fake-encryption-public-key",
             "signing_public_key": "fake-signing-public-key",
@@ -86,20 +86,20 @@
         ],
         "signatures": [
           {
-            "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-            "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+            "signer_id": "00000000-0000-4000-8000-000000000007",
+            "subject_id": "00000000-0000-4000-8000-000000000011",
             "signature": "fake-signature"
           }
         ]
       },
       {
-        "identity_id": "e64cd282-65c8-4c51-bc97-24c16b3b5e51",
+        "identity_id": "00000000-0000-4000-8000-000000000081",
         "name": "Bo",
         "email_address": "bo@example.com",
         "keys": [
           {
-            "id": "6159eebd-50b2-4ec8-833a-70e1b4830a9b",
-            "identity_id": "e64cd282-65c8-4c51-bc97-24c16b3b5e51",
+            "id": "00000000-0000-4000-8000-000000000073",
+            "identity_id": "00000000-0000-4000-8000-000000000081",
             "version": 1,
             "encryption_public_key": "fake-encryption-public-key",
             "signing_public_key": "fake-signing-public-key",
@@ -115,39 +115,39 @@
     ],
     "collection_keys": [
       {
-        "id": "8135581d-db5d-4103-9cf9-6431d8169259",
-        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528",
+        "id": "00000000-0000-4000-8000-000000000078",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
         "extension_id": "aquamarine",
         "collection": "calendar_events",
         "key_version": 1,
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
-        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
         "signature": "fake-signature"
       },
       {
-        "id": "78913aed-dcc4-4076-ab45-c880c11e4401",
-        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528",
+        "id": "00000000-0000-4000-8000-000000000079",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
         "extension_id": "aquamarine",
         "collection": "pages",
         "key_version": 1,
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
-        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
         "signature": "fake-signature"
       },
       {
-        "id": "bd2eb0f6-07cc-4bf5-8879-3200a1b69236",
-        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528",
+        "id": "00000000-0000-4000-8000-000000000076",
+        "identity_key_id": "00000000-0000-4000-8000-000000000007",
+        "account_id": "00000000-0000-4000-8000-000000000003",
         "extension_id": "recipes",
         "collection": "recipes",
         "key_version": 1,
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
-        "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
+        "signer_id": "00000000-0000-4000-8000-000000000007",
         "signature": "fake-signature"
       }
     ]

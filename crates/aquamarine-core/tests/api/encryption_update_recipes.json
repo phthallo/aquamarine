@@ -6,9 +6,9 @@
     "key_version": 1,
     "records": [
       {
-        "id": "84f20230-5900-449b-a81d-ba67f82b26ad",
-        "updated_at": "2026-11-12T09:11:54.707Z",
-        "ciphertext": "v1.3mB5-kh_0fEjNRNR.Mg_-dNWvZfP1p9-UrA6bWbMSf1MSxsp0UkakMpTa0FRjxDkJVr5GRXsCBRef4-lNa1_Fj9N4uw_IsDnf6dgq4qn-kNgKSDSXue6o21JZj3ewIEf_"
+        "id": "00000000-0000-4000-8000-000000000069",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       }
     ],
     "grants": [
@@ -19,7 +19,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e"
+        "identity_key_id": "00000000-0000-4000-8000-000000000007"
       },
       {
         "extension_id": "recipes",
@@ -28,7 +28,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "identity_key_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407"
+        "identity_key_id": "00000000-0000-4000-8000-000000000011"
       }
     ]
   },
@@ -36,7 +36,7 @@
     "extension_id": "recipes",
     "name": "Recipes",
     "version": "1.6.0",
-    "updated_at": "2026-11-12T09:12:01.863Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "encrypted_collections": {
       "recipes": 1
     },

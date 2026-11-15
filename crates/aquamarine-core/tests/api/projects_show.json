@@ -1,16 +1,16 @@
 {
   "method": "GET",
-  "path": "/projects/898f5837-6be2-43f2-a751-8b1634cebca8",
+  "path": "/projects/00000000-0000-4000-8000-000000000015",
   "status": 200,
   "request": null,
   "response": {
-    "id": "898f5837-6be2-43f2-a751-8b1634cebca8",
+    "id": "00000000-0000-4000-8000-000000000015",
     "name": "Garden",
     "color": "green",
     "keyword": "garden",
     "page_id": null,
     "position": 1,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:55.032Z"
+    "updated_at": "2026-11-12T00:00:00.000Z"
   }
 }

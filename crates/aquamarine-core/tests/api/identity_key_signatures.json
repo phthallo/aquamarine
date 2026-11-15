@@ -5,16 +5,16 @@
   "request": {
     "signatures": [
       {
-        "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+        "subject_id": "00000000-0000-4000-8000-000000000011",
         "signature": "fake-signature"
       }
     ]
   },
   "response": [
     {
-      "id": "441af0cb-84b4-450f-bc2b-727c6c9db028",
-      "signer_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-      "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+      "id": "00000000-0000-4000-8000-000000000012",
+      "signer_id": "00000000-0000-4000-8000-000000000007",
+      "subject_id": "00000000-0000-4000-8000-000000000011",
       "signature": "fake-signature"
     }
   ]

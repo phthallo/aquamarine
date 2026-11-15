@@ -417,6 +417,74 @@ jobs:
             ${{ runner.temp }}/rust.log
           if-no-files-found: ignore
 
+  api_fixtures:
+    name: API fixtures
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: aquamarine
+          POSTGRES_PASSWORD: aquamarine
+          # capture.rb refuses any database whose name lacks "apitypes".
+          POSTGRES_DB: aquamarine_apitypes
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      RAILS_ENV: test
+      DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_apitypes
+      CAPTURE_SERVER: http://127.0.0.1:3998
+      TZ: UTC
+      # The day the committed fixtures were captured on; see capture.rb.
+      CAPTURE_CLOCK: "@2026-11-12 09:00:00"
+      FAKETIME_DONT_FAKE_MONOTONIC: "1"
+
+    steps:
+      - name: Install packages
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev faketime
+
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Prepare the database
+        run: bin/rails db:prepare
+
+      - name: Capture the fixtures
+        run: |
+          faketime -f "$CAPTURE_CLOCK" bin/rails server -b 127.0.0.1 -p 3998 >"$RUNNER_TEMP/rails.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 90); do
+            curl -fsS -o /dev/null "$CAPTURE_SERVER/up" && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null "$CAPTURE_SERVER/up"
+          faketime -f "$CAPTURE_CLOCK" bin/rails runner crates/aquamarine-core/tests/api/capture.rb
+
+      - name: Fail when a fixture changed
+        run: |
+          git add -N crates/aquamarine-core/tests/api
+          git diff --exit-code --stat -- crates/aquamarine-core/tests/api || {
+            git diff -- crates/aquamarine-core/tests/api | head -400
+            exit 1
+          }
+
+      - name: Upload the server log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-fixtures-server-log
+          path: ${{ runner.temp }}/rails.log
+          if-no-files-found: ignore
+
   deny:
     name: cargo deny
     runs-on: ubuntu-latest

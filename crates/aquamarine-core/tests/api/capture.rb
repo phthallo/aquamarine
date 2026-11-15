@@ -4,12 +4,22 @@
 # { method, path, status, request, response }. Tokens, secrets and key
 # material are replaced with fixed fake values.
 #
+# CI reruns it and fails when a fixture changes (the API fixtures job in
+# .github/workflows/ci.yml). For the same output each run it needs a fresh
+# database, Rails in its test environment, and the server and this script
+# under one faketime start time in UTC: routines and plans depend on the
+# date and weekday. normalize below fixes ids, slugs, ciphertexts and times
+# of day.
+#
 # Never point it at a database with real data. With a server on :3998 that
 # uses the same DATABASE_URL:
 #
-#   DATABASE_URL=postgres://.../aquamarine_apitypes CAPTURE_SERVER=http://127.0.0.1:3998 \
+#   export RAILS_ENV=test TZ=UTC DATABASE_URL=postgres://.../aquamarine_apitypes
+#   faketime -f '@2026-11-12 09:00:00' bin/rails server -p 3998 &
+#   CAPTURE_SERVER=http://127.0.0.1:3998 faketime -f '@2026-11-12 09:00:00' \
 #     bin/rails runner crates/aquamarine-core/tests/api/capture.rb
 require "open3"
+require "tempfile"
 
 abort "CAPTURE_SERVER is not set" unless ENV["CAPTURE_SERVER"]
 abort "refusing to seed #{ActiveRecord::Base.connection.current_database}" unless ActiveRecord::Base.connection.current_database.include?("apitypes")
@@ -33,6 +43,48 @@ def scrub(value, key = nil)
   end
 end
 
+# Values that differ on every run, replaced by fixed ones of the same format.
+# Ids and slugs are numbered in the order they first appear, so a record
+# keeps one id across the fixtures.
+IDS = Hash.new { |ids, id| ids[id] = format("00000000-0000-4000-8000-%012d", ids.size + 1) }
+SLUGS = {}
+UUID = /\h{8}-\h{4}-\h{4}-\h{4}-\h{12}/
+TIME = /\A(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})\z/
+CIPHERTEXT = /\Av1\.([\w-]+)\.([\w-]+)\z/
+# Seconds counted from the clock while the run goes.
+TIMERS = %w[behind_seconds elapsed_seconds].freeze
+
+# Publication slugs end in six random characters (Publication.default_slug).
+def collect_slugs(value, key = nil)
+  case value
+  when Hash then value.each { |k, v| collect_slugs(v, k) }
+  when Array then value.each { collect_slugs(_1, key) }
+  when String then SLUGS[value] ||= value.sub(/-\w+\z/, "-fake") if key == "slug" && value.include?("-")
+  end
+end
+
+def normalize(value, key = nil)
+  case value
+  when Hash then value.to_h { |k, v| [ k, normalize(v, k) ] }
+  when Array then value.map { normalize(_1, key) }
+  when Integer then TIMERS.include?(key) ? 0 : value
+  when String
+    # The date stays: faketime fixes it. The time of day does not.
+    if (time = TIME.match(value))
+      return "#{time[1]}T00:00:00#{time[2]&.tr('1-9', '0')}#{time[3]}"
+    end
+    # The same lengths, so the value is still a well-formed ciphertext.
+    if (sealed = CIPHERTEXT.match(value))
+      return "v1.#{'A' * sealed[1].size}.#{'A' * sealed[2].size}"
+    end
+    text = value.gsub(UUID) { IDS[_1.downcase] }
+    text = SLUGS.reduce(text) { |t, (slug, fake)| t.gsub(slug, fake) }
+    # A domain's verification token and a passkey's random user handle.
+    text.gsub(/aquamarine-verify=\w+/, "aquamarine-verify=fake").sub(/\A\h{64}\z/, "0" * 64)
+  else value
+  end
+end
+
 # One request through curl. `name` writes it as a fixture.
 def call(name, method, path, token:, account: nil, body: nil, form: nil)
   args = [ "curl", "-sS", "--max-time", "60", "-X", method, "#{BASE}/api/v1#{path}", "-H", "Accept: application/json", "-w", "\n%{http_code}" ]
@@ -50,7 +102,9 @@ def call(name, method, path, token:, account: nil, body: nil, form: nil)
   SUMMARY << "#{code} #{method} #{path}#{name ? " -> #{name}" : ''}"
   if name
     fixture = { method: method, path: path.sub(/\?.*/, ""), status: code.to_i, request: form ? { multipart: form.map { _1.split("=").first } } : body, response: json }
-    File.write(OUT.join("#{name}.json"), JSON.pretty_generate(scrub(fixture.as_json)) + "\n")
+    fixture = scrub(fixture.as_json)
+    collect_slugs(fixture)
+    File.write(OUT.join("#{name}.json"), JSON.pretty_generate(normalize(fixture)) + "\n")
   end
   json
 end
@@ -308,7 +362,10 @@ patch.("settings_ask_update", "/settings/ask", { ai_enabled: true, ai_model: "cl
 garden_tag = account.tags.find_by!(name: "garden")
 patch.("settings_tags_update", "/settings/tags/#{garden_tag.id}", { color: "green" })
 delete.(nil, "/settings/tags/#{account.tags.find_by!(name: 'outside').id}")
-call("settings_import", "POST", "/settings/import", token: T, account: A, form: [ "notes[]=@#{Rails.root.join('README.md')};filename=Imported.md" ])
+note = Tempfile.new([ "import", ".md" ])
+note.write("# Imported\n\nPlanted beans, see [[Ideas]] #garden\n")
+note.flush
+call("settings_import", "POST", "/settings/import", token: T, account: A, form: [ "notes[]=@#{note.path};filename=Imported.md" ])
 post.("settings_connections_create", "/settings/connections", { provider: "todoist" })
 account.connections.create!(provider: "todoist", access_token: "fake", external_account_name: "Kim")
 patch.("settings_connections_update", "/settings/connections/todoist", { settings: {} })

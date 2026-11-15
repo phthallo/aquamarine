@@ -23,13 +23,13 @@
       {
         "name": "Journal",
         "estimated_minutes": 10,
-        "page_id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+        "page_id": "00000000-0000-4000-8000-000000000025",
         "optional": true
       }
     ]
   },
   "response": {
-    "id": "e23dff87-a26d-46e0-8c34-d88169d079b4",
+    "id": "00000000-0000-4000-8000-000000000034",
     "name": "Morning",
     "icon": "☀",
     "color": "blue",
@@ -44,12 +44,12 @@
     "sound": true,
     "position": 0,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:57.422Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "finish_by": "08:30",
     "predicted_seconds": 900,
     "steps": [
       {
-        "id": "069ca20b-0993-4b4d-a60a-10e9da4afad7",
+        "id": "00000000-0000-4000-8000-000000000035",
         "name": "Stretch",
         "icon": null,
         "estimated_seconds": 300,
@@ -59,13 +59,13 @@
         "predicted_seconds": 300
       },
       {
-        "id": "fa4e9888-7dcc-4b12-8aec-17bfe9e88cb8",
+        "id": "00000000-0000-4000-8000-000000000036",
         "name": "Journal",
         "icon": null,
         "estimated_seconds": 600,
         "optional": true,
         "position": 0,
-        "page_id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+        "page_id": "00000000-0000-4000-8000-000000000025",
         "predicted_seconds": 600
       }
     ]

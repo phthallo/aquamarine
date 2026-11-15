@@ -7,7 +7,7 @@
     "kind": "folder"
   },
   "response": {
-    "id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+    "id": "00000000-0000-4000-8000-000000000024",
     "kind": "folder",
     "title": "Journal",
     "icon": null,
@@ -17,7 +17,7 @@
     "template": false,
     "favorite": false,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:56.069Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [],
     "links": [],
     "aliases": [],

@@ -3,16 +3,16 @@
   "path": "/pages",
   "status": 201,
   "request": {
-    "id": "a3c4dde8-d279-4c0b-ab22-c77d95a4929b",
+    "id": "00000000-0000-4000-8000-000000000067",
     "kind": "page",
-    "ciphertext": "v1.TmE29Jm19KVHj7wc.QAsv8CFkVEs7Ib8xATMEQECZxtHu-UE7x2yQ2Z2u4qpYYyA2cF-dExGmHk6Tmz1m7bXTk9v5_A1-Pnk",
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "key_version": 1,
     "tag_names": "private",
     "category": "",
     "date": null
   },
   "response": {
-    "id": "a3c4dde8-d279-4c0b-ab22-c77d95a4929b",
+    "id": "00000000-0000-4000-8000-000000000067",
     "kind": "page",
     "title": null,
     "icon": null,
@@ -22,7 +22,7 @@
     "template": false,
     "favorite": false,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:12:00.917Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [
       "private"
     ],
@@ -31,7 +31,7 @@
     "category": null,
     "date": null,
     "publication": null,
-    "ciphertext": "v1.TmE29Jm19KVHj7wc.QAsv8CFkVEs7Ib8xATMEQECZxtHu-UE7x2yQ2Z2u4qpYYyA2cF-dExGmHk6Tmz1m7bXTk9v5_A1-Pnk",
+    "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "key_version": 1
   }
 }

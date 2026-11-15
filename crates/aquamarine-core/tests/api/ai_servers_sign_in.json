@@ -1,6 +1,6 @@
 {
   "method": "POST",
-  "path": "/ai/servers/dfce5f6a-07a4-454c-aaa3-4bc5df963195/sign_in",
+  "path": "/ai/servers/00000000-0000-4000-8000-000000000060/sign_in",
   "status": 200,
   "request": {},
   "response": {

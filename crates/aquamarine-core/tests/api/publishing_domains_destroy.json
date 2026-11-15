@@ -1,6 +1,6 @@
 {
   "method": "DELETE",
-  "path": "/publishing_domains/771788e5-3fa5-4285-8a38-05ce4d2d79f5",
+  "path": "/publishing_domains/00000000-0000-4000-8000-000000000092",
   "status": 200,
   "request": {
     "confirm": true

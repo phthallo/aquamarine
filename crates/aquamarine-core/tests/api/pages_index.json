@@ -5,7 +5,7 @@
   "request": null,
   "response": [
     {
-      "id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+      "id": "00000000-0000-4000-8000-000000000024",
       "kind": "folder",
       "title": null,
       "icon": null,
@@ -14,7 +14,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.543Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -24,7 +24,7 @@
       "key_version": 1
     },
     {
-      "id": "035bb1d3-c2b7-487b-99fb-5c0945e8a19f",
+      "id": "00000000-0000-4000-8000-000000000029",
       "kind": "folder",
       "title": null,
       "icon": null,
@@ -33,7 +33,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.583Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -43,7 +43,7 @@
       "key_version": 1
     },
     {
-      "id": "1861be7a-7103-4f85-af8c-7a44544e4dc6",
+      "id": "00000000-0000-4000-8000-000000000057",
       "kind": "page",
       "title": "Old title",
       "icon": null,
@@ -52,7 +52,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:01.301Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -62,16 +62,16 @@
       "key_version": 1
     },
     {
-      "id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+      "id": "00000000-0000-4000-8000-000000000025",
       "kind": "page",
       "title": null,
       "icon": null,
-      "parent_id": "3b0962f0-e846-4e24-9521-d550cf8c632d",
+      "parent_id": "00000000-0000-4000-8000-000000000024",
       "position": 0,
       "template": false,
       "favorite": true,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:01.143Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "friends"
       ],
@@ -83,7 +83,7 @@
       "key_version": 1
     },
     {
-      "id": "a3c4dde8-d279-4c0b-ab22-c77d95a4929b",
+      "id": "00000000-0000-4000-8000-000000000067",
       "kind": "page",
       "title": null,
       "icon": null,
@@ -92,7 +92,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.917Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "private"
       ],
@@ -104,7 +104,7 @@
       "key_version": 1
     },
     {
-      "id": "661f6e13-5e56-4c5a-9c32-a28a85477afd",
+      "id": "00000000-0000-4000-8000-000000000056",
       "kind": "page",
       "title": null,
       "icon": null,
@@ -113,7 +113,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.597Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -123,16 +123,16 @@
       "key_version": 1
     },
     {
-      "id": "b11fdf0f-f6cd-4e60-9fde-2c08e79675c0",
+      "id": "00000000-0000-4000-8000-000000000028",
       "kind": "page",
       "title": null,
       "icon": null,
-      "parent_id": "035bb1d3-c2b7-487b-99fb-5c0945e8a19f",
+      "parent_id": "00000000-0000-4000-8000-000000000029",
       "position": 0,
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.590Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -142,7 +142,7 @@
       "key_version": 1
     },
     {
-      "id": "f0a53b4a-2106-4561-8b74-f9717eb1cbc2",
+      "id": "00000000-0000-4000-8000-000000000027",
       "kind": "page",
       "title": null,
       "icon": "🌱",
@@ -151,7 +151,7 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.574Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
@@ -161,7 +161,7 @@
       "key_version": 1
     },
     {
-      "id": "ff4967bf-a92f-4f63-9c01-516f32e7edbe",
+      "id": "00000000-0000-4000-8000-000000000026",
       "kind": "page",
       "title": null,
       "icon": "🌱",
@@ -170,18 +170,18 @@
       "template": false,
       "favorite": false,
       "archived_at": null,
-      "updated_at": "2026-11-12T09:12:00.567Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "links": [],
       "aliases": [],
       "category": null,
       "date": null,
       "publication": {
-        "path": "/p/ideas-haflew",
+        "path": "/p/ideas-fake",
         "domain": null,
         "live": true,
         "stale": true,
-        "published_at": "2026-11-12T09:11:56.554Z"
+        "published_at": "2026-11-12T00:00:00.000Z"
       },
       "key_version": 1
     }

@@ -5,18 +5,18 @@
   "request": null,
   "response": [
     {
-      "id": "c4a24a74-6513-4867-a870-c1ce32262def",
-      "updated_at": "2026-11-12T09:11:57.252Z",
+      "id": "00000000-0000-4000-8000-000000000033",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "data": {
         "title": "Dentist",
         "location": null,
         "meeting_url": null,
-        "record_refs": "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+        "record_refs": "people/00000000-0000-4000-8000-000000000013"
       }
     },
     {
-      "id": "cc988cbc-eb67-4275-af86-59176c18fa45",
-      "updated_at": "2026-11-12T09:11:57.213Z",
+      "id": "00000000-0000-4000-8000-000000000032",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "data": {
         "title": "Lee's birthday",
         "location": null,
@@ -25,13 +25,13 @@
       }
     },
     {
-      "id": "da716cd0-33de-43ce-a248-4d889e98f27c",
-      "updated_at": "2026-11-12T09:11:57.294Z",
+      "id": "00000000-0000-4000-8000-000000000031",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "data": {
         "title": "Lunch with Lee",
         "location": "Cafe",
         "meeting_url": "https://meet.example.com/lunch",
-        "record_refs": "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+        "record_refs": "people/00000000-0000-4000-8000-000000000013"
       }
     }
   ]

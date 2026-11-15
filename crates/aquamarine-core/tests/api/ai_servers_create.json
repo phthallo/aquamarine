@@ -10,7 +10,7 @@
     "header_value": "fake"
   },
   "response": {
-    "id": "212540ad-7e37-4cc1-bbb8-80e04a7c23a6",
+    "id": "00000000-0000-4000-8000-000000000059",
     "name": "Local tools",
     "url": "http://127.0.0.1:9/mcp",
     "enabled": true,
@@ -23,6 +23,6 @@
     "last_error": null,
     "tools": [],
     "tools_refreshed_at": null,
-    "created_at": "2026-11-12T09:11:59.657Z"
+    "created_at": "2026-11-12T00:00:00.000Z"
   }
 }

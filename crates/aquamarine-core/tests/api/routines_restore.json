@@ -1,10 +1,10 @@
 {
   "method": "POST",
-  "path": "/routines/1df56c9d-a64e-478b-a30c-e8f47989a678/restore",
+  "path": "/routines/00000000-0000-4000-8000-000000000038/restore",
   "status": 200,
   "request": {},
   "response": {
-    "id": "1df56c9d-a64e-478b-a30c-e8f47989a678",
+    "id": "00000000-0000-4000-8000-000000000038",
     "name": "Evening",
     "icon": null,
     "color": "violet",
@@ -13,7 +13,7 @@
     "sound": true,
     "position": 1,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:57.732Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "finish_by": null,
     "predicted_seconds": 0,
     "steps": []

@@ -1,10 +1,10 @@
 {
   "method": "POST",
-  "path": "/ai/actions/039640e7-c523-402b-b400-0f45fa4601fe/undo",
+  "path": "/ai/actions/00000000-0000-4000-8000-000000000061/undo",
   "status": 200,
   "request": {},
   "response": {
-    "id": "039640e7-c523-402b-b400-0f45fa4601fe",
+    "id": "00000000-0000-4000-8000-000000000061",
     "tool": "tasks_create",
     "summary": "Create task Water beds",
     "arguments": {
@@ -13,7 +13,7 @@
     "status": "undone",
     "error": null,
     "result": {
-      "id": "900c5a0f-c467-4fc2-87a1-9799e66b2d1b",
+      "id": "00000000-0000-4000-8000-000000000062",
       "tags": [],
       "notes": "",
       "title": "Water beds",
@@ -26,10 +26,10 @@
       "priority": 0,
       "parent_id": null,
       "paused_at": null,
-      "created_at": "2026-11-12T09:11:59.954Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
       "project_id": null,
       "recurrence": null,
-      "updated_at": "2026-11-12T09:11:59.954Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "record_refs": [],
       "board_column": 0,
       "completed_at": null,
@@ -40,8 +40,8 @@
     "remote": false,
     "server": null,
     "undoable": false,
-    "applied_at": "2026-11-12T09:11:59.965Z",
+    "applied_at": "2026-11-12T00:00:00.000Z",
     "client": null,
-    "created_at": "2026-11-12T09:11:59.898Z"
+    "created_at": "2026-11-12T00:00:00.000Z"
   }
 }

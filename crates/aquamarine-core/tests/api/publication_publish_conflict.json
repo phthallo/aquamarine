@@ -1,6 +1,6 @@
 {
   "method": "PUT",
-  "path": "/pages/f4962dc3-5b98-4a38-9308-68784cd8493e/publication",
+  "path": "/pages/00000000-0000-4000-8000-000000000025/publication",
   "status": 409,
   "request": {
     "confirm": false
@@ -16,7 +16,7 @@
       },
       {
         "kind": "link",
-        "title": "people/7f73f511-80dc-46ee-b740-81f42efa8db7",
+        "title": "people/00000000-0000-4000-8000-000000000013",
         "reason": "missing",
         "blocking": true
       }

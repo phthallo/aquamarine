@@ -1,10 +1,10 @@
 {
   "method": "POST",
-  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/duplicate",
+  "path": "/pages/00000000-0000-4000-8000-000000000026/duplicate",
   "status": 201,
   "request": {},
   "response": {
-    "id": "f0a53b4a-2106-4561-8b74-f9717eb1cbc2",
+    "id": "00000000-0000-4000-8000-000000000027",
     "kind": "page",
     "title": "Ideas",
     "icon": "🌱",
@@ -14,7 +14,7 @@
     "template": false,
     "favorite": false,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:56.408Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [],
     "links": [],
     "aliases": [],

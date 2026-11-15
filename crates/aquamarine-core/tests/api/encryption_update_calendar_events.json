@@ -6,19 +6,19 @@
     "key_version": 1,
     "records": [
       {
-        "id": "c4a24a74-6513-4867-a870-c1ce32262def",
-        "updated_at": "2026-11-12T09:11:57.252Z",
-        "ciphertext": "v1.Rj9w0AdG0Hxles9Y.s1qcI7WNnupMt6m_WhwjwU2WLJ2wfZERVJrxsy2VZcbbvtCBRZ2sco67a9u68Xscdye5-Xmr1iPs6lNEcbibfsO7JsA_pZFTayD-2QM1DJPUA7yuFN6ph7AOQQ5wjKOsmeWYGI-2gubINFF0LDhpOESIL1btTpY35pGeMyGuFubENQ"
+        "id": "00000000-0000-4000-8000-000000000033",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       },
       {
-        "id": "cc988cbc-eb67-4275-af86-59176c18fa45",
-        "updated_at": "2026-11-12T09:11:57.213Z",
-        "ciphertext": "v1.005pHktXk1fjHztA.xxDK_6YyL9uKBdede_f4kcSI6v4O9en0Tjdyh9v9R0pw2-Cv_I6qIum-6_RnAACJTyXmaTk7hWpW6Be5rg97stCSJe9-oqPJIvVUKX2ataJaq-q50nO_2WxeolLlsA"
+        "id": "00000000-0000-4000-8000-000000000032",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       },
       {
-        "id": "da716cd0-33de-43ce-a248-4d889e98f27c",
-        "updated_at": "2026-11-12T09:11:57.294Z",
-        "ciphertext": "v1.IHQQ1p80TGmMHMFU.Hj6sWssDdD8isTjen167FfCO4k6t9bAklbo8mF089mxigGcNOmxs5jODZ9Ymo-CG1OCNiKKm56-xhYi97UMvublTnKYUcsVd-N98vpgZeompcrsnBjcOu3yHLihl576-YIp6IS4rm3horCRz34vO4DnCOLKhem-55yTOchy1yp4R6LsHXCnibtcsvL4RlybnGUsM_T9bQS7xczlO4UySnLdXFZRDIoY"
+        "id": "00000000-0000-4000-8000-000000000031",
+        "updated_at": "2026-11-12T00:00:00.000Z",
+        "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
       }
     ],
     "grants": [
@@ -29,7 +29,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "identity_key_id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e"
+        "identity_key_id": "00000000-0000-4000-8000-000000000007"
       },
       {
         "extension_id": "aquamarine",
@@ -38,7 +38,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "identity_key_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407"
+        "identity_key_id": "00000000-0000-4000-8000-000000000011"
       }
     ]
   },
@@ -46,7 +46,7 @@
     "extension_id": "aquamarine",
     "name": "Aquamarine",
     "version": "1.0.0",
-    "updated_at": "2026-11-12T09:12:00.751Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "encrypted_collections": {
       "pages": 1,
       "calendar_events": 1

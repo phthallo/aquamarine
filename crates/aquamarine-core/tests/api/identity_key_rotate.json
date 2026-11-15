@@ -15,7 +15,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "wrapped_signing_key": "fake-wrapped-signing-key",
-        "session_id": "7dfadf17-285d-4ffc-b69d-45c01e717c4c",
+        "session_id": "00000000-0000-4000-8000-000000000001",
         "certificate": "fake-certificate"
       }
     ],
@@ -32,7 +32,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528"
+        "account_id": "00000000-0000-4000-8000-000000000003"
       },
       {
         "extension_id": "aquamarine",
@@ -41,7 +41,7 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528"
+        "account_id": "00000000-0000-4000-8000-000000000003"
       },
       {
         "extension_id": "recipes",
@@ -50,20 +50,20 @@
         "ephemeral_public_key": "fake-ephemeral-public-key",
         "wrapped_key": "fake-wrapped-key",
         "signature": "fake-signature",
-        "account_id": "ade724a4-4b12-4f9e-84fe-51f130e55528"
+        "account_id": "00000000-0000-4000-8000-000000000003"
       }
     ],
     "signatures": [
       {
-        "subject_id": "1839f11e-37b1-4d7f-a4ce-5a1d2b4f8407",
+        "subject_id": "00000000-0000-4000-8000-000000000011",
         "signature": "fake-signature"
       }
     ],
     "revoke_session_ids": []
   },
   "response": {
-    "id": "897d47da-8632-4d1f-9c50-afc5437c266a",
-    "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+    "id": "00000000-0000-4000-8000-000000000093",
+    "identity_id": "00000000-0000-4000-8000-000000000008",
     "version": 2,
     "encryption_public_key": "fake-encryption-public-key",
     "signing_public_key": "fake-signing-public-key",

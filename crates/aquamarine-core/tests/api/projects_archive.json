@@ -1,16 +1,16 @@
 {
   "method": "POST",
-  "path": "/projects/7f8b446d-2de5-4878-b16d-d5a4e1ee5a6b/archive",
+  "path": "/projects/00000000-0000-4000-8000-000000000016/archive",
   "status": 200,
   "request": {},
   "response": {
-    "id": "7f8b446d-2de5-4878-b16d-d5a4e1ee5a6b",
+    "id": "00000000-0000-4000-8000-000000000016",
     "name": "Taxes 2026",
     "color": "blue",
     "keyword": null,
     "page_id": null,
     "position": 1,
-    "archived_at": "2026-11-12T09:11:54.958Z",
-    "updated_at": "2026-11-12T09:11:54.959Z"
+    "archived_at": "2026-11-12T00:00:00.000Z",
+    "updated_at": "2026-11-12T00:00:00.000Z"
   }
 }

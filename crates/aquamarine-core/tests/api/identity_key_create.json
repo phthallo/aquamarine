@@ -23,8 +23,8 @@
     }
   },
   "response": {
-    "id": "15dbc6e9-014f-43ec-9c5c-0379d3cfeb5e",
-    "identity_id": "8138c5d9-d2fe-443c-8277-12e575dd3a48",
+    "id": "00000000-0000-4000-8000-000000000007",
+    "identity_id": "00000000-0000-4000-8000-000000000008",
     "version": 1,
     "encryption_public_key": "fake-encryption-public-key",
     "signing_public_key": "fake-signing-public-key",

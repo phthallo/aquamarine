@@ -1,6 +1,6 @@
 {
   "method": "POST",
-  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/archive",
+  "path": "/pages/00000000-0000-4000-8000-000000000026/archive",
   "status": 409,
   "request": {},
   "response": {
@@ -8,8 +8,8 @@
     "publications": [
       {
         "title": "Ideas",
-        "path": "/p/ideas-haflew",
-        "url": "http://localhost:3000/p/ideas-haflew"
+        "path": "/p/ideas-fake",
+        "url": "http://localhost:3000/p/ideas-fake"
       }
     ],
     "linked_from": []

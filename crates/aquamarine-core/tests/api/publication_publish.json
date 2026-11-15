@@ -1,6 +1,6 @@
 {
   "method": "PUT",
-  "path": "/pages/ff4967bf-a92f-4f63-9c01-516f32e7edbe/publication",
+  "path": "/pages/00000000-0000-4000-8000-000000000026/publication",
   "status": 200,
   "request": {
     "display": {
@@ -10,13 +10,13 @@
     "confirm": true
   },
   "response": {
-    "path": "/p/ideas-haflew",
+    "path": "/p/ideas-fake",
     "domain": null,
     "live": true,
     "stale": false,
-    "published_at": "2026-11-12T09:11:56.554Z",
-    "id": "f906bc36-9bcc-421a-80c0-877fee292949",
-    "slug": "ideas-haflew",
+    "published_at": "2026-11-12T00:00:00.000Z",
+    "id": "00000000-0000-4000-8000-000000000030",
+    "slug": "ideas-fake",
     "author_name": "Kim",
     "display": {
       "author": true,
@@ -27,7 +27,7 @@
       "badge": true,
       "properties": false
     },
-    "edited_at": "2026-11-12T09:11:56.356Z",
+    "edited_at": "2026-11-12T00:00:00.000Z",
     "taken_down_at": null,
     "takedown_reason": null,
     "expires_at": null,

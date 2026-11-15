@@ -1,36 +1,36 @@
 {
   "method": "POST",
-  "path": "/tasks/0544e2d8-8106-4d79-b2b2-9f117cf3e8ed/pause",
+  "path": "/tasks/00000000-0000-4000-8000-000000000017/pause",
   "status": 200,
   "request": {},
   "response": {
-    "id": "0544e2d8-8106-4d79-b2b2-9f117cf3e8ed",
+    "id": "00000000-0000-4000-8000-000000000017",
     "title": "Plant tomatoes",
     "notes": "",
     "status": "planned",
     "priority": 2,
     "duration_minutes": 45,
     "due_on": null,
-    "scheduled_at": "2026-11-12T09:00:00.000Z",
+    "scheduled_at": "2026-11-12T00:00:00.000Z",
     "recurrence": null,
     "board_column": 0,
     "location": "Allotment",
     "category": null,
     "record_refs": [
-      "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+      "people/00000000-0000-4000-8000-000000000013"
     ],
-    "project_id": "898f5837-6be2-43f2-a751-8b1634cebca8",
+    "project_id": "00000000-0000-4000-8000-000000000015",
     "parent_id": null,
     "page_id": null,
     "completed_at": null,
-    "paused_at": "2026-11-12T09:11:55.440Z",
+    "paused_at": "2026-11-12T00:00:00.000Z",
     "position": 0,
-    "created_at": "2026-11-12T09:11:55.163Z",
-    "updated_at": "2026-11-12T09:11:55.445Z",
+    "created_at": "2026-11-12T00:00:00.000Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [
       "garden",
       "outside"
     ],
-    "scheduled_end": "2026-11-12T09:45:00.000Z"
+    "scheduled_end": "2026-11-12T00:00:00.000Z"
   }
 }

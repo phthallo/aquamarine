@@ -1,10 +1,10 @@
 {
   "method": "GET",
-  "path": "/routines/e23dff87-a26d-46e0-8c34-d88169d079b4",
+  "path": "/routines/00000000-0000-4000-8000-000000000034",
   "status": 200,
   "request": null,
   "response": {
-    "id": "e23dff87-a26d-46e0-8c34-d88169d079b4",
+    "id": "00000000-0000-4000-8000-000000000034",
     "name": "Morning",
     "icon": "☀",
     "color": "blue",
@@ -19,12 +19,12 @@
     "sound": false,
     "position": 0,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:57.492Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "finish_by": "08:30",
     "predicted_seconds": 1020,
     "steps": [
       {
-        "id": "069ca20b-0993-4b4d-a60a-10e9da4afad7",
+        "id": "00000000-0000-4000-8000-000000000035",
         "name": "Stretch well",
         "icon": null,
         "estimated_seconds": 300,
@@ -34,17 +34,17 @@
         "predicted_seconds": 300
       },
       {
-        "id": "fa4e9888-7dcc-4b12-8aec-17bfe9e88cb8",
+        "id": "00000000-0000-4000-8000-000000000036",
         "name": "Journal",
         "icon": null,
         "estimated_seconds": 600,
         "optional": true,
         "position": 0,
-        "page_id": "f4962dc3-5b98-4a38-9308-68784cd8493e",
+        "page_id": "00000000-0000-4000-8000-000000000025",
         "predicted_seconds": 600
       },
       {
-        "id": "ccd9a6d3-e805-4348-a7e0-c8879b9ad6e3",
+        "id": "00000000-0000-4000-8000-000000000037",
         "name": "Tea",
         "icon": null,
         "estimated_seconds": 120,
@@ -54,6 +54,6 @@
         "predicted_seconds": 120
       }
     ],
-    "running_run_id": "bf210d15-fa52-402e-93b4-974f5c5a9f46"
+    "running_run_id": "00000000-0000-4000-8000-000000000039"
   }
 }

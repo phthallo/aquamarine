@@ -5,43 +5,43 @@
   "request": null,
   "response": [
     {
-      "id": "0544e2d8-8106-4d79-b2b2-9f117cf3e8ed",
+      "id": "00000000-0000-4000-8000-000000000017",
       "title": "Plant tomatoes",
       "notes": "",
       "status": "planned",
       "priority": 2,
       "duration_minutes": 50,
       "due_on": null,
-      "scheduled_at": "2026-11-12T09:00:00.000Z",
+      "scheduled_at": "2026-11-12T00:00:00.000Z",
       "recurrence": null,
       "board_column": 0,
       "location": "Allotment",
       "category": null,
       "record_refs": [
-        "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+        "people/00000000-0000-4000-8000-000000000013"
       ],
-      "project_id": "898f5837-6be2-43f2-a751-8b1634cebca8",
+      "project_id": "00000000-0000-4000-8000-000000000015",
       "parent_id": null,
       "page_id": null,
       "completed_at": null,
-      "paused_at": "2026-11-12T09:11:58.257Z",
+      "paused_at": "2026-11-12T00:00:00.000Z",
       "position": 0,
-      "created_at": "2026-11-12T09:11:55.163Z",
-      "updated_at": "2026-11-12T09:11:58.260Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "garden"
       ],
-      "scheduled_end": "2026-11-12T09:50:00.000Z"
+      "scheduled_end": "2026-11-12T00:00:00.000Z"
     },
     {
-      "id": "e4726f0a-6532-44ba-b91b-a4d0b9625692",
+      "id": "00000000-0000-4000-8000-000000000018",
       "title": "Call the bank today",
       "notes": "About the card",
       "status": "planned",
       "priority": 1,
       "duration_minutes": 30,
       "due_on": null,
-      "scheduled_at": "2026-11-12T09:50:00.000Z",
+      "scheduled_at": "2026-11-12T00:00:00.000Z",
       "recurrence": null,
       "board_column": 1,
       "location": null,
@@ -53,20 +53,20 @@
       "completed_at": null,
       "paused_at": null,
       "position": 0,
-      "created_at": "2026-11-12T09:11:55.347Z",
-      "updated_at": "2026-11-12T09:11:55.771Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
-      "scheduled_end": "2026-11-12T10:20:00.000Z"
+      "scheduled_end": "2026-11-12T00:00:00.000Z"
     },
     {
-      "id": "17ef7bd0-a3ba-43cb-8126-15dc8b382f7c",
+      "id": "00000000-0000-4000-8000-000000000084",
       "title": "Mow the lawn",
       "notes": "",
       "status": "planned",
       "priority": 0,
       "duration_minutes": 30,
       "due_on": "2026-11-18",
-      "scheduled_at": "2026-11-12T11:00:00.000Z",
+      "scheduled_at": "2026-11-12T00:00:00.000Z",
       "recurrence": "weekly",
       "board_column": 0,
       "location": null,
@@ -78,22 +78,22 @@
       "completed_at": null,
       "paused_at": null,
       "position": 0,
-      "created_at": "2026-11-12T09:11:55.568Z",
-      "updated_at": "2026-11-12T09:11:55.802Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "garden"
       ],
-      "scheduled_end": "2026-11-12T11:30:00.000Z"
+      "scheduled_end": "2026-11-12T00:00:00.000Z"
     },
     {
-      "id": "891b6275-e37d-42b0-81f5-b715a6671f87",
+      "id": "00000000-0000-4000-8000-000000000023",
       "title": "Email Sam",
       "notes": "",
       "status": "planned",
       "priority": 0,
       "duration_minutes": null,
       "due_on": "2026-11-13",
-      "scheduled_at": "2026-11-13T15:00:00.000Z",
+      "scheduled_at": "2026-11-13T00:00:00.000Z",
       "recurrence": null,
       "board_column": 0,
       "location": null,
@@ -105,22 +105,22 @@
       "completed_at": null,
       "paused_at": null,
       "position": 0,
-      "created_at": "2026-11-12T09:11:55.985Z",
-      "updated_at": "2026-11-12T09:11:55.985Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "work"
       ],
-      "scheduled_end": "2026-11-13T15:30:00.000Z"
+      "scheduled_end": "2026-11-13T00:00:00.000Z"
     },
     {
-      "id": "0135fbea-e678-44bd-8319-c9cd87b8fafe",
+      "id": "00000000-0000-4000-8000-000000000019",
       "title": "Mow the lawn",
       "notes": "",
       "status": "planned",
       "priority": 0,
       "duration_minutes": 30,
       "due_on": "2026-11-11",
-      "scheduled_at": "2026-11-12T10:25:00.000Z",
+      "scheduled_at": "2026-11-12T00:00:00.000Z",
       "recurrence": "weekly",
       "board_column": 1,
       "location": null,
@@ -132,12 +132,12 @@
       "completed_at": null,
       "paused_at": null,
       "position": 1,
-      "created_at": "2026-11-12T09:11:55.306Z",
-      "updated_at": "2026-11-12T09:11:55.788Z",
+      "created_at": "2026-11-12T00:00:00.000Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [
         "garden"
       ],
-      "scheduled_end": "2026-11-12T10:55:00.000Z"
+      "scheduled_end": "2026-11-12T00:00:00.000Z"
     }
   ]
 }

@@ -1,18 +1,18 @@
 {
   "method": "PATCH",
-  "path": "/projects/7f8b446d-2de5-4878-b16d-d5a4e1ee5a6b",
+  "path": "/projects/00000000-0000-4000-8000-000000000016",
   "status": 200,
   "request": {
     "name": "Taxes 2026"
   },
   "response": {
-    "id": "7f8b446d-2de5-4878-b16d-d5a4e1ee5a6b",
+    "id": "00000000-0000-4000-8000-000000000016",
     "name": "Taxes 2026",
     "color": "blue",
     "keyword": null,
     "page_id": null,
     "position": 1,
     "archived_at": null,
-    "updated_at": "2026-11-12T09:11:54.908Z"
+    "updated_at": "2026-11-12T00:00:00.000Z"
   }
 }

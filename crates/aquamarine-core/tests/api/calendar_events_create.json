@@ -4,21 +4,21 @@
   "status": 201,
   "request": {
     "title": "Lunch with Lee",
-    "starts_at": "2026-11-12T12:00:00Z",
-    "ends_at": "2026-11-12T13:00:00Z",
+    "starts_at": "2026-11-12T00:00:00Z",
+    "ends_at": "2026-11-12T00:00:00Z",
     "location": "Cafe",
     "tags": [
       "friends"
     ],
     "record_refs": [
-      "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+      "people/00000000-0000-4000-8000-000000000013"
     ]
   },
   "response": {
-    "id": "da716cd0-33de-43ce-a248-4d889e98f27c",
+    "id": "00000000-0000-4000-8000-000000000031",
     "title": "Lunch with Lee",
-    "starts_at": "2026-11-12T12:00:00.000Z",
-    "ends_at": "2026-11-12T13:00:00.000Z",
+    "starts_at": "2026-11-12T00:00:00.000Z",
+    "ends_at": "2026-11-12T00:00:00.000Z",
     "all_day": false,
     "location": "Cafe",
     "meeting_url": null,
@@ -27,12 +27,12 @@
     "extension_id": null,
     "record_id": null,
     "recurrence": null,
-    "updated_at": "2026-11-12T09:11:57.168Z",
+    "updated_at": "2026-11-12T00:00:00.000Z",
     "tags": [
       "friends"
     ],
     "record_refs": [
-      "people/7f73f511-80dc-46ee-b740-81f42efa8db7"
+      "people/00000000-0000-4000-8000-000000000013"
     ]
   }
 }

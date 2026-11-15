@@ -5,7 +5,7 @@
   "request": null,
   "response": [
     {
-      "id": "cc988cbc-eb67-4275-af86-59176c18fa45",
+      "id": "00000000-0000-4000-8000-000000000032",
       "title": "Lee's birthday",
       "starts_at": "2026-11-12T00:00:00.000Z",
       "ends_at": "2026-11-13T00:00:00.000Z",
@@ -15,9 +15,9 @@
       "source": "aquamarine",
       "task_id": null,
       "extension_id": "people",
-      "record_id": "7f73f511-80dc-46ee-b740-81f42efa8db7",
+      "record_id": "00000000-0000-4000-8000-000000000013",
       "recurrence": "yearly",
-      "updated_at": "2026-11-12T09:11:57.213Z",
+      "updated_at": "2026-11-12T00:00:00.000Z",
       "tags": [],
       "record_refs": []
     }
