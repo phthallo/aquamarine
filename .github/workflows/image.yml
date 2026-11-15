@@ -1,0 +1,58 @@
+name: Image
+
+# Builds the Rust server image (docker/server.Dockerfile) and pushes it to
+# ghcr.io, where Coolify pulls it. The production server never compiles.
+on:
+  push:
+    branches: [ main ]
+  # Pull requests build the image without pushing it.
+  pull_request:
+    paths: [ 'docker/**', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build and push the server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/phthallo/aquamarine
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # The Rust and wasm builds need the space.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/server.Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          # A manual run from another branch pushes only its sha tag.
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ github.ref == 'refs/heads/main' && format('{0}:latest', env.IMAGE) || '' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

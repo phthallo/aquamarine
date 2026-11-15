@@ -7,11 +7,12 @@ Rust server uses the Rails schema as it is and adds two tables of its own.
 
 Steps marked **needs the owner's OK** must not run without it.
 
-Nothing in the repo says how production is deployed today. There is no
-`config/deploy*` and no `.kamal` directory. The only deploy artifact is the
-`Dockerfile`, which builds the Rails image (Thruster in front of Puma) and
-whose entrypoint runs `bin/rails db:prepare`. Where this runbook says "stop"
-or "start", use whatever runs production now.
+Production is a Coolify app named `aquamarine` on a shared server. It builds
+the root `Dockerfile` (Rails, Thruster in front of Puma, entrypoint runs
+`bin/rails db:prepare`) from `main`. The health check is `GET /up` on port 80.
+The production server never compiles the Rust image. `.github/workflows/image.yml`
+builds `docker/server.Dockerfile` and pushes it to ghcr.io, and Coolify pulls
+it. Where this runbook says "stop" or "start", use Coolify.
 
 ## 1. Before
 
@@ -46,7 +47,7 @@ Required in production:
 | `AQUAMARINE_SMTP_PORT` | Default 587. |
 | `AQUAMARINE_SMTP_USER` | Optional. When set, the server logs in with PLAIN auth. |
 | `AQUAMARINE_SMTP_PASSWORD` | Used only when the user is set. |
-| `AQUAMARINE_WEB_CLIENT` | Set to `slint` at the switch (step 3). |
+| `AQUAMARINE_WEB_CLIENT` | Set to `slint` at the switch (step 3). The image sets it. |
 
 A wrong `SECRET_KEY_BASE` logs everyone out. A wrong encryption key or salt
 is worse: the server cannot read any encrypted column, such as extension
@@ -56,13 +57,13 @@ Optional, with the default when unset:
 
 | Variable | What reads it |
 | --- | --- |
-| `AQUAMARINE_BIND` | Listen address (`lib.rs`). Default `127.0.0.1:3000`. Set it to the address the proxy or container port expects. |
+| `AQUAMARINE_BIND` | Listen address (`lib.rs`). Default `127.0.0.1:3000`. The image sets `0.0.0.0:80`. |
 | `AQUAMARINE_DB_POOL` | Pool size. Default 5. |
 | `AQUAMARINE_LOG` | One log level for all targets. Default `info`. |
 | `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
-| `AQUAMARINE_WEB_DIST` | Where the Slint web build is read from. Default `clients/web/dist`, relative to the working directory. |
-| `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. |
+| `AQUAMARINE_WEB_DIST` | Where the Slint web build is read from. Default `clients/web/dist`, relative to the working directory. The image sets `/app/clients/web/dist`. |
+| `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
 | `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
 | `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
@@ -84,12 +85,15 @@ Variables the Rust server does not read:
 ### Files the server reads from disk
 
 The server reads these relative to its working directory unless the variable
-above moves them. Put them in the new deployment:
+above moves them:
 
 - `clients/web/dist`, built with `script/web-build.sh`.
-- `clients/app/dist/published.html`, from the Tauri client build. Published
-  pages need it. See step 6 before removing Tauri.
 - `community/`.
+
+The server renders published pages itself and does not read
+`clients/app/dist`. In the image, both directories are already in place and
+`AQUAMARINE_WEB_DIST` and `AQUAMARINE_COMMUNITY_DIR` point at them. Outside
+the image, put them in the deployment yourself.
 
 ## 2. Schema (needs the owner's OK)
 
@@ -133,9 +137,46 @@ Solid Queue are not run by the Rust server.
    2 left the migration to the server. Any line starting with "cannot" or a
    missing-variable error means stop and see step 5.
 
-Point the proxy or load balancer at the new process. The Rust server has no
-Dockerfile in the repo yet, so building and packaging the binary is outside
-this runbook.
+In production, steps 1 to 3 are the Coolify changes below. Switching the app
+to the new image replaces Rails and its worker in one deploy.
+
+### Coolify
+
+The owner does these by hand in the `aquamarine` app.
+
+1. Check that the image workflow pushed `ghcr.io/phthallo/aquamarine:latest`
+   for the `main` commit being deployed. Look in the Actions tab or on the
+   package page.
+2. Set up pull access. The package is private. Either add registry
+   credentials for `ghcr.io` on the Coolify server (username is the GitHub
+   user, password is a classic personal access token with only
+   `read:packages`), or make the package public in its package settings. Paste
+   the token only into Coolify.
+3. Change the app's build pack from Dockerfile to Docker Image. Set the image
+   to `ghcr.io/phthallo/aquamarine` and the tag to `latest`. Use the commit
+   sha as the tag to pin a build.
+4. Set ports exposed to `80`. The health check stays `GET /up` on port 80.
+5. Set the environment variables. The "Environment for the Rust server"
+   tables in step 1 say what each one is for.
+   - Required: `AQUAMARINE_ENV` (the image already sets `production`),
+     `DATABASE_URL`, `SECRET_KEY_BASE`, `AQUAMARINE_ENCRYPTION_PRIMARY_KEY`,
+     `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT`, `AQUAMARINE_HOST`,
+     `AQUAMARINE_SMTP_ADDRESS`, `AQUAMARINE_SMTP_PORT`,
+     `AQUAMARINE_SMTP_USER`, `AQUAMARINE_SMTP_PASSWORD`.
+   - Optional: `AQUAMARINE_MAIL_FROM`, the provider OAuth variables,
+     `AQUAMARINE_GITHUB_CLIENT_ID` and `AQUAMARINE_GITHUB_CLIENT_SECRET`,
+     `ANTHROPIC_BASE_URL`.
+   - `DATABASE_URL` must be added. Coolify's Rails setup uses
+     `AQUAMARINE_DATABASE_HOST`, `_PORT`, `_USER` and `_PASSWORD`, which the
+     Rust server does not read. Point it at the primary database
+     `aquamarine_production`, not the queue or cache database.
+   - sqlx is built without TLS, so `DATABASE_URL` must not require it.
+     `sslmode=require` fails. Coolify's internal network connection is plain.
+   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_CLIENT`,
+     `AQUAMARINE_WEB_DIST` and `AQUAMARINE_COMMUNITY_DIR`. Leave them unset
+     in Coolify.
+   - Keep the Rails-only variables for the rollback.
+6. Deploy, then run the checks in step 4.
 
 ## 4. Checks after the switch
 
@@ -143,8 +184,8 @@ this runbook.
 2. Open `/:account/app`. The Slint page should load. A 404 means
    `AQUAMARINE_WEB_CLIENT` is not `slint`. A 503 means `clients/web/dist` is
    missing or has no module script.
-3. Load one published page. If it fails, check that
-   `clients/app/dist/published.html` exists.
+3. Load one published page. The server renders it itself, so a failure
+   points at the server log.
 4. Send a test magic-link email: sign out and request an emailed sign-in
    code. It is offered when GitHub sign-in is not set up
    (`.env.example`). Confirm the mail arrives. If it does not, look for
@@ -168,6 +209,10 @@ key and salt.
    releases the rest.
 2. Start Rails and the Solid Queue worker again with their old environment.
 3. Point the proxy back at Rails.
+
+In Coolify, switch the app's build pack back to Dockerfile (the root
+`Dockerfile`, branch `main`) and redeploy. Rails' environment variables are
+still there.
 
 `queue_jobs` and `queue_recurring_runs` can stay. Rails does not know about
 them, and the `schema_migrations` row should be harmless to Rails. This was not

@@ -1,0 +1,17 @@
+# Used by docker/server.Dockerfile instead of the root .dockerignore.
+# Everything is left out except what the build stages copy.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!clients/web
+!community
+!docs/extensions
+!script/web-build.sh
+
+**/target
+**/node_modules
+clients/web/dist
+**/.claude
+**/*.mp4

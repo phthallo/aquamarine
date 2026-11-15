@@ -39,59 +39,6 @@ COPY app/assets/stylesheets /app/assets/stylesheets
 COPY clients/app .
 RUN pnpm build
 
-# The Rust toolchain from rust-toolchain.toml, with the wasm32 target, for
-# the web build and the Rust server. The wasm tools below are x86_64 builds,
-# so the web stage builds on x86_64 hosts only.
-FROM docker.io/library/rust:1.95.0-slim-trixie AS toolchain
-WORKDIR /src
-RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y ca-certificates curl pkg-config && \
-    rm -rf /var/lib/apt/lists /var/cache/apt/archives
-COPY rust-toolchain.toml ./
-RUN rustup toolchain install
-
-# The Slint web app (script/web-build.sh) in clients/web/dist, served at
-# /:account/app when AQUAMARINE_WEB_CLIENT=slint. The profile's fat LTO
-# peaks at 6.4 GB in one rustc, so the builder needs about 8 GB of RAM.
-FROM toolchain AS web
-RUN apt-get update -qq && \
-    apt-get install --no-install-recommends -y brotli fonts-noto-color-emoji && \
-    rm -rf /var/lib/apt/lists /var/cache/apt/archives
-# wasm-bindgen must equal the crate in Cargo.lock. The sums are the published
-# SHA-256 of each release archive, as in the CI web job.
-WORKDIR /web-tools
-RUN curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz && \
-    curl -fsSLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz && \
-    printf '%s  %s\n' \
-      9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
-      2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 binaryen-version_133-x86_64-linux.tar.gz \
-      | sha256sum -c - && \
-    mkdir -p wasm-bindgen-0.2.130 binaryen-133 && \
-    tar -xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -C wasm-bindgen-0.2.130 && \
-    tar -xzf binaryen-version_133-x86_64-linux.tar.gz -C binaryen-133 && \
-    rm ./*.tar.gz
-WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
-COPY crates crates
-COPY clients/web clients/web
-COPY script/web-build.sh script/
-ENV WEB_TOOLS=/web-tools \
-    CARGO_BUILD_JOBS=1 \
-    CARGO_INCREMENTAL=0
-RUN script/web-build.sh --locked
-
-# The Rust server binary. The final image still runs Rails: the single
-# cutover (docs/rust-slint-rewrite.md, Phase 5) swaps Rails for this binary
-# in one step, so nothing copies it yet. Build it alone with
-# `docker build --target server .`.
-FROM toolchain AS server
-COPY Cargo.toml Cargo.lock ./
-COPY crates crates
-# Pages the server embeds with include_str!.
-COPY docs docs
-COPY community community
-RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server
-
 # Throw-away build stage to reduce size of final image
 FROM base AS build
 
@@ -109,10 +56,9 @@ RUN bundle install && \
     # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
     bundle exec bootsnap precompile -j 1 --gemfile
 
-# Copy application code and the client builds
+# Copy application code and the client build
 COPY . .
 COPY --from=client /client/dist ./clients/app/dist
-COPY --from=web /src/clients/web/dist ./clients/web/dist
 
 # Precompile bootsnap code for faster boot times.
 # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
