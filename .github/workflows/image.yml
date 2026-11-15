@@ -4,8 +4,8 @@ name: Image
 # ghcr.io, where Coolify pulls it. The production server never compiles.
 on:
   push:
-    # feat/rust-slint until it merges: Coolify runs its sha tag from the cutover on.
-    branches: [ main, feat/rust-slint ]
+    # feat/rust-server until it merges: Coolify runs its sha tag from the cutover on.
+    branches: [ main, feat/rust-server ]
     # A commit that only bumps the tag Coolify deploys builds nothing.
     paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'app/assets/stylesheets/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   # Pull requests build the image without pushing it.
@@ -26,8 +26,8 @@ jobs:
   # imports.
   web:
     name: Build the web app
-    # feat/rust-slint's pushes already build the same commit.
-    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
+    # feat/rust-server's pushes already build the same commit.
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-server'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -72,7 +72,7 @@ jobs:
 
   server:
     name: Build the server
-    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-server'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

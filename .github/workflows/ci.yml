@@ -8,8 +8,7 @@ on:
 # Rust only: Rails is not installed. The contract job runs the suite against
 # the Rust server on the schema the server creates at start.
 # The jobs build the way the development machine's rcheck scripts do.
-# The Slint crates (app, kit, ext, web) are no longer built: the client is
-# clients/app, which the image workflow builds.
+# The client is clients/app, which the image workflow builds.
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2

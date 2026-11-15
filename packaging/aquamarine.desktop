@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Aquamarine
-Comment=Tasks, pages, calendar and routines
-Exec=aquamarine
-Icon=aquamarine
-StartupWMClass=aquamarine
-Terminal=false
-Categories=Office;

@@ -9,11 +9,6 @@ yanked = "deny"
 # Keep in step with .cargo/audit.toml.
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys" },
-  { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained, pulled in by Slint, no replacement release" },
-  { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, pulled in by winit through Slint, no replacement release" },
-  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
-  { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
-  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained, pulled in by zbus 5 through Slint, merged into zbus 6" },
 ]
 
 [licenses]
@@ -21,7 +16,7 @@ version = 2
 confidence-threshold = 0.93
 # Aquamarine is GPL-3.0-or-later. The rest are the licences in Cargo.lock
 # that some crate needs (where a crate offers a choice, one of these is
-# enough). Slint is taken under GPL-3.0-only, which a GPLv3 build can use.
+# enough).
 allow = [
   "GPL-3.0-or-later",
   "GPL-3.0-only",
@@ -47,5 +42,3 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# The [patch.crates-io] Slint revision in Cargo.toml.
-allow-git = ["https://github.com/slint-ui/slint"]
