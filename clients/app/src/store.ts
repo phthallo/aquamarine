@@ -176,6 +176,8 @@ export class Store extends EventTarget {
   private _sealedAtRest = false;
   // Counts snapshot() calls; a sealed save writes only if it is the latest.
   private _saveSeq = 0;
+  // The last _saveSeq whose save has finished, written or not.
+  private _savedSeq = 0;
   private _saving: Promise<void> = Promise.resolve();
   // Records restored sealed, standing in for their text until it opens.
   private _unopened = new Map<object, SavedSeal>();
@@ -1898,6 +1900,7 @@ export class Store extends EventTarget {
     const waiting = !loadedKeys(this)?.loaded && this._sealedAtRest;
     if (!waiting && !sealing().pages && !sealing().calendar_events) {
       store(this.savedText(data, new Map()));
+      this._savedSeq = seq;
       return Promise.resolve();
     }
     this._saving = this._saving.then(async () => {
@@ -1908,7 +1911,21 @@ export class Store extends EventTarget {
       store(this.savedText(data, swaps));
     }).catch(() => {
       // Nothing is written; the snapshot before stays until the next save.
+    }).then(() => {
+      if (seq === this._saveSeq) this._savedSeq = seq;
     });
+    return this._saving;
+  }
+
+  // A sealed save is still running, so closing now would lose the latest
+  // changes.
+  get unsaved() { return this._savedSeq !== this._saveSeq; }
+
+  // Asks open editors for drafts still waiting on their timers ("save-drafts"
+  // event), then resolves once the newest state is in storage.
+  saveNow(): Promise<void> {
+    this.dispatchEvent(new Event("save-drafts"));
+    if (this._batching) this.snapshot();
     return this._saving;
   }
 
@@ -2080,7 +2097,7 @@ export class Store extends EventTarget {
     this.adopted.clear();
     this.calendars.clear();
     this._unopened = new Map();
-    this._saveSeq++;
+    this._savedSeq = ++this._saveSeq;
     for (const map of [this.tasks, this.projects, this.pages, this.routines, this.focusSessions, this.notifications] as Map<string, unknown>[]) map.clear();
     this.write("snapshot", null);
   }

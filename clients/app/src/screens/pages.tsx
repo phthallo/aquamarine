@@ -302,8 +302,10 @@ function PageEditor(props: PageViewProps) {
   // Closing or reloading the window runs no cleanup, so an edit still on
   // its timer goes to the outbox, which is kept on this device.
   window.addEventListener("pagehide", flush);
+  props.store.addEventListener("save-drafts", flush);
   onCleanup(() => {
     window.removeEventListener("pagehide", flush);
+    props.store.removeEventListener("save-drafts", flush);
     disposed = true;
     flush();
     if (!saving) discardIfBlank();

@@ -9,8 +9,10 @@ import { adoptPathRoute, showFlash } from "./web_boot";
 import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { note } from "./notify";
+import { saveOnClose } from "./save_on_close";
 
 const store = await Store.open(window.localStorage);
+void saveOnClose(store);
 // The local Markdown mirror follows the store; the settings screen reaches
 // it through the store.
 store.vault = new Vault(store, localFs());
