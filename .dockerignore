@@ -30,11 +30,13 @@
 /tmp/storage/*
 !/tmp/storage/.keep
 
-# Ignore assets. The client is built in its own Docker stage.
+# Ignore assets. The clients are built in their own Docker stages.
 /node_modules/
 /clients/app/node_modules/
 /clients/app/dist/
 /clients/app/src-tauri/target/
+/clients/web/dist/
+/target/
 /app/assets/builds/*
 !/app/assets/builds/.keep
 /public/assets
