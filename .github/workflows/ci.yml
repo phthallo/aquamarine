@@ -5,7 +5,9 @@ on:
   push:
     branches: [ main ]
 
-# The Rust jobs build the way the development machine's rcheck scripts do.
+# Rust only: Rails is not installed. The contract job runs the suite against
+# the Rust server on the schema the server creates at start.
+# The jobs build the way the development machine's rcheck scripts do.
 # Runners have 7 GB of RAM, which the Slint crates (app, kit gallery, web)
 # exceed, so per-change CI builds only the crates without Slint plus
 # aquamarine-ext, and the image workflow builds the web app.
@@ -20,89 +22,6 @@ env:
   RUST_PACKAGES: -p aquamarine-core -p aquamarine-server -p aquamarine-contract
 
 jobs:
-  scan_ruby:
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Scan for common Rails security vulnerabilities using static analysis
-        run: bin/brakeman --no-pager
-      
-      - name: Scan for known security vulnerabilities in gems used
-        run: bin/bundler-audit
-
-  lint:
-    runs-on: ubuntu-24.04
-    env:
-      RUBOCOP_CACHE_ROOT: tmp/rubocop
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Prepare RuboCop cache
-        uses: actions/cache@v4
-        env:
-          DEPENDENCIES_HASH: ${{ hashFiles('.ruby-version', '**/.rubocop.yml', '**/.rubocop_todo.yml', 'Gemfile.lock') }}
-        with:
-          path: ${{ env.RUBOCOP_CACHE_ROOT }}
-          key: rubocop-${{ runner.os }}-${{ env.DEPENDENCIES_HASH }}-${{ github.ref_name == github.event.repository.default_branch && github.run_id || 'default' }}
-          restore-keys: |
-            rubocop-${{ runner.os }}-${{ env.DEPENDENCIES_HASH }}-
-
-      - name: Lint code for consistent style
-        run: bin/rubocop -f github
-
-  test:
-    runs-on: ubuntu-24.04
-
-    services:
-      postgres:
-        image: postgres
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
-
-      # redis:
-      #   image: valkey/valkey:8
-      #   ports:
-      #     - 6379:6379
-      #   options: --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
-
-    steps:
-      - name: Install packages
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev
-
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Run tests
-        env:
-          RAILS_ENV: test
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432
-          # RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
-          # REDIS_URL: redis://localhost:6379/0
-        run: bin/rails db:test:prepare test
-
   rust:
     name: Rust
     runs-on: ubuntu-24.04
@@ -196,29 +115,11 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
-          packages: libpq-dev brotli
+          packages: brotli
           cache-key: contract
 
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      # published.html and site.html, which Rails reads from clients/app/dist.
-      - name: Build the Solid client
-        working-directory: clients/app
-        run: |
-          npm install -g pnpm@10
-          pnpm install --frozen-lockfile
-          pnpm build
-
       # Per-change CI does not build the wasm app. The site/web-app cases test
-      # how both servers serve a build, so they get one laid out the way
+      # how the server serves a build, so it gets one laid out the way
       # script/web-build.sh writes it, with placeholder wasm and JS.
       - name: Stage a stand-in web build
         run: |
@@ -234,7 +135,7 @@ jobs:
           sed -e 's|@EMOJI_FONT@||' -e 's|@ASSETS@|/app-assets/0000000000000000|g' \
             clients/web/index.html >clients/web/dist/index.html
 
-      # Fresh at-rest keys each run; both servers share them and the database.
+      # Fresh at-rest keys each run.
       - name: Generate encryption keys
         run: |
           for name in AQUAMARINE_ENCRYPTION_PRIMARY_KEY AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT; do
@@ -243,51 +144,14 @@ jobs:
             echo "$name=$value" >>"$GITHUB_ENV"
           done
 
-      # Rails owns the schema; the Rust server adds its own tables when it starts.
-      - name: Prepare the database
-        env:
-          RAILS_ENV: test
-        run: bin/rails db:prepare
-
       - name: Build the server and the contract suite
-        id: build
         run: |
           cargo build -p aquamarine-server --bin aquamarine-server
           cargo test -p aquamarine-contract --test contract --no-run
 
-      # Rails in its test environment queues jobs without running them and
-      # keeps mail in memory, so the hooks run mail and webhook jobs and write
-      # mail to files the suite reads.
-      - name: Contract suite against Rails
-        env:
-          CONTRACT_BASE_URL: http://127.0.0.1:3970
-          CONTRACT_TARGET: rails
-          CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rails
-        run: |
-          mkdir -p "$CONTRACT_MAIL_DIR"
-          hooks="$RUNNER_TEMP/contract_hooks.rb"
-          cat >"$hooks" <<'RUBY'
-          require "active_support/lazy_load_hooks"
-          ActiveSupport.on_load(:after_initialize) do
-            DeliverWebhookJob.queue_adapter = :async
-            ActionMailer::MailDeliveryJob.queue_adapter = :async
-            ActionMailer::Base.delivery_method = :file
-            ActionMailer::Base.file_settings = { location: ENV.fetch("CONTRACT_MAIL_DIR") }
-          end
-          RUBY
-          RAILS_ENV=test RUBYOPT="-rbundler/setup -r$hooks" \
-            bin/rails server -b 127.0.0.1 -p 3970 >"$RUNNER_TEMP/rails.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for _ in $(seq 90); do
-            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
-            sleep 2
-          done
-          curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
-          cargo test -p aquamarine-contract --test contract
-
+      # The server creates the schema in the empty database when it starts
+      # (crates/aquamarine-server/src/migrate.rs).
       - name: Contract suite against the Rust server
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CONTRACT_BASE_URL: http://127.0.0.1:3971
           CONTRACT_TARGET: rust
@@ -308,82 +172,12 @@ jobs:
           curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
           cargo test -p aquamarine-contract --test contract
 
-      - name: Upload the server logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: contract-server-logs
-          path: |
-            ${{ runner.temp }}/rails.log
-            ${{ runner.temp }}/rust.log
-          if-no-files-found: ignore
-
-  api_fixtures:
-    name: API fixtures
-    runs-on: ubuntu-24.04
-
-    services:
-      postgres:
-        image: postgres
-        env:
-          POSTGRES_USER: aquamarine
-          POSTGRES_PASSWORD: aquamarine
-          # capture.rb refuses any database whose name lacks "apitypes".
-          POSTGRES_DB: aquamarine_apitypes
-        ports:
-          - 5432:5432
-        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
-
-    env:
-      RAILS_ENV: test
-      DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_apitypes
-      CAPTURE_SERVER: http://127.0.0.1:3998
-      TZ: UTC
-      # The day the committed fixtures were captured on; see capture.rb.
-      CAPTURE_CLOCK: "@2026-11-12 09:00:00"
-      FAKETIME_DONT_FAKE_MONOTONIC: "1"
-
-    steps:
-      - name: Install packages
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev faketime
-
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          bundler-cache: true
-
-      - name: Prepare the database
-        run: bin/rails db:prepare
-
-      - name: Capture the fixtures
-        run: |
-          faketime -f "$CAPTURE_CLOCK" bin/rails server -b 127.0.0.1 -p 3998 >"$RUNNER_TEMP/rails.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          for _ in $(seq 90); do
-            curl -fsS -o /dev/null "$CAPTURE_SERVER/up" && break
-            sleep 2
-          done
-          curl -fsS -o /dev/null "$CAPTURE_SERVER/up"
-          faketime -f "$CAPTURE_CLOCK" bin/rails runner crates/aquamarine-core/tests/api/capture.rb
-
-      - name: Fail when a fixture changed
-        run: |
-          git add -N crates/aquamarine-core/tests/api
-          git diff --exit-code --stat -- crates/aquamarine-core/tests/api || {
-            git diff -- crates/aquamarine-core/tests/api | head -400
-            exit 1
-          }
-
       - name: Upload the server log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: api-fixtures-server-log
-          path: ${{ runner.temp }}/rails.log
+          name: contract-server-log
+          path: ${{ runner.temp }}/rust.log
           if-no-files-found: ignore
 
   deny:

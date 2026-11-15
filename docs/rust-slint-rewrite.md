@@ -574,10 +574,12 @@ time with the Slint builds.
 
 ## CI
 
-`.github/workflows/ci.yml` runs brakeman, bundler-audit, rubocop and the
-Rails tests, plus these Rust jobs. Per-change CI builds only the crates
-without Slint, plus `aquamarine-ext` (owner decision, 2026-11-14: the repo is
-private and the runners have 7 GB). The image workflow builds the wasm app.
+CI is Rust only. The brakeman, bundler-audit, rubocop and Rails test jobs and
+the API fixtures job were removed on 2026-11-14. The contract suite runs
+against the Rust server only, on the schema the server creates. Per-change
+CI builds only the crates without Slint, plus `aquamarine-ext` (owner
+decision, 2026-11-14: the repo is private and the runners have 7 GB). The
+image workflow builds the wasm app.
 
 - [x] Build for x86_64 Linux and wasm.
       Result: x86_64 per change for core, server, contract and ext. The wasm
@@ -590,7 +592,7 @@ private and the runners have 7 GB). The image workflow builds the wasm app.
       has not run it yet.
 - [x] Tests.
       Result: core, ext, the server library and the contract suite against
-      Rails and the Rust server, with a stand-in web build. The app's UI tests
+      the Rust server, with a stand-in web build. The app's UI tests
       are not in CI (owner, 2026-11-14); CI has not run them yet.
 - [x] `cargo deny`.
       Result: the cargo deny job with `deny.toml`, which allows
@@ -608,7 +610,11 @@ private and the runners have 7 GB). The image workflow builds the wasm app.
 - [x] While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
       against a throwaway database and fail if any fixture changes, so the API
       types cannot drift from the server.
-      Result: the API fixtures job, under faketime with ids, slugs, ciphertexts and times of day normalized; CI has not run it yet.
+      Result: the API fixtures job, under faketime with ids, slugs, ciphertexts and times of day normalized.
+      The job was removed on 2026-11-14. The fixtures are frozen at the
+      2026-11-12 capture and the core round-trip test
+      (`crates/aquamarine-core/tests/api.rs`) still reads them. Rerunning
+      `capture.rb` by hand needs Rails.
 - [x] Server image: build `docker/server.Dockerfile` and push it to ghcr.io.
       Result: `docker/server.Dockerfile` and `.github/workflows/image.yml` push
       `ghcr.io/phthallo/aquamarine` on every push to main; CI has not run it
