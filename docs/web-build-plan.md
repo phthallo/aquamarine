@@ -350,6 +350,20 @@ trait; that step adds a Worker implementation for wasm.
 
 ## Open items
 
+- [ ] First screen over the size target (3328 KiB brotli). `rfd` is no
+      longer a wasm dependency; it was unused there. Release build of
+      `feat/rust-slint` at `5defdb3` plus that change and the flash toasts:
+      3364.1 KiB brotli, 36.1 KiB over (wasm 3297.0, JS glue 10.7,
+      Geist Mono 32.8, Inter Italic 23.6). W8's 3342.4 KiB was measured
+      before the extension views and other app commits landed, so the two
+      builds do not show what dropping `rfd` saved; with LTO an unused
+      crate is probably removed anyway. In the 14155.5 KiB wasm after
+      `wasm-opt`, the code section is 11698.9 KiB in 52403 functions (the
+      56 bodies over 10 KiB add up to 1116.5 KiB, the largest 62.1 KiB) and
+      the data section 2289.0 KiB, which includes the embedded Inter and
+      the app's embedded images. Next levers: lever 4 above (fewer `if`/`for`
+      sub-components) for code, lever 5 (no embedded Inter, -205 KiB) for
+      data.
 - [x] Flash messages in the web app. OAuth and MCP callbacks redirect to
       `/:account/app` or one of its settings pages with a flash ("Slack
       connected.", "Slack declined the connection.", errors). Both servers
