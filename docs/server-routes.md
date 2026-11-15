@@ -1007,17 +1007,23 @@ Public, no sign-in. The custom domain routes apply only when the request host
 is a verified publishing domain (`PublishingDomain` constraint) and take
 precedence over the rest.
 
-Cases: `published/page`, `published/password`,
+Cases: `published/page`, `published/password` and `published/custom-domain`
+(Rust only, as the expected HTML changed), `published/body-is-escaped`
+(Rust only: a `<script>` in a body, a `javascript:` link, an `<img
+onerror>`, an SVG data image and an escaped https link), `published/wikilink`
+(Rust only: a wikilink between two published pages becomes `<a
+href="/p/slug">`, one to an unpublished page is link-off text),
 `published/password-tries-are-limited` (Rust only: Rails' test cache drops
-`rate_limit` counts), `published/addresses`, `published/custom-domain`,
-`published/tls-allowed`. Pages are compared by status, security headers, the
-content security policy and its nonce, `X-Robots-Tag`, redirects, the unlock
-cookie's flags, the head's title and meta tags, the noscript copy and the
-embedded publication JSON, not by whole markup. A custom domain is reached
-with a `Host` header against 127.0.0.1.
+`rate_limit` counts), and the shared `published/addresses` and
+`published/tls-allowed`. Pages are compared by status, headers, the strict
+content security policy and the nonce on every `<style>`, the stylesheet
+route, `X-Robots-Tag`, redirects, the unlock cookie's flags, the head's meta
+tags and pieces of the rendered HTML. A custom domain is reached with a
+`Host` header against 127.0.0.1.
 
 - [x] GET /p/:slug
 - [x] POST /p/:slug (password unlock)
+- [x] GET /assets/published.css (also on a verified custom domain)
 - [x] GET /domains/tls_allowed (asked by the TLS proxy)
 - [x] GET / on a verified custom domain
 - [x] GET /:slug on a verified custom domain
@@ -1043,9 +1049,58 @@ Differences from Rails:
   Rails' test environment does neither.
 - The unlock rate limit (10 tries in 5 minutes per address and publication)
   is counted in memory, like the other limits on this server.
-- The shell is read per request from `$AQUAMARINE_CLIENT_DIST/published.html`
-  (default `clients/app/dist`, relative to the working directory). Without
-  it the page and the password form answer 503, as in Rails.
+- The server renders the page itself (`routes/published/page.rs`) with
+  core's Markdown renderer, replacing `clients/app/src/published.ts`, which
+  Rails still serves. There is no script, JSON embed or `<noscript>` copy,
+  and `AQUAMARINE_CLIENT_DIST` is not read. `<html>` carries the look's
+  `data-theme`, `data-accent`, `data-font`, `data-density` and `data-panels`
+  (defaults system, blue, sans, comfortable, flush). Theme tokens become CSS
+  variables in a `<style>` block with the checks of `theme.ts` (allowed
+  keys, colour and length checks, values with `url`, `image`, backslashes or
+  quotes refused, derived `--focus`, `--link`, `--accent-soft`,
+  `--line-strong`, `--ink-3` and `--radius-lg`). Light tokens apply to
+  light and system, dark tokens to dark and to system under
+  `prefers-color-scheme: dark`. The author's custom CSS is a second
+  `<style>` block, and `</` in style text is written as `<\/`. The favicon
+  is an inline SVG data URL made from the accent.
+- The page layout is a header (title and a meta line), a table of contents
+  when the outline is on and there are h1 to h3 headings, the properties
+  list, the body in `.prose`, the footer counts and the badge. Every h1 to
+  h3 gets an id from its text, even with the outline off.
+- The page and the password form send `default-src 'none'; script-src
+  'none'; style-src 'self' 'nonce-N'; img-src 'self' data: https:; font-src
+  'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors
+  'none'`. The status pages, the custom domain index and redirects keep the
+  previous policy.
+- The CSS (`assets/application.css`, a copy of
+  `app/assets/stylesheets/application.css`, and `assets/published.css`) is
+  compiled into the binary and served at `/assets/published.css?v=<hash of
+  the CSS>` with a one-year immutable cache, on the main host and on
+  verified custom domains.
+- Escaping: all text and attributes are escaped. Raw HTML in a body is shown
+  as text, except `b`, `i`, `u`, `s`, `em`, `strong`, `del`, `ins`, `sub`,
+  `sup`, `mark`, `kbd`, `small` and `br` without attributes, and the view's
+  link-off and embed-off spans. Links keep only http, https, mailto,
+  relative and `aquamarine:` addresses; images also keep
+  `data:image/png|gif|jpeg|webp`. Any other link or image is shown as its
+  text. The scheme is read as browsers read it (tabs and newlines dropped,
+  leading control characters trimmed). The filter is in `aquamarine-core`'s
+  `render_html`, so it applies wherever core renders HTML.
+- Accepted differences from what `published.ts` showed:
+  - Raw HTML is shown as text except the tags above (DOMPurify kept
+    sanitized HTML).
+  - `tel:`, `ftp:` and other schemes are dropped, and so are SVG data
+    images.
+  - Untitled callouts get their kind as the title, and footnotes render.
+  - Checkbox attributes are written as `disabled=""` and `checked=""`.
+  - Dates are not localized and are in UTC (`14 Nov 2026`, the full UTC time
+    in the `title` attribute), and numbers use English separators.
+  - The badge closes with a CSS-only checkbox, and the dismissal is not
+    remembered (`published.ts` used localStorage).
+  - Heading ids are present without the outline.
+  - There is no noscript copy.
+  - The favicon is computed by the server.
+  - Token CSS declarations are in a fixed key order.
 - A slug with a format suffix (`/p/notes.html`) shows the page; a segment
   with two dots on the main host is this server's JSON 404, not Rails'
   404 page. Rails would also read the suffix as the response format.

@@ -1,7 +1,10 @@
 //! Published pages anyone may open: /p/:slug on this server's host, a
 //! verified domain's pages by Host header, and the TLS proxy's domain check.
 //! Pages are compared by status, headers, redirects, cookie flags, the
-//! head's meta tags and the embedded publication JSON, not by whole markup.
+//! head's meta tags and pieces of the rendered page, not by whole markup.
+//!
+//! Rails sends a shell that published.ts renders in the browser; Rust
+//! renders the page itself, so the cases that read the page are Rust's.
 //!
 //! Rails' test environment turns CSRF checks off and renders no token, so the
 //! unlock form's token is sent only when the form carried one.
@@ -14,11 +17,13 @@ use super::signin::{flags_are, page, status};
 use super::{Case, case, rust_only};
 
 pub const CASES: &[Case] = &[
-    case("published/page", shown),
-    case("published/password", password),
+    rust_only("published/page", shown),
+    rust_only("published/password", password),
     rust_only("published/password-tries-are-limited", tries_limited),
+    rust_only("published/body-is-escaped", escaped),
+    rust_only("published/wikilink", wikilink),
     case("published/addresses", addresses),
-    case("published/custom-domain", custom_domain),
+    rust_only("published/custom-domain", custom_domain),
     case("published/tls-allowed", tls_allowed),
 ];
 
@@ -86,17 +91,6 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&text[from..from + len])
 }
 
-/// The publication JSON the page embeds for published.ts.
-fn embedded(resp: &Resp) -> Result<Value, String> {
-    let json = between(
-        text(resp),
-        r#"<script type="application/json" id="publication">"#,
-        "</script>",
-    )
-    .ok_or_else(|| format!("{}: no publication JSON", resp.path))?;
-    serde_json::from_str(json).map_err(|e| format!("{}: publication JSON: {e}", resp.path))
-}
-
 fn has(resp: &Resp, needle: &str) -> Outcome {
     if text(resp).contains(needle) {
         Ok(())
@@ -145,6 +139,53 @@ fn policy(resp: &Resp) -> Outcome {
         Some(meta) if meta != nonce => Err(format!("{}: csp-nonce meta differs", resp.path)),
         _ => Ok(()),
     }
+}
+
+/// A published page's or password form's policy: no script at all, and
+/// styles from this server or carrying the response's nonce. Returns the
+/// nonce.
+fn page_policy(resp: &Resp) -> Result<String, String> {
+    let csp = resp.header("content-security-policy").unwrap_or_default();
+    let nonce = between(csp, "style-src 'self' 'nonce-", "'")
+        .filter(|n| n.len() >= 16)
+        .ok_or_else(|| format!("{}: no style nonce in {csp:?}", resp.path))?;
+    let expected = format!(
+        "default-src 'none'; script-src 'none'; style-src 'self' 'nonce-{nonce}'; \
+         img-src 'self' data: https:; font-src 'self' data:; form-action 'self'; \
+         base-uri 'none'; frame-ancestors 'none'"
+    );
+    if csp != expected {
+        return Err(format!("{}: policy {csp:?}", resp.path));
+    }
+    lacks(resp, "<script")?;
+    lacks(resp, " style=")?;
+    let styles = text(resp).matches("<style").count();
+    let nonced = text(resp)
+        .matches(&format!("<style nonce=\"{nonce}\">"))
+        .count();
+    if styles != nonced {
+        return Err(format!("{}: a <style> without the nonce", resp.path));
+    }
+    Ok(nonce.to_string())
+}
+
+/// The stylesheet the page links to, fetched by `visitor`.
+fn stylesheet(visitor: &mut Visitor<'_>, resp: &Resp) -> Outcome {
+    let href = between(text(resp), r#"<link rel="stylesheet" href=""#, "\"")
+        .ok_or_else(|| format!("{}: no stylesheet", resp.path))?;
+    if !href.starts_with("/assets/published.css?v=") {
+        return Err(format!("{}: stylesheet {href}", resp.path));
+    }
+    let css = visitor.get(href)?;
+    status(&css, 200)?;
+    let header = |name| css.header(name).unwrap_or_default();
+    if !header("content-type").starts_with("text/css")
+        || !header("cache-control").contains("immutable")
+    {
+        return Err(format!("{href}: headers {:?}", css.headers));
+    }
+    has(&css, ".published-badge {")?;
+    has(&css, ".prose {")
 }
 
 /// A 301 or 303 whose location, without its origin, is `path`.
@@ -204,6 +245,13 @@ fn publish(
 
 fn shown(env: &Env) -> Outcome {
     let ws = env.workspace()?;
+    // The look is the author's when the page is published.
+    let look = json!({ "preferences": {
+        "theme": "dark", "accent": "rose",
+        "theme_tokens": { "dark": { "accent": "#123456", "bg": "url(https://x.test/a.png)" } },
+        "custom_css": "p { color: red }</style><b>x"
+    } });
+    ws.patch("/me", look)?.status(200)?;
     let display = json!({ "author": true, "edited": true, "published": true, "counts": true, "properties": true });
     let (_, slug) = publish(
         &ws,
@@ -214,8 +262,9 @@ fn shown(env: &Env) -> Outcome {
     let mut visitor = Visitor::new(env);
     let resp = visitor.get(&format!("/p/{slug}"))?;
     page(&resp)?;
-    policy(&resp)?;
+    let nonce = page_policy(&resp)?;
     robots(&resp, None)?;
+    stylesheet(&mut visitor, &resp)?;
     let title = "Beans &lt;&amp;&gt; &quot;q&quot;";
     let summary = format!(
         "Hi there Some text alias ok end.{} Grow beans eve...",
@@ -230,43 +279,28 @@ fn shown(env: &Env) -> Outcome {
              <meta property=\"og:type\" content=\"article\">\n"
         ),
     )?;
-    has(&resp, r#"src="/client/assets/"#)?;
-    lacks(&resp, r#"="./"#)?;
-    has(
-        &resp,
-        r#"<div id="published"><noscript><pre class="noscript"># Hi &lt;b&gt;there&lt;/b&gt;"#,
-    )?;
-    // The body's own </script> cannot end the JSON's script early, and
-    // appears nowhere unescaped.
-    has(&resp, "ok \\u003c/script\\u003e\\u2028end.")?;
-    lacks(&resp, r#"ok </script> end."#)?;
-    let view = embedded(&resp)?;
-    let expected_body = format!(
-        "# Hi <b>there</b>\nSome *text* <span class=\"link-off\">alias</span> ok </script>\u{2028}end. {}",
-        "Grow beans every day. ".repeat(8)
-    );
-    for (key, expected) in [
-        ("title", json!("Beans <&> \"q\"")),
-        ("body", json!(expected_body)),
-        ("properties", json!({ "n": "3", "tags": ["a", "b"] })),
-        (
-            "counts",
-            json!({ "words": 40, "characters": 230, "backlinks": 0 }),
-        ),
+    for piece in [
+        r#"<html lang="en" data-theme="dark" data-accent="rose" data-font="sans""#.to_string(),
+        r#":root[data-theme="dark"] { --accent: #123456; --focus: #123456;"#.to_string(),
+        format!(r#"<style nonce="{nonce}">p {{ color: red }}<\/style><b>x</style>"#),
+        r#"<main class="published has-toc"><header class="published-header"><h1 class="published-title">Beans &lt;&amp;&gt; &quot;q&quot;</h1><p class="published-meta"><span>By "#.to_string(),
+        r#"</span><span>Edited <time datetime="20"#.to_string(),
+        r#"</span><span>Published <time datetime="20"#.to_string(),
+        r##"<nav class="published-toc" aria-label="Contents"><p>Contents</p><a href="#hi-there" class="level-1">Hi there</a></nav>"##.to_string(),
+        r#"<dl class="published-properties"><dt>n</dt><dd>3</dd><dt>tags</dt><dd>a, b</dd></dl>"#.to_string(),
+        // The body's own </script> is text, and a wikilink to no published
+        // page is muted text.
+        "<div class=\"prose\"><h1 id=\"hi-there\">Hi <b>there</b></h1>\n<p>Some <em>text</em> <span class=\"link-off\">alias</span> ok &lt;/script&gt;\u{2028}end. Grow beans every day.".to_string(),
+        r#"<footer class="published-counts"><span>40 words</span><span>230 characters</span><span>0 backlinks</span></footer>"#.to_string(),
+        r#"<input type="checkbox" id="badge_hide" class="published-badge-hide" aria-label="Hide badge"><div class="published-badge"><a href="/">"#.to_string(),
     ] {
-        if view[key] != expected {
-            return Err(format!("view {key}: {} is not {expected}", view[key]));
-        }
+        has(&resp, &piece)?;
     }
-    if !view["author"].is_string() {
-        return Err(format!("view author: {}", view["author"]));
-    }
-    for key in ["edited_at", "published_at"] {
-        let at = view[key].as_str().unwrap_or_default();
-        if at.len() != 24 || !at.ends_with('Z') {
-            return Err(format!("view {key}: {at:?}"));
-        }
-    }
+    // A token that could fetch something is dropped.
+    lacks(&resp, "x.test")?;
+    // The body is not on the page as JSON, nor its </script> unescaped.
+    lacks(&resp, "ok\\u003c/script\\u003e\\u2028end.")?;
+    lacks(&resp, r#"ok </script> end."#)?;
 
     // A format after the slug is dropped; another spelling moves.
     page(&visitor.get(&format!("/p/{slug}.html"))?)?;
@@ -275,30 +309,74 @@ fn shown(env: &Env) -> Outcome {
     redirect_to(&moved, &format!("/p/{slug}"))?;
 
     // A page that shows nothing extra.
-    let hidden = json!({ "author": false, "edited": false, "published": false, "counts": false, "properties": false });
+    let hidden = json!({ "author": false, "edited": false, "published": false, "outline": false,
+        "counts": false, "badge": false, "properties": false });
     let (_, plain) = publish(
         &ws,
         "",
-        "Just this",
+        "# Just this",
         json!({ "display": hidden, "confirm": true }),
     )?;
     let resp = visitor.get(&format!("/p/{plain}"))?;
     page(&resp)?;
-    let view = embedded(&resp)?;
-    for key in [
-        "author",
-        "edited_at",
-        "published_at",
-        "properties",
-        "counts",
+    page_policy(&resp)?;
+    for absent in [
+        "published-meta",
+        "published-toc",
+        "published-properties",
+        "published-counts",
+        "published-badge",
     ] {
-        if !view[key].is_null() {
-            return Err(format!("plain view {key}: {}", view[key]));
-        }
+        lacks(&resp, absent)?;
     }
     has(
         &resp,
+        r#"<main class="published"><header class="published-header"><h1 class="published-title">Untitled</h1></header><article class="published-page"><div class="prose"><h1 id="just-this">Just this</h1>"#,
+    )?;
+    has(
+        &resp,
         "<head><title>Untitled</title>\n<meta name=\"description\" content=\"Just this\">",
+    )
+}
+
+/// Raw HTML in a body is shown as text, and a link to a script goes.
+fn escaped(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let body = "<script>alert(1)</script>\n\nA [link](javascript:alert(2)) and <img src=x onerror=alert(3)> \
+                and ![pic](data:image/svg+xml,%3Csvg%3E) and [fine](https://example.org/a?b=1&c=\"d\").";
+    let (_, slug) = publish(&ws, "Escaped", body, json!({ "confirm": true }))?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    page_policy(&resp)?;
+    has(&resp, "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>")?;
+    has(
+        &resp,
+        "<p>A link and &lt;img src=x onerror=alert(3)&gt; and pic and \
+         <a href=\"https://example.org/a?b=1&amp;c=%22d%22\">fine</a>.</p>",
+    )?;
+    for absent in ["javascript:", "<img", "%3Csvg%3E"] {
+        lacks(&resp, absent)?;
+    }
+    Ok(())
+}
+
+/// A wikilink to a page that is published too links to it.
+fn wikilink(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, target) = publish(&ws, "Beans", "Grow beans", json!({ "confirm": true }))?;
+    let (_, slug) = publish(
+        &ws,
+        "Garden",
+        "See [[Beans|the beans]] and [[Peas]].",
+        json!({ "confirm": true }),
+    )?;
+    let resp = Visitor::new(env).get(&format!("/p/{slug}"))?;
+    page(&resp)?;
+    has(
+        &resp,
+        &format!(
+            r#"<p>See <a href="/p/{target}">the beans</a> and <span class="link-off">Peas</span>.</p>"#
+        ),
     )
 }
 
@@ -312,7 +390,8 @@ fn password(env: &Env) -> Outcome {
 
     let locked = visitor.get(&path)?;
     status(&locked, 401)?;
-    policy(&locked)?;
+    page_policy(&locked)?;
+    stylesheet(&mut visitor, &locked)?;
     robots(&locked, Some("noindex"))?;
     has(&locked, "<head><title>Password required</title>")?;
     has(
@@ -324,14 +403,10 @@ fn password(env: &Env) -> Outcome {
         r#"aria-invalid="false" type="password" name="password" id="password" />"#,
     )?;
     lacks(&locked, "secret body")?;
-    let data = embedded(&locked)?;
-    let keys: Vec<&String> = data
-        .as_object()
-        .map(|o| o.keys().collect())
-        .unwrap_or_default();
-    if keys != ["locked", "look"] || data["locked"] != json!(true) || !data["look"].is_object() {
-        return Err(format!("locked JSON: {data}"));
-    }
+    has(
+        &locked,
+        r#"<html lang="en" data-theme="system" data-accent="blue""#,
+    )?;
 
     let wrong = visitor.unlock(&locked, &path, "weeds")?;
     status(&wrong, 401)?;
@@ -372,10 +447,8 @@ fn password(env: &Env) -> Outcome {
     robots(&resp, Some("noindex"))?;
     has(&resp, "<head><title>Locked</title>\n")?;
     lacks(&resp, r#"<meta name="description""#)?;
-    embedded(&resp)?
-        .get("body")
-        .filter(|b| *b == "secret body")
-        .ok_or("unlocked body")?;
+    page_policy(&resp)?;
+    has(&resp, "<div class=\"prose\"><p>secret body</p>")?;
 
     // A new password locks the page again.
     ws.made("PATCH", &publication, json!({ "password": "orchard" }))?;
@@ -486,8 +559,10 @@ fn custom_domain(env: &Env) -> Outcome {
 
     let resp = visitor.get(&format!("/{slug}"))?;
     page(&resp)?;
-    policy(&resp)?;
+    page_policy(&resp)?;
     has(&resp, "<head><title>Beans</title>")?;
+    // The stylesheet is on the domain too, ahead of its pages' addresses.
+    stylesheet(&mut visitor, &resp)?;
     let moved = visitor.get(&format!("/{}", slug.to_uppercase()))?;
     status(&moved, 301)?;
     redirect_to(&moved, &format!("/{slug}"))?;

@@ -2,6 +2,8 @@
 //! on this server's own host, and at the root of a workspace's verified
 //! domains. Also the TLS proxy's check for a domain
 //! (`PublishingDomainsController`).
+mod page;
+
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -35,12 +37,14 @@ pub fn router() -> Router<AppState> {
             "/domains/tls_allowed",
             get(tls_allowed).fallback(super::not_found),
         )
+        .route(page::STYLESHEET, get(page::stylesheet))
 }
 
 /// The routes a verified domain answers with in place of this server's own.
 static DOMAIN: LazyLock<Router<AppState>> = LazyLock::new(|| {
     Router::new()
         .route("/", get(index))
+        .route(page::STYLESHEET, get(page::stylesheet))
         .route(
             "/{slug}",
             get(show_there).post(unlock_there).fallback(missing),
@@ -173,18 +177,22 @@ async fn show(
             Found::Answer(answer) => return Ok(answer),
         };
         if p.protected() && !unlocked(&b, &p) {
-            return Ok(password_form(&mut b, &p, StatusCode::UNAUTHORIZED, None));
+            return Ok(password_form(
+                &mut b,
+                &nonce,
+                &p,
+                StatusCode::UNAUTHORIZED,
+                None,
+            ));
         }
-        let Some(page) = read_shell() else {
-            return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
-        };
         let view = p.view(&mut conn).await?;
-        let body = view["body"].as_str().unwrap_or("");
-        let content = format!(
-            r#"<noscript><pre class="noscript">{}</pre></noscript>"#,
-            esc(body)
+        let mut response = page::respond(
+            StatusCode::OK,
+            &meta_tags(&p, &view),
+            &view["look"],
+            &nonce,
+            &page::article(&view),
         );
-        let mut response = html(shell(&page, &view, &meta_tags(&p, &view), &content));
         if p.protected() || p.row().expires_at.is_some() {
             noindex(&mut response);
         }
@@ -226,6 +234,7 @@ async fn unlock(
             let message = "Too many tries. Try again in a few minutes.";
             return Ok(password_form(
                 &mut b,
+                &nonce,
                 &p,
                 StatusCode::TOO_MANY_REQUESTS,
                 Some(message),
@@ -237,6 +246,7 @@ async fn unlock(
         if !p.authenticate(params.text("password")).await? {
             return Ok(password_form(
                 &mut b,
+                &nonce,
                 &p,
                 StatusCode::UNAUTHORIZED,
                 Some("Wrong password."),
@@ -392,49 +402,6 @@ fn unlocked(b: &Browser, p: &Publication) -> bool {
         .is_some_and(|version| version == i64::from(p.row().password_version))
 }
 
-/// The client build's published.html, read on each request as Rails does,
-/// from `AQUAMARINE_CLIENT_DIST` (default `clients/app/dist`).
-fn read_shell() -> Option<String> {
-    let dist =
-        std::env::var("AQUAMARINE_CLIENT_DIST").unwrap_or_else(|_| "clients/app/dist".into());
-    std::fs::read_to_string(std::path::Path::new(&dist).join("published.html")).ok()
-}
-
-/// `shell`: the page with `data` as JSON for published.ts, `head` at the top
-/// of its head and `content` inside the mount point.
-fn shell(page: &str, data: &Value, head: &str, content: &str) -> String {
-    static ASSETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(src|href)="\./"#).unwrap());
-    let json = format!(
-        r#"<script type="application/json" id="publication">{}</script>"#,
-        json_escape(&data.to_string())
-    );
-    ASSETS
-        .replace_all(page, r#"$1="/client/"#)
-        .replacen("<head>", &format!("<head>{head}"), 1)
-        .replacen(
-            r#"<div id="published"></div>"#,
-            &format!(r#"<div id="published">{content}</div>{json}"#),
-            1,
-        )
-}
-
-/// `ERB::Util.json_escape`, over JSON whose strings ActiveSupport already
-/// wrote with `<`, `>` and `&` escaped.
-pub(super) fn json_escape(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    for c in json.chars() {
-        match c {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            '&' => out.push_str("\\u0026"),
-            '\u{2028}' => out.push_str("\\u2028"),
-            '\u{2029}' => out.push_str("\\u2029"),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 /// `meta_tags`: a locked or expiring page shows its title only.
 fn meta_tags(p: &Publication, view: &Value) -> String {
     let title = esc(view["title"].as_str().unwrap_or(""));
@@ -464,20 +431,16 @@ fn description(body: &str) -> String {
     }
 }
 
-/// `password_form`: the shell in the author's look with nothing of the page
+/// `password_form`: the form in the author's look with nothing of the page
 /// but that. The field never gets a value, so custom CSS attribute
 /// selectors cannot read what is typed.
 fn password_form(
     b: &mut Browser,
+    nonce: &str,
     p: &Publication,
     status: StatusCode,
     error: Option<&str>,
 ) -> Response {
-    let Some(page) = read_shell() else {
-        let mut response = StatusCode::SERVICE_UNAVAILABLE.into_response();
-        noindex(&mut response);
-        return response;
-    };
     let (invalid, error) = match error {
         Some(message) => (
             r#"true" aria-describedby="password-error"#,
@@ -500,17 +463,13 @@ fn password_form(
         action = esc(&p.path()),
         csrf = b.csrf_field(),
     );
-    let data = json!({ "locked": true, "look": p.row().look });
-    let mut response = (
+    let mut response = page::respond(
         status,
-        html(shell(
-            &page,
-            &data,
-            "<title>Password required</title>",
-            &form,
-        )),
-    )
-        .into_response();
+        "<title>Password required</title>",
+        &p.row().look,
+        nonce,
+        &form,
+    );
     noindex(&mut response);
     response
 }
@@ -551,9 +510,16 @@ fn with_status(mut response: Response, status: StatusCode) -> Response {
 }
 
 /// The answer with the controller's content security policy, whose script
-/// nonce the public layout's `csp_meta_tag` repeats.
+/// nonce the public layout's `csp_meta_tag` repeats, unless it is a
+/// published page or form with its own.
 fn respond(b: &mut Browser, nonce: &str, r: Result<Response, ApiError>) -> Response {
     let mut response = b.finish(r);
+    if response
+        .headers()
+        .contains_key(header::CONTENT_SECURITY_POLICY)
+    {
+        return response;
+    }
     let csp = format!(
         "default-src 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; \

@@ -393,7 +393,6 @@ jobs:
           AQUAMARINE_ENV: test
           AQUAMARINE_BIND: 127.0.0.1:3971
           AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
-          AQUAMARINE_CLIENT_DIST: ${{ github.workspace }}/clients/app/dist
           AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/web/dist
         run: |
           mkdir -p "$CONTRACT_MAIL_DIR"

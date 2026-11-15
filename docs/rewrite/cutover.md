@@ -62,7 +62,6 @@ Optional, with the default when unset:
 | `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
 | `AQUAMARINE_WEB_DIST` | Where the Slint web build is read from. Default `clients/web/dist`, relative to the working directory. |
-| `AQUAMARINE_CLIENT_DIST` | Where `published.html` is read from for published pages. Default `clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. |
 | `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
@@ -184,9 +183,9 @@ Each of these needs the owner's OK.
 1. Remove Rails: the `app/`, `config/`, `db/` Rails files, the Gemfile and the
    Rails Dockerfile. Drop the `solid_queue_*` tables and the cache database
    at the same time, or later.
-2. Remove Tauri (`clients/app`), after the phone test. Published pages read
-   `clients/app/dist/published.html`. Move that file, or point
-   `AQUAMARINE_CLIENT_DIST` at its new home, before deleting the client.
+2. Remove Tauri (`clients/app`), after the phone test. The Rust server renders
+   published pages itself and does not read `clients/app/dist`. Rails
+   still needs `published.html` from it, so remove Rails first.
 3. Merge to main. The work is on `feat/rust-slint`.
 
 ## Known differences from Rails

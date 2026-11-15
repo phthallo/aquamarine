@@ -553,10 +553,13 @@ time with the Slint builds.
       sign-in.
       Result: `routes/ai/oauth.rs`, `webhooks.rs` and `routes/sessions.rs`,
       including the refresh of an OAuth token the MCP server refuses.
-- [ ] Public published pages: the core markdown parser compiled to wasm
+- [x] Public published pages: the core markdown parser compiled to wasm
       replaces `published.ts`. `site.ts`, the theme picker on the home and
       docs pages, stays web code and reads its themes from the kit's theme
       files.
+      Result: owner decision 2026-11-14: the server renders the page in Rust
+      with core's parser, with no wasm bundle (unit 23 in
+      `docs/server-routes.md`).
 - [x] Check the server performance target from Phase 0.
       Result: release build, 13.7 MB PSS idle with the job runner and
       30.9 MB after a full contract run, against 60 MB and 100 MB

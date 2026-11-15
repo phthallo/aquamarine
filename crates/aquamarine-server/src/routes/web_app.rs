@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use super::home::nonce;
 use super::integrations::member;
-use super::published::json_escape;
 use crate::browser::{Browser, html, redirect};
 use crate::{ApiError, AppState, auth, time, token};
 
@@ -166,6 +165,23 @@ async fn web_app_token(state: &AppState, b: &Browser, identity: Uuid) -> Result<
     .execute(&state.pool)
     .await?;
     Ok(token)
+}
+
+/// `ERB::Util.json_escape`, over JSON whose strings ActiveSupport already
+/// wrote with `<`, `>` and `&` escaped.
+fn json_escape(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        match c {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The page's policy: wasm compiles, only this server is reached, and the

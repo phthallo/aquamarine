@@ -1,0 +1,71 @@
+/* A published page: the page view of the app without its toolbar, with the
+   contents beside it on wide screens and above it on narrow ones. */
+
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); }
+
+/* Bottom padding keeps the counts clear of the fixed badge. */
+.published { max-width: 720px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; padding: 48px 20px 64px; box-sizing: border-box; display: flex; flex-direction: column; }
+.published.has-toc { gap: 24px; }
+.published-page { flex: 1; display: flex; flex-direction: column; }
+.published.has-toc .published-header > :last-child { margin-bottom: 0; }
+
+.published-title { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin: 0 0 8px; overflow-wrap: anywhere; }
+.published-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 24px; font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; }
+
+.published-properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 24px; padding: 10px 12px; font-size: 13px; border: 1px solid var(--line); border-radius: var(--radius); }
+.published-properties dt { color: var(--ink-3); }
+.published-properties dd { margin: 0; overflow-wrap: anywhere; }
+
+.published-page .prose { max-width: none; overflow-wrap: break-word; margin-bottom: 48px; }
+.published-page .prose a { color: var(--link); }
+.published-page .prose a[href^="/p/"] { background: var(--accent-soft); padding: 0 3px; border-radius: 3px; text-decoration: none; }
+.published-page .prose .link-off { color: var(--ink-2); }
+.published-page .prose .embed-off { display: block; margin: 0 0 12px; padding: 10px 12px; font-size: 13px; color: var(--ink-3); border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.published-page .prose img { max-width: 100%; height: auto; }
+.published-page .prose h1, .published-page .prose h2, .published-page .prose h3 { scroll-margin-top: 16px; }
+
+.published-counts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-top: auto; padding-top: 8px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--line); }
+
+.published-toc { font-size: 13px; display: flex; flex-direction: column; gap: 2px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.published-toc p { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.published-toc a { color: var(--ink-2); text-decoration: none; padding: 3px 0; overflow-wrap: anywhere; }
+.published-toc a:hover { color: var(--ink); }
+.published-toc a.level-2 { padding-left: 12px; }
+.published-toc a.level-3 { padding-left: 24px; }
+
+/* Equal side columns keep the page centred with the contents in the right one. */
+@media (min-width: 1300px) {
+  .published.has-toc { max-width: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 720px) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 48px; }
+  .published.has-toc .published-header { grid-column: 2; grid-row: 1; padding-bottom: 24px; }
+  .published.has-toc .published-page { grid-column: 2; grid-row: 2; }
+  .published.has-toc .published-toc { grid-column: 3; grid-row: 1 / span 2; max-width: 220px; position: sticky; top: 48px; align-self: start; max-height: calc(100vh - 96px); overflow-y: auto; border-bottom: 0; padding-bottom: 0; }
+}
+
+/* Fixed only when the margin beside the 720px column fits it; otherwise it would sit on the text, so it ends the page. */
+.published-badge { align-self: center; margin-top: 24px; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--shadow); }
+.published-badge a { color: var(--ink-2); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+.published-badge a:hover { color: var(--ink); }
+.published-badge-close { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; color: var(--ink-3); font-size: 15px; line-height: 1; cursor: pointer; }
+.published-badge-close:hover { background: var(--surface-2); color: var(--ink); }
+/* The close control is a checkbox, so the badge hides without a script. */
+.published-badge-hide { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.published-badge-hide:checked + .published-badge { display: none; }
+.published-badge-hide:focus-visible + .published-badge .published-badge-close { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (min-width: 1200px) {
+  .published-badge { position: fixed; right: 16px; bottom: 16px; margin: 0; }
+}
+
+@media print {
+  .published-badge, .published-toc { display: none; }
+}
+
+.published-lock { max-width: 360px; margin: 18vh auto 0; padding: 0 20px; box-sizing: border-box; }
+.published-lock h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 20px; }
+.published-lock form { display: flex; flex-direction: column; gap: 8px; }
+.published-lock label { font-size: 13px; color: var(--ink-3); }
+.published-lock input { font: inherit; padding: 8px 10px; color: inherit; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--radius); }
+.published-lock input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.published-lock input[aria-invalid="true"] { border-color: var(--danger); }
+.published-lock-error { margin: 0; font-size: 13px; color: var(--danger); }
+.published-lock button { margin-top: 8px; font: inherit; font-weight: 600; padding: 9px 12px; color: var(--accent-ink); background: var(--accent); border: 0; border-radius: var(--radius); cursor: pointer; }
+.published-lock button:hover { filter: brightness(1.08); }
