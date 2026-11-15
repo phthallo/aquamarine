@@ -10,7 +10,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
-use super::toolbox::{self, ASK, Author, Toolbox};
+use super::toolbox::{self, ASK, Author, FIND_TOOLS, Toolbox};
 use crate::auth::Account;
 use crate::params;
 use crate::preferences;
@@ -163,7 +163,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         created_at: row.try_get("created_at")?,
     };
     let mut transcript = Vec::new();
-    let outcome = drive(pool, &run, &mut transcript).await;
+    let mut loaded = Vec::new();
+    let outcome = drive(pool, &run, &mut transcript, &mut loaded).await;
     let mut conn = pool.acquire().await?;
     let (status, reply, question, error) = match outcome {
         Ok((reply, question)) => ("done", Some(reply), question, None),
@@ -175,7 +176,8 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     };
     sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
-         question = COALESCE($5, question), error = $6, updated_at = $7 WHERE id = $1",
+         question = COALESCE($5, question), error = $6, updated_at = $7, loaded_tools = $8 \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(Value::Array(transcript))
@@ -184,6 +186,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     .bind(question)
     .bind(error)
     .bind(time::now())
+    .bind(json!(loaded))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -194,6 +197,7 @@ async fn drive(
     pool: &PgPool,
     run: &Run,
     transcript: &mut Vec<Value>,
+    loaded: &mut Vec<String>,
 ) -> Result<(String, Option<Value>), Stop> {
     let mut conn = pool.acquire().await?;
     let user = sqlx::query("SELECT name, ai_enabled FROM users WHERE id = $1")
@@ -231,16 +235,18 @@ async fn drive(
         name: user_name.clone(),
         preferences: account.preferences.clone(),
     };
-    let tools = Toolbox::load(&mut conn, author, run.account_id).await?;
+    let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
+    tools.carry(&carried_tools(&mut conn, run).await?);
+    *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
     let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
     let memory = memory(&mut conn, run.account_id).await?;
     drop(conn);
-    let system = system_prompt(&account.name, &user_name, &timezone)
+    let system = system_prompt(&account.name, &user_name, &timezone, &tools.services())
         + &personal_prompt(&instructions, memory.as_deref());
-    let definitions = tools.definitions();
 
     for _ in 0..MAX_TURNS {
+        let definitions = tools.definitions();
         let turn = turn(&provider, &system, transcript, &definitions).await?;
         transcript.push(turn.message.clone());
         if turn.calls.is_empty() {
@@ -258,7 +264,13 @@ async fn drive(
         let mut conn = pool.acquire().await?;
         let mut results = Vec::new();
         for call in calls {
-            results.push(handle(&mut conn, &ws, run, &tools, call).await?);
+            if call.name == FIND_TOOLS {
+                let (text, error) = tools.find_tools(&call.input);
+                *loaded = tools.loaded().to_vec();
+                results.push(result(&call.id, text, error));
+            } else {
+                results.push(handle(&mut conn, &ws, run, &tools, call).await?);
+            }
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -544,6 +556,28 @@ async fn opening(
     Ok(transcript)
 }
 
+/// The tools `find_tools` loaded in the run `opening` continues.
+async fn carried_tools(conn: &mut PgConnection, run: &Run) -> Result<Vec<String>, sqlx::Error> {
+    let loaded: Option<Value> = sqlx::query_scalar(
+        "SELECT loaded_tools FROM ai_runs \
+         WHERE conversation_id = $1 AND user_id = $2 AND status = 'done' AND created_at < $3 \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(run.conversation_id)
+    .bind(run.user_id)
+    .bind(run.created_at)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(loaded
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect())
+}
+
 /// The current time, which ends each user message so that the system
 /// prompt stays the same from one request to the next.
 fn now_line(zone: Tz, at: NaiveDateTime) -> String {
@@ -650,6 +684,16 @@ async fn handle(
     call: &Call,
 ) -> Result<Value, Stop> {
     let Some(tool) = tools.find(&call.name) else {
+        if tools.unloaded(&call.name) {
+            return Ok(result(
+                &call.id,
+                format!(
+                    "{} is not loaded. Load it with find_tools first.",
+                    call.name
+                ),
+                true,
+            ));
+        }
         return Ok(result(
             &call.id,
             format!("There is no tool called {}.", call.name),
@@ -697,7 +741,16 @@ async fn handle(
 }
 
 /// `system_prompt`.
-fn system_prompt(workspace: &str, user: &str, timezone: &str) -> String {
+fn system_prompt(workspace: &str, user: &str, timezone: &str, services: &[String]) -> String {
+    let services = if services.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Other services' tools load with find_tools. Use them when they help with the request, not only when the user
+names the service. The user's other services:\n{}\n",
+            services.join("\n")
+        )
+    };
     format!(
         "You are the assistant inside Aquamarine, a notes, tasks and calendar app. You act in the workspace \"{workspace}\" for {user}.
 The user's time zone is {timezone}; read and write times in that zone. Each user message ends with the current time.
@@ -706,8 +759,8 @@ Use the tools to look things up before changing them, and use ids the tools gave
 when you call them: each call becomes a proposed change the user reviews, so propose exactly the changes they asked for,
 once each. Besides notes, tasks and events, the workspace holds records of installed extensions (such as people or recipes),
 which their own tools read and change. Tools whose names start with another service's prefix act on that service, not on
-Aquamarine; use them only when the user names that service.
-
+Aquamarine.
+{services}
 The <context> says which screen the user is on. When it names an extension, a request there is about that extension's
 records unless the user says otherwise. When you still cannot tell which kind of record a request is about, or a detail
 you need is missing or looks wrong, call ask_user with options instead of guessing or asking in your reply.
@@ -969,9 +1022,13 @@ mod tests {
             now_line(chrono_tz::Europe::Berlin, at),
             "\n\nNow is Sunday 15 November 2026, 13:40."
         );
-        let system = system_prompt("Home", "Ada", "Europe/Berlin");
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &[]);
         assert!(system.contains("The user's time zone is Europe/Berlin;"));
         assert!(!system.contains("Now is"));
+        assert!(!system.contains("find_tools"));
+        let services = ["- Slack (slack_ab12__): 2 tools, including post, search".to_string()];
+        let system = system_prompt("Home", "Ada", "Europe/Berlin", &services);
+        assert!(system.contains("Other services' tools load with find_tools. Use them when they help with the request, not only when the user\nnames the service. The user's other services:\n- Slack (slack_ab12__): 2 tools, including post, search\n"));
     }
 
     #[test]
