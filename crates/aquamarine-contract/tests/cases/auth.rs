@@ -93,6 +93,13 @@ fn request_id(env: &Env) -> Outcome {
             .map(str::to_string)
             .ok_or_else(|| "no x-request-id".to_string())
     };
+    let exposed = env
+        .call_out("GET", "/up", &[], None)?
+        .header("access-control-expose-headers")
+        .map(str::to_string);
+    if exposed.as_deref() != Some("x-request-id, x-aquamarine-version") {
+        return Err(format!("access-control-expose-headers is {exposed:?}"));
+    }
     let echoed = id_of(&[("X-Request-Id", "contract-1a2b:3c")])?;
     if echoed != "contract-1a2b:3c" {
         return Err(format!("x-request-id is {echoed}, not the caller's"));

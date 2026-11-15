@@ -65,6 +65,11 @@ pub async fn request_id(mut request: Request, next: Next) -> Response {
     let headers = response.headers_mut();
     headers.insert(X_REQUEST_ID, id);
     headers.insert(X_VERSION, version_header().clone());
+    // Lets a cross-origin client (the desktop app) read both.
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-request-id, x-aquamarine-version"),
+    );
     response
 }
 
