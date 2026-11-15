@@ -121,21 +121,56 @@ describe("AI changes in place", () => {
 
   it("accepts all of a list's proposed tasks, says which one failed and why, and retries it", async () => {
     const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), task("a3", { title: "Water plants" })];
-    const { server, store, applied } = await ask("inbox", actions, { fail: { a2: "Title is too long" } });
+    const fail: Record<string, string> = { a2: "Title is too long" };
+    const { server, store } = await ask("inbox", actions, { fail });
 
     expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("3 proposed tasks");
+    // The inbox shows them, so the bar folds them to one line.
+    expect(document.querySelector(".ai-bar .ai-group-head .toggle")!.textContent).toBe("Add 3 tasks· shown in Inbox");
+    expect(document.querySelector(".ai-bar .ai-items")).toBeNull();
     fireEvent.click(button(content(), "Accept all"));
     await wait(100);
-    expect(applied()).toEqual(["a1", "a2", "a3"]);
     expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
     const status = content().querySelector<HTMLElement>(".ai-bulk")!;
     expect(status.textContent).toBe("2 added, 1 failed: Title is too longRetry");
     expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
 
+    delete fail.a2;
     fireEvent.click(button(status, "Retry"));
     await wait(100);
-    expect(applied()).toEqual(["a1", "a2", "a3", "a2"]);
-    expect(content().querySelector(".ai-bulk")!.textContent).toBe("2 added, 1 failed: Title is too longRetry");
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants", "Book taxi"]);
+    expect(content().querySelector(".ai-pending-group")).toBeNull();
+    store.stop();
+  });
+
+  it("keeps one change of a note edit and skips the other", async () => {
+    const pages = [{ id: "p1", title: "Packing", body: "Passport\nCharger\nSocks\n", icon: null, updated_at: "2026-11-01T10:00:00Z" }];
+    const edit = { id: "a1", tool: "notes_update", summary: "Edit note “Packing”", arguments: { id: "p1", body: "Passport\nPhone charger\nSocks\nSun cream\n" } };
+    const { server, store } = await ask("page/p1", [edit], { server: { pages } });
+
+    expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("2 proposed changes");
+    const [charger, sun] = content().querySelectorAll<HTMLElement>(".ai-diff .ai-hunk");
+    fireEvent.click(button(sun, "Skip this change"));
+    fireEvent.click(button(charger, "Keep this change"));
+    await wait(100);
+    expect(server.state.pages[0].body).toBe("Passport\nPhone charger\nSocks\n");
+    expect(content().querySelector(".ai-diff")).toBeNull();
+    store.stop();
+  });
+
+  it("shows proposals still waiting from before the app started", async () => {
+    location.hash = "#/inbox";
+    const server = fakeServer();
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [task("a1", { title: "Call the dentist" })], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+    render(() => <App store={store} />);
+    await store.refresh();
+    await wait(60);
+    expect(content().querySelector(".task.ai-pending")!.textContent).toContain("Call the dentist");
+    fireEvent.click(button(content().querySelector(".task.ai-pending")!, "Accept"));
+    await wait(60);
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Call the dentist"]);
     store.stop();
   });
 });

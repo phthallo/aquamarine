@@ -14,9 +14,13 @@ export interface Bulk {
   running: boolean;
 }
 
+// The server decides at most this many changes per batch request.
+const BATCH = 100;
+
 // The AI conversation and the changes it proposed, kept apart from the bar
 // that shows them: closing the bar leaves its proposals on the screens
-// they change. Nothing here is saved; a reload starts over.
+// they change. After a reload the conversation starts over, and the
+// proposals still waiting come back from the server.
 export class AiSession {
   runs: AiRun[] = [];
   // Every action seen in this session, newest state, oldest first.
@@ -103,10 +107,43 @@ export class AiSession {
     return true;
   }
 
-  // Decides a group of changes one request at a time: the server has no
-  // batch route. A failure does not stop the rest; `bulks` holds the
-  // progress and what failed, under the caller's key, until the next run.
-  // A retry keeps counting what the first pass got done.
+  // A proposal with changed arguments, then accepted: a note edit with
+  // some parts skipped.
+  async editAndApply(action: AiAction, args: Record<string, unknown>): Promise<boolean> {
+    try {
+      this.set(await this.store.api.editAiAction(action.id, args));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.data?.action) this.set(e.data.action);
+      note((e as Error).message || "That didn't work. Try again.", "error");
+      return false;
+    }
+    return this.decide(this.latest(action), "apply");
+  }
+
+  // The proposals still waiting from before the app started, once per
+  // workspace; ones this session already has keep their newer state.
+  async loadProposals() {
+    if (this.loaded) return;
+    this.loaded = true;
+    const generation = this.store.generation;
+    let saved: AiAction[];
+    try {
+      saved = await this.store.api.aiProposals();
+    } catch {
+      // Best effort; the next workspace load asks again.
+      return;
+    }
+    if (this.store.stale(generation)) return;
+    const known = this.actions;
+    this.actions = new Map([...saved.reverse().filter((a) => !known.has(a.id)).map((a) => [a.id, a] as const), ...known]);
+    this.store.changed();
+  }
+  private loaded = false;
+
+  // Decides a group of changes in batches the server runs in order. A
+  // failure does not stop the rest; `bulks` holds the progress and what
+  // failed, under the caller's key, until the next run. A retry keeps
+  // counting what the first pass got done.
   async bulk(key: string, actions: AiAction[], verb: Verb, retry = false) {
     const prior = this.bulks.get(key);
     if (prior?.running) return;
@@ -120,14 +157,23 @@ export class AiSession {
       this.store.changed();
     };
     update({});
-    const api = this.store.api;
-    for (const action of actions) {
+    const decision = verb === "apply" ? "accept" : verb === "reject" ? "skip" : "undo";
+    for (let i = 0; i < actions.length; i += BATCH) {
+      const chunk = actions.slice(i, i + BATCH);
       try {
-        this.actions.set(action.id, await (verb === "apply" ? api.applyAiAction(action) : verb === "reject" ? api.rejectAiAction(action.id) : api.undoAiAction(action.id)));
-        update({ done: state.done + 1 });
+        const { results } = await this.store.api.decideAiActions(chunk, decision);
+        let done = 0;
+        const failed: Bulk["failed"] = [];
+        for (const [n, result] of results.entries()) {
+          const action = chunk[n];
+          if (result.action) this.actions.set(action.id, result.action);
+          if (result.status === 200) done++;
+          else failed.push({ action, error: result.error || "That didn't work." });
+        }
+        update({ done: state.done + done, failed: [...state.failed, ...failed] });
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && e.data?.action) this.actions.set(action.id, e.data.action);
-        update({ failed: [...state.failed, { action, error: (e as Error).message || "That didn't work." }] });
+        const error = (e as Error).message || "That didn't work.";
+        update({ failed: [...state.failed, ...chunk.map((action) => ({ action, error }))] });
       }
     }
     update({ running: false });
@@ -158,6 +204,7 @@ export class AiSession {
 
   clear() {
     this.runs = [];
+    this.loaded = false;
     this.actions.clear();
     this.bulks.clear();
     this.busy = false;

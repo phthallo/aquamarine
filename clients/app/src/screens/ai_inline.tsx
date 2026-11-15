@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { AiAction, Task } from "../types";
@@ -6,7 +6,7 @@ import { extensionOf, groupLabel, itemLabel, pendingTask, targetOf, type Verb } 
 import { fmtDay, fmtMinutes, fmtTime, isoDate, parseTime } from "../format";
 import { PRIORITIES } from "./task_editor";
 import { todayDate } from "./tasks";
-import { diffText, hunks } from "../text_diff";
+import { compose, diffText, hunks, type Part } from "../text_diff";
 
 // The proposal under the pointer, in the bar or on the screen; both
 // highlight it.
@@ -217,35 +217,59 @@ function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
   );
 }
 
-// A proposed edit to the open note, drawn over its text: deleted words
-// struck, inserted ones marked. The saved note is not touched until
-// accepted. The server applies a note edit whole, so there is no accepting
-// one part of it. Several edits to one note show the newest; accepting it
-// skips the older ones.
+// A proposed edit to the open note, drawn over its text: removed lines and
+// words struck, added ones marked. Each change can be kept or skipped on
+// its own; once all are decided, or on Accept, the kept ones are saved as
+// one edit. The saved note is not touched until then. Several edits to
+// one note show the newest; accepting it skips the older ones.
 export function NoteProposal(props: { store: Store; pageId: string; body: string; title: string }) {
   const store = useStore(props.store);
   const mine = () => store().ai.proposals.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId);
   const latest = () => mine().at(-1);
   const undoable = () => store().ai.undoable.filter((a) => a.tool === "notes_update" && a.arguments.id === props.pageId).at(-1);
-  const parts = () => {
+  const parts = (): Part[] => {
     const next = latest()?.arguments.body;
-    return typeof next === "string" ? diffText(props.body, next) : [{ op: "eq" as const, text: props.body }];
+    return typeof next === "string" ? diffText(props.body, next) : [{ op: "eq", text: props.body }];
   };
   const nextTitle = () => {
     const t = latest()?.arguments.title;
     return typeof t === "string" && t !== props.title ? t : null;
   };
-  const count = () => Math.max(1, hunks(parts()) + (nextTitle() ? 1 : 0));
+  const total = () => hunks(parts());
+  const count = () => Math.max(1, total() + (nextTitle() ? 1 : 0));
+  // Per change: true kept, false skipped; reset when a newer edit arrives.
+  const [choices, setChoices] = createSignal<Map<number, boolean>>(new Map());
+  createEffect(on(() => latest()?.id, () => setChoices(new Map())));
   const [busy, setBusy] = createSignal(false);
-  const act = async (accept: boolean) => {
+  const finish = async (accept: boolean) => {
     const action = latest();
     if (!action || busy()) return;
     setBusy(true);
     const older = mine().slice(0, -1);
-    if (await props.store.ai.decide(action, accept ? "apply" : "reject")) {
-      for (const a of older) await props.store.ai.decide(a, "reject");
-    }
+    const skipped = new Set([...choices()].filter(([, keep]) => !keep).map(([hunk]) => hunk));
+    const done = !accept
+      ? await props.store.ai.decide(action, "reject")
+      : skipped.size
+        ? await props.store.ai.editAndApply(action, { ...action.arguments, body: compose(parts(), skipped) })
+        : await props.store.ai.decide(action, "apply");
+    if (done) for (const a of older) await props.store.ai.decide(a, "reject");
     setBusy(false);
+  };
+  const choose = (hunk: number, keep: boolean) => {
+    const next = new Map(choices()).set(hunk, keep);
+    setChoices(next);
+    if (next.size < total()) return;
+    // With every text change skipped, a new title is still accepted.
+    void finish([...next.values()].some(Boolean) || !!nextTitle());
+  };
+  const segments = () => {
+    const out: { hunk?: number; parts: Part[] }[] = [];
+    for (const part of parts()) {
+      const last = out.at(-1);
+      if (last && last.hunk === part.hunk && part.hunk !== undefined) last.parts.push(part);
+      else out.push({ hunk: part.hunk, parts: [part] });
+    }
+    return out;
   };
   return (
     <>
@@ -254,13 +278,23 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
           <div class="ai-proposal-bar" role="group" aria-label="Proposed changes" {...marks(action())}>
             <span class="label">{count()} proposed {count() === 1 ? "change" : "changes"}</span>
             <span class="ai-decide">
-              <button type="button" class="ai-act accept" disabled={busy()} onClick={() => act(true)}>Accept all</button>
-              <button type="button" class="ai-act" disabled={busy()} onClick={() => act(false)}>Skip all</button>
+              <button type="button" class="ai-act accept" disabled={busy()} onClick={() => finish(true)}>{choices().size ? "Accept rest" : "Accept all"}</button>
+              <button type="button" class="ai-act" disabled={busy()} onClick={() => finish(false)}>Skip all</button>
             </span>
           </div>
           <Show when={nextTitle()}>{(t) => <p class="ai-field">Title <del>{props.title}</del> → <ins>{t()}</ins></p>}</Show>
           <div class="ai-diff" aria-label="Proposed text">
-            <For each={parts()}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
+            <For each={segments()}>{(s) => s.hunk === undefined ? s.parts[0].text : (
+              <span class="ai-hunk" data-choice={choices().has(s.hunk) ? (choices().get(s.hunk) ? "kept" : "skipped") : undefined}>
+                <For each={s.parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
+                <Show when={total() > 1 && !choices().has(s.hunk)}>
+                  <span class="ai-decide">
+                    <button type="button" class="ai-act accept" disabled={busy()} title="Keep this change" aria-label="Keep this change" onClick={() => choose(s.hunk!, true)}>✓</button>
+                    <button type="button" class="ai-act" disabled={busy()} title="Skip this change" aria-label="Skip this change" onClick={() => choose(s.hunk!, false)}>✕</button>
+                  </span>
+                </Show>
+              </span>
+            )}</For>
           </div>
         </>
       )}</Show>

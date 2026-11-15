@@ -135,6 +135,7 @@ export class Store extends EventTarget {
   setAiEnabled(on: boolean) {
     if (!this._me) return;
     this._me = { ...this._me, user: { ...this._me.user, ai_enabled: on } };
+    if (on) void this.ai.loadProposals();
     this.changed();
   }
   ai = new AiSession(this);
@@ -606,6 +607,7 @@ export class Store extends EventTarget {
   private takeMe(me: Me) {
     const pending = this.outbox.flatMap((e) => (e.kind === "prefs" ? [e.prefs] : []));
     this.me = pending.length ? { ...me, account: { ...me.account, preferences: Object.assign({}, me.account.preferences, ...pending) } } : me;
+    if (this.aiEnabled) void this.ai.loadProposals();
   }
 
   apply(change: Change): boolean {

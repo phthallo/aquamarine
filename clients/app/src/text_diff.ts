@@ -1,54 +1,135 @@
-export type Part = { op: "eq" | "del" | "ins"; text: string };
+// `hunk` numbers each run of changed lines, so it can be kept or skipped
+// alone; text both sides share inside a changed line carries it too.
+export type Part = { op: "eq" | "del" | "ins"; text: string; hunk?: number };
 
-// Past this many cells the word table gets too big to build on every
-// render; the diff falls back to whole lines, then to one replacement.
+// Past this many cells the table gets too big to build on every render;
+// the diff falls back to one replacement.
 const MAX_CELLS = 2_000_000;
 
-// The changes from `before` to `after`, word by word.
+type Op = { op: "eq"; i: number; j: number } | { op: "del"; i: number } | { op: "ins"; j: number };
+
+// The changes from `before` to `after`, line by line. A changed line that
+// is mostly the same as the one replacing it shows the words that changed;
+// a moved line reads as one removal and one addition.
 export function diffText(before: string, after: string): Part[] {
-  const words = (s: string) => s.match(/\s+|[^\s]+/g) || [];
-  const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+/g) || [];
-  return merge(diffTokens(words(before), words(after)) ?? diffTokens(lines(before), lines(after)) ?? [
-    { op: "del", text: before },
-    { op: "ins", text: after }
-  ]);
-}
-
-// Runs of changes with unchanged text between them.
-export function hunks(parts: Part[]) {
-  let count = 0;
-  let inside = false;
-  for (const part of parts) {
-    if (part.op === "eq") inside = false;
-    else if (!inside) { count++; inside = true; }
+  const a = lines(before), b = lines(after);
+  const ops = align(a.map(bare), b.map(bare));
+  if (!ops) return [{ op: "del" as const, text: before, hunk: 0 }, { op: "ins" as const, text: after, hunk: 0 }].filter((p) => p.text);
+  const out: Part[] = [];
+  let hunk = 0;
+  let dels: string[] = [], inss: string[] = [];
+  const flush = () => {
+    if (!dels.length && !inss.length) return;
+    out.push(...block(dels, inss, hunk++));
+    dels = [];
+    inss = [];
+  };
+  for (const op of ops) {
+    if (op.op === "del") dels.push(a[op.i]);
+    else if (op.op === "ins") inss.push(b[op.j]);
+    else {
+      flush();
+      const x = a[op.i], y = b[op.j];
+      if (x === y) out.push({ op: "eq", text: x });
+      else {
+        // The same line, with a line break on one side only: the last one.
+        out.push({ op: "eq", text: bare(x) });
+        (x.endsWith("\n") ? dels : inss).push("\n");
+      }
+    }
   }
-  return count;
+  flush();
+  return join(out);
 }
 
-function diffTokens(a: string[], b: string[]): Part[] | null {
+// How many separate changes there are.
+export function hunks(parts: Part[]) {
+  return new Set(parts.filter((p) => p.op !== "eq").map((p) => p.hunk)).size;
+}
+
+// `after`, with the hunks in `skipped` left as they were in `before`.
+export function compose(parts: Part[], skipped: ReadonlySet<number>) {
+  return parts.map((p) => {
+    if (p.op === "eq") return p.text;
+    const keep = p.hunk === undefined || !skipped.has(p.hunk);
+    return (p.op === "ins") === keep ? p.text : "";
+  }).join("");
+}
+
+function lines(s: string) {
+  const out = s.split("\n").map((line, i, all) => (i < all.length - 1 ? `${line}\n` : line));
+  if (out.at(-1) === "") out.pop();
+  return out;
+}
+
+const bare = (line: string) => (line.endsWith("\n") ? line.slice(0, -1) : line);
+const words = (s: string) => s.match(/\s+|[^\s]+/g) || [];
+
+// One run of changed lines. Removed and added lines are paired in order;
+// a pair that is mostly the same shows its words, the rest show whole.
+function block(dels: string[], inss: string[], hunk: number): Part[] {
+  const out: Part[] = [];
+  let del = "", ins = "";
+  const flush = () => {
+    if (del) out.push({ op: "del", text: del, hunk });
+    if (ins) out.push({ op: "ins", text: ins, hunk });
+    del = ins = "";
+  };
+  for (let k = 0; k < Math.max(dels.length, inss.length); k++) {
+    const x = dels[k], y = inss[k];
+    const inLine = x !== undefined && y !== undefined ? wordDiff(x, y) : null;
+    if (inLine) {
+      flush();
+      out.push(...inLine.map((p) => ({ ...p, hunk })));
+    } else {
+      del += x ?? "";
+      ins += y ?? "";
+    }
+  }
+  flush();
+  return out;
+}
+
+// The words that changed between two lines, or null when they share less
+// than half their words.
+function wordDiff(x: string, y: string): Part[] | null {
+  const a = words(x), b = words(y);
+  const ops = align(a, b);
+  if (!ops) return null;
+  const solid = (t: string) => /\S/.test(t);
+  const shared = ops.filter((o) => o.op === "eq" && solid(a[o.i])).length;
+  const total = a.filter(solid).length + b.filter(solid).length;
+  if (!total || (2 * shared) / total < 0.5) return null;
+  return merge(ops.map((o): Part => (o.op === "ins" ? { op: "ins", text: b[o.j] } : { op: o.op, text: a[o.i] })));
+}
+
+// A longest common subsequence of two token lists, as the steps from `a`
+// to `b`; null when the lists are too long to compare.
+function align(a: string[], b: string[]): Op[] | null {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length, endB = b.length;
   while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
-  const x = a.slice(start, endA), y = b.slice(start, endB);
-  if ((x.length + 1) * (y.length + 1) > MAX_CELLS) return null;
+  const n = endA - start, m = endB - start;
+  if ((n + 1) * (m + 1) > MAX_CELLS) return null;
 
-  // lengths[i][j]: the longest common run of x[i..] and y[j..].
-  const w = y.length + 1;
-  const lengths = new Uint32Array((x.length + 1) * w);
-  for (let i = x.length - 1; i >= 0; i--) {
-    for (let j = y.length - 1; j >= 0; j--) {
-      lengths[i * w + j] = x[i] === y[j] ? lengths[(i + 1) * w + j + 1] + 1 : Math.max(lengths[(i + 1) * w + j], lengths[i * w + j + 1]);
+  // lengths[i][j]: the longest common run of a[start + i..] and b[start + j..].
+  const w = m + 1;
+  const lengths = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lengths[i * w + j] = a[start + i] === b[start + j] ? lengths[(i + 1) * w + j + 1] + 1 : Math.max(lengths[(i + 1) * w + j], lengths[i * w + j + 1]);
     }
   }
-  const out: Part[] = a.slice(0, start).map((text) => ({ op: "eq", text }));
+  const out: Op[] = [];
+  for (let k = 0; k < start; k++) out.push({ op: "eq", i: k, j: k });
   let i = 0, j = 0;
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) { out.push({ op: "eq", text: x[i] }); i++; j++; }
-    else if (j < y.length && (i === x.length || lengths[i * w + j + 1] >= lengths[(i + 1) * w + j])) out.push({ op: "ins", text: y[j++] });
-    else out.push({ op: "del", text: x[i++] });
+  while (i < n || j < m) {
+    if (i < n && j < m && a[start + i] === b[start + j]) { out.push({ op: "eq", i: start + i, j: start + j }); i++; j++; }
+    else if (j < m && (i === n || lengths[i * w + j + 1] >= lengths[(i + 1) * w + j])) out.push({ op: "ins", j: start + j++ });
+    else out.push({ op: "del", i: start + i++ });
   }
-  for (const text of a.slice(endA)) out.push({ op: "eq", text });
+  for (let k = 0; k < a.length - endA; k++) out.push({ op: "eq", i: endA + k, j: endB + k });
   return out;
 }
 
@@ -77,4 +158,15 @@ function merge(parts: Part[]): Part[] {
   }
   flush();
   return out.filter((p) => p.text);
+}
+
+// Joins neighbours of the same kind and hunk.
+function join(parts: Part[]): Part[] {
+  const out: Part[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if (last && last.op === part.op && last.hunk === part.hunk) last.text += part.text;
+    else if (part.text) out.push({ ...part });
+  }
+  return out;
 }
