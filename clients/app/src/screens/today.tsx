@@ -6,7 +6,8 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task, Today as Day } from "../types";
 import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
-import { TaskRow, autoplan } from "./tasks";
+import { TaskRow } from "./tasks";
+import { autoplanSheet } from "./autoplan";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
 import { taskDay, dayOf } from "../views/task_views";
@@ -78,7 +79,7 @@ export function Today(props: { store: Store; nav: Nav }) {
           { label: "Done", icon: Check, collapse: "never", primary: true, run: () => { setEditing(false); setAdding(false); } }
         ] : [
           { label: "This week", icon: ChartColumn, run: showWeek },
-          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store, day()?.date) },
+          { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store, day()?.date) },
           { label: "Edit", icon: Pencil, collapse: "never", title: "Add, remove, move and resize cards", disabled: !store().me, run: () => setEditing(true) }
         ]} />
       </header>

@@ -148,7 +148,12 @@ export function fakeServer(options = {}) {
       const days = [];
       for (let d = new Date(`${from}T00:00:00`); d <= new Date(`${to}T00:00:00`); d.setDate(d.getDate() + 1)) {
         const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled: [], due: [] });
+        const scheduled = state.tasks.filter((t) => {
+          if (!t.scheduled_at) return false;
+          const at = new Date(t.scheduled_at);
+          return at.getFullYear() === d.getFullYear() && at.getMonth() === d.getMonth() && at.getDate() === d.getDate();
+        });
+        days.push({ date, events: state.events.filter((e) => e.starts_at.startsWith(date)), scheduled, due: [] });
       }
       return json({ from, to, today: "2026-11-03", hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18], days });
     }
@@ -384,11 +389,35 @@ export function fakeServer(options = {}) {
       for (const t of state.tasks) if (body.ids.includes(t.id)) t.position = body.ids.indexOf(t.id);
       return json(null, 204);
     }
+    // A stand-in planner: open inbox tasks by priority, one after another
+    // from 09:00 on `from` with a 5 minute gap, up to 17:00.
     if (path === "/tasks/autoplan") {
-      const planned = state.tasks.filter((t) => t.status === "inbox" && !t.scheduled_at);
-      for (const t of planned) Object.assign(t, { status: "planned", scheduled_at: "2026-11-03T09:00:00Z" });
       const from = body.from || "2026-11-03";
-      return json({ from, to: body.to || from, planned: planned.length });
+      const [y, m, d] = from.split("-").map(Number);
+      let cursor = new Date(y, m - 1, d, 9).getTime();
+      const end = new Date(y, m - 1, d, 17).getTime();
+      const placements = [];
+      const unplaced = [];
+      const past = (body.to || from) < "2026-11-03";
+      const candidates = past ? [] : state.tasks
+        .filter((t) => t.status === "inbox" && !t.scheduled_at && !t.parent_id)
+        .sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.position || 0) - (b.position || 0));
+      for (const t of candidates) {
+        const minutes = t.duration_minutes || 30;
+        const row = { id: t.id, title: t.title, duration_minutes: minutes };
+        if (minutes > 480) unplaced.push({ ...row, reason: "too_long" });
+        else if (cursor + minutes * 60000 > end) unplaced.push({ ...row, reason: "no_room" });
+        else {
+          placements.push({ ...row, scheduled_at: new Date(cursor).toISOString() });
+          cursor += (minutes + 5) * 60000;
+        }
+      }
+      const sent = body.placements && new Map(body.placements.map((p) => [p.id, p.scheduled_at]));
+      const kept = sent ? placements.filter((p) => sent.has(p.id)).map((p) => ({ ...p, scheduled_at: sent.get(p.id) })) : placements;
+      if (!body.preview) {
+        for (const p of kept) Object.assign(state.tasks.find((t) => t.id === p.id), { status: "planned", scheduled_at: p.scheduled_at, duration_minutes: p.duration_minutes });
+      }
+      return json({ date: from, from, to: body.to || from, preview: !!body.preview, past, planned: kept.length, moved: 0, placements: kept, unplaced });
     }
     const taskAction = path.match(/^\/tasks\/([^/]+)\/(complete|reopen|pause|resume|unschedule)$/);
     if (taskAction) {

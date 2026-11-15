@@ -1,6 +1,6 @@
 import { Api, ApiError, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
-import type { ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
+import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
 import { addDays } from "./calendar";
 import { CORE, forgetKeys, keysFor, loadedKeys } from "./collection_keys";
@@ -1179,17 +1179,26 @@ export class Store extends EventTarget {
     this.enqueue({ kind: "task.reorder", ids });
   }
 
+  // What Autoplan would place in the days from `from` to `to`, saving
+  // nothing.
+  autoplanPreview(from?: string, to?: string) {
+    return this.api.autoplan(from, to, { preview: true });
+  }
+
   // Schedules unscheduled open tasks into the free time of the days from
   // `from` to `to` on the server and takes the result; answers how many
-  // were placed.
-  async autoplan(from?: string, to?: string) {
-    const result = await this.api.autoplan(from, to);
+  // were placed and how many of `placements` had to move. With
+  // `placements` from a preview, only those tasks are placed, at those
+  // times while they are still free.
+  async autoplan(from?: string, to?: string, placements?: AutoplanPlacement[]) {
+    const sent = placements?.map(({ id, scheduled_at }) => ({ id, scheduled_at }));
+    const result = await this.api.autoplan(from, to, sent ? { placements: sent } : {});
     const [tasks, today] = await Promise.all([this.api.tasks(), this.api.today()]);
     this.replaceRecords(this.tasks, tasks);
     this.today = today;
     this.snapshot();
     this.changed();
-    return result.planned;
+    return { planned: result.planned, moved: result.moved };
   }
 
   private patchTask(id: string, attrs: Partial<Task>): Task {
