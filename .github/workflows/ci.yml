@@ -8,9 +8,8 @@ on:
 # Rust only: Rails is not installed. The contract job runs the suite against
 # the Rust server on the schema the server creates at start.
 # The jobs build the way the development machine's rcheck scripts do.
-# Runners have 7 GB of RAM, which the Slint crates (app, kit gallery, web)
-# exceed, so per-change CI builds only the crates without Slint plus
-# aquamarine-ext, and the image workflow builds the web app.
+# The Slint crates (app, kit, ext, web) are no longer built: the client is
+# clients/app, which the image workflow builds.
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2
@@ -51,33 +50,6 @@ jobs:
       - name: Test the server library
         if: ${{ !cancelled() }}
         run: cargo test -p aquamarine-server --lib
-
-  # A job of its own: aquamarine-ext builds aquamarine-kit and so Slint's
-  # compiler (no renderer), which may not fit the runner's 7 GB.
-  ext:
-    name: Rust (aquamarine-ext)
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-ext
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      # fontique, under aquamarine-kit, may link fontconfig.
-      - name: Set up Rust
-        uses: ./.github/actions/rust
-        with:
-          packages: libfontconfig1-dev
-          cache-key: ext
-          free-disk: "true"
-
-      - name: Clippy
-        run: cargo clippy -p aquamarine-ext --all-targets -- -D warnings
-
-      - name: Test aquamarine-ext
-        if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-ext
 
   contract:
     name: Contract
