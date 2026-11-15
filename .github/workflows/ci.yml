@@ -6,17 +6,18 @@ on:
     branches: [ main ]
 
 # The Rust jobs build the way the development machine's rcheck scripts do.
+# Runners have 7 GB of RAM, which the Slint crates (app, kit gallery, web)
+# exceed, so per-change CI builds only the crates without Slint plus
+# aquamarine-ext, and the image workflow builds the web app.
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: 2
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
-  # mold for host artifacts only: RUSTFLAGS would also reach rust-lld on wasm32.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
-  # Slint's winit backend, the keychain (libdbus) and the emoji font the
-  # reference renders load.
-  SLINT_PACKAGES: libdbus-1-dev libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev libudev-dev fonts-noto-color-emoji
+  # The crates without Slint.
+  RUST_PACKAGES: -p aquamarine-core -p aquamarine-server -p aquamarine-contract
 
 jobs:
   scan_ruby:
@@ -115,162 +116,52 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
-          packages: ${{ env.SLINT_PACKAGES }}
           cache-key: rust
-          free-disk: "true"
 
       - name: Check formatting
         run: cargo fmt --all --check
 
       - name: Clippy
         if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy $RUST_PACKAGES --all-targets -- -D warnings
 
-      - name: Test aquamarine-core, aquamarine-kit and aquamarine-ext
+      - name: Test aquamarine-core
         if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-core -p aquamarine-kit -p aquamarine-ext
+        run: cargo test -p aquamarine-core
 
       - name: Test the server library
         if: ${{ !cancelled() }}
         run: cargo test -p aquamarine-server --lib
 
-      - name: Test the app's UI
+  # A job of its own: aquamarine-ext builds aquamarine-kit and so Slint's
+  # compiler (no renderer), which may not fit the runner's 7 GB.
+  ext:
+    name: Rust (aquamarine-ext)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-ext
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # fontique, under aquamarine-kit, may link fontconfig.
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: libfontconfig1-dev
+          cache-key: ext
+          free-disk: "true"
+
+      - name: Clippy
+        run: cargo clippy -p aquamarine-ext --all-targets -- -D warnings
+
+      - name: Test aquamarine-ext
         if: ${{ !cancelled() }}
-        run: cargo test -p aquamarine-app --test ui
-
-      # Each render and its -diff.png, written under CARGO_TARGET_TMPDIR.
-      - name: Upload the app's reference renders
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-reference-renders
-          path: target/tmp/**/*.png
-          if-no-files-found: ignore
-
-  kit_gallery:
-    name: Kit gallery
-    runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-kit-gallery
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Rust
-        uses: ./.github/actions/rust
-        with:
-          packages: ${{ env.SLINT_PACKAGES }}
-          cache-key: kit-gallery
-          free-disk: "true"
-
-      # The repo carries only Inter; emoji come from fonts-noto-color-emoji.
-      - name: Visual regression
-        run: cargo test -p aquamarine-kit-gallery
-
-      - name: Upload the gallery renders
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kit-gallery-renders
-          path: target/tmp/**/*.png
-          if-no-files-found: ignore
-
-  web:
-    name: Web build
-    runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-web
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    env:
-      # One job, as the rcheck web variant: fat LTO peaks at 6.4 GB in one rustc.
-      CARGO_BUILD_JOBS: 1
-      # 3.25 MiB brotli for the first screen (docs/web-build-plan.md, "Decisions after W2").
-      FIRST_SCREEN_BROTLI_MAX_KIB: 3328
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Set up Rust
-        uses: ./.github/actions/rust
-        with:
-          packages: brotli fonts-noto-color-emoji
-          cache-key: web
-          free-disk: "true"
-
-      - name: Cache wasm-bindgen and binaryen
-        id: web-tools
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/web-tools
-          key: web-tools-wasm-bindgen-0.2.130-binaryen-133
-
-      # The layout script/web-build.sh expects under WEB_TOOLS. The sums are
-      # the published SHA-256 of each release archive.
-      - name: Download wasm-bindgen 0.2.130 and binaryen 133
-        if: steps.web-tools.outputs.cache-hit != 'true'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
-          curl -fsSLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
-          printf '%s  %s\n' \
-            9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
-            2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 binaryen-version_133-x86_64-linux.tar.gz \
-            | sha256sum -c -
-          mkdir -p web-tools/wasm-bindgen-0.2.130 web-tools/binaryen-133
-          tar -xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -C web-tools/wasm-bindgen-0.2.130
-          tar -xzf binaryen-version_133-x86_64-linux.tar.gz -C web-tools/binaryen-133
-
-      - name: Build the web app
-        shell: bash
-        env:
-          WEB_TOOLS: ${{ runner.temp }}/web-tools
-        run: script/web-build.sh 2>&1 | tee "$RUNNER_TEMP/web-build.log"
-
-      # Uploaded before the size check, so the contract job gets the build
-      # even while the first screen is over the target.
-      - name: Upload the web build
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-dist
-          path: clients/web/dist
-          retention-days: 7
-
-      - name: Check the first screen's size
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/web-build.log"
-          # web-build.sh prints "first screen  <raw> KiB  <gzip> KiB  <brotli> KiB".
-          row=$(awk '/^first screen/ { print $3, $5, $7 }' "$log")
-          read -r raw gz brotli <<<"$row"
-          if [ -z "$brotli" ]; then
-            echo "::error::web-build.sh printed no first screen row"
-            exit 1
-          fi
-          over=$(awk -v b="$brotli" -v max="$FIRST_SCREEN_BROTLI_MAX_KIB" 'BEGIN { printf "%.1f", b - max }')
-          {
-            echo "### Web build size"
-            echo
-            echo "| First screen | Raw | Gzip | Brotli |"
-            echo "|---|---|---|---|"
-            echo "| this build | $raw KiB | $gz KiB | $brotli KiB |"
-            echo
-            echo "Target: at most $FIRST_SCREEN_BROTLI_MAX_KIB KiB (3.25 MiB) brotli. Difference: $over KiB."
-            echo
-            echo '```'
-            sed -n '/^file /,$p' "$log"
-            echo '```'
-          } >>"$GITHUB_STEP_SUMMARY"
-          if awk -v b="$brotli" -v max="$FIRST_SCREEN_BROTLI_MAX_KIB" 'BEGIN { exit !(b > max) }'; then
-            echo "::error::first screen is $brotli KiB brotli, $over KiB over the $FIRST_SCREEN_BROTLI_MAX_KIB KiB target"
-            exit 1
-          fi
+        run: cargo test -p aquamarine-ext
 
   contract:
     name: Contract
-    # Runs when the web job only failed its size check; the web-app cases need its build.
-    needs: web
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-contract
@@ -305,7 +196,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
-          packages: libpq-dev
+          packages: libpq-dev brotli
           cache-key: contract
 
       - name: Set up Ruby
@@ -318,7 +209,7 @@ jobs:
         with:
           node-version: 22
 
-      # published.html and site.html, which both servers read from clients/app/dist.
+      # published.html and site.html, which Rails reads from clients/app/dist.
       - name: Build the Solid client
         working-directory: clients/app
         run: |
@@ -326,11 +217,22 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Download the web build
-        uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: clients/web/dist
+      # Per-change CI does not build the wasm app. The site/web-app cases test
+      # how both servers serve a build, so they get one laid out the way
+      # script/web-build.sh writes it, with placeholder wasm and JS.
+      - name: Stage a stand-in web build
+        run: |
+          assets=clients/web/dist/app-assets/0000000000000000
+          mkdir -p "$assets"
+          printf '\0asm\1\0\0\0' >"$assets/aquamarine_web_bg.wasm"
+          echo 'export default async function init() {}' >"$assets/aquamarine_web.js"
+          cp clients/web/fonts/geist-mono-latin.ttf clients/web/fonts/inter-italic-latin.ttf "$assets/"
+          for file in "$assets"/*; do
+            gzip -9 -k -f "$file"
+            brotli -q 11 -k -f "$file"
+          done
+          sed -e 's|@EMOJI_FONT@||' -e 's|@ASSETS@|/app-assets/0000000000000000|g' \
+            clients/web/index.html >clients/web/dist/index.html
 
       # Fresh at-rest keys each run; both servers share them and the database.
       - name: Generate encryption keys
@@ -546,9 +448,7 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
-          packages: ${{ env.SLINT_PACKAGES }}
           cache-key: mutants
-          free-disk: "true"
 
       - name: Install cargo-mutants
         uses: taiki-e/install-action@v2
@@ -569,7 +469,7 @@ jobs:
 
       - name: Mutate the changed code
         if: steps.diff.outputs.rust == 'true'
-        run: cargo mutants --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+        run: cargo mutants $RUST_PACKAGES --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
 
       - name: List surviving mutants
         if: ${{ always() && steps.diff.outputs.rust == 'true' }}
