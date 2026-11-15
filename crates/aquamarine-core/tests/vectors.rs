@@ -193,6 +193,29 @@ fn a_recovery_code_rebuilds_the_same_keys() {
     assert_eq!(short.unwrap_err(), Error::RecoveryCodeLength);
 }
 
+// Written by this crate on p256 0.13. A recovery code made before a RustCrypto
+// upgrade must rebuild the same key after it, and private keys must encode
+// to the bytes the server and the other clients read.
+const P256_0_13: &str = include_str!("p256_0_13_vectors.json");
+
+#[test]
+fn recovery_keys_and_pkcs8_match_p256_0_13() {
+    let old = vectors(P256_0_13);
+    let (ruby, old) = (vectors(RUBY), |name: &str| field(&old, name));
+
+    let (recovery, check) = crypto::recovery_keys(&old("recovery_code")).unwrap();
+    assert_eq!(crypto::public_key_of(&recovery), old("recovery_public_key"));
+    assert!(crypto::hmac_matches(
+        check.as_ref(),
+        &old("recovery_check_message"),
+        &old("recovery_check_mac")
+    ));
+
+    let pkcs8 = crypto::decode(&field(&ruby, "holder_pkcs8")).unwrap();
+    let holder = crypto::from_pkcs8(&pkcs8).unwrap();
+    assert_eq!(&crypto::pkcs8(&holder)[..], &pkcs8[..]);
+}
+
 // clients/app/test/account_keys.test.ts checks the same value.
 #[test]
 fn digits_match_the_web_app() {
