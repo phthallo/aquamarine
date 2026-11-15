@@ -989,7 +989,8 @@ Differences from Rails:
 
 - Asset links are the undigested `/assets/app.css`, `/assets/scrollcraft.css`,
   `/assets/scrollcraft.js` and `/assets/home.js`, with no `Link` preload
-  header.
+  header. `routes/site_assets.rs` serves them, with `/icon.svg`, `/icon.png`,
+  `/favicon.ico` and `/robots.txt`, from copies compiled into the binary.
 - `site_script_tags` is not ported. Rails reads `clients/app/dist/site.html`,
   which no build writes, so it adds nothing there either.
 - `/session` and `/profile` with GET are this server's 404, not an account

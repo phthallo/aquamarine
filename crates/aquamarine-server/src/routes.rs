@@ -46,6 +46,7 @@ pub mod settings_passkeys;
 pub mod settings_tags;
 pub mod settings_webhooks;
 pub mod sign_in;
+pub mod site_assets;
 pub mod tasks;
 pub mod views;
 pub mod web_app;

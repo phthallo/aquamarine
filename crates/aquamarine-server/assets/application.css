@@ -1,7 +1,7 @@
 /* Aquamarine design system. Colours are tokens; theme, accent, font and density
    are set as data attributes on <html> from the account's preferences.
-   Published pages use this copy of app/assets/stylesheets/application.css,
-   which goes when Rails does. */
+   Published pages and /assets/app.css use this copy of
+   app/assets/stylesheets/application.css, which goes when Rails does. */
 
 :root {
   --bg: #ffffff;

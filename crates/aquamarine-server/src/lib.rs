@@ -91,6 +91,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
     };
     let site = Router::new()
         .route("/up", get(routes::health))
+        .merge(routes::site_assets::router())
         .merge(routes::integrations::router())
         .merge(routes::sign_in::router())
         .merge(routes::docs::router())
@@ -193,14 +194,19 @@ mod database_url_tests {
     use std::collections::HashMap;
 
     fn from(pairs: &[(&str, &str)]) -> Result<String, String> {
-        let vars: HashMap<String, String> =
-            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let vars: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         database_url(|name| vars.get(name).cloned())
     }
 
     #[test]
     fn database_url_wins_over_parts() {
-        let url = from(&[("DATABASE_URL", "postgres://a/b"), ("AQUAMARINE_DATABASE_HOST", "h")]);
+        let url = from(&[
+            ("DATABASE_URL", "postgres://a/b"),
+            ("AQUAMARINE_DATABASE_HOST", "h"),
+        ]);
         assert_eq!(url.unwrap(), "postgres://a/b");
     }
 
@@ -212,13 +218,19 @@ mod database_url_tests {
             ("AQUAMARINE_DATABASE_PASSWORD", "p@ss/w:rd"),
         ])
         .unwrap();
-        assert_eq!(url, "postgres://aqua:p%40ss%2Fw%3Ard@db.internal:5432/aquamarine_production");
+        assert_eq!(
+            url,
+            "postgres://aqua:p%40ss%2Fw%3Ard@db.internal:5432/aquamarine_production"
+        );
     }
 
     #[test]
     fn missing_password_names_the_variable_only() {
-        let err = from(&[("AQUAMARINE_DATABASE_HOST", "h"), ("AQUAMARINE_DATABASE_USER", "u")])
-            .unwrap_err();
+        let err = from(&[
+            ("AQUAMARINE_DATABASE_HOST", "h"),
+            ("AQUAMARINE_DATABASE_USER", "u"),
+        ])
+        .unwrap_err();
         assert_eq!(err, "AQUAMARINE_DATABASE_PASSWORD is not set");
     }
 

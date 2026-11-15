@@ -111,6 +111,9 @@ fn home(env: &Env) -> Outcome {
     contains(&resp, "<title>Aquamarine</title>")?;
     contains(&resp, "Plan everything, then <mark>get it done</mark></h1>")?;
     contains(&resp, r#"href="/session/new">Sign in"#)?;
+    linked_files(&mut visitor, &resp)?;
+    let sign_in = visitor.get("/session/new")?;
+    linked_files(&mut visitor, &sign_in)?;
 
     let ws = env.workspace()?;
     let mut kim = Browser::new(env);
@@ -118,6 +121,38 @@ fn home(env: &Env) -> Outcome {
     let resp = kim.get("/")?;
     page(&resp)?;
     contains(&resp, r#"href="/accounts">Open app"#)
+}
+
+/// Every stylesheet, script, image and icon the page links on this server
+/// answers with its type.
+fn linked_files(visitor: &mut Browser, resp: &Resp) -> Outcome {
+    let html = body(resp);
+    let links: Vec<&str> = attrs(html, "href")
+        .into_iter()
+        .chain(attrs(html, "src"))
+        .filter(|link| link.starts_with("/assets/") || link.starts_with("/icon."))
+        .collect();
+    if !links.iter().any(|link| link.ends_with(".css")) {
+        return Err(format!("{}: the page links no stylesheet", resp.path));
+    }
+    for link in links {
+        let file = visitor.get(link)?;
+        status(&file, 200)?;
+        let expected = match link.rsplit_once('.').map(|(_, ext)| ext) {
+            Some("css") => "text/css",
+            Some("js") => "text/javascript",
+            Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
+            _ => return Err(format!("{link}: no expected type for this file")),
+        };
+        let content_type = file.header("content-type").unwrap_or_default();
+        if !content_type.starts_with(expected) {
+            return Err(format!(
+                "{link}: content type is {content_type:?}, expected {expected}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn docs(env: &Env) -> Outcome {
