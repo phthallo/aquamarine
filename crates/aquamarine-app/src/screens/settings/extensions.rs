@@ -220,8 +220,8 @@ impl Manager {
     }
 
     /// Reads the index entry's manifest and code and installs them over any
-    /// installed copy. An enabled extension keeps running unless the new
-    /// version asks for more than was granted.
+    /// installed copy. An enabled extension is registered again and keeps
+    /// running unless the new version asks for more than was granted.
     async fn install(&self, entry: Entry) -> Result<(), String> {
         let app = self.app.upgrade().ok_or("the app closed")?;
         let (index, _) = self.index_url(&app);
@@ -237,11 +237,18 @@ impl Manager {
         }
         let code = api::read(&*backend, &format!("{folder}{}", manifest.main)).await?;
         let bundle = Bundle::new(&manifest_json, code).map_err(|e| e.to_string())?;
+        let grant = runtime::grants(&app).get(&bundle.manifest.id).cloned();
+        let covered = grant.as_ref().is_some_and(|g| g.covers(&bundle.manifest));
+        // Registered first, so a refused registration leaves the installed
+        // copy as it was.
+        if covered {
+            register(&self.store, &bundle.manifest).await?;
+        }
         aquamarine_ext::install(&app.extensions.dir, &bundle).map_err(|e| e.to_string())?;
-        match runtime::grants(&app).get(&bundle.manifest.id) {
-            Some(grant) if grant.covers(&bundle.manifest) => runtime::run(&app, bundle),
-            Some(_) => runtime::halt(&app, &bundle.manifest.id),
-            None => {}
+        if covered {
+            runtime::run(&app, bundle);
+        } else if grant.is_some() {
+            runtime::halt(&app, &bundle.manifest.id);
         }
         crate::workspace::extensions_changed(&app);
         Ok(())
@@ -279,17 +286,8 @@ impl Manager {
         if !confirm(&window, ask).await {
             return Ok(());
         }
-        let install = InstallRequest {
-            name: m.name.clone(),
-            version: m.version.clone(),
-            collections: m.collections.clone().into_iter().collect(),
-            tools: (!m.tools.is_empty()).then(|| m.tools.clone()),
-        };
+        register(&self.store, &m).await?;
         let message = |e: aquamarine_core::store::ApiError| e.message;
-        self.store
-            .install_extension(id, &install)
-            .await
-            .map_err(message)?;
         if let Some(earlier) = &earlier {
             self.revoke(&earlier.session).await?;
         }
@@ -400,6 +398,22 @@ impl Manager {
         }
         self.load_index().await;
     }
+}
+
+/// Registers the extension's name, version, collections and tools with the
+/// server, replacing an earlier registration.
+async fn register(store: &AppStore, m: &Manifest) -> Result<(), String> {
+    let install = InstallRequest {
+        name: m.name.clone(),
+        version: m.version.clone(),
+        collections: m.collections.clone().into_iter().collect(),
+        tools: (!m.tools.is_empty()).then(|| m.tools.clone()),
+    };
+    store
+        .install_extension(&m.id, &install)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.message)
 }
 
 /// `version` is newer than `installed` by semver.

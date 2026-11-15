@@ -321,6 +321,33 @@ fn an_update_asking_for_more_is_held_until_access_is_allowed() {
 }
 
 #[test]
+fn an_update_within_the_granted_scopes_registers_the_new_version() {
+    let dir = TempDir::new("settings-extensions-update-covered");
+    installed(&dir, "1.0.0", &["read:notes"]);
+    let index = json!([
+        { "id": "word-count", "name": "Word count", "version": "2.0.0", "url": "word-count/" },
+    ]);
+    let (server, _keychain, app) = opened(
+        &dir,
+        server(
+            web(&index.to_string(), manifest("2.0.0", &["read:notes"])),
+            vec![(
+                Method::Put,
+                "/extensions/word-count",
+                200,
+                registered("2.0.0"),
+            )],
+        ),
+    );
+
+    button(&app, "Update to 2.0.0", "Word count 1.0.0").invoke_accessible_default_action();
+    let sent = sent(&server, Method::Put, "/extensions/word-count", 1);
+    assert_eq!(sent[0]["version"], "2.0.0");
+    assert_eq!(sent[0]["name"], "Word count");
+    button(&app, "Disable", "Word count 2.0.0");
+}
+
+#[test]
 fn renders_match_the_references() {
     let index = include_str!("../../../../community/index.json");
     let mut shots = Vec::new();
