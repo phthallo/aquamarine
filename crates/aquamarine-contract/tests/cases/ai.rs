@@ -1285,9 +1285,12 @@ fn run_against_local_model(env: &Env) -> Outcome {
         }
         let first: Value = serde_json::from_str(&first.body).map_err(|e| e.to_string())?;
         let second: Value = serde_json::from_str(&second.body).map_err(|e| e.to_string())?;
+        let asked = first["messages"][1]["content"].as_str().unwrap_or_default();
         if first["messages"][0]["role"] != json!("system")
-            || first["messages"][1]["content"]
-                != json!("Add weeding\n\n<selection>\nthe beds\n</selection>")
+            || first["messages"][0]["content"]
+                .as_str()
+                .is_none_or(|s| s.contains("Now is"))
+            || !asked.starts_with("Add weeding\n\n<selection>\nthe beds\n</selection>\n\nNow is ")
             || first["tools"][0]["function"]["name"] != json!("ask_user")
         {
             return Err(format!(
