@@ -21,10 +21,10 @@ use aquamarine_core::store::{
 };
 use serde_json::{Value, json};
 
-const ACCOUNT: &str = "ade724a4-4b12-4f9e-84fe-51f130e55528";
+const ACCOUNT: &str = "00000000-0000-4000-8000-000000000003";
 const OTHER: &str = "0f4e5c1a-9d0e-4a51-8f37-2a8f3c6b7d10";
-const TOMATOES: &str = "0544e2d8-8106-4d79-b2b2-9f117cf3e8ed";
-const IDEAS: &str = "ff4967bf-a92f-4f63-9c01-516f32e7edbe";
+const TOMATOES: &str = "00000000-0000-4000-8000-000000000017";
+const IDEAS: &str = "00000000-0000-4000-8000-000000000026";
 
 fn fixture(name: &str) -> Value {
     let path = format!("{}/tests/api/{name}.json", env!("CARGO_MANIFEST_DIR"));
@@ -484,10 +484,10 @@ fn the_change_feed_applies_remote_edits_and_moves_the_cursor() {
     let titles: BTreeMap<String, String> =
         store.tasks().into_iter().map(|t| (t.id, t.title)).collect();
     assert_eq!(titles[TOMATOES], "Plant tomatoes");
-    assert_eq!(titles["891b6275-e37d-42b0-81f5-b715a6671f87"], "Email Sam");
+    assert_eq!(titles["00000000-0000-4000-8000-000000000023"], "Email Sam");
     // Subtasks are left to their parent's editor; deleted tasks go.
-    assert!(!titles.contains_key("c0250d83-da08-477c-b7e7-a1f67a76946a"));
-    assert!(!titles.contains_key("800b0923-9b62-4a50-8f33-3daa84e0d32e"));
+    assert!(!titles.contains_key("00000000-0000-4000-8000-000000000021"));
+    assert!(!titles.contains_key("00000000-0000-4000-8000-000000000020"));
     assert_eq!(store.projects().len(), 2);
     assert!(store.page(IDEAS).is_some());
     let events = store.take_events();
@@ -996,7 +996,7 @@ fn a_refused_request_answers_the_status_and_message_or_the_typed_refusal() {
     assert_eq!(error.message, "tag or extension_id is required");
     let needed = refused.unwrap_err();
     assert_eq!(needed.error, "This takes a published page offline.");
-    assert_eq!(needed.publications[0].path, "/p/ideas-haflew");
+    assert_eq!(needed.publications[0].path, "/p/ideas-fake");
 }
 
 #[test]
@@ -1015,7 +1015,7 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
         "location": "High Street",
         "starts_at": "2026-11-13T08:00:00Z",
         "ends_at": "2026-11-13T09:00:00Z",
-        "record_refs": ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"],
+        "record_refs": ["people/00000000-0000-4000-8000-000000000013"],
     }))
     .unwrap();
     let applied = fixture("ai_actions_apply")["response"].clone();
@@ -1060,7 +1060,7 @@ fn an_encrypted_calendar_seals_what_it_sends_and_opens_what_it_reads() {
     assert_eq!(title, "Dentist");
     assert_eq!(location.as_deref(), Some("High Street"));
     assert_eq!(meeting_url, None);
-    assert_eq!(record_refs, ["people/7f73f511-80dc-46ee-b740-81f42efa8db7"]);
+    assert_eq!(record_refs, ["people/00000000-0000-4000-8000-000000000013"]);
 }
 
 #[test]
@@ -1078,7 +1078,7 @@ fn an_ai_run_sends_its_prompt_conversation_and_context_and_a_refusal_keeps_the_s
     );
     let run = NewRun {
         prompt: "Add watering".into(),
-        conversation_id: Some("5aab2e3f-1407-4a20-8056-94e7f5d21b5b".into()),
+        conversation_id: Some("00000000-0000-4000-8000-000000000065".into()),
         context: Some(RunContext {
             selection: Some("Water the beds".into()),
             page_id: Some(IDEAS.into()),
@@ -1095,7 +1095,7 @@ fn an_ai_run_sends_its_prompt_conversation_and_context_and_a_refusal_keeps_the_s
         body(&world.server.sent_to("POST /ai/runs")[0]),
         json!({
             "prompt": "Add watering",
-            "conversation_id": "5aab2e3f-1407-4a20-8056-94e7f5d21b5b",
+            "conversation_id": "00000000-0000-4000-8000-000000000065",
             "context": { "selection": "Water the beds", "page_id": IDEAS, "screen": "page" },
         })
     );
@@ -1180,7 +1180,7 @@ fn out_of_reach_the_calendar_is_built_from_the_ranges_kept_and_the_tasks_here() 
         ))
         .unwrap();
     store.write(Write::DeleteEvent {
-        id: "da716cd0-33de-43ce-a248-4d889e98f27c".into(),
+        id: "00000000-0000-4000-8000-000000000031".into(),
     });
 
     // Kept on the device: a fresh start out of reach still has them.
@@ -1192,11 +1192,11 @@ fn out_of_reach_the_calendar_is_built_from_the_ranges_kept_and_the_tasks_here() 
     assert_eq!(dates, ["2026-11-12", "2026-11-13", "2026-11-14"]);
     assert_eq!(
         titles(&calendar.days[0]),
-        ["sealed 3afd6e35-1245-41f3-8c4f-1b411dc787a7"]
+        ["sealed 00000000-0000-4000-8000-000000000068"]
     );
     assert_eq!(
         titles(&calendar.days[1]),
-        ["sealed c4a24a74-6513-4867-a870-c1ce32262def", "Lunch"]
+        ["sealed 00000000-0000-4000-8000-000000000033", "Lunch"]
     );
     assert_eq!(calendar.days[1].events[1].fields.id, made);
     let swim: Vec<_> = calendar.days[1]
@@ -1329,7 +1329,7 @@ fn a_sealed_note_links_back_by_its_opened_title() {
         })
         .unwrap();
 
-    let trip = "f4962dc3-5b98-4a38-9308-68784cd8493e";
+    let trip = "00000000-0000-4000-8000-000000000025";
     let key = (&world.keys).pages_at(1).unwrap();
     let text = PageText {
         title: Some("Trip".into()),
@@ -1407,7 +1407,7 @@ fn a_sealed_note_is_published_with_its_opened_text_and_a_locked_one_is_refused()
         })
         .unwrap();
 
-    let trip = "f4962dc3-5b98-4a38-9308-68784cd8493e";
+    let trip = "00000000-0000-4000-8000-000000000025";
     let key = (&world.keys).pages_at(1).unwrap();
     let text = PageText {
         title: Some("Trip".into()),
@@ -1445,7 +1445,7 @@ fn a_sealed_note_is_published_with_its_opened_text_and_a_locked_one_is_refused()
     assert!(world.server.sent_to(&publish).is_empty());
 }
 
-const MORNING: &str = "e23dff87-a26d-46e0-8c34-d88169d079b4";
+const MORNING: &str = "00000000-0000-4000-8000-000000000034";
 
 #[test]
 fn a_routine_saved_offline_lists_its_steps_in_the_order_sent() {
