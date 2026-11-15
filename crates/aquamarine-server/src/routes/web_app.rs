@@ -113,9 +113,9 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
         // Signing out ends this cookie session with `DELETE /session`,
         // which needs the CSRF token.
         let head = format!(
-            "<head><base href=\"/client/\"><meta name=\"csrf-token\" content=\"{}\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script>",
-            b.csrf_token(),
-            bootstrap(&json_escape(&boot))
+            "<head><base href=\"/client/\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script><meta name=\"csrf-token\" content=\"{}\">",
+            bootstrap(&json_escape(&boot)),
+            b.csrf_token()
         );
         let mut response = html(page.replacen("<head>", &head, 1));
         set_policy(&mut response, Some(&nonce));
