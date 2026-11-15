@@ -1,7 +1,7 @@
 {
   "id": "recipes",
   "name": "Recipes",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "minAppVersion": "0.1.0",
   "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. MCP clients can import recipes they read online.",
   "author": "Aquamarine",
@@ -24,7 +24,6 @@
           "photo": { "type": "string", "maxLength": 200, "description": "Handle of the photo from files.put" },
           "source_url": { "type": "string", "maxLength": 2000, "description": "The page the recipe came from" },
           "credits": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}/[\\w-]{1,64}$" }, "description": "Who or what the recipe is from, as \"<extension>/<record id>\", such as \"people/<id>\"" },
-          "keywords": { "type": "array", "maxItems": 30, "items": { "type": "string", "maxLength": 40 } },
           "view": { "enum": ["steps", "table"], "description": "How the app shows this recipe; leave unset for the default" },
           "steps": {
             "type": "array",

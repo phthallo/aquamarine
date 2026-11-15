@@ -95,6 +95,7 @@ describe("manifest", () => {
     expect(() => validateManifest({ ...base, references: [{ ...claim, keyword: "https" }] })).toThrow(/keyword/);
     expect(() => validateManifest({ ...base, references: [{ ...claim, keyword: "two words" }] })).toThrow(/keyword/);
     expect(() => validateManifest({ ...base, references: [{ ...claim, prefix: "#" }] })).toThrow(/prefix/);
+    expect(() => validateManifest({ ...base, collections: { people: { schema: { type: "object", properties: { tags: {} } } } } })).toThrow(/must not declare tags/);
     expect(() => validateManifest({ ...base, references: [{ ...claim, collection: "pets" }] })).toThrow(/declared collection/);
     expect(() => validateManifest({ ...base, references: [claim, claim] })).toThrow(/prefix twice/);
     const link = { collection: "people", fields: ["refs"], title: "name" };
@@ -548,6 +549,13 @@ describe("end-to-end encrypted collections", () => {
     const sent = JSON.stringify(server.state.requests.slice(from).map((r: any) => r.body)) + JSON.stringify(server.state.records);
     for (const word of ["Plum", "Lemon", "cake", "done"]) expect(sent).not.toContain(word);
     expect(server.state.records.every((r: any) => r.ciphertext && !("data" in r))).toBe(true);
+
+    const tart = (await call("records.create", "notes", { text: "Pear tart" }, { tags: ["Orchard"] })) as { id: string };
+    expect(server.state.records.find((r: any) => r.id === tart.id)!.tags).toEqual(["orchard"]);
+    expect((await call("records.list", "notes", { tag: "Orchard" })) as unknown[]).toMatchObject([{ id: tart.id, data: { text: "Pear tart" } }]);
+    expect((await call("records.list", "notes", { query: "orch" })) as unknown[]).toMatchObject([{ id: tart.id }]);
+    await call("records.update", "notes", tart.id, { done: true }, { tags: [] });
+    expect((await call("records.list", "notes", { tag: "orchard" })) as unknown[]).toEqual([]);
   });
 
   it("saves the kind of record, not its name, when a plain note links an encrypted record", async () => {
@@ -897,7 +905,7 @@ describe("extension tabs", () => {
     const ingredients = [...BANANA_BREAD.step_ingredients];
     ingredients[5] = "1/2 cup walnuts, chopped #baking";
     const bread = await act("save", { ...BANANA_BREAD, step_ingredients: ingredients, op: "save" }, "new");
-    await act("save", { recipe_name: "Toast", keywords: "breakfast", cook_minutes: "5", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "save" }, "new");
+    const toast = await act("save", { recipe_name: "Toast", tags: ["Breakfast"], cook_minutes: "5", step_index: ["0"], step_instruction: ["Toast"], step_ingredients: ["1 slice bread"], op: "save" }, "new");
 
     const walnuts = server.state.records.find((r: any) => r.id === bread)!.data.steps[5].ingredients[0];
     expect(walnuts).toEqual({ amount: 0.5, unit: "cup", food: "walnuts", note: "chopped", category: "baking" });
@@ -926,6 +934,12 @@ describe("extension tabs", () => {
     expect(await names()).toEqual(["Toast"]);
     await act("clear", {});
     expect(await names()).toEqual(["Toast", "Banana bread"]);
+
+    const saved = server.state.records.find((r: any) => r.id === toast)!;
+    expect([saved.tags, saved.data.keywords]).toEqual([["breakfast"], undefined]);
+    await act("tag", { value: "breakfast" });
+    expect(await names()).toEqual(["Toast"]);
+    expect((await render(toast)).querySelector("button.chip.tag[data-tag=breakfast]")).not.toBeNull();
   });
 
   it("switches between a view's paths in the same frame, keeping the old page until the new one is in", async () => {
@@ -997,7 +1011,7 @@ describe("extension tabs", () => {
     const ada = await act("save", {
       full_name: "Ada", birthday: "2000-12-10", birthday_no_year: "1", photo: `data:image/jpeg;base64,${btoa("a portrait")}`,
       contact_type: ["email"], contact_label: ["work"], contact_value: ["ada@example.test"],
-      social_network: ["mastodon"], social_handle: ["@ada@example.social"], social_label: [""]
+      social_network: ["mastodon"], social_handle: ["@ada@example.social"], social_label: [""], tags: ["Close friends"]
     }, "new");
     const grace = await act("save", { full_name: "Grace", rel_person: [ada], rel_kind: ["parent"] }, "new");
     const adaData = () => server.state.records.find((r: any) => r.id === ada)!.data;
@@ -1010,6 +1024,10 @@ describe("extension tabs", () => {
     expect(overview).toContain('data-url="mailto:ada@example.test"');
     expect(overview).toContain('data-url="https://example.social/@ada"');
     expect(overview).toMatch(/Grace<\/strong><span class="muted">child</);
+    expect(server.state.records.find((r: any) => r.id === ada)!.tags).toEqual(["close-friends"]);
+    expect(adaData().tags).toBeUndefined();
+    expect(overview).toContain('<button type="button" class="chip tag" data-tag="close-friends">');
+    expect(await host.renderView("people", "people", "")).toContain('<span class="chip tag" data-tag="close-friends">');
 
     await act("log", { kind: "call", date: "2026-11-01", summary: "Looms" }, `${ada}/timeline`);
     await act("log", { kind: "met", date: "2026-11-02" }, grace);
@@ -1118,9 +1136,10 @@ describe("extension tabs", () => {
   it("runs a collection's whole tab from ui.crud: schema form, errors, edits, every page of records, and delete with undo", async () => {
     const books = { schema: { type: "object", additionalProperties: false, required: ["name"], properties: {
       name: { type: "string", maxLength: 300 }, pages: { type: "integer", minimum: 1 }, read: { type: "boolean" },
-      shelf: { enum: ["home", "work"], "x-labels": { home: "At home", work: "At work" } }, tags: { type: "array", items: { type: "string" }, "x-input": "tags" }
+      shelf: { enum: ["home", "work"], "x-labels": { home: "At home", work: "At work" } }
     } } };
-    const { host, server } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book", pageSize: 2 })`, [], { collections: { books } });
+    const { host, server } = await running(`aquamarine.ui.crud({ id: "books", name: "Books", icon: "book", collection: "books", singular: "book", pageSize: 2, tags: true })`, [], { collections: { books } });
+    const book = (recordId: string) => { const r = server.state.records.find((x: any) => x.id === recordId)!; return { ...r.data, tags: r.tags }; };
     const act = (name: string, data: Record<string, unknown>, path: string) => host.viewAction("probe", "books", name, data, path);
     const page = async (path: string) => { const el = document.createElement("div"); el.innerHTML = sanitizeView(await host.renderView("probe", "books", path)); return el; };
 
@@ -1133,11 +1152,12 @@ describe("extension tabs", () => {
     const saved = await act("crud:books:save", { "f.name": "Piranesi", "f.pages": "272", "f.read": "true", "f.shelf": "home", "f.tags": ["fantasy"] }, "new");
     const id = saved.path;
     expect(saved.toast).toEqual({ text: "Saved", undo: null });
-    expect(server.state.records.find((r: any) => r.id === id)!.data).toEqual({ name: "Piranesi", pages: 272, read: true, shelf: "home", tags: ["fantasy"] });
+    expect(book(id)).toEqual({ name: "Piranesi", pages: 272, read: true, shelf: "home", tags: ["fantasy"] });
+    expect((await page(id)).querySelector("button.chip.tag[data-tag=fantasy]")).not.toBeNull();
     expect((await page(id)).querySelector(".ext-facts-list")!.textContent).toContain("At home");
 
     await act("crud:books:save", { ...submitted(await host.renderView("probe", "books", `${id}/edit`), "save"), "f.pages": "" }, `${id}/edit`);
-    expect(server.state.records.find((r: any) => r.id === id)!.data).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+    expect(book(id)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
 
     // Past the 500 records one list call answers, search still finds a record.
     for (let i = 0; i < 600; i++) server.state.records.push({ id: `b${i}`, extension_id: "probe", collection: "books", data: { name: `Filler ${i}` } });
@@ -1153,7 +1173,7 @@ describe("extension tabs", () => {
     expect(gone).toEqual({ path: "", toast: { text: "Deleted book", undo: { action: "crud:books:restore", value: "1", label: "Undo" } } });
     expect(server.state.records.some((r: any) => r.id === id)).toBe(false);
     const back = await act(gone.toast!.undo!.action, { value: gone.toast!.undo!.value }, "");
-    expect(server.state.records.find((r: any) => r.id === back.path)!.data).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
+    expect(book(back.path)).toEqual({ name: "Piranesi", read: true, shelf: "home", tags: ["fantasy"] });
   });
 
   it("fills in the pickers, sortable lists, charts and shortcuts the cleaned HTML marks", async () => {

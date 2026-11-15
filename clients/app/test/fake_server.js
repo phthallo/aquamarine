@@ -23,7 +23,7 @@ export function fakeServer(options = {}) {
     passkeys: options.passkeys || [],
     // Registered extension declarations by id, and their records.
     extensions: /** @type {Record<string, any>} */ ({}),
-    records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, ciphertext?: string, key_version?: number }[]} */ (options.records || []),
+    records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, tags?: string[], ciphertext?: string, key_version?: number }[]} */ (options.records || []),
     encrypted: /** @type {Record<string, Record<string, number>>} */ ({}),
     files: /** @type {{ id: string, extension_id: string, ciphertext: string }[]} */ ([]),
     grants: /** @type {any[]} */ ([]),
@@ -41,6 +41,7 @@ export function fakeServer(options = {}) {
     user: { id: "u1", name: "Ada" },
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
+    tag_colors: options.tagColors || {},
     cursor: state.cursor
   };
 
@@ -105,6 +106,11 @@ export function fakeServer(options = {}) {
     }
     if (path === "/settings/import" && method === "POST") return json({ created: 0, updated: 0, skipped: 0 });
     if (path === "/settings/connections" && method === "GET") return json(state.connections);
+    if (path === "/settings/tags" && method === "GET") {
+      const uses = new Map();
+      for (const t of [...state.pages, ...state.tasks, ...state.records].flatMap((r) => r.tags || [])) uses.set(t, (uses.get(t) || 0) + 1);
+      return json([...uses].map(([name, n]) => ({ id: name, name, color: options.tagColors?.[name] || "gray", uses: n })));
+    }
     const connectionSync = path.match(/^\/settings\/connections\/([^/]+)\/sync$/);
     if (connectionSync && method === "POST") return json({ ok: true }, 202);
     if (path === "/settings/devices" && method === "GET") return json(state.devices);
@@ -472,17 +478,22 @@ export function fakeServer(options = {}) {
       const [, extensionId, collection, recordId] = records;
       if (!state.extensions[extensionId]?.collections?.[collection]) return json({ error: "Not found" }, 404);
       const mine = state.records.filter((r) => r.extension_id === extensionId && r.collection === collection);
+      const tagged = (record) => {
+        if (Array.isArray(body.tags)) record.tags = [...new Set(body.tags.map((t) => String(t).trim().toLowerCase().replace(/ /g, "-")).filter(Boolean))];
+        else record.tags ||= [];
+        return record;
+      };
       if (state.encrypted[extensionId]?.[collection]) {
         if (method === "GET" && (u.searchParams.get("query") || u.searchParams.get("filter"))) return json({ error: "an end-to-end encrypted collection is searched on the device" }, 422);
         if ((method === "POST" || method === "PATCH") && !("ciphertext" in body)) return json({ error: "end-to-end encrypted" }, 403);
         if (method === "POST") {
-          const record = { id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() };
+          const record = tagged({ id: body.id, extension_id: extensionId, collection, ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           state.records.push(record);
           return json(record, 201);
         }
         if (method === "PATCH") {
           const record = mine.find((r) => r.id === recordId);
-          Object.assign(record, { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
+          Object.assign(tagged(record), { ciphertext: body.ciphertext, key_version: body.key_version, updated_at: stamp() });
           return json(record);
         }
       }
@@ -496,15 +507,17 @@ export function fakeServer(options = {}) {
       if (!recordId && method === "GET") {
         const filter = u.searchParams.get("filter");
         const query = (u.searchParams.get("query") || "").toLowerCase();
+        const tag = u.searchParams.get("tag");
         const offset = Number(u.searchParams.get("offset") || 0);
         const limit = Math.min(Number(u.searchParams.get("limit") || 500), 500);
         return json(mine
+          .filter((r) => !tag || (r.tags || []).includes(tag))
           .filter((r) => !filter || contains(r.data, JSON.parse(filter)))
-          .filter((r) => !query || JSON.stringify(Object.values(r.data)).toLowerCase().includes(query))
+          .filter((r) => !query || JSON.stringify([...Object.values(r.data), ...(r.tags || [])]).toLowerCase().includes(query))
           .slice(offset, offset + limit));
       }
       if (!recordId && method === "POST") {
-        const record = { id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data };
+        const record = tagged({ id: crypto.randomUUID(), extension_id: extensionId, collection, data: body.data });
         state.records.push(record);
         return json(record, 201);
       }
@@ -512,8 +525,8 @@ export function fakeServer(options = {}) {
       if (!record) return json({ error: "Not found" }, 404);
       if (method === "GET") return json(record);
       if (method === "PATCH") {
-        record.data = Object.fromEntries(Object.entries({ ...record.data, ...body.data }).filter(([, v]) => v !== null));
-        return json(record);
+        if (body.data) record.data = Object.fromEntries(Object.entries({ ...record.data, ...body.data }).filter(([, v]) => v !== null));
+        return json(tagged(record));
       }
       if (method === "DELETE") {
         state.records = state.records.filter((r) => r !== record);

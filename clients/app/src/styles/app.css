@@ -1244,8 +1244,10 @@ button.page-row:hover { background: var(--surface-2); }
 .ext-aside { margin-left: auto; flex: none; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ext-tags { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .ext-tags + .ext-aside { margin-left: 8px; }
-.ext-tags > span { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
-.ext-rows > li > button.ext-person, .ext-rows > li > button.ext-item { align-items: center; }
+@media (max-width: 480px) { .ext-tags > :nth-child(n + 2) { display: none; } }
+.ext-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.ext-tag-chips > .chip { border: 0; font: inherit; font-size: 13px; }
+.ext-rows > li > button.ext-person, .ext-rows > li > button.ext-item { align-items: center; min-width: 0; }
 .ext-person-text, .ext-item-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .ext-person-text > *, .ext-item-text > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-clamp { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

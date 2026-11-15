@@ -83,6 +83,7 @@ under a new id.
 | `beforeSave(data)` | | Returns the data to save, for derived fields |
 | `empty` | "No … yet." | Text when the collection is empty |
 | `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
+| `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#records), coloured chips on its page |
 
 The list reads every record, 500 at a time, so search and sorting see the
 whole collection. Press `n` on the list for a new record, `e` on a record
@@ -349,12 +350,25 @@ reading it needs `read:notes`.
 ## ui.tagPicker
 
 ```js
-aquamarine.ui.tagPicker("tags", book.data.tags)
+aquamarine.ui.tagPicker("tags", book.tags)
 ```
 
 Chips with a text box that suggests the workspace's tags. Enter or a
 comma adds what was typed, Backspace removes the last chip. It sends
-`tags[]`, so the action gets `tags` as a list.
+`tags[]`, so the action gets `tags` as a list. Save it as the record's
+tags with `records.update(collection, id, data, { tags })`.
+
+## ui.tag
+
+```js
+aquamarine.ui.tag("family")
+aquamarine.ui.tag("family", { link: false })
+```
+
+A tag chip in the colour the workspace gave the tag. Clicking it opens the
+tag's page, which lists the notes, tasks and records that have it. Inside a
+row that is itself a button, pass `link: false`: the chip is drawn but the
+row's click still opens the row.
 
 ## ui.recordPicker
 

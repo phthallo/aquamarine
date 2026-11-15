@@ -12,6 +12,9 @@ import { eventEditor } from "./calendar";
 import { draggable } from "../dnd";
 import { fmtFullDate, fmtRelative, fmtTime, parseTime } from "../format";
 import { tagChipClass } from "../views/task_views";
+import { hostFor } from "../extensions/host";
+import { iconElement } from "../extensions/icons";
+import { openRecord } from "./open_reference";
 
 // The route of a tag's summary screen. Tag names may contain "/".
 export function tagRoute(name: string) {
@@ -26,7 +29,11 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
     .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")));
   const pages = createMemo(() => store().pageList.filter((p) => (p.tags || []).includes(props.name)));
   const [events, { refetch }] = createResource(() => props.store.api.taggedEvents(props.name).catch(() => [] as CalendarEvent[]));
-  const total = () => tasks().length + pages().length + (events()?.length || 0);
+  // Records are read as their extension, so a sealed collection is searched on this device.
+  const [records] = createResource(() => [props.name, store().extensionRecordsVersion] as const,
+    ([name]) => hostFor(props.store)?.tagged(name) ?? []);
+  const recordCount = () => (records() ?? []).reduce((n, g) => n + g.records.length, 0);
+  const total = () => tasks().length + pages().length + (events()?.length || 0) + recordCount();
 
   // A tag only exists on the server once something carries it, so a fresh name has no swatches yet.
   const [tag] = createResource(() => props.store.api.tagUses().then((all) => all.find((t) => t.name === props.name)).catch(() => undefined));
@@ -80,7 +87,7 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
           <Button size="sm" variant="destructive" onClick={() => remove(t())}>Delete tag</Button>
         </div>
       )}</Show>
-      <Show when={total() === 0 && !events.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
+      <Show when={total() === 0 && !events.loading && !records.loading}><div class="empty">Nothing is tagged #{props.name}</div></Show>
       <Show when={tasks().length}>
         <section class="section">
           <h2>Tasks <span class="count">{tasks().length}</span></h2>
@@ -111,6 +118,17 @@ export function TagSummary(props: { store: Store; nav: Nav; name: string }) {
           )}</For>
         </section>
       </Show>
+      <For each={records() ?? []}>{(group) => (
+        <section class="section">
+          <h2>{group.entry.extensionName} <span class="count">{group.records.length}</span></h2>
+          <For each={group.records}>{(r) => (
+            <button type="button" class="page-row" onClick={() => openRecord(props.store, props.nav, group.entry.extensionId, r.id, group.entry.prefix)}>
+              <span class="icon">{iconElement(group.entry.icon, 14) ?? group.entry.prefix}</span>
+              <span class="title">{r.title}</span>
+            </button>
+          )}</For>
+        </section>
+      )}</For>
     </>
   );
 }
