@@ -1,6 +1,6 @@
 use aquamarine_core::{Error, crypto, messages};
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 use serde_json::Value;
 
 // Made by app/models/collection_crypto.rb, clients/app/test/make_crypto_vector.ts
@@ -126,7 +126,7 @@ fn signs_a_grant_the_way_the_server_verifies_it() {
 
 #[test]
 fn a_sealed_value_opens_only_for_its_holder_and_only_untouched() {
-    let holder = SecretKey::random(&mut OsRng);
+    let holder = SecretKey::generate();
     let holder_public_key = crypto::public_key_of(&holder);
     let key = crypto::random::<{ crypto::KEY_BYTES }>();
     let grant_aad = messages::collection_grant_aad(&holder_public_key, "recipes", "recipes", 1);
@@ -134,7 +134,7 @@ fn a_sealed_value_opens_only_for_its_holder_and_only_untouched() {
     let opened = crypto::unwrap(&holder, &ephemeral, &wrapped, &grant_aad).unwrap();
     assert_eq!(&opened[..], key.as_ref());
 
-    let stranger = SecretKey::random(&mut OsRng);
+    let stranger = SecretKey::generate();
     let wrong = crypto::unwrap(&stranger, &ephemeral, &wrapped, &grant_aad);
     assert_eq!(wrong.unwrap_err(), Error::Decrypt);
 

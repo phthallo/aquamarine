@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -380,7 +380,7 @@ impl AccountKeys {
         let inner = self.inner.borrow();
         let (unlocked, signing) = inner.signer()?;
         let secret = crypto::random::<32>();
-        let pair = SecretKey::random(&mut OsRng);
+        let pair = SecretKey::generate();
         let public_key = crypto::public_key_of(&pair);
         let certificate = crypto::sign(signing, &messages::key_token(account_id, &public_key));
         let token_key = crypto::token_key(secret.as_ref(), &public_key);
@@ -821,8 +821,8 @@ impl Inner {
             .checked_add(1)
             .ok_or_else(|| failed("the account key version is out of range"))?;
         let identity_id = index.identity_id.clone();
-        let encryption = SecretKey::random(&mut OsRng);
-        let signing = SecretKey::random(&mut OsRng);
+        let encryption = SecretKey::generate();
+        let signing = SecretKey::generate();
         let code = crypto::recovery_code();
         let (recovery, check) = crypto::recovery_keys(&code)?;
         let recovery_public_key = crypto::public_key_of(&recovery);
@@ -939,8 +939,8 @@ impl Inner {
         let (unlocked, old_signing) = self.signer()?;
         let old = &unlocked.key;
         let index = self.index()?;
-        let encryption = SecretKey::random(&mut OsRng);
-        let signing = SecretKey::random(&mut OsRng);
+        let encryption = SecretKey::generate();
+        let signing = SecretKey::generate();
         let version = old
             .version
             .checked_add(1)

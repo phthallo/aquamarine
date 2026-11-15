@@ -10,7 +10,7 @@ use aquamarine_core::keys::{new_key, open_identity_grant};
 use aquamarine_core::store::{Method, Request, Response, Store, Transport, Unreachable};
 use aquamarine_core::{crypto, messages};
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 
 use common::{ACCOUNT, Disk, TestClock, TestKeys, block_on};
 
@@ -30,9 +30,9 @@ impl Transport for &Echo {
 }
 
 fn whole_key() -> WholeKey {
-    let encryption = SecretKey::random(&mut OsRng);
-    let signing = SecretKey::random(&mut OsRng);
-    let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+    let encryption = SecretKey::generate();
+    let signing = SecretKey::generate();
+    let recovery = crypto::public_key_of(&SecretKey::generate());
     let mut key = new_key("me", 1, &encryption, &signing, recovery);
     key.id = "key-1".into();
     WholeKey {
@@ -75,7 +75,7 @@ fn an_approval_sends_a_grant_the_device_opens_with_the_access_its_certificate_na
         ("device", Access::Full, true),
         ("browser", Access::ReadWrite, false),
     ] {
-        let secret = SecretKey::random(&mut OsRng);
+        let secret = SecretKey::generate();
         let public = crypto::public_key_of(&secret);
         let target = device(kind, &public);
         let answered = block_on(store.approve_device(&whole, &target, access)).unwrap();
@@ -109,7 +109,7 @@ fn the_whole_key_for_a_browser_and_approving_this_device_are_refused_unsent() {
     let store = Store::new(&disk, &echo, &keys, &clock);
     store.sign_in("token");
     store.choose_workspace(ACCOUNT, None).unwrap();
-    let public = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+    let public = crypto::public_key_of(&SecretKey::generate());
 
     let browser = device("browser", &public);
     assert!(block_on(store.approve_device(&whole, &browser, Access::Full)).is_err());

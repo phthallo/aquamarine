@@ -3,7 +3,7 @@
 use aquamarine_contract::{Body, Env, Outcome, Resp, Workspace};
 use aquamarine_core::{IdentityKey, crypto, keys, messages};
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,7 +21,7 @@ pub const CASES: &[Case] = &[
 const EXTENSION: &str = "aquamarine";
 
 pub(super) fn secret() -> SecretKey {
-    SecretKey::random(&mut OsRng)
+    SecretKey::generate()
 }
 
 pub(super) fn public() -> String {

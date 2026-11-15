@@ -72,7 +72,7 @@ impl Authenticator {
     /// The COSE key as the authenticator data carries it, which is what
     /// the server stores (base64url).
     pub fn cose_key(&self) -> Vec<u8> {
-        let point = self.key.verifying_key().to_encoded_point(false);
+        let point = self.key.verifying_key().to_sec1_point(false);
         let mut out = Vec::new();
         map_header(&mut out, 5);
         int(&mut out, 1);

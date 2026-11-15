@@ -16,7 +16,7 @@ use aquamarine_core::store::{Method, Request, Response, Store, Transport, Unreac
 use aquamarine_core::{IdentityKey, crypto, messages, trust};
 use common::{ACCOUNT, Disk, TestClock, TestKeys, block_on};
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -340,8 +340,8 @@ fn a_key_the_server_swaps_in_is_not_trusted_without_a_new_approval() {
     let device_public_key = laptop.ring.status().unwrap().device_public_key;
 
     // A new root key, granted to the laptop's device key by someone else.
-    let (encryption, signing) = (SecretKey::random(&mut OsRng), SecretKey::random(&mut OsRng));
-    let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+    let (encryption, signing) = (SecretKey::generate(), SecretKey::generate());
+    let recovery = crypto::public_key_of(&SecretKey::generate());
     let mut swapped = new_key("me", 2, &encryption, &signing, recovery);
     swapped.id = "me-v2".into();
     swapped.recovery_check = Some("check".into());
@@ -373,15 +373,15 @@ struct Person {
 impl Person {
     fn new() -> Self {
         Person {
-            encryption: SecretKey::random(&mut OsRng),
-            signing: SecretKey::random(&mut OsRng),
+            encryption: SecretKey::generate(),
+            signing: SecretKey::generate(),
         }
     }
 
     /// Version `version` of `identity_id`'s key: a rotation `previous`
     /// signed, or a new root.
     fn key(&self, identity_id: &str, version: u32, previous: Option<&Person>) -> IdentityKey {
-        let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        let recovery = crypto::public_key_of(&SecretKey::generate());
         let mut key = new_key(
             identity_id,
             version,

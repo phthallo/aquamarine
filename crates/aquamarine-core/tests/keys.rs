@@ -1,7 +1,7 @@
 use aquamarine_core::keys::{identity_grant, new_key, open_identity_grant, signed_grant};
 use aquamarine_core::{Error, IdentityKey, crypto, messages, trust};
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 
 struct Person {
     encryption: SecretKey,
@@ -11,13 +11,13 @@ struct Person {
 impl Person {
     fn new() -> Self {
         Person {
-            encryption: SecretKey::random(&mut OsRng),
-            signing: SecretKey::random(&mut OsRng),
+            encryption: SecretKey::generate(),
+            signing: SecretKey::generate(),
         }
     }
 
     fn key(&self, identity_id: &str, version: u32) -> IdentityKey {
-        let recovery = crypto::public_key_of(&SecretKey::random(&mut OsRng));
+        let recovery = crypto::public_key_of(&SecretKey::generate());
         let mut key = new_key(
             identity_id,
             version,
@@ -35,7 +35,7 @@ impl Person {
 fn a_device_grant_opens_only_for_its_key() {
     let (me, other) = (Person::new(), Person::new());
     let key = me.key("me", 1);
-    let device = SecretKey::random(&mut OsRng);
+    let device = SecretKey::generate();
     let device_public = crypto::public_key_of(&device);
     let grant = identity_grant(
         &key,

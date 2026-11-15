@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use p256::SecretKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 
 use super::{
     AccountKeys, CORE, DEVICE_SLOT, Inner, KeyError, KeyState, LOST_DEVICE_KEY, Row, Secrets,
@@ -61,7 +61,7 @@ impl AccountKeys {
             Some(der) => crypto::from_pkcs8(&der)?,
             None if server_key.is_some() => return Ok(None),
             None => {
-                let device = SecretKey::random(&mut OsRng);
+                let device = SecretKey::generate();
                 secrets
                     .write(DEVICE_SLOT, &crypto::pkcs8(&device))
                     .await
