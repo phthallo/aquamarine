@@ -10,6 +10,7 @@
     "ready": false,
     "providers": [],
     "servers": [],
-    "web_search": null
+    "web_search": null,
+    "ai_instructions": "Answer in French."
   }
 }

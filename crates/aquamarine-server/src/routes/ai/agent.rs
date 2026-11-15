@@ -21,6 +21,7 @@ pub(super) const MAX_TURNS: usize = 10;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
 const CONTEXT_RECORDS: usize = 20;
 const MAX_TOKENS: i64 = 16_000;
+const MEMORY_LIMIT: usize = 2_000;
 
 fn status_words(status: &str) -> &str {
     match status {
@@ -231,8 +232,11 @@ async fn drive(
     };
     let tools = Toolbox::load(&mut conn, author, run.account_id).await?;
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
+    let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
+    let memory = memory(&mut conn, run.account_id).await?;
     drop(conn);
-    let system = system_prompt(&account.name, &user_name, &timezone, &ws);
+    let system = system_prompt(&account.name, &user_name, &timezone, &ws)
+        + &personal_prompt(&instructions, memory.as_deref());
     let definitions = tools.definitions();
 
     for _ in 0..MAX_TURNS {
@@ -691,6 +695,37 @@ selection, work on that text. When asked to write or rewrite text for a page, pr
 Finish with a short reply saying what you found or proposed. It may use Markdown.
 "
     )
+}
+
+/// The user's instructions and their memory note, after the fixed prompt.
+fn personal_prompt(instructions: &str, memory: Option<&str>) -> String {
+    let mut out = String::new();
+    if !params::blank(instructions) {
+        out.push_str(&format!(
+            "\nThe user's instructions for you:\n{}\n",
+            instructions.trim_end()
+        ));
+    }
+    if let Some(memory) = memory {
+        out.push_str(&format!("\n<memory>\n{}\n</memory>\n", memory.trim_end()));
+    }
+    out
+}
+
+/// The body of the workspace's active note titled "memory", cut to
+/// `MEMORY_LIMIT` characters.
+async fn memory(conn: &mut PgConnection, account: Uuid) -> Result<Option<String>, sqlx::Error> {
+    let body: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT body FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND lower(btrim(title)) = 'memory' ORDER BY updated_at DESC, id LIMIT 1",
+    )
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(body
+        .flatten()
+        .filter(|b| !params::blank(b))
+        .map(|b| b.chars().take(MEMORY_LIMIT).collect()))
 }
 
 /// `user_text`: the prompt, the selection and the records in context.

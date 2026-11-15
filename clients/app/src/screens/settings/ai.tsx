@@ -30,6 +30,9 @@ export function AiSettingsPanel(props: { store: Store }) {
   async function toggle(on: boolean) {
     if (await attempt(async () => setState(await api().updateAiSettings({ ai_enabled: on })))) props.store.setAiEnabled(on);
   }
+  async function saveInstructions(text: string) {
+    await attempt(async () => setState(await api().updateAiSettings({ ai_instructions: text })));
+  }
 
   return (
     <Show when={state()}>{(s) => (
@@ -37,6 +40,9 @@ export function AiSettingsPanel(props: { store: Store }) {
         <div class="group">
           <Row label="Use AI" hint="Ctrl+J opens the AI bar. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
+          </Row>
+          <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
+            <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
         </div>
         <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />

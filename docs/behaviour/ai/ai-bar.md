@@ -106,7 +106,7 @@ The run ends when the assistant gives its answer, which shows as text in the con
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
-**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md).
+**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). Until the user saves their own instructions, the server's default ones are shown and sent.
 
 ## Edge cases
 

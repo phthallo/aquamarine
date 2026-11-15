@@ -66,6 +66,7 @@ None of these are sealed. The server reads them.
 | Account | `name`, `preferences` (JSON, includes theme and custom CSS) | plaintext | `db/schema.rb:18-27`. |
 | Account | `ai_api_key` | server-keyed | `app/models/account/preferences.rb:88`. |
 | User | `name`, `timezone`, `ai_enabled` | plaintext | `db/schema.rb:632-640`. |
+| User | `ai_instructions` | plaintext | Sent to the model provider with every AI request, with the first 2,000 characters of the note titled "memory" (`crates/aquamarine-server/src/routes/ai/agent.rs`). |
 | Identity | `email_address`, `github_id`, `github_login` | plaintext | `db/schema.rb:218-226`. |
 | Session | `token` | plaintext column | Device and browser bearer token, looked up with `find_by(token:)` (`app/models/session.rb:19`, `:45`, `db/schema.rb:540`). `filter_attributes` hides it from inspect output only (`app/models/session.rb:21`). |
 | Session | `user_agent`, `ip_address`, `last_used_ip`, `last_used_at` | plaintext | `app/models/session.rb:73-77`, `:155-158`. |

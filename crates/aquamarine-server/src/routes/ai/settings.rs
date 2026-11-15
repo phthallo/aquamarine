@@ -2,6 +2,7 @@
 //! turned AI on, and their providers, MCP servers and web search.
 use aquamarine_core::api::ai::{AiSettings, McpServer, McpTool};
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono_tz::Tz;
@@ -40,8 +41,25 @@ async fn payload(
         providers,
         servers: servers(conn, user, zone).await?,
         web_search: web_search::find(conn, user).await?.map(|s| s.json()),
+        ai_instructions: instructions(conn, user).await?,
     })
 }
+
+/// The instructions the user saved, or the default ones.
+pub(super) async fn instructions(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<String, sqlx::Error> {
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT ai_instructions FROM users WHERE id = $1")
+            .bind(user)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(saved.unwrap_or_else(|| DEFAULT_INSTRUCTIONS.to_string()))
+}
+
+pub(super) const DEFAULT_INSTRUCTIONS: &str = include_str!("default_instructions.txt");
+const INSTRUCTIONS_LIMIT: usize = 10_000;
 
 async fn show(
     ctx: Ctx<SettingsController>,
@@ -53,13 +71,27 @@ async fn show(
     ))
 }
 
-/// `PATCH` and `PUT /ai/settings`: `ai_enabled`.
+/// `PATCH` and `PUT /ai/settings`: `ai_enabled` and `ai_instructions`.
 async fn update(
     ctx: Ctx<SettingsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<AiSettings>, ApiError> {
     let mut conn = state.pool.acquire().await?;
+    if let Some(text) = params.scalar("ai_instructions").and_then(params::string) {
+        if text.chars().count() > INSTRUCTIONS_LIMIT {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("Ai instructions is too long (maximum is {INSTRUCTIONS_LIMIT} characters)"),
+            ));
+        }
+        sqlx::query("UPDATE users SET ai_instructions = $2, updated_at = $3 WHERE id = $1")
+            .bind(ctx.user.id)
+            .bind(text)
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
+    }
     let mut enabled = ctx.user.ai_enabled;
     // A null or "" casts to nil, which the NOT NULL column refuses with a
     // 500 in Rails; here it changes nothing.

@@ -67,6 +67,7 @@
       "endpoint": "http://127.0.0.1:9",
       "key_set": false,
       "key_hint": null
-    }
+    },
+    "ai_instructions": "Answer in French."
   }
 }

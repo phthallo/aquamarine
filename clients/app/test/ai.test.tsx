@@ -17,7 +17,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief" };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -26,7 +26,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     const body = init.body ? JSON.parse(init.body as string) : {};
     ai.push({ method, path, body });
     if (path === "/ai/settings" && method === "GET") return json(settings);
-    if (path === "/ai/settings") return json({ ...settings, ai_enabled: body.ai_enabled });
+    if (path === "/ai/settings") return json({ ...settings, ...body });
     if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
     if (path === "/ai/servers/s2" && method === "PATCH") {
       const s = servers[0];
@@ -133,6 +133,24 @@ describe("AI", () => {
     await wait();
     expect(ai.find((r) => r.path === "/ai/servers")!.body).toEqual({ name: "Notion", url: "https://mcp.notion.com/mcp", auth_kind: "oauth" });
     expect(openExternal).toHaveBeenCalledWith("https://s/integrations/mcp/start?token=abc");
+    el.remove();
+    store.stop();
+  });
+
+  it("shows the saved AI instructions and saves an edit", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    const box = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!;
+    expect(box.value).toBe("be brief");
+    fireEvent.change(box, { target: { value: "answer in french" } });
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { ai_instructions: "answer in french" } });
+    expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!.value).toBe("answer in french");
     el.remove();
     store.stop();
   });
