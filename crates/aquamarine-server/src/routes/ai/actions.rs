@@ -10,7 +10,7 @@ use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 use serde_json::{Value, json};
-use sqlx::postgres::PgRow;
+use sqlx::postgres::{PgQueryResult, PgRow};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -308,13 +308,31 @@ pub(super) async fn set_status(
     conn: &mut PgConnection,
     id: Uuid,
     status: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE ai_actions SET status = $2, updated_at = $3 WHERE id = $1")
-        .bind(id)
-        .bind(status)
-        .bind(time::now())
-        .execute(&mut *conn)
-        .await?;
+) -> Result<(), ApiError> {
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET status = $2, updated_at = $3 WHERE id = $1 AND {VALID}"
+    ))
+    .bind(id)
+    .bind(status)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    saved(&done)
+}
+
+/// `validates :ai_run, presence: true, unless: :client`, as a condition on
+/// an update; the foreign key cascades, so a run is missing only when its
+/// id is.
+pub(super) const VALID: &str = "(client IS NOT NULL OR ai_run_id IS NOT NULL)";
+
+/// `update!` of an action that is not [`VALID`] matches no row and fails.
+pub(super) fn saved(done: &PgQueryResult) -> Result<(), ApiError> {
+    if done.rows_affected() == 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Ai run can't be blank",
+        ));
+    }
     Ok(())
 }
 
@@ -322,22 +340,23 @@ pub(super) async fn set_status(
 pub(super) async fn forget_sealed_text(
     conn: &mut PgConnection,
     action: &Action,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     let mut arguments = action.arguments.as_object().cloned().unwrap_or_default();
     for field in SEALED_EVENT_FIELDS {
         arguments.remove(*field);
     }
-    sqlx::query(
+    let done = sqlx::query(&format!(
         "UPDATE ai_actions SET arguments = $2, \
          result = CASE WHEN result IS NULL THEN NULL \
                        WHEN result ? 'id' THEN jsonb_build_object('id', result -> 'id') \
-                       ELSE '{}'::jsonb END, \
-         summary = 'Create event (end-to-end encrypted)', updated_at = $3 WHERE id = $1",
-    )
+                       ELSE '{{}}'::jsonb END, \
+         summary = 'Create event (end-to-end encrypted)', updated_at = $3 \
+         WHERE id = $1 AND {VALID}"
+    ))
     .bind(action.id)
     .bind(Value::Object(arguments))
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    saved(&done)
 }

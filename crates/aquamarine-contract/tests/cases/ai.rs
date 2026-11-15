@@ -26,6 +26,7 @@ pub const CASES: &[Case] = &[
     case("ai/run-refusals", run_refusals),
     case("ai/action-refusals", action_refusals),
     case("ai/extension-record-undo", extension_record_undo),
+    case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-refusals", ask_refusals),
     // Rails' test adapter never runs the job that calls the model.
     rust_only("ai/run-against-a-local-model", run_against_local_model),
@@ -1030,6 +1031,24 @@ fn extension_record_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&path)?
         .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// An action needs a run unless an MCP client made it, so deciding one with
+/// neither fails and changes nothing.
+fn orphan_action_refused(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let water = proposal(&ws, None, "Water beds")?;
+    ws.post(&format!("/ai/actions/{water}/apply"), json!({}))?
+        .refused(422, "Ai run can't be blank")?;
+    ws.get("/tasks")?.same("", json!([]))?;
+    ws.post(&format!("/ai/actions/{water}/reject"), json!({}))?
+        .refused(422, "Ai run can't be blank")?;
+    let status = env.insert(
+        sqlx::query("SELECT id FROM ai_actions WHERE id = $1 AND status = 'proposed'").bind(water),
+    );
+    status
+        .map(|_| ())
+        .map_err(|_| "a refused decision changed the action".to_string())
 }
 
 /// Ask needs the workspace's key and model, a question, and some notes.

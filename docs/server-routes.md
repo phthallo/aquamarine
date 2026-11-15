@@ -659,7 +659,9 @@ toolbox, minus any in an end-to-end encrypted collection, since the in-app
 assistant has no key ring. They run on the extension record functions the
 `/extensions/:id/records` routes use, and undo restores, deletes or
 recreates the record (`ai/extension-record-undo`). The `<context>` names
-the open extension as `open_extension`.
+the open extension as `open_extension`. Deciding an action with neither a
+run nor a client answers 422 "Ai run can't be blank", as `update!` does
+(`ai/orphan-action-refused`).
 
 Differences from Rails:
 

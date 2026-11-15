@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::actions::{Action, forget_sealed_text};
+use super::actions::{Action, VALID, forget_sealed_text, saved};
 use super::extension_tools;
 use super::toolbox::{RESULT_LIMIT, Tool, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
@@ -282,14 +282,14 @@ async fn finish(
     result: Option<Value>,
     undo: Option<Value>,
     error: Option<&str>,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), ApiError> {
     let now = time::now();
-    sqlx::query(
+    let done = sqlx::query(&format!(
         "UPDATE ai_actions SET status = $2, error = $3, result = COALESCE($4, result), \
          undo = COALESCE($5, undo), \
          applied_at = CASE WHEN $2 = 'applied' THEN $6 ELSE applied_at END, updated_at = $6 \
-         WHERE id = $1",
-    )
+         WHERE id = $1 AND {VALID}"
+    ))
     .bind(id)
     .bind(status)
     .bind(error)
@@ -298,7 +298,7 @@ async fn finish(
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    saved(&done)
 }
 
 /// `apply_remote`: the call goes to the user's server while the action is
@@ -326,25 +326,28 @@ async fn apply_remote(conn: &mut PgConnection, action: &Action) -> Result<(), Fa
     let _ = owner;
     let called = servers::call_tool(conn, &server, remote_name, action.arguments.clone()).await?;
     let now = time::now();
+    let applied = format!(
+        "UPDATE ai_actions SET status = $2, applied_at = $3, result = $4, error = $5, \
+         updated_at = $3 WHERE id = $1 AND {VALID}"
+    );
+    let failed = format!(
+        "UPDATE ai_actions SET status = 'failed', error = $2, updated_at = $3 \
+         WHERE id = $1 AND {VALID}"
+    );
     let query = match called {
-        Ok((text, error)) => sqlx::query(
-            "UPDATE ai_actions SET status = $2, applied_at = $3, result = $4, error = $5, \
-             updated_at = $3 WHERE id = $1",
-        )
-        .bind(action.id)
-        .bind(if error { "failed" } else { "applied" })
-        .bind(now)
-        .bind(json!({ "text": text.chars().take(RESULT_LIMIT).collect::<String>() }))
-        .bind(error.then(|| text.chars().take(500).collect::<String>())),
-        Err(message) => sqlx::query(
-            "UPDATE ai_actions SET status = 'failed', error = $2, updated_at = $3 WHERE id = $1",
-        )
-        .bind(action.id)
-        .bind(message.chars().take(500).collect::<String>())
-        .bind(now),
+        Ok((text, error)) => sqlx::query(&applied)
+            .bind(action.id)
+            .bind(if error { "failed" } else { "applied" })
+            .bind(now)
+            .bind(json!({ "text": text.chars().take(RESULT_LIMIT).collect::<String>() }))
+            .bind(error.then(|| text.chars().take(500).collect::<String>())),
+        Err(message) => sqlx::query(&failed)
+            .bind(action.id)
+            .bind(message.chars().take(500).collect::<String>())
+            .bind(now),
     };
-    query.execute(&mut *conn).await?;
-    Ok(())
+    let done = query.execute(&mut *conn).await?;
+    Ok(saved(&done)?)
 }
 
 /// `snapshot`: what a change will replace, read before it runs; `None` for
@@ -679,7 +682,12 @@ pub(super) async fn undo(
         }
         Err(failure) => return Err(failure),
     }
-    super::actions::set_status(conn, action.id, "undone").await?;
+    super::actions::set_status(conn, action.id, "undone")
+        .await
+        .map_err(|error| match error.status() {
+            StatusCode::UNPROCESSABLE_ENTITY => refused("Undo failed: Ai run can't be blank"),
+            _ => Failure::Api(error),
+        })?;
     let mut events = changes.save(&mut *conn).await?;
     for page in announced {
         events.extend(announce(conn, ws.account_id, page).await?);
