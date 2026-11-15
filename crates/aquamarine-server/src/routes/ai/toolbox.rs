@@ -65,6 +65,28 @@ impl Tool {
     }
 }
 
+/// What is wrong with a tool call's arguments under the tool's input
+/// schema: missing required fields first, then any other problem.
+pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Option<String> {
+    let missing: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| !args.contains_key(*key))
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!("Missing required arguments: {}", missing.join(", ")));
+    }
+    let mut schema = schema.clone();
+    if schema.get("type").is_none() {
+        schema["type"] = json!("object");
+    }
+    let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
+    (!problems.is_empty()).then(|| format!("Invalid arguments: {}", problems.join(", ")))
+}
+
 /// `ASK_TOOL`.
 fn ask_definition() -> Value {
     json!({

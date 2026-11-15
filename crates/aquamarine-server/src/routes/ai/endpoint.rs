@@ -583,22 +583,7 @@ impl ServerHandler for Handler {
             return Err(invalid_params(format!("Tool not found: {name}")));
         };
         let args = request.arguments.unwrap_or_default();
-        let schema = tool.input_schema();
-        let missing: Vec<&str> = schema
-            .get("required")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|key| !args.contains_key(*key))
-            .collect();
-        if !missing.is_empty() {
-            let text = format!("Missing required arguments: {}", missing.join(", "));
-            return tool_result(workspace::failure(&text, Map::new()));
-        }
-        let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
-        if !problems.is_empty() {
-            let text = format!("Invalid arguments: {}", problems.join(", "));
+        if let Some(text) = toolbox::argument_problem(&tool.input_schema(), &args) {
             return tool_result(workspace::failure(&text, Map::new()));
         }
         let reply = match tool {
