@@ -5,6 +5,7 @@ import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt } from "../notify";
 import { autoplan } from "./tasks";
+import { PendingTasks } from "./ai_inline";
 import { ProjectBar } from "./projects";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
@@ -119,6 +120,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
       <Show when={showFilter()}>
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks())} onChange={setFilter} />
       </Show>
+      <PendingTasks store={props.store} bulkKey="tasks" where={(t) => !t.parent_id && filterTasks([t], filter(), store().pref("timezone")).length > 0} />
       <TaskView
         view={view()}
         tasks={filterTasks(tasks(), filter(), store().pref("timezone"))}

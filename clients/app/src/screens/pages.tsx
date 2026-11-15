@@ -6,6 +6,7 @@ import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Page, Routine } from "../types";
 import { TaskRow } from "./tasks";
+import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
@@ -130,6 +131,8 @@ function PageEditor(props: PageViewProps) {
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
+  // While the AI proposes an edit, its diff stands in for the text.
+  const proposed = () => { const id = serverId(); return !!id && store().ai.proposals.some((a) => a.tool === "notes_update" && a.arguments.id === id); };
 
   // A body changed elsewhere (the workspace folder, another device) replaces
   // the one shown, unless there is an unsaved local edit.
@@ -137,6 +140,9 @@ function PageEditor(props: PageViewProps) {
     if (latest == null || latest === body() || state() === "Editing" || saving) return;
     setBody(latest);
   }, { defer: true }));
+
+  // The editor hides behind the diff, so an edit in progress is saved first.
+  createEffect(on(proposed, (now) => { if (now) flush(); }, { defer: true }));
 
   onMount(async () => {
     if (loading()) {
@@ -356,7 +362,8 @@ function PageEditor(props: PageViewProps) {
           </div>
         )}
       </Show>
-      <Show
+      <Show when={serverId()}>{(id) => <NoteProposal store={props.store} pageId={id()} body={body()} title={title()} />}</Show>
+      <Show when={!proposed()}><Show
         when={mode() !== "read" && !page()?.locked}
         fallback={
           <Reader store={props.store} body={body()} backlinks={backlinks()} onEdit={edit} openLink={openLink} />
@@ -371,7 +378,7 @@ function PageEditor(props: PageViewProps) {
           onOpen={openLink}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
         />
-      </Show>
+      </Show></Show>
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
       <footer class="doc-status">
         <span>{wordCount(body())} words</span>
@@ -506,6 +513,7 @@ function LinkedRecords(props: { store: Store; nav: PageNav; pageId: string }) {
         <h2>Tasks<Show when={tasks().length}><span class="count">{tasks().length}</span></Show></h2>
         <Button size="sm" variant="ghost" onClick={() => props.nav.newTask({ page_id: props.pageId })}><Plus size={14} />Add task</Button>
       </header>
+      <PendingTasks store={props.store} bulkKey={`page:${props.pageId}`} where={(t) => t.page_id === props.pageId && !t.parent_id} />
       <For each={tasks()}>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
       <Show when={projects().length || routines().length}>
         <div class="linked-chips">

@@ -499,6 +499,8 @@ export interface AiAction {
   arguments: Record<string, unknown>;
   status: "proposed" | "applied" | "rejected" | "failed" | "undone";
   error: string | null;
+  // The record the change made or changed, once accepted.
+  result?: { id?: string } | null;
   remote: boolean;
   server: string | null;
   undoable: boolean;

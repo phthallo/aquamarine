@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, cleanup, fireEvent } from "@solidjs/testing-library";
+import { Store } from "../src/store";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { App } from "../src/app";
+import { isoDate } from "../src/format";
+
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
+// jsdom has no layout; the calendar measures its columns with one.
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
+const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const button = (root: ParentNode, text: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!;
+const content = () => document.querySelector<HTMLElement>(".content")!;
+
+const task = (id: string, args: Record<string, unknown>) => ({ id, tool: "tasks_create", summary: `Add task “${args.title}”`, arguments: args });
+
+// Opens the app on `route`, asks the AI something, and waits for the run
+// that proposes `actions`.
+async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown> } = {}) {
+  location.hash = `#/${route}`;
+  const server = fakeServer(options.server);
+  const ai = fakeAi(server, actions, { fail: options.fail });
+  const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+  render(() => <App store={store} />);
+  server.me.user.ai_enabled = true;
+  await store.refresh();
+  await wait();
+  fireEvent.keyDown(document, { key: "j", ctrlKey: true });
+  await wait();
+  const input = document.querySelector<HTMLTextAreaElement>(".ai-bar textarea")!;
+  fireEvent.input(input, { target: { value: "do it" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await wait(400);
+  return { server, store, ai, applied: () => ai.requests.filter((r) => r.path.endsWith("/apply")).map((r) => r.path.split("/")[3]) };
+}
+
+afterEach(() => {
+  cleanup();
+  document.getElementById("note")?.remove();
+  location.hash = "";
+});
+
+describe("AI changes in place", () => {
+  it("shows a proposed task in the inbox after the bar is hidden, adds it on Accept and takes it back on Undo", async () => {
+    const { server, store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
+
+    fireEvent.keyDown(document.querySelector(".ai-bar textarea")!, { key: "Escape" });
+    await wait();
+    expect(document.querySelector(".ai-bar")).toBeNull();
+    expect(button(document, "1 pending")).toBeTruthy();
+    const pending = content().querySelector<HTMLElement>(".task.ai-pending")!;
+    expect(pending.textContent).toContain("Call the dentist");
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
+
+    fireEvent.click(button(pending, "Accept"));
+    await wait(60);
+    expect(content().querySelector(".ai-pending")).toBeNull();
+    expect(content().querySelector('[data-ref="task:t-a1"]')!.textContent).toContain("Call the dentist");
+    expect(document.querySelector(".ai-pill")).toBeNull();
+
+    fireEvent.click(button(content().querySelector('[data-ref="task:t-a1"]')!, "Undo"));
+    await wait(60);
+    expect(content().querySelector('[data-ref="task:t-a1"]')).toBeNull();
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk"]);
+    store.stop();
+  });
+
+  it("marks a proposed rename on the task's row, and Skip leaves the task as it was", async () => {
+    const { server, store, ai } = await ask("inbox", [{ id: "a1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" } }]);
+
+    const row = content().querySelector<HTMLElement>('[data-ref="task:t1"]')!;
+    expect(row.querySelector(".ai-change del")!.textContent).toBe("Buy milk");
+    expect(row.querySelector(".ai-change ins")!.textContent).toBe("Oat milk");
+
+    fireEvent.click(button(row, "Skip"));
+    await wait(60);
+    expect(ai.requests.at(-1)!.path).toBe("/ai/actions/a1/reject");
+    expect(row.querySelector(".ai-change")).toBeNull();
+    expect(row.querySelector(".title")!.textContent).toBe("Buy milk");
+    expect(server.state.tasks[0].title).toBe("Buy milk");
+    store.stop();
+  });
+
+  it("shows a proposed note edit as a diff without saving it, then replaces the body on Accept all", async () => {
+    const pages = [{ id: "p1", title: "Shopping", body: "Buy eggs today", icon: null, updated_at: "2026-11-01T10:00:00Z" }];
+    const { server, store } = await ask("page/p1", [{ id: "a1", tool: "notes_update", summary: "Edit note “Shopping”", arguments: { id: "p1", body: "Buy milk today" } }], { server: { pages } });
+
+    const diff = content().querySelector<HTMLElement>(".ai-diff")!;
+    expect(diff.querySelector("del")!.textContent).toBe("eggs");
+    expect(diff.querySelector("ins")!.textContent).toBe("milk");
+    expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("1 proposed change");
+    await wait(900);
+    expect(server.state.requests.some((r: any) => r.method === "PATCH" && r.path === "/pages/p1")).toBe(false);
+
+    fireEvent.click(button(content(), "Accept all"));
+    await wait(60);
+    expect(server.state.pages[0].body).toBe("Buy milk today");
+    expect(content().querySelector(".ai-diff")).toBeNull();
+    expect(content().textContent).toContain("Buy milk today");
+    expect(content().querySelector(".ai-proposal-bar.applied")!.textContent).toContain("Edited by AI");
+    store.stop();
+  });
+
+  it("draws a proposed event dashed on the calendar and adds it on accept", async () => {
+    const day = isoDate(new Date());
+    const event = { title: "Dentist", starts_at: new Date(`${day}T10:00:00`).toISOString(), ends_at: new Date(`${day}T11:00:00`).toISOString() };
+    const { server, store } = await ask("calendar", [{ id: "a1", tool: "events_create", summary: "Add event “Dentist”", arguments: event }]);
+
+    const block = content().querySelector<HTMLElement>(`.col[data-date="${day}"] .block.ai-pending`)!;
+    expect(block.textContent).toContain("Dentist");
+    fireEvent.click(button(block, "Accept"));
+    await wait(150);
+    expect(server.state.events.map((e: any) => e.title)).toEqual(["Dentist"]);
+    expect(content().querySelector(".block.ai-pending")).toBeNull();
+    expect(content().querySelector('[data-ref="event:e-a1"]')!.textContent).toContain("Dentist");
+    store.stop();
+  });
+
+  it("accepts all of a list's proposed tasks, says which one failed and why, and retries it", async () => {
+    const actions = [task("a1", { title: "Pack bags" }), task("a2", { title: "Book taxi" }), task("a3", { title: "Water plants" })];
+    const { server, store, applied } = await ask("inbox", actions, { fail: { a2: "Title is too long" } });
+
+    expect(content().querySelector(".ai-proposal-bar .label")!.textContent).toBe("3 proposed tasks");
+    fireEvent.click(button(content(), "Accept all"));
+    await wait(100);
+    expect(applied()).toEqual(["a1", "a2", "a3"]);
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pack bags", "Water plants"]);
+    const status = content().querySelector<HTMLElement>(".ai-bulk")!;
+    expect(status.textContent).toBe("2 added, 1 failed: Title is too longRetry");
+    expect([...content().querySelectorAll(".task.ai-pending")].map((r) => r.querySelector(".title")!.textContent)).toEqual(["Book taxi"]);
+
+    fireEvent.click(button(status, "Retry"));
+    await wait(100);
+    expect(applied()).toEqual(["a1", "a2", "a3", "a2"]);
+    expect(content().querySelector(".ai-bulk")!.textContent).toBe("2 added, 1 failed: Title is too longRetry");
+    store.stop();
+  });
+});

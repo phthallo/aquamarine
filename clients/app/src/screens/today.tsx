@@ -5,7 +5,8 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { CalendarEvent, Task, Today as Day } from "../types";
-import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate } from "../format";
+import { fmtDate, fmtMinutes, fmtSecondsShort, fmtTime, isoDate, parseTime } from "../format";
+import { PendingTasks, pendingTasks } from "./ai_inline";
 import { TaskRow, autoplan } from "./tasks";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { WIDGETS, widgetByKind, widgetTitle, pickRecord, type WidgetProps } from "./widgets";
@@ -247,11 +248,24 @@ function ScheduleCard(props: CardProps) {
     ];
     return items.sort((a, b) => a.at.localeCompare(b.at));
   };
-  return <For each={timeline()} fallback={<div class="empty">Nothing scheduled</div>}>{(x) => x.row}</For>;
+  const scheduledToday = (t: Task) => { const at = parseTime(t.scheduled_at); return !!at && isoDate(at) === props.day.date && !t.parent_id; };
+  return (
+    <>
+      <PendingTasks store={props.store} bulkKey="today:schedule" where={scheduledToday} showTime />
+      <For each={timeline()} fallback={<Show when={!pendingTasks(store(), scheduledToday).length}><div class="empty">Nothing scheduled</div></Show>}>{(x) => x.row}</For>
+    </>
+  );
 }
 
 function DueCard(props: CardProps) {
-  return <For each={props.day.due} fallback={<div class="empty">Nothing due</div>}>{(t) => <TaskRow store={props.store} task={t} />}</For>;
+  const store = useStore(props.store);
+  const dueToday = (t: Task) => t.due_on === props.day.date && !t.scheduled_at && !t.parent_id;
+  return (
+    <>
+      <PendingTasks store={props.store} bulkKey="today:due" where={dueToday} />
+      <For each={props.day.due} fallback={<Show when={!pendingTasks(store(), dueToday).length}><div class="empty">Nothing due</div></Show>}>{(t) => <TaskRow store={props.store} task={t} />}</For>
+    </>
+  );
 }
 
 function OverdueCard(props: CardProps) {
