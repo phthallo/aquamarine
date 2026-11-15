@@ -369,6 +369,12 @@ impl Env {
                 .build()
                 .force_send_body()
                 .send(body.unwrap_or_default()),
+            ("OPTIONS", _) => with_headers(self.agent.options(&url), &headers)
+                .config()
+                .max_redirects(0)
+                .max_redirects_will_error(false)
+                .build()
+                .call(),
             (other, _) => return Err(format!("call_out does not send {other}")),
         };
         // The query can hold a token or an OAuth state.

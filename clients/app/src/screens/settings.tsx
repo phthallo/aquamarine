@@ -24,6 +24,7 @@ import { Connections } from "./settings/connections";
 import { Extensions } from "./settings/extensions";
 import { ThemeEditor } from "./settings/theme";
 import { Domains } from "./settings/domains";
+import { About } from "./settings/about";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, type PreferenceField } from "./preference_control";
 
@@ -31,7 +32,7 @@ import { PreferenceControl, type PreferenceField } from "./preference_control";
 // preference_fields.js each get a tab of their own; the rest of the
 // workspace's settings are grouped by what they belong to.
 
-export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data"] as const;
+export const SETTINGS_TABS = ["Appearance", "Theme", "Preferences", "Workday", "Notifications", "Ask", "AI", "Workspace", "Tags", "Account", "Integrations", "Data", "About"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // The tab stays chosen while the app runs, so coming back lands where you were.
@@ -223,6 +224,7 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <Import store={props.store} />
               </div>
             </Match>
+            <Match when={tab() === "About"}><About store={props.store} /></Match>
           </Switch>
         </div>
       </div>

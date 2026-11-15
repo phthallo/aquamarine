@@ -54,12 +54,16 @@ jobs:
           cache: pnpm
           cache-dependency-path: clients/app/pnpm-lock.yaml
 
+      # A cached build keeps the commit it was built at in dist/version.json,
+      # which GET /version reports as web_commit.
       - name: Build the client
         if: steps.dist.outputs.cache-hit != 'true'
         working-directory: clients/app
+        env:
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
         run: |
           pnpm install --frozen-lockfile
-          pnpm build
+          AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) pnpm build
 
       - name: Upload the client build
         uses: actions/upload-artifact@v4
@@ -86,7 +90,8 @@ jobs:
       - name: Build the server
         env:
           CARGO_INCREMENTAL: "0"
-        run: cargo build --release --locked -p aquamarine-server --bin aquamarine-server
+          AQUAMARINE_GIT_SHA: ${{ github.sha }}
+        run: AQUAMARINE_BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) cargo build --release --locked -p aquamarine-server --bin aquamarine-server
 
       - name: Upload the server
         uses: actions/upload-artifact@v4

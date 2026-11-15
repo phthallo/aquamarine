@@ -10,7 +10,9 @@ import { App } from "./app";
 import { ExtensionHost } from "./extensions/host";
 import { note } from "./notify";
 import { saveOnClose } from "./save_on_close";
+import { watchErrors } from "./diagnostics";
 
+watchErrors();
 const store = await Store.open(window.localStorage);
 void saveOnClose(store);
 // The local Markdown mirror follows the store; the settings screen reaches

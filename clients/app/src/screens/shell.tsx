@@ -17,6 +17,8 @@ import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
+import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
 import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
@@ -322,6 +324,11 @@ export function Shell(props: { store: Store }) {
   window.addEventListener("hashchange", closePopups);
   onCleanup(() => window.removeEventListener("hashchange", closePopups));
 
+  const checkVersion = () => { if (document.visibilityState === "visible") checkServerVersion(s); };
+  checkVersion();
+  document.addEventListener("visibilitychange", checkVersion);
+  onCleanup(() => document.removeEventListener("visibilitychange", checkVersion));
+
   const go = (label: string, glyph: string | Icon, path: string, keys?: string): PaletteItem => ({ label, kind: "Go", glyph, keys, run: () => nav.go(path) });
   const THEMES: [string, string, Icon, string[]][] = [
     ["light", "Light theme", Sun, ["light mode"]],
@@ -359,6 +366,7 @@ export function Shell(props: { store: Store }) {
       })),
       { label: "Sync now", kind: "Do", glyph: RefreshCw, keys: "Mod+R", run: () => s.refresh() },
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
+      { label: "Copy diagnostics", kind: "Do", glyph: Bug, aliases: ["version", "bug report", "debug"], run: () => copyDiagnostics(s) },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
         label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: async () => { if (await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }
@@ -426,10 +434,13 @@ export function Shell(props: { store: Store }) {
       </aside>
       <main class="content">{ws.el}</main>
       <footer class="status">
-        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={store().error || "Sync now"}>
+        <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
           <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
           {syncLabel()}
         </button>
+        <Show when={updateAvailable()}>
+          <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
+        </Show>
         <span class="spacer" />
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>

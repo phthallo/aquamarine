@@ -1,15 +1,18 @@
 //! Health, sign-in, tokens and how a request finds its workspace.
-use aquamarine_contract::{Body, Env, Outcome, id_of, mail};
+use aquamarine_contract::{Body, Env, Outcome, Resp, id_of, mail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, rust_only};
 
 pub const CASES: &[Case] = &[
     case("auth/health", health),
+    rust_only("auth/version", version),
+    rust_only("auth/request-id", request_id),
+    rust_only("auth/cors", cors),
     case("auth/server", server),
     case("auth/refuses-missing-and-unknown-tokens", unknown_tokens),
     case("auth/refuses-expired-tokens", expired),
@@ -45,6 +48,168 @@ pub const CASES: &[Case] = &[
 
 fn health(env: &Env) -> Outcome {
     env.call_raw("GET", "/up")?.status(200)
+}
+
+/// No token needed: a bug report reads it from a signed-out page too.
+fn version(env: &Env) -> Outcome {
+    let resp = env.call_raw("GET", "/version")?;
+    resp.status(200)?;
+    let text = |key: &str| {
+        resp.at(&format!("/{key}"))
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    };
+    if !text("version") || !text("commit") {
+        return Err(format!("version and commit missing: {:?}", resp.body));
+    }
+    for key in ["built_at", "web_commit"] {
+        let value = resp.at(&format!("/{key}"));
+        if !(value.is_null() || value.is_string()) {
+            return Err(format!("{key} is neither null nor text: {value}"));
+        }
+    }
+    if resp.header("cache-control") != Some("no-store") {
+        return Err("/version may be cached".into());
+    }
+    let header = format!(
+        "{}+{}",
+        resp.body["version"].as_str().unwrap_or_default(),
+        resp.body["commit"].as_str().unwrap_or_default()
+    );
+    if resp.header("x-aquamarine-version") != Some(header.as_str()) {
+        return Err(format!(
+            "x-aquamarine-version is {:?}, not {header}",
+            resp.header("x-aquamarine-version")
+        ));
+    }
+    Ok(())
+}
+
+/// A plain caller id comes back as sent; anything else is replaced, so a
+/// header or log line cannot be forged through it.
+fn request_id(env: &Env) -> Outcome {
+    let id_of = |sent: &[(&str, &str)]| -> Result<String, String> {
+        let resp = env.call_out("GET", "/up", sent, None)?;
+        resp.header("x-request-id")
+            .map(str::to_string)
+            .ok_or_else(|| "no x-request-id".to_string())
+    };
+    let echoed = id_of(&[("X-Request-Id", "contract-1a2b:3c")])?;
+    if echoed != "contract-1a2b:3c" {
+        return Err(format!("x-request-id is {echoed}, not the caller's"));
+    }
+    let made = id_of(&[])?;
+    if Uuid::parse_str(&made).is_err() {
+        return Err(format!("made x-request-id {made} is not a uuid"));
+    }
+    if made == id_of(&[])? {
+        return Err("two requests got the same x-request-id".into());
+    }
+    let replaced = id_of(&[("X-Request-Id", "two words")])?;
+    if replaced == "two words" || Uuid::parse_str(&replaced).is_err() {
+        return Err(format!("unsafe x-request-id was kept: {replaced}"));
+    }
+    // API errors answer with one too.
+    let refused = env.call("GET", "/tasks", None, None, Body::None)?;
+    refused.status(401)?;
+    let missing = env.call("GET", "/no-such-route", None, None, Body::None)?;
+    missing.status(404)?;
+    for resp in [&refused, &missing] {
+        if resp.header("x-request-id").is_none() || resp.header("x-aquamarine-version").is_none() {
+            return Err(format!(
+                "{} has no x-request-id or x-aquamarine-version",
+                resp.path
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// rack-cors as config/initializers/cors.rb set it up: the desktop app and
+/// the browser extension call the API from their own origins.
+fn cors(env: &Env) -> Outcome {
+    const ORIGIN: (&str, &str) = ("Origin", "tauri://localhost");
+    const EXPOSE: &str =
+        "X-Aquamarine-Cursor, Content-Disposition, x-request-id, x-aquamarine-version";
+    let expect = |resp: &Resp, pairs: &[(&str, Option<&str>)]| -> Outcome {
+        for (name, value) in pairs {
+            if resp.header(name) != *value {
+                return Err(format!(
+                    "{}: {name} is {:?}, not {value:?}",
+                    resp.path,
+                    resp.header(name)
+                ));
+            }
+        }
+        Ok(())
+    };
+    let preflight = env.call_out(
+        "OPTIONS",
+        "/api/v1/tasks",
+        &[
+            ORIGIN,
+            ("Access-Control-Request-Method", "PATCH"),
+            (
+                "Access-Control-Request-Headers",
+                "authorization, content-type, x-aquamarine-account",
+            ),
+        ],
+        None,
+    )?;
+    preflight.status(200)?;
+    expect(
+        &preflight,
+        &[
+            ("access-control-allow-origin", Some("*")),
+            (
+                "access-control-allow-methods",
+                Some("GET, POST, PATCH, PUT, DELETE, OPTIONS"),
+            ),
+            (
+                "access-control-allow-headers",
+                Some("authorization, content-type, x-aquamarine-account"),
+            ),
+            ("access-control-max-age", Some("7200")),
+            ("access-control-allow-credentials", None),
+        ],
+    )?;
+    // A method the path does not allow gets no CORS headers.
+    let refused = env.call_out(
+        "OPTIONS",
+        "/version",
+        &[ORIGIN, ("Access-Control-Request-Method", "POST")],
+        None,
+    )?;
+    expect(&refused, &[("access-control-allow-origin", None)])?;
+
+    let api = env.call_out("GET", "/api/v1/tasks", &[ORIGIN], None)?;
+    api.status(401)?;
+    let version = env.call_out("GET", "/version", &[ORIGIN], None)?;
+    version.status(200)?;
+    for resp in [&api, &version] {
+        expect(
+            resp,
+            &[
+                ("access-control-allow-origin", Some("*")),
+                ("access-control-expose-headers", Some(EXPOSE)),
+            ],
+        )?;
+    }
+    // Without an Origin, no CORS headers.
+    let plain = env.call_out("GET", "/version", &[], None)?;
+    expect(&plain, &[("access-control-allow-origin", None)])?;
+
+    for path in ["/session/new", "/up"] {
+        let resp = env.call_out("GET", path, &[ORIGIN], None)?;
+        expect(
+            &resp,
+            &[
+                ("access-control-allow-origin", None),
+                ("access-control-expose-headers", None),
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn server(env: &Env) -> Outcome {

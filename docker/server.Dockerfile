@@ -9,7 +9,8 @@
 # its caches work better, and passes them in:
 #   docker build -f docker/server.Dockerfile --build-arg BIN_SOURCE=prebuilt .
 # with the binary at ci-out/aquamarine-server and the client build at
-# ci-out/web-dist. BuildKit then skips the build stages.
+# ci-out/web-dist. BuildKit then skips the build stages. A local build can
+# pass --build-arg AQUAMARINE_GIT_SHA=<sha> to report its commit.
 ARG BIN_SOURCE=server
 
 # The toolchain from rust-toolchain.toml.
@@ -45,6 +46,8 @@ RUN npm install -g pnpm@10
 COPY clients/app/package.json clients/app/pnpm-lock.yaml clients/app/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY clients/app .
+# The commit and build time the app and GET /version report; "dev" without them.
+ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 RUN pnpm build && mkdir -p /src/clients/app && mv dist /src/clients/app/dist
 
 FROM deps AS server
@@ -55,6 +58,7 @@ COPY crates crates
 COPY docs/extensions docs/extensions
 COPY community community
 COPY clients/app/src/extensions/relay.js clients/app/src/extensions/relay.js
+ARG AQUAMARINE_GIT_SHA= AQUAMARINE_BUILT_AT=
 RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server && \
     install -D target/release/aquamarine-server /out/aquamarine-server && \
     rm -rf target
