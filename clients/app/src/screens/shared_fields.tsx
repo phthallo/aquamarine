@@ -4,6 +4,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Page } from "../types";
 import { tagChipClass } from "../views/task_views";
+import { floatList } from "./float_list";
 
 // A labelled control. The id ties the label to the input.
 export function Field(props: { id: string; label: string; children: JSX.Element; after?: JSX.Element; class?: string }) {
@@ -187,6 +188,9 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
       pick(item ? item.value : typed());
     } else if (e.key === "Escape") {
       if (!open()) return;
+      // The dialog's own Escape listener sits on document, so stopPropagation
+      // alone does not reach it; it skips events already default-prevented.
+      e.preventDefault();
       e.stopPropagation();
       setOpen(false);
     } else if (e.key === "Backspace" && props.multiple && !text() && chosen().length) {
@@ -221,7 +225,7 @@ export function Picker(props: { id: string; placeholder?: string; options: strin
         />
       </div>
       <Show when={open() && items().length > 0}>
-        <ul id={`${props.id}-list`} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+        <ul id={`${props.id}-list`} ref={floatList} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           <For each={items()}>{(item, i) => (
             <li id={`${props.id}-opt-${i()}`} role="option" aria-selected={i() === active()} classList={{ add: item.add }} onMouseEnter={() => setActive(i())} onClick={() => pick(item.value)}>
               <Show when={item.add} fallback={<span class={props.chipClass?.(item.value)}>{item.value}</span>}>Add “{item.value}”</Show>

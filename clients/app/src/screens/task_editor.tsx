@@ -1,14 +1,15 @@
-import { createSignal, onCleanup, For, Show } from "solid-js";
-import { render } from "solid-js/web";
+import { createEffect, createSignal, onCleanup, For, Show } from "solid-js";
+import { Dynamic, render } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
-import { Button } from "~/ui/button";
+import { Button, buttonVariants } from "~/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
 import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, linkedPage, splitTags } from "./shared_fields";
-import { AlignLeft, CalendarX2, Check, Clock, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Repeat, RotateCcw, Tag, Timer, Trash2 } from "lucide-solid";
+import { CalendarDays, CalendarX2, Check, Clock, Ellipsis, FileText, Flag, Folder, Link2, ListChecks, MapPin, Pause, Play, Plus, Repeat, RotateCcw, Shapes, Tag, Timer, Trash2, X } from "lucide-solid";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../links";
 import { openRecord } from "./open_reference";
@@ -44,7 +45,7 @@ export function taskEditor(store: Store, { id = null, patch = {} }: TaskEditorOp
       };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
-          <DialogContent class="task-editor sheet max-w-xl">
+          <DialogContent class="task-editor sheet overflow-visible">
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
               <TaskEditor store={store} id={id} patch={patch} onClose={close} />
             </Show>
@@ -249,129 +250,204 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     window.location.hash = "#/focus";
   }
 
+  // Rarely used fields stay behind the Add row until they hold a value or
+  // are picked there. Once shown, a field stays for the life of the sheet,
+  // so clearing it does not pull it out from under the cursor.
+  const has: Record<Extra, () => boolean> = {
+    subtasks: () => subtasks().length + pending().length > 0,
+    tags: () => splitTags(tags()).length > 0,
+    recurrence: () => !!recurrence(),
+    page_id: () => !!pageId(),
+    record_refs: () => refs().length > 0,
+    location: () => !!location().trim(),
+    category: () => !!category().trim()
+  };
+  const [opened, setOpened] = createSignal<Extra[]>([]);
+  createEffect(() => {
+    const set = EXTRAS.filter((x) => has[x.key]() && !opened().includes(x.key)).map((x) => x.key);
+    if (set.length) setOpened((list) => [...list, ...set]);
+  });
+  const shows = (key: Extra) => opened().includes(key) || has[key]();
+  function reveal(extra: (typeof EXTRAS)[number]) {
+    setOpened((list) => [...list, extra.key]);
+    document.getElementById(extra.focus)?.focus();
+  }
+
+  const priorityName = () => PRIORITY_NAMES[Number(priority())] || PRIORITY_NAMES[0];
+
   return (
     <form
-      class="stack"
+      class="te"
       novalidate
       onSubmit={(e) => { e.preventDefault(); save(); }}
       onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
     >
       <DialogTitle class="sr-only">{id ? "Task" : "New task"}</DialogTitle>
-      <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
-        <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Add title" autofocus maxlength="300" autocomplete="off" />
-      </Field>
-      <EditorRow icon={<Clock />}>
-        <Field id="task-scheduled_at" label="Scheduled" class="shown">
-          <input id="task-scheduled_at" type="datetime-local" value={scheduled()} onInput={edit("scheduled_at", setScheduled)} />
-        </Field>
-        <Field id="task-duration_minutes" label="Duration">
-          <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
-            <option value="">No duration</option>
-            <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
-          </select>
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<Repeat />}>
-        <Field id="task-recurrence" label="Repeat">
-          <select id="task-recurrence" value={recurrence()} onInput={edit("recurrence", setRecurrence)}>
-            <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
-          </select>
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<Flag />}>
-        <Field id="task-date" label="Due" class="shown">
-          <input id="task-date" type="date" value={dueOn()} onInput={edit("due_on", setDueOn)} />
-        </Field>
-        <Field id="task-priority" label="Priority">
-          <select id="task-priority" value={priority()} onInput={edit("priority", setPriority)}>
-            <For each={PRIORITIES}>{([value, name]) => <option value={value}>{name}</option>}</For>
-          </select>
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<Folder />}>
-        <Field id="task-project_id" label="Project">
-          <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
-            <option value="">No project</option>
-            <For each={store().projectList}>{(p) => <option value={p.id}>{p.name}</option>}</For>
-          </select>
-        </Field>
-        <CategoryField store={props.store} prefix="task" placeholder="Add category" value={category()} onInput={typed("category", setCategory)} />
-      </EditorRow>
-      <EditorRow icon={<FileText />}>
-        <Field id="task-page_id" label="Page">
-          <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<Tag />}>
-        <TagsField store={props.store} prefix="task" placeholder="Add tags" value={tags()} onInput={typed("tags", setTags)} />
-      </EditorRow>
-      <EditorRow icon={<MapPin />}>
-        <LocationField store={props.store} prefix="task" placeholder="Add location" value={location()} onInput={typed("location", setLocation)} />
-      </EditorRow>
-      <EditorRow icon={<Link2 />}>
-        <Field id="task-record_refs" label="Linked">
-          <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={refs()} onChange={setRefs} onOpen={openRef} />
-        </Field>
-        <Show when={id}>
-          <LinkedFrom store={props.store} self={coreRef("task", id!)} onOpen={openRef} />
-        </Show>
-      </EditorRow>
-      <EditorRow icon={<AlignLeft />}>
-        <Field id="task-notes" label="Notes">
-          <textarea
-            id="task-notes"
-            rows="1"
-            placeholder="Add notes"
-            value={notes()}
-            ref={(el) => queueMicrotask(() => grow(el))}
-            onInput={(e) => { grow(e.currentTarget); edit("notes", setNotes)(e); }}
-          />
-        </Field>
-      </EditorRow>
-      <EditorRow icon={<ListChecks />}>
-      <div class="field">
-        <label for="task-subtask">Subtasks</label>
-        <ul class="subtasks">
-          <For each={subtasks()}>{(s) => (
-            <li class={s.status === "done" ? "done" : ""}>
-              <input type="checkbox" checked={s.status === "done"} aria-label={s.title} onChange={() => toggleSubtask(s)} />
-              <span>{s.title}</span>
-              <button type="button" class="btn-quiet small" aria-label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}>×</button>
-            </li>
-          )}</For>
-          <For each={pending()}>{(line, i) => (
-            <li>
-              <input type="checkbox" disabled />
-              <span>{line}</span>
-              <button type="button" class="btn-quiet small" aria-label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}>×</button>
-            </li>
-          )}</For>
-        </ul>
-        <input
-          id="task-subtask"
-          type="text"
-          placeholder="Add a subtask"
-          autocomplete="off"
-          value={subtaskText()}
-          onInput={(e) => setSubtaskText(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}
-        />
+      <div class="te-body">
+        <div class="te-main">
+          <Field id="task-title" label="Title" class="title" after={<div class="save-as">{title().trim() ? saveAs() : "Try “call mum tomorrow 5pm @ home #family”"}</div>}>
+            <input ref={titleInput} id="task-title" type="text" value={title()} onInput={(e) => onTitle(e.currentTarget.value)} placeholder="Add title" autofocus maxlength="300" autocomplete="off" />
+          </Field>
+          <Field id="task-notes" label="Notes" class="notes">
+            <textarea
+              id="task-notes"
+              rows="2"
+              placeholder="Notes"
+              value={notes()}
+              ref={(el) => queueMicrotask(() => grow(el))}
+              onInput={(e) => { grow(e.currentTarget); edit("notes", setNotes)(e); }}
+            />
+          </Field>
+          <Show when={shows("subtasks")}>
+            <div class="field subtasks-field">
+              <label for="task-subtask">Subtasks</label>
+              <ul class="subtasks">
+                <For each={subtasks()}>{(s) => (
+                  <li class={s.status === "done" ? "done" : ""}>
+                    <input type="checkbox" checked={s.status === "done"} aria-label={s.title} onChange={() => toggleSubtask(s)} />
+                    <span>{s.title}</span>
+                    <button type="button" class="btn-quiet small" aria-label={`Remove ${s.title}`} onClick={() => removeSubtask(s)}><X /></button>
+                  </li>
+                )}</For>
+                <For each={pending()}>{(line, i) => (
+                  <li>
+                    <input type="checkbox" disabled aria-label={line} />
+                    <span>{line}</span>
+                    <button type="button" class="btn-quiet small" aria-label={`Remove ${line}`} onClick={() => setPending((list) => list.filter((_, n) => n !== i()))}><X /></button>
+                  </li>
+                )}</For>
+              </ul>
+              <div class="subtask-add">
+                <Plus aria-hidden="true" />
+                <input
+                  id="task-subtask"
+                  type="text"
+                  placeholder="Subtask"
+                  autocomplete="off"
+                  value={subtaskText()}
+                  onInput={(e) => setSubtaskText(e.currentTarget.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubtask(); } }}
+                />
+              </div>
+            </div>
+          </Show>
+        </div>
+        <div class="te-props">
+          <EditorRow icon={<Clock />}>
+            <Field id="task-scheduled_at" label="Scheduled" class="shown">
+              <input id="task-scheduled_at" type="datetime-local" value={scheduled()} onInput={edit("scheduled_at", setScheduled)} />
+            </Field>
+            <Field id="task-duration_minutes" label="Duration">
+              <select id="task-duration_minutes" value={duration()} onInput={edit("duration_minutes", setDuration)}>
+                <option value="">No duration</option>
+                <For each={durationChoices(Number(duration()))}>{(m) => <option value={String(m)}>{fmtMinutes(m)}</option>}</For>
+              </select>
+            </Field>
+            <Show when={shows("recurrence")}>
+              <Field id="task-recurrence" label="Repeat">
+                <select id="task-recurrence" value={recurrence()} onInput={edit("recurrence", setRecurrence)}>
+                  <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
+                </select>
+              </Field>
+            </Show>
+          </EditorRow>
+          <EditorRow icon={<CalendarDays />}>
+            <Field id="task-date" label="Due" class="shown">
+              <input id="task-date" type="date" value={dueOn()} onInput={edit("due_on", setDueOn)} />
+            </Field>
+            <div class="field flag" data-level={priority()} title={priorityName()}>
+              <label for="task-priority">Priority</label>
+              <Flag aria-hidden="true" />
+              <select id="task-priority" value={priority()} onInput={edit("priority", setPriority)}>
+                <For each={PRIORITY_NAMES}>{(name, i) => <option value={String(i())}>{name}</option>}</For>
+              </select>
+            </div>
+          </EditorRow>
+          <EditorRow icon={<Folder />}>
+            <Field id="task-project_id" label="Project">
+              <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
+                <option value="">No project</option>
+                <For each={store().projectList}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+              </select>
+            </Field>
+            <Show when={shows("category")}>
+              <CategoryField store={props.store} prefix="task" placeholder="Category" value={category()} onInput={typed("category", setCategory)} />
+            </Show>
+          </EditorRow>
+          <Show when={shows("tags")}>
+            <EditorRow icon={<Tag />}>
+              <TagsField store={props.store} prefix="task" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
+            </EditorRow>
+          </Show>
+          <Show when={shows("page_id")}>
+            <EditorRow icon={<FileText />}>
+              <Field id="task-page_id" label="Page">
+                <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
+              </Field>
+            </EditorRow>
+          </Show>
+          <Show when={shows("record_refs")}>
+            <EditorRow icon={<Link2 />}>
+              <Field id="task-record_refs" label="Linked">
+                <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={refs()} onChange={setRefs} onOpen={openRef} />
+              </Field>
+            </EditorRow>
+          </Show>
+          <Show when={shows("location")}>
+            <EditorRow icon={<MapPin />}>
+              <LocationField store={props.store} prefix="task" placeholder="Location" value={location()} onInput={typed("location", setLocation)} />
+            </EditorRow>
+          </Show>
+          <Show when={EXTRAS.some((x) => !shows(x.key))}>
+            <div class="te-add" role="group" aria-label="Add">
+              <For each={EXTRAS}>{(x) => (
+                <Show when={!shows(x.key)}>
+                  <button type="button" onClick={() => reveal(x)}><Dynamic component={x.icon} aria-hidden="true" />{x.label}</button>
+                </Show>
+              )}</For>
+            </div>
+          </Show>
+          <Show when={id}>
+            <LinkedFrom store={props.store} self={coreRef("task", id!)} onOpen={openRef} />
+          </Show>
+        </div>
       </div>
-      </EditorRow>
-      <div class="form-actions">
+      <div class="te-actions">
         <Show when={existing}>
-          <Button size="sm" variant="ghost" onClick={finish}>{done ? <><RotateCcw /> Reopen</> : <><Check /> Done</>}</Button>
-          <Show when={!done && !isLocal(id)}><Button size="sm" variant="ghost" onClick={focus}><Timer /> Focus</Button></Show>
-          <Show when={!done}><Button size="sm" variant="ghost" onClick={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</Button></Show>
-          <Show when={existing!.scheduled_at}><Button size="sm" variant="ghost" onClick={unschedule}><CalendarX2 /> Unschedule</Button></Show>
-          <Button size="sm" variant="ghost" class="danger" onClick={remove}><Trash2 /> Delete</Button>
+          <Button size="icon" variant="ghost" aria-label={done ? "Reopen" : "Done"} title={done ? "Reopen" : "Done"} onClick={finish}>{done ? <RotateCcw /> : <Check />}</Button>
+          <Show when={!done && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>
+          <DropdownMenu>
+            <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
+            <DropdownMenuContent class="[&_svg]:size-4">
+              <Show when={!done}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
+              <Show when={existing!.scheduled_at}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
+              <Show when={!done || existing!.scheduled_at}><DropdownMenuSeparator /></Show>
+              <DropdownMenuItem class="text-[var(--danger)] focus:text-[var(--danger)]" onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </Show>
-        <span class="muted end">{status()}</span>
+        <span class="muted end" aria-live="polite">{status()}</span>
         <Button type="submit">Save</Button>
       </div>
     </form>
   );
 }
+
+type Extra = "subtasks" | "tags" | "recurrence" | "page_id" | "record_refs" | "location" | "category";
+
+// The Add row, in the order people reach for them; `focus` is the control
+// that takes focus once the field shows.
+const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] = [
+  { key: "subtasks", label: "Subtasks", icon: ListChecks, focus: "task-subtask" },
+  { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
+  { key: "recurrence", label: "Repeat", icon: Repeat, focus: "task-recurrence" },
+  { key: "page_id", label: "Page", icon: FileText, focus: "task-page_id" },
+  { key: "record_refs", label: "Links", icon: Link2, focus: "task-record_refs" },
+  { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
+  { key: "category", label: "Category", icon: Shapes, focus: "task-category" }
+];
+
+const PRIORITY_NAMES = ["No priority", "Low", "Medium", "High"];
 
 // Fits a textarea to its text so the sheet scrolls instead of the box.
 function grow(el: HTMLTextAreaElement) {
