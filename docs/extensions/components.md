@@ -83,7 +83,7 @@ under a new id.
 | `beforeSave(data)` | | Returns the data to save, for derived fields |
 | `empty` | "No … yet." | Text when the collection is empty |
 | `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
-| `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#records), coloured chips on its page |
+| `tags` | `false` | `true` adds a Tags field for the record's [workspace tags](api.md#extension-records), coloured chips on its page |
 
 The list reads every record, 500 at a time, so search and sorting see the
 whole collection. Press `n` on the list for a new record, `e` on a record
