@@ -225,7 +225,7 @@ export function ThemeEditor(props: { store: Store }) {
           <div class="row">
             <Button size="sm" variant="outline" onClick={() => save(snapshotPrefs(snap))}>Apply</Button>
             <Button size="sm" variant="ghost" onClick={() => exportSnapshot(n, snap)}>Export</Button>
-            <Button size="sm" variant="ghost" onClick={() => remove(n)}>Delete</Button>
+            <Button size="sm" variant="destructive" onClick={() => remove(n)}>Delete</Button>
           </div>
         </Row>
       )}</For>

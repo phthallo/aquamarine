@@ -1,4 +1,4 @@
-import { createSignal, For, Show, Switch, Match } from "solid-js";
+import { createEffect, createSignal, For, Show, Switch, Match } from "solid-js";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
@@ -45,6 +45,7 @@ function Control(props: { store: Store; field: PreferenceField }) {
   return (
     <PreferenceControl
       field={props.field}
+      id={`pref-${props.field.key}`}
       value={store().preferences[props.field.key]}
       onChange={(value) => attempt(() => props.store.updatePreferences({ [props.field.key]: value }))}
     />
@@ -61,7 +62,7 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
   return (
     <div class="group">
       <For each={fields()}>{(field) => (
-        <Row label={field.label} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
+        <Row label={field.label} for={`pref-${field.key}`} hint={field.type === "css" ? props.hint ?? field.hint : field.hint} block={field.type === "css"}><Control store={props.store} field={field} /></Row>
       )}</For>
     </div>
   );
@@ -118,10 +119,17 @@ export function Settings(props: { store: Store; extension?: string }) {
       <div class="settings-body">
         <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
           <For each={SETTINGS_TABS}>{(name) => (
-            <button type="button" role="tab" aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}>{name}</button>
+            <button
+              type="button" role="tab" id={`settings-tab-${name.toLowerCase()}`} aria-controls="settings-panel"
+              aria-selected={tab() === name} tabIndex={tab() === name ? 0 : -1} onClick={() => setTab(name)}
+              ref={(el) => createEffect(() => {
+                // At narrow widths the tabs scroll sideways; keep the chosen one in view.
+                if (tab() === name) requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+              })}
+            >{name}</button>
           )}</For>
         </div>
-        <div class="settings-panel" role="tabpanel" aria-label={tab()}>
+        <div class="settings-panel" id="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${tab().toLowerCase()}`}>
           <Switch>
             <Match when={tab() === "Appearance"}>
               <Fields store={props.store} group="Appearance" only={(f) => !onThemeTab(f) && !setByTheme(f)} />
@@ -144,7 +152,7 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <Row label={store().workspaceName} hint={store().userName}>
                   <div class="row">
                     <Show when={store().accounts.length > 1}>
-                      <select onChange={async (e) => {
+                      <select aria-label="Switch workspace" onChange={async (e) => {
                         const select = e.currentTarget;
                         if (await confirmLeave(props.store, "Switch")) props.store.switchWorkspace(select.value);
                         else select.value = props.store.accountId ?? "";
@@ -190,7 +198,7 @@ export function Settings(props: { store: Store; extension?: string }) {
             <Match when={tab() === "Account"}>
               <div class="group">
                 <Row label={`Signed in as ${store().userName}`}>
-                  <Button size="sm" variant="destructive" onClick={signOut}>Sign out</Button>
+                  <Button size="sm" variant="outline" onClick={signOut}>Sign out</Button>
                 </Row>
               </div>
               <Devices store={props.store} />

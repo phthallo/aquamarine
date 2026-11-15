@@ -44,7 +44,7 @@ export function CollectionEncryption(props: { store: Store; states: ExtensionSta
 
   return (
     <Show when={collections().length}>
-      <h2 style={{ "margin-top": "16px" }}>Extension data encryption</h2>
+      <h2 class="spaced">Extension data encryption</h2>
       <For each={collections()}>{({ state, collection }) => (
         <Row label={`${state.manifest.name}: ${collection}`} hint={hint(state.id, collection)}>
           <Show when={loaded() === true && keys().desktop && !keys().encrypted(state.id, collection)}>

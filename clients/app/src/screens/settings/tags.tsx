@@ -1,10 +1,11 @@
-import { createSignal, For, onMount, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { TagUse } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "../shared_fields";
+import { LoadState, useLoad } from "./row";
 
 export const TAG_COLORS = ["gray", "blue", "teal", "green", "amber", "rose", "violet"];
 
@@ -13,15 +14,7 @@ export function confirmTagDelete(tag: TagUse) {
 }
 
 export function Tags(props: { store: Store }) {
-  const [tags, setTags] = createSignal<TagUse[] | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
-  onMount(async () => {
-    try {
-      setTags(await props.store.api.tagUses());
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  });
+  const { value: tags, setValue: setTags, error, load } = useLoad(() => props.store.api.tagUses());
   const replace = (next: TagUse) => setTags((list) => (list || []).map((t) => (t.id === next.id ? next : t)));
   // The chips elsewhere read colours from the store, so every edit here is
   // mirrored into it.
@@ -49,11 +42,11 @@ export function Tags(props: { store: Store }) {
     }
   }
   return (
-    <Show when={!error()} fallback={<div class="empty error">{error()}</div>}>
-      <For each={tags() || []} fallback={<Show when={tags()}><div class="empty">Add #tags to tasks and pages and they appear here.</div></Show>}>{(tag) => (
+    <Show when={tags()} fallback={<LoadState error={error()} retry={load} />}>
+      <For each={tags()!} fallback={<div class="empty">Add #tags to tasks and pages and they appear here.</div>}>{(tag) => (
         <div class="row">
           <div>
-            <input type="text" maxlength={40} value={tag.name} aria-label="Name" onChange={(e) => rename(tag, e.currentTarget.value)} />
+            <input type="text" maxlength={40} value={tag.name} aria-label={`Rename #${tag.name}`} onChange={(e) => rename(tag, e.currentTarget.value)} />
             <div class="hint">{tag.uses} {tag.uses === 1 ? "use" : "uses"}</div>
           </div>
           <div class="row">

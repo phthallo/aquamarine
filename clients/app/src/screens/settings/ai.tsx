@@ -1,11 +1,11 @@
-import { createSignal, onMount, For, Show } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
@@ -19,9 +19,7 @@ const SERVER_STATUS: Record<AiServer["status"], string> = {
 // use. Only this user sees them; keys and tokens are never sent back.
 export function AiSettingsPanel(props: { store: Store }) {
   const api = () => props.store.api;
-  const [state, setState] = createSignal<AiSettings | null>(null);
-  const load = () => attempt(async () => setState(await api().aiSettings()));
-  onMount(load);
+  const { value: state, setValue: setState, error, load } = useLoad<AiSettings>(() => api().aiSettings());
 
   const setProviders = (providers: AiProvider[]) => setState({ ...state()!, providers });
   const setServers = (servers: AiServer[]) => setState({ ...state()!, servers });
@@ -35,7 +33,7 @@ export function AiSettingsPanel(props: { store: Store }) {
   }
 
   return (
-    <Show when={state()}>{(s) => (
+    <Show when={state()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>{(s) => (
       <>
         <div class="group">
           <Row label="Use AI" hint="Ctrl+J opens the AI bar. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
@@ -110,17 +108,29 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
       )}</For>
       <form class="row block ai-form" onSubmit={save}>
         <div>
-          <label for="ai-provider-name">{editing() ? `Edit ${editing()!.name}` : "Add a model"}</label>
+          <div class="form-title">{editing() ? `Edit ${editing()!.name}` : "Add a model"}</div>
           <div class="hint">Anthropic, or any OpenAI-compatible server such as OpenRouter, Ollama or LM Studio. The key is stored encrypted and only you can use it.</div>
         </div>
-        <select aria-label="API" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiProvider["kind"])}>
-          <option value="anthropic">Anthropic</option>
-          <option value="openai">OpenAI-compatible</option>
-        </select>
-        <input type="text" id="ai-provider-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <input type="text" required placeholder={kind() === "anthropic" ? "claude-opus-5-5" : "gpt-4o, llama3.1, ..."} aria-label="Model" value={model()} onInput={(e) => setModel(e.currentTarget.value)} />
-        <input type="url" placeholder={kind() === "anthropic" ? "https://api.anthropic.com (default)" : "https://api.openai.com/v1 (default)"} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
-        <input type="password" autocomplete="off" placeholder={editing()?.key_set ? `API key (blank keeps key ending ${editing()!.key_hint?.replace("…", "")})` : "API key"} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
+        <div class="ai-fields">
+          <Field label="API">
+            <select value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiProvider["kind"])}>
+              <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI-compatible</option>
+            </select>
+          </Field>
+          <Field label="Name">
+            <input type="text" id="ai-provider-name" required value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+          </Field>
+          <Field label="Model">
+            <input type="text" required placeholder={kind() === "anthropic" ? "claude-opus-5-5" : "llama3.1"} aria-label="Model" value={model()} onInput={(e) => setModel(e.currentTarget.value)} />
+          </Field>
+          <Field label="Base URL, optional">
+            <input type="url" placeholder={kind() === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
+          </Field>
+          <Field label="API key">
+            <input type="password" autocomplete="off" placeholder={editing()?.key_set ? `Blank keeps key ending ${editing()!.key_hint?.replace("…", "")}` : ""} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
+          </Field>
+        </div>
         <div class="form-actions">
           <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={reset}>Cancel</Button></Show>
           <Button size="sm" type="submit">{editing() ? "Save changes" : "Add model"}</Button>
@@ -131,12 +141,17 @@ function Providers(props: { store: Store; providers: AiProvider[]; onChange: (li
 }
 
 const SEARCH_KINDS: Record<AiWebSearch["kind"], { label: string; url: string }> = {
-  brave: { label: "Brave Search", url: "https://api.search.brave.com/res/v1 (default)" },
-  tavily: { label: "Tavily", url: "https://api.tavily.com (default)" },
-  exa: { label: "Exa", url: "https://api.exa.ai (default)" },
-  serper: { label: "Serper (Google)", url: "https://google.serper.dev (default)" },
+  brave: { label: "Brave Search", url: "https://api.search.brave.com/res/v1" },
+  tavily: { label: "Tavily", url: "https://api.tavily.com" },
+  exa: { label: "Exa", url: "https://api.exa.ai" },
+  serper: { label: "Serper (Google)", url: "https://google.serper.dev" },
   searxng: { label: "SearXNG", url: "https://searx.example.com" }
 };
+
+// A visible label above one input of a form.
+function Field(props: { label: string; children: JSX.Element }) {
+  return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
+}
 
 function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: boolean; onChange: (s: AiWebSearch | null) => void }) {
   const api = () => props.store.api;
@@ -177,15 +192,23 @@ function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: b
       )}</Show>
       <form class="row block ai-form" onSubmit={save}>
         <div>
-          <label for="ai-search-kind">{props.search ? "Change web search" : "Add web search"}</label>
+          <div class="form-title">{props.search ? "Change web search" : "Add web search"}</div>
           <div class="hint">Gives the AI a web_search tool, for models whose provider has no search built in. Any API in the same format works with its base URL.</div>
         </div>
-        <select id="ai-search-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiWebSearch["kind"])}>
-          <For each={Object.entries(SEARCH_KINDS)}>{([value, k]) => <option value={value}>{k.label}</option>}</For>
-        </select>
-        <input type="url" required={kind() === "searxng"} placeholder={SEARCH_KINDS[kind()].url} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
-        <input type="password" autocomplete="off" required={kind() !== "searxng" && !keepsKey()} aria-label="API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)}
-          placeholder={keepsKey() ? `API key (blank keeps key ending ${keyHint()})` : kind() === "searxng" ? "API key (optional)" : "API key"} />
+        <div class="ai-fields">
+          <Field label="Service">
+            <select id="ai-search-kind" value={kind()} onChange={(e) => setKind(e.currentTarget.value as AiWebSearch["kind"])}>
+              <For each={Object.entries(SEARCH_KINDS)}>{([value, k]) => <option value={value}>{k.label}</option>}</For>
+            </select>
+          </Field>
+          <Field label={kind() === "searxng" ? "Base URL" : "Base URL, optional"}>
+            <input type="url" required={kind() === "searxng"} placeholder={SEARCH_KINDS[kind()].url} aria-label="Base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
+          </Field>
+          <Field label={kind() === "searxng" ? "API key, optional" : "API key"}>
+            <input type="password" autocomplete="off" required={kind() !== "searxng" && !keepsKey()} value={key()} onInput={(e) => setKey(e.currentTarget.value)}
+              placeholder={keepsKey() ? `Blank keeps key ending ${keyHint()}` : ""} />
+          </Field>
+        </div>
         <div class="form-actions"><Button size="sm" type="submit">{props.search ? "Save changes" : "Add web search"}</Button></div>
       </form>
     </div>
@@ -278,20 +301,32 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       )}</For>
       <form class="row block ai-form" onSubmit={add}>
         <div>
-          <label for="ai-server-name">Add an MCP server</label>
+          <div class="form-title">Add an MCP server</div>
           <div class="hint">A streamable HTTP MCP server, such as Slack, Notion, Linear or GitHub. Its tools ask you before each call until you allow them under Tools.</div>
         </div>
-        <input type="text" id="ai-server-name" required placeholder="Name" value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        <input type="url" required placeholder="https://mcp.example.com/mcp" aria-label="Server URL" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
-        <select aria-label="Sign-in" value={auth()} onChange={(e) => setAuth(e.currentTarget.value as AiServer["auth_kind"])}>
-          <option value="oauth">OAuth sign-in</option>
-          <option value="header">Header or token</option>
-          <option value="none">None</option>
-        </select>
-        <Show when={auth() === "header"}>
-          <input type="text" required placeholder="Header" aria-label="Header name" value={headerName()} onInput={(e) => setHeaderName(e.currentTarget.value)} />
-          <input type="password" required autocomplete="off" placeholder="Bearer ..." aria-label="Header value" value={headerValue()} onInput={(e) => setHeaderValue(e.currentTarget.value)} />
-        </Show>
+        <div class="ai-fields">
+          <Field label="Name">
+            <input type="text" id="ai-server-name" required value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+          </Field>
+          <Field label="Server URL">
+            <input type="url" required placeholder="https://mcp.notion.com/mcp" aria-label="Server URL" value={url()} onInput={(e) => setUrl(e.currentTarget.value)} />
+          </Field>
+          <Field label="Sign-in">
+            <select value={auth()} onChange={(e) => setAuth(e.currentTarget.value as AiServer["auth_kind"])}>
+              <option value="oauth">OAuth sign-in</option>
+              <option value="header">Header or token</option>
+              <option value="none">None</option>
+            </select>
+          </Field>
+          <Show when={auth() === "header"}>
+            <Field label="Header name">
+              <input type="text" required value={headerName()} onInput={(e) => setHeaderName(e.currentTarget.value)} />
+            </Field>
+            <Field label="Header value">
+              <input type="password" required autocomplete="off" placeholder="Bearer …" value={headerValue()} onInput={(e) => setHeaderValue(e.currentTarget.value)} />
+            </Field>
+          </Show>
+        </div>
         <div class="form-actions"><Button size="sm" type="submit">Add server</Button></div>
       </form>
     </div>

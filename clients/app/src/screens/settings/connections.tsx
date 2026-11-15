@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show, Switch, Match } from "solid-js";
+import { For, Show, Switch, Match } from "solid-js";
 import type { Store } from "../../store";
 import type { ConnectionSetting, Provider } from "../../types";
 import { Button } from "~/ui/button";
@@ -6,21 +6,11 @@ import { attempt, note } from "../../notify";
 import { fmtRelative } from "../../format";
 import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 
 // The server's connection providers, read on mount.
 function useProviders(store: Store) {
-  const [providers, setProviders] = createSignal<Provider[] | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
-  async function load() {
-    try {
-      setProviders(await store.api.connections());
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-  onMount(load);
+  const { value: providers, setValue: setProviders, error, load } = useLoad(() => store.api.connections());
   const replace = (next: Provider) => setProviders((list) => (list || []).map((p) => (p.provider === next.provider ? next : p)));
   return { providers, error, load, replace };
 }
@@ -90,8 +80,8 @@ export function Connections(props: { store: Store }) {
     await attempt(async () => replace(await props.store.api.updateConnection(p.provider, { [key]: value })));
   }
   return (
-    <Show when={!error()} fallback={<div class="empty error">{error()}</div>}>
-      <For each={providers() || []}>{(p) => (
+    <Show when={providers()} fallback={<LoadState error={error()} retry={load} />}>
+      <For each={providers()!}>{(p) => (
         <>
           <Row label={p.connection ? `${p.name} (${p.connection.status})` : p.name} hint={p.connection ? status(p) : p.summary}>
             <div class="row">
@@ -108,12 +98,12 @@ export function Connections(props: { store: Store }) {
           </Row>
           <Show when={p.connection}>
             <For each={p.settings}>{(spec: ConnectionSetting) => (
-              <Row label={spec.label}>
+              <Row label={spec.label} for={`${p.provider}-${spec.key}`}>
                 <Show
                   when={spec.type === "boolean"}
-                  fallback={<input type="text" value={String(p.connection!.settings[spec.key] ?? "")} onChange={(e) => setSetting(p, spec.key, e.currentTarget.value)} />}
+                  fallback={<input type="text" id={`${p.provider}-${spec.key}`} value={String(p.connection!.settings[spec.key] ?? "")} onChange={(e) => setSetting(p, spec.key, e.currentTarget.value)} />}
                 >
-                  <input type="checkbox" checked={p.connection!.settings[spec.key] === true} onChange={(e) => setSetting(p, spec.key, e.currentTarget.checked)} />
+                  <input type="checkbox" id={`${p.provider}-${spec.key}`} checked={p.connection!.settings[spec.key] === true} onChange={(e) => setSetting(p, spec.key, e.currentTarget.checked)} />
                 </Show>
               </Row>
             )}</For>

@@ -3,6 +3,7 @@ import type { Store } from "../../store";
 import type { AskSettings } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../../notify";
+import { confirm } from "../confirm";
 import { Row } from "./row";
 
 // The Anthropic key behind Ask. The on/off switch and the model are ordinary
@@ -27,6 +28,7 @@ export function AskKey(props: { store: Store }) {
     }
   }
   async function clear() {
+    if (!(await confirm("Remove the Anthropic API key?", { body: "Ask stops answering until a key is saved again.", action: "Remove", danger: true }))) return;
     await attempt(async () => setState(await props.store.api.updateAskSettings({ clear_key: true })));
   }
   const hint = () => {
@@ -36,9 +38,9 @@ export function AskKey(props: { store: Store }) {
     return s.key_set ? `Saved key ending ${s.key_hint}. Only used for questions typed on the Ask page.` : "Only used for questions typed on the Ask page.";
   };
   return (
-    <Row label="Anthropic API key" hint={hint()}>
+    <Row label="Anthropic API key" for="ask-key" hint={hint()}>
       <div class="row">
-        <input type="password" autocomplete="off" placeholder={state()?.key_set ? "Replace key" : "sk-ant-..."} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
+        <input type="password" id="ask-key" autocomplete="off" placeholder={state()?.key_set ? "Replace key" : "sk-ant-…"} value={draft()} onInput={(e) => setDraft(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); }} />
         <Button size="sm" variant="outline" disabled={!draft().trim()} onClick={save}>Save</Button>
         <Show when={state()?.key_set}><Button size="sm" variant="destructive" onClick={clear}>Remove</Button></Show>
       </div>

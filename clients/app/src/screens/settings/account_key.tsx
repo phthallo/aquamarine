@@ -5,7 +5,7 @@ import type { KeyDevice, Member } from "../../account_keys";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
-import { Row } from "./row";
+import { LoadState, Row } from "./row";
 
 type CoreCollection = "pages" | "calendar_events";
 const CORE_COLLECTIONS: { collection: CoreCollection; label: string; body: string }[] = [
@@ -103,8 +103,9 @@ export function AccountKey(props: { store: Store }) {
         <p class="muted">This computer has no system keychain, so this device keeps its keys in a file in the app's data folder. Anyone with a copy of the disk can read them. Install a keychain such as GNOME Keyring or KWallet and reopen Aquamarine to move them there.</p>
       </Show>
       <Switch>
-        <Match when={loaded.loading}><p class="muted">Loading</p></Match>
-        <Match when={loaded() !== true}><p class="muted">{String(loaded() || "Could not reach the server")}</p></Match>
+        <Match when={loaded.loading || loaded() !== true}>
+          <LoadState error={loaded.loading ? null : String(loaded() || "Could not reach the server")} retry={refetch} />
+        </Match>
         <Match when={keys().lostDeviceKey}>
           <p class="muted">{LOST_DEVICE_KEY}</p>
         </Match>
@@ -125,10 +126,10 @@ export function AccountKey(props: { store: Store }) {
         </Match>
         <Match when={status()?.state === "unapproved"}>
           <Row label="Approve this device" hint="Open Settings on a desktop that holds your account key and approve this device. Check that it shows the same code.">
-            <div class="token">{status()?.pairing_code}</div>
-          </Row>
-          <Row label="">
-            <Button size="sm" variant="outline" onClick={() => refetch()}>Check again</Button>
+            <div class="row">
+              <div class="token">{status()?.pairing_code}</div>
+              <Button size="sm" variant="outline" onClick={() => refetch()}>Check again</Button>
+            </div>
           </Row>
           <Show when={keys().desktop}>
             <Row label="Use the recovery code" hint="If no other device holds the key. The code is typed into a separate window.">
@@ -176,7 +177,7 @@ export function AccountKey(props: { store: Store }) {
               </Show>
             </Row>
           )}</For>
-          <h2 style={{ "margin-top": "16px" }}>Notes and calendar</h2>
+          <h2 class="spaced">Notes and calendar</h2>
           <For each={CORE_COLLECTIONS}>{({ collection, label: name, body }) => (
             <Row label={name} hint={coreHint(collection)}>
               <Show when={full()}>
@@ -191,7 +192,7 @@ export function AccountKey(props: { store: Store }) {
             </Row>
           )}</For>
           <Show when={keys().identity?.members.length}>
-            <h2 style={{ "margin-top": "16px" }}>Members' keys</h2>
+            <h2 class="spaced">Members' keys</h2>
             <p class="muted">Compare safety numbers in person or on a call before you verify. Only verified members get keys from you.</p>
             <For each={keys().identity!.members}>{(m) => (
               <Row label={m.name || m.email_address || "Member"} hint={!memberKey(m) ? "No account key yet" : verified(m) ? `Verified${numbers()[m.identity_id] ? `, ${numbers()[m.identity_id]}` : ""}` : numbers()[m.identity_id] ?? "Not verified"}>

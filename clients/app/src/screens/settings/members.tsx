@@ -1,18 +1,18 @@
-import { createSignal, onMount, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { Member, Members as MemberList } from "../../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
-import { Row } from "./row";
+import { LoadState, Row, useLoad } from "./row";
 
 // Who is in the workspace and who is invited. Admins and the owner invite
 // and remove.
 export function Members(props: { store: Store }) {
-  const [list, setList] = createSignal<MemberList>({ members: [], invitations: [] });
+  const { value: loaded, setValue: setList, error, load } = useLoad(() => props.store.api.members());
   const [email, setEmail] = createSignal("");
   const api = () => props.store.api;
-  onMount(() => attempt(async () => setList(await api().members())));
+  const list = (): MemberList => loaded() || { members: [], invitations: [] };
 
   const me = () => list().members.find((m) => m.you);
   const manager = () => ["admin", "owner"].includes(me()?.role || "");
@@ -35,6 +35,7 @@ export function Members(props: { store: Store }) {
   return (
     <div class="group">
       <h2>Members</h2>
+      <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <For each={list().members}>{(m) => (
         <Row label={m.you ? `${m.name} (you)` : m.name} hint={m.email_address}>
           <div class="row">
@@ -56,7 +57,7 @@ export function Members(props: { store: Store }) {
       <Show when={manager()}>
         <Row label="Invite" hint="Someone with a profile joins at once; anyone else gets an email.">
           <form class="row" onSubmit={invite}>
-            <input type="email" required value={email()} placeholder="teammate@yourdomain.com" onInput={(e) => setEmail(e.currentTarget.value)} />
+            <input type="email" required value={email()} placeholder="sam@company.com" aria-label="Email address" spellcheck={false} onInput={(e) => setEmail(e.currentTarget.value)} />
             <Button size="sm" type="submit">Invite</Button>
           </form>
         </Row>
