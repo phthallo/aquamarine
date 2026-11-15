@@ -2040,7 +2040,7 @@
     {
       "name": "tasks_list",
       "scope": "read:tasks",
-      "description": "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day.",
+      "description": "List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50.",
       "arguments": [
         {
           "name": "status",
@@ -2053,6 +2053,12 @@
           "type": "string",
           "required": false,
           "description": "YYYY-MM-DD"
+        },
+        {
+          "name": "limit",
+          "type": "integer 1–200",
+          "required": false,
+          "description": null
         }
       ]
     },

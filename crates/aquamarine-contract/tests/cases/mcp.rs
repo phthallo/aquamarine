@@ -6,7 +6,7 @@ use aquamarine_contract::{Env, Outcome, Resp, Workspace, excerpt};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Case, case};
+use super::{Case, case, rust_only};
 
 pub const CASES: &[Case] = &[
     case("mcp/refusals", refusals),
@@ -14,6 +14,7 @@ pub const CASES: &[Case] = &[
     case("mcp/json-rpc-errors", json_rpc_errors),
     case("mcp/scopes", scopes),
     case("mcp/tool-calls", tool_calls),
+    rust_only("mcp/tasks-list-limit", tasks_list_limit),
     case("mcp/writes-are-recorded", writes_are_recorded),
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),
@@ -373,6 +374,23 @@ fn scopes(env: &Env) -> Outcome {
         "Invalid params",
         json!("Tool not found: notes_move"),
     )
+}
+
+/// `tasks_list` answers at most `limit` tasks.
+fn tasks_list_limit(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    for title in ["Water the ferns", "Repot the fig", "Sow the beans"] {
+        ws.create("/tasks", json!({ "title": title }))?;
+    }
+    let listed = structured(&call_tool(&ws, "tasks_list", json!({ "limit": 2 }))?)?;
+    if listed["items"].as_array().map(Vec::len) != Some(2) {
+        return Err(format!("tasks_list answered {}", excerpt(&listed)));
+    }
+    let listed = structured(&call_tool(&ws, "tasks_list", json!({}))?)?;
+    if listed["items"].as_array().map(Vec::len) != Some(3) {
+        return Err(format!("tasks_list answered {}", excerpt(&listed)));
+    }
+    Ok(())
 }
 
 fn tool_calls(env: &Env) -> Outcome {

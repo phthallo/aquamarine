@@ -215,7 +215,7 @@ show only what the token can use.
 | `notes_publication_get` | `read:notes` | `id` | A note's publication, or null, and the links that would not work for visitors if it were published now. |
 | `notes_publish` | `publish:notes` | `id`, `confirm?`, `display?`, `password?`, `expires_at?`, `slug?`, `domain_id?` | Publish a note, or republish it with its current text. Keeps the URL and settings. When links would not work for visitors it fails with the list; call again with `confirm: true` to publish anyway. |
 | `notes_unpublish` | `publish:notes` | `id`, `confirm_takedown?` | Take a published note offline. When other published notes link to it, it fails with their list; call again with `confirm_takedown: true`. |
-| `tasks_list` | `read:tasks` | `status?`, `date?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. |
+| `tasks_list` | `read:tasks` | `status?`, `date?`, `limit?` | List top-level tasks. `status` is inbox, planned or done; `date` lists the tasks scheduled on a day. `limit` defaults to 50, at most 200. |
 | `tasks_get` | `read:tasks` | `id` | A task with its subtasks. |
 | `tasks_create` | `write:tasks` | `title`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Create a task. |
 | `tasks_update` | `write:tasks` | `id`, `title?`, `notes?`, `priority?`, `due_on?`, `scheduled_at?`, `duration_minutes?`, `project_id?`, `page_id?`, `parent_id?`, `tags?`, `record_refs?` | Change a task's fields. |
