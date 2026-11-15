@@ -1,0 +1,200 @@
+# Cutover runbook: Rails to the Rust server
+
+This swaps the Rails app for `crates/aquamarine-server` in one step. There is
+no shared session, no reverse-proxy split and no data migration (see "Single
+cutover" in [rust-slint-rewrite.md](../rust-slint-rewrite.md), Phase 5). The
+Rust server uses the Rails schema as it is and adds two tables of its own.
+
+Steps marked **needs the owner's OK** must not run without it.
+
+Nothing in the repo says how production is deployed today. There is no
+`config/deploy*` and no `.kamal` directory. The only deploy artifact is the
+`Dockerfile`, which builds the Rails image (Thruster in front of Puma) and
+whose entrypoint runs `bin/rails db:prepare`. Where this runbook says "stop"
+or "start", use whatever runs production now.
+
+## 1. Before
+
+### Back up the database
+
+Rails uses three databases in production (`config/database.yml`):
+`aquamarine_production` (primary), `aquamarine_production_cache` and
+`aquamarine_production_queue`. The Rust server reads and writes only the
+primary one.
+
+1. Dump `aquamarine_production` with `pg_dump` and keep the file off the
+   database host.
+2. Dump `aquamarine_production_queue` too. Jobs still pending in Solid Queue
+   are not carried over, and the dump is the only record of them.
+3. Check that the dump restores into a scratch database before going on.
+
+### Environment for the Rust server
+
+Set these as real environment variables. Never commit values.
+
+Required in production:
+
+| Variable | What reads it |
+| --- | --- |
+| `AQUAMARINE_ENV` | Set to `production`. Rust's counterpart of `RAILS_ENV` (`site.rs`). Unset means `development`, which turns on the fixed fallback keys. |
+| `DATABASE_URL` | Server start (`lib.rs`). Required. Point it at `aquamarine_production`, not at the queue or cache database. |
+| `SECRET_KEY_BASE` | Browser cookies and OAuth start tokens (`verifier.rs`). Must be the same value Rails uses, or every session cookie stops working. The server refuses to start in production without it. |
+| `AQUAMARINE_ENCRYPTION_PRIMARY_KEY` | At-rest column encryption (`at_rest.rs`). Must equal Rails' value. |
+| `AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT` | Same. Must equal Rails' value. |
+| `AQUAMARINE_HOST` | Links in mail, OAuth redirect URIs, the passkey relying party id (`site.rs`). Same value as Rails. |
+| `AQUAMARINE_SMTP_ADDRESS` | Mail sender (`mailer.rs`). Production with no address drops mail with a warning. |
+| `AQUAMARINE_SMTP_PORT` | Default 587. |
+| `AQUAMARINE_SMTP_USER` | Optional. When set, the server logs in with PLAIN auth. |
+| `AQUAMARINE_SMTP_PASSWORD` | Used only when the user is set. |
+| `AQUAMARINE_WEB_CLIENT` | Set to `slint` at the switch (step 3). |
+
+A wrong `SECRET_KEY_BASE` logs everyone out. A wrong encryption key or salt
+is worse: the server cannot read any encrypted column, such as extension
+record data and the stored Ask key. Compare the values with what Rails runs
+with before the switch.
+Optional, with the default when unset:
+
+| Variable | What reads it |
+| --- | --- |
+| `AQUAMARINE_BIND` | Listen address (`lib.rs`). Default `127.0.0.1:3000`. Set it to the address the proxy or container port expects. |
+| `AQUAMARINE_DB_POOL` | Pool size. Default 5. |
+| `AQUAMARINE_LOG` | One log level for all targets. Default `info`. |
+| `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
+| `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
+| `AQUAMARINE_WEB_DIST` | Where the Slint web build is read from. Default `clients/web/dist`, relative to the working directory. |
+| `AQUAMARINE_CLIENT_DIST` | Where `published.html` is read from for published pages. Default `clients/app/dist`. |
+| `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. |
+| `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
+| `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
+| `AQUAMARINE_GITHUB_CLIENT_ID`, `AQUAMARINE_GITHUB_CLIENT_SECRET` | GitHub sign-in (`routes/sessions.rs`). |
+| `ANTHROPIC_BASE_URL` | Overrides the Anthropic API base URL (`routes/ai/ask.rs`). |
+
+Copy the provider and GitHub values from the Rails environment. Providers
+left blank answer "not set up", as in Rails.
+
+Variables the Rust server does not read:
+
+- `AQUAMARINE_ENCRYPTION_DETERMINISTIC_KEY`. Rails reads it in
+  `config/initializers/encryption.rb`. Keep it set for the rollback.
+- `RAILS_MASTER_KEY`, `RAILS_LOG_LEVEL`, `JOB_CONCURRENCY`,
+  `SOLID_QUEUE_IN_PUMA`, `RAILS_MAX_THREADS`.
+- `AQUAMARINE_DATABASE_HOST`, `_PORT`, `_USER` and `_PASSWORD`. Those build
+  Rails' connection in `config/database.yml`. Rust takes one `DATABASE_URL`.
+- `AQUAMARINE_MAIL_DIR`. It applies outside production only.
+
+### Files the server reads from disk
+
+The server reads these relative to its working directory unless the variable
+above moves them. Put them in the new deployment:
+
+- `clients/web/dist`, built with `script/web-build.sh`.
+- `clients/app/dist/published.html`, from the Tauri client build. Published
+  pages need it. See step 6 before removing Tauri.
+- `community/`.
+
+## 2. Schema (needs the owner's OK)
+
+The Rust server has one migration of its own,
+`crates/aquamarine-server/migrations/20261114120000_create_queue_jobs.sql`.
+It creates `queue_jobs` and `queue_recurring_runs` and nothing else. It does
+not touch any Rails table.
+
+`migrate.rs` applies it when the server starts. It records version
+`20261114120000` in `schema_migrations`, in the same transaction and under an
+advisory lock, the way `migrate.rs` says Rails' `db:prepare` does. There are
+two ways to do this step:
+
+- Let the first start of the Rust server in step 3 apply it. This needs no
+  separate action, but the change happens at the switch.
+- Apply it ahead of the switch, to the `aquamarine_production` database
+  (not the queue database):
+  1. Run the SQL file in one transaction.
+  2. In the same transaction, run
+     `INSERT INTO schema_migrations (version) VALUES ('20261114120000')`.
+  3. Commit.
+
+  After that, the server finds the version recorded and skips the file.
+
+The old `solid_queue_*` tables stay in `aquamarine_production_queue`. Rust
+does not read or write them. Drop them later, after the rollback window.
+
+Before the switch, let Rails drain its queue if you can: stop new traffic,
+then wait until Solid Queue has no ready or scheduled jobs. Jobs left in
+Solid Queue are not run by the Rust server.
+
+## 3. Switch
+
+1. Stop Rails (Puma and Thruster).
+2. Stop the Solid Queue worker (`bin/jobs`, or the Puma plugin if
+   `SOLID_QUEUE_IN_PUMA` is set).
+3. Start `aquamarine-server` with the environment from step 1 and
+   `AQUAMARINE_WEB_CLIENT=slint`. There is no separate worker. The server
+   runs its job runner and recurring scheduler in the same process.
+4. Read the log. It should show `listening`, and `applied migrations` if step
+   2 left the migration to the server. Any line starting with "cannot" or a
+   missing-variable error means stop and see step 5.
+
+Point the proxy or load balancer at the new process. The Rust server has no
+Dockerfile in the repo yet, so building and packaging the binary is outside
+this runbook.
+
+## 4. Checks after the switch
+
+1. Sign in with the account you normally use.
+2. Open `/:account/app`. The Slint page should load. A 404 means
+   `AQUAMARINE_WEB_CLIENT` is not `slint`. A 503 means `clients/web/dist` is
+   missing or has no module script.
+3. Load one published page. If it fails, check that
+   `clients/app/dist/published.html` exists.
+4. Send a test magic-link email: sign out and request an emailed sign-in
+   code. It is offered when GitHub sign-in is not set up
+   (`.env.example`). Confirm the mail arrives. If it does not, look for
+   "mail not sent: AQUAMARINE_SMTP_ADDRESS is not set" or an
+   "SMTP delivery failed" line in the log.
+5. Confirm one recurring job ran. `routine_reminders` and `sync_connections`
+   run every 5 minutes. Wait for the next slot, then read
+   `SELECT task, run_at FROM queue_recurring_runs ORDER BY run_at DESC LIMIT 5`
+   and check `queue_jobs` has no row with `failed_at` set.
+6. Make one MCP call: `POST /mcp` with a bearer token that has the scopes you
+   need, for example a `tools/list` request. `GET` and `DELETE` on `/mcp`
+   answer 405 by design.
+
+Also check that an existing encrypted value reads back, such as the AI
+settings page showing the saved Ask provider. This confirms the encryption
+key and salt.
+
+## 5. Rollback
+
+1. Stop the Rust server. It waits up to 10 seconds for running jobs and
+   releases the rest.
+2. Start Rails and the Solid Queue worker again with their old environment.
+3. Point the proxy back at Rails.
+
+`queue_jobs` and `queue_recurring_runs` can stay. Rails does not know about
+them, and the `schema_migrations` row should be harmless to Rails. This was not
+checked against a Rails run. Jobs sitting in `queue_jobs` are not run
+while Rails is back, so webhooks and mail queued after the switch are lost
+unless you re-enqueue them. Writes made while the Rust server was live remain
+in the database and Rails reads them.
+
+## 6. After
+
+Each of these needs the owner's OK.
+
+1. Remove Rails: the `app/`, `config/`, `db/` Rails files, the Gemfile and the
+   Rails Dockerfile. Drop the `solid_queue_*` tables and the cache database
+   at the same time, or later.
+2. Remove Tauri (`clients/app`), after the phone test. Published pages read
+   `clients/app/dist/published.html`. Move that file, or point
+   `AQUAMARINE_CLIENT_DIST` at its new home, before deleting the client.
+3. Merge to main. The work is on `feat/rust-slint`.
+
+## Known differences from Rails
+
+The full lists are in [server-routes.md](../server-routes.md), under each
+unit's "Known differences from Rails" and "Differences from Rails" notes.
+Two matter at cutover:
+
+- Webhook deliveries are tokio tasks, so a restart loses pending ones.
+- The Rust server applies the outbound-address block list to webhooks
+  (`AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` turns it off), which Rails does not.
