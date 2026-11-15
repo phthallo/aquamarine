@@ -1,9 +1,7 @@
-// Recipes: a tab that lists recipes, shows one as steps or as a table of
-// steps and what each combines, and edits them. Paths: "" (list), "<id>",
-// "<id>/edit", "<id>/delete", "new". Renders are kit trees built with
-// aquamarine.ui; every button runs an action, and "go" opens a path.
+// Recipes: a tab that lists recipes, shows one as steps or as a table where
+// each step spans the ingredients and earlier steps it combines, and edits
+// them. Paths: "" (list), "<id>", "<id>/edit", "<id>/delete", "new".
 const COLLECTION = "recipes";
-const ui = aquamarine.ui;
 const UNITS = new Set(["g", "kg", "mg", "ml", "l", "dl", "cl", "tsp", "tbsp", "teaspoon", "teaspoons", "tablespoon", "tablespoons", "cup", "cups", "oz", "lb", "lbs", "pinch", "pinches", "clove", "cloves", "can", "cans", "stick", "sticks", "slice", "slices", "quart", "quarts", "pint", "pints", "large", "medium", "small", "bunch", "handful", "sprig", "sprigs", "dash"]);
 const FRACTIONS = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [1 / 2, "½"], [2 / 3, "⅔"], [3 / 4, "¾"]];
 const GLYPHS = { "⅛": 1 / 8, "¼": 1 / 4, "⅓": 1 / 3, "½": 1 / 2, "⅔": 2 / 3, "¾": 3 / 4 };
@@ -29,7 +27,8 @@ const TIMES = [["", "Any time"], ["15", "15 min or less"], ["30", "30 min or les
 const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Quickest"], ["fewest", "Fewest ingredients"]];
 
 // Per-recipe servings the person picked, the list's filters and sort, and the
-// edit form as typed. None is worth saving: they reset when the app restarts.
+// edit form while steps are added, moved or removed. None is worth saving:
+// they reset when the app restarts.
 const servingsFor = new Map();
 const drafts = new Map();
 let search = "";
@@ -39,6 +38,10 @@ let sort = "recent";
 // The filter bar stays collapsed until asked for, as on the Tasks tab.
 let showFilters = false;
 let problem = "";
+
+function escape(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
 
 function amountText(n) {
   if (n == null || !Number.isFinite(n)) return "";
@@ -61,8 +64,8 @@ function categoryOf(ing) {
 
 function ingredientText(ing, scale) {
   const amount = ing.amount == null ? "" : amountText(ing.amount * scale);
-  const head = [amount, ing.unit, ing.food].filter(Boolean).join(" ");
-  return ing.note ? `${head}, ${ing.note}` : head;
+  const head = [amount, ing.unit, ing.food].filter(Boolean).map(escape).join(" ");
+  return ing.note ? `${head}<span class="muted">, ${escape(ing.note)}</span>` : head;
 }
 
 function totalMinutes(d) {
@@ -94,45 +97,72 @@ function inputsOf(steps) {
   return { inputs, note };
 }
 
-function stepText(step) {
-  return `${step.instruction}${step.minutes ? ` · ${minutesText(step.minutes)}` : ""}`;
+// The table layout. Every step that is not a note takes its inputs; a step
+// feeds at most one later step, the first that names it. Columns:
+// ingredients at 0, a step one right of the furthest thing it combines.
+function layout(steps) {
+  const { inputs, note } = inputsOf(steps);
+  const parent = [];
+  inputs.forEach((list, i) => list.forEach((j) => { if (parent[j] == null) parent[j] = i; }));
+  const children = steps.map((_, i) => inputs[i].filter((j) => parent[j] === i));
+  const column = [];
+  steps.forEach((_, i) => { column[i] = note[i] ? 0 : 1 + Math.max(0, ...children[i].map((j) => column[j])); });
+  const roots = steps.map((_, i) => i).filter((i) => !note[i] && parent[i] == null);
+  const width = 1 + Math.max(0, ...roots.map((i) => column[i]));
+
+  // Rows of cells; a cell is { step } or { ingredient }, with its spans.
+  function block(i, colspan) {
+    const rows = [];
+    for (const j of children[i]) rows.push(...block(j, column[i] - column[j]));
+    for (const ingredient of steps[i].ingredients || []) rows.push([{ ingredient, colspan: column[i], rowspan: 1 }]);
+    // Every step it names already feeds another step.
+    if (!rows.length) rows.push([{ blank: true, colspan: column[i], rowspan: 1 }]);
+    rows[0].push({ step: i, colspan, rowspan: rows.length });
+    return rows;
+  }
+  return {
+    notes: steps.map((_, i) => i).filter((i) => note[i]),
+    width,
+    rows: roots.flatMap((i) => block(i, width - column[i]))
+  };
 }
 
-// The table view: one row per step with the ingredients it adds and the
-// earlier steps it combines. Notes such as preheating come first.
+function stepText(step) {
+  return `${escape(step.instruction)}${step.minutes ? ` <span class="muted">${minutesText(step.minutes)}</span>` : ""}`;
+}
+
 function tableView(recipe, scale) {
   const steps = recipe.steps || [];
-  const { inputs, note } = inputsOf(steps);
-  const order = [...steps.keys()].sort((a, b) => Number(note[b]) - Number(note[a]) || a - b);
-  return ui.table({
-    label: "Steps and what they combine",
-    columns: [{ title: "Step" }, { title: "Adds" }, { title: "Combines" }],
-    rows: order.map((i) => [
-      `${i + 1}. ${stepText(steps[i])}`,
-      (steps[i].ingredients || []).map((ing) => ingredientText(ing, scale)).join("; "),
-      note[i] ? "Before you start" : inputs[i].map((j) => `Step ${j + 1}`).join(", ")
-    ])
-  });
+  const { notes, width, rows } = layout(steps);
+  const head = notes.map((i) => `<tr class="recipe-note"><td colspan="${width}">${stepText(steps[i])}</td></tr>`).join("");
+  const body = rows.map((cells) => `<tr>${cells.map((c) => {
+    const span = `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ""}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ""}`;
+    if (c.blank) return `<td${span}></td>`;
+    if (c.ingredient) return `<td class="recipe-ingredient recipe-cat-${categoryOf(c.ingredient)}"${span}>${ingredientText(c.ingredient, scale)}</td>`;
+    return `<td class="recipe-step"${span}>${stepText(steps[c.step])}</td>`;
+  }).join("")}</tr>`).join("");
+  const used = new Set(steps.flatMap((s) => (s.ingredients || []).map(categoryOf)));
+  const legend = used.size > 1
+    ? `<ul class="recipe-legend" aria-label="Ingredient categories">${CATEGORIES.filter(([id]) => used.has(id)).map(([id, label]) => `<li class="recipe-cat-${id}">${escape(label)}</li>`).join("")}</ul>`
+    : "";
+  return `<div class="recipe-table-wrap"><table class="recipe-table">${head}${body}</table></div>${legend}`;
 }
 
-// Ticking an ingredient or step is only a mark while cooking: the inputs
-// have no action, so nothing is saved and the next render clears them.
+// Ticking an ingredient or step is only a mark while cooking: it lives in the
+// page and clears on the next redraw.
 function stepsView(recipe, scale) {
   const steps = recipe.steps || [];
   const all = steps.flatMap((s) => s.ingredients || []);
-  const groups = CATEGORIES.map(([id, label]) => [label, all.filter((i) => categoryOf(i) === id)]).filter(([, items]) => items.length);
-  const out = [];
-  if (all.length) {
-    out.push(ui.section(groups.map(([label, items]) => ui.checklist({
-      label,
-      options: items.map((ing, i) => ({ label: ingredientText(ing, scale), value: String(i) }))
-    })), { title: "Ingredients", count: String(all.length) }));
-  }
-  out.push(ui.section(steps.map((step, i) => ui.checkbox({
-    label: `${i + 1}. ${stepText(step)}`,
-    hint: (step.ingredients || []).map((ing) => ingredientText(ing, scale)).join(", ") || null
-  })), { title: "Method" }));
-  return out;
+  const groups = CATEGORIES.map(([id, label]) => [id, label, all.filter((i) => categoryOf(i) === id)]).filter(([, , items]) => items.length);
+  const list = all.length
+    ? `<section class="recipe-ingredients"><h2>Ingredients</h2>${groups.map(([id, label, items]) =>
+        `<h3 class="recipe-cat-${id}">${escape(label)}</h3><ul class="recipe-checks">${items.map((i) => `<li><label><input type="checkbox"><span>${ingredientText(i, scale)}</span></label></li>`).join("")}</ul>`).join("")}</section>`
+    : "";
+  const method = `<section class="recipe-method"><h2>Method</h2><ol class="recipe-steps">${steps.map((step) => {
+    const ings = (step.ingredients || []).map((i) => `<li class="recipe-cat-${categoryOf(i)}">${ingredientText(i, scale)}</li>`).join("");
+    return `<li><label class="recipe-step-text"><input type="checkbox" aria-label="Done"><span>${stepText(step)}</span></label>${ings ? `<ul class="ext-chips">${ings}</ul>` : ""}</li>`;
+  }).join("")}</ol></section>`;
+  return `<div class="recipe-body">${list}${method}</div>`;
 }
 
 function filterCount() {
@@ -155,52 +185,46 @@ function arrange(recipes) {
   return shown;
 }
 
-const choices = (list) => list.map(([value, label]) => ({ value: String(value), label }));
+function options(list, selected) {
+  return list.map(([value, label]) => `<option value="${escape(value)}"${String(value) === String(selected) ? " selected" : ""}>${escape(label)}</option>`).join("");
+}
 
 function filterBar(everyone) {
   const keywords = [...new Set(everyone.flatMap((r) => r.data.keywords || []))].sort((a, b) => a.localeCompare(b));
   if (keyword && !keywords.includes(keyword)) keywords.unshift(keyword);
-  return ui.section([
-    ui.textField({ label: "Search recipes", value: search, placeholder: "Search", action: "search" }),
-    ...(keywords.length ? [ui.select({ label: "Keyword", value: keyword, options: choices([["", "Any keyword"], ...keywords.map((k) => [k, k])]), action: "keyword" })] : []),
-    ui.select({ label: "Time", value: String(maxMinutes || ""), options: choices(TIMES), action: "time" }),
-    ui.select({ label: "Sort", value: sort, options: choices(SORTS), action: "sort" }),
-    ...(filterCount() ? [ui.row([ui.button({ label: "Clear", variant: "quiet", size: "small", action: "clear" })])] : [])
-  ], { title: "Filters", count: filterCount() ? String(filterCount()) : null });
+  return `<div class="vfilter recipe-filter${filterCount() ? " active" : ""}">` +
+    `<form data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search" aria-label="Search recipes"></form>` +
+    (keywords.length ? `<select data-action="keyword" aria-label="Keyword">${options([["", "Any keyword"], ...keywords.map((k) => [k, k])], keyword)}</select>` : "") +
+    `<select data-action="time" aria-label="Time">${options(TIMES, maxMinutes || "")}</select>` +
+    `<select data-action="sort" aria-label="Sort">${options(SORTS.map(([v, l]) => [v, `Sort: ${l}`]), sort)}</select>` +
+    (filterCount() ? `<button type="button" class="btn-quiet small" data-action="clear">Clear</button>` : "") +
+  `</div>`;
 }
 
-function listPage(recipes, everyone, size) {
-  const count = filterCount();
-  const actions = [
-    ...(everyone.length ? [{ label: count ? `Filter · ${count}` : "Filter", icon: "search", action: "filters", collapse: "never" }] : []),
-    { label: "New recipe", icon: "plus", primary: true, action: "go", value: "new", collapse: "never" }
-  ];
+function listPage(recipes, everyone) {
   const items = arrange(recipes).map((r) => {
     const d = r.data;
-    const keywords = (d.keywords || []).slice(0, 3).join(", ");
-    // A narrow pane shows the name and time only.
-    const subtitle = size === "compact" ? "" : [keywords, d.description].filter(Boolean).join(" · ");
-    return { title: d.name, subtitle, trailing: minutesText(totalMinutes(d)), value: r.id };
-  });
-  const body = items.length
-    ? ui.list({ label: "Recipes", items, action: "go" })
-    : everyone.length
-      ? ui.empty({ text: "No recipe matches these filters.", button: "Show all recipes", action: "clear" })
-      : ui.empty({ text: "Write one in, or ask Claude or another MCP client to import a recipe from a web page.", button: "Write a recipe", action: "go", value: "new" });
-  return ui.stack([
-    ui.heading("Recipes"),
-    ui.actionBar({ label: "Recipe actions", actions }),
-    ...(showFilters && everyone.length ? [filterBar(everyone)] : []),
-    body
-  ]);
+    const time = minutesText(totalMinutes(d));
+    const keywords = (d.keywords || []).slice(0, 3);
+    return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
+      (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
+      `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
+      `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
+      `<span class="ext-aside">${escape(time)}</span></button></li>`;
+  }).join("");
+  const empty = everyone.length
+    ? `<div class="ext-empty"><p>No recipe matches these filters.</p><button type="button" class="btn" data-action="clear">Show all recipes</button></div>`
+    : `<div class="ext-empty"><p>Write one in, or ask Claude or another MCP client to import a recipe from a web page.</p><button type="button" class="btn-primary" data-go="new">Write a recipe</button></div>`;
+  const count = filterCount();
+  const toggle = everyone.length
+    ? `<button type="button" class="btn small${count ? " on" : ""}" data-action="filters" aria-pressed="${showFilters}">${count ? `Filter · ${count}` : "Filter"}</button>`
+    : "";
+  return `<header><h1>Recipes</h1><div class="actions">${toggle}<button class="btn-primary small" data-go="new">New recipe</button></div></header>` +
+    (showFilters && everyone.length ? filterBar(everyone) : "") +
+    (items ? `<ul class="ext-rows">${items}</ul>` : empty);
 }
 
-function hostname(url) {
-  const m = /^https?:\/\/(?:www\.)?([^/?#]+)/i.exec(url);
-  return m ? m[1] : url;
-}
-
-function recipePage(record, size) {
+function recipePage(record) {
   const d = record.data;
   const base = d.servings || 0;
   const servings = servingsFor.get(record.id) || base;
@@ -210,35 +234,39 @@ function recipePage(record, size) {
   const facts = [
     ["Prep", minutesText(d.prep_minutes)],
     ["Cook", minutesText(d.cook_minutes)],
-    ...(d.prep_minutes && d.cook_minutes ? [["Total", minutesText(total)]] : []),
-    ...(/^https?:\/\//.test(d.source_url || "") ? [["From", hostname(d.source_url)]] : []),
-    ...((d.credits || []).length ? [["Credits", String(d.credits.length)]] : [])
-  ].filter(([, v]) => v).map(([term, value]) => ({ term, value }));
+    ...(d.prep_minutes && d.cook_minutes ? [["Total", minutesText(total)]] : [])
+  ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${escape(v)}</dd></div>`).join("");
   const step = servings >= 2 ? 1 : 0.5;
   const scaler = base
-    ? [ui.row([
-        ui.button({ label: "Fewer", icon: "minus", size: "small", action: "servings", value: String(Math.max(0.5, servings - step)), disabled: servings <= 0.5 }),
-        ui.badge({ label: `Makes ${amountText(servings)} ${d.servings_unit || "servings"}` }),
-        ui.button({ label: "More", icon: "plus", size: "small", action: "servings", value: String(servings + step) }),
-        ...(servings !== base ? [ui.button({ label: "Reset", variant: "link", size: "small", action: "servings", value: String(base) })] : [])
-      ], { wraps: true })]
-    : [];
-  // A narrow pane has no room for the table, so it always shows steps.
-  const table = view === "table" && size !== "compact";
-  return ui.stack([
-    ui.backButton({ label: "Recipes", action: "go", value: "" }),
-    ui.heading(d.name),
-    ui.actionBar({ label: "Recipe actions", actions: [
-      { label: "Edit", action: "go", value: `${record.id}/edit` },
-      { label: "Delete recipe", icon: "trash", danger: true, action: "go", value: `${record.id}/delete` }
-    ] }),
-    ...(d.description ? [ui.text(d.description, { style: "lede" })] : []),
-    ...((d.keywords || []).length ? [ui.row(d.keywords.map((k) => ui.chip({ label: k, kind: "tag" })), { wraps: true })] : []),
-    ...(facts.length ? [ui.facts({ label: "Times", inline: true, items: facts })] : []),
-    ...scaler,
-    ...(size === "compact" ? [] : [ui.segmented({ label: "Layout", value: view, action: "view", options: [{ value: "steps", label: "Steps" }, { value: "table", label: "Table" }] })]),
-    ...(table ? [tableView(d, scale)] : stepsView(d, scale))
-  ]);
+    ? `<div class="recipe-scaler"><dt>Makes</dt><dd>` +
+        `<button type="button" class="btn small" data-action="servings" data-value="${Math.max(0.5, servings - step)}" aria-label="Fewer"${servings <= 0.5 ? " disabled" : ""}>−</button>` +
+        `<input type="number" min="0.25" step="any" value="${escape(servings)}" data-action="servings" aria-label="Servings">` +
+        `<button type="button" class="btn small" data-action="servings" data-value="${servings + step}" aria-label="More">+</button>` +
+        `<span>${escape(d.servings_unit || "servings")}</span>` +
+        `${servings !== base ? `<button type="button" class="ext-link" data-action="servings" data-value="${escape(base)}">Reset</button>` : ""}` +
+      `</dd></div>`
+    : "";
+  const source = /^https?:\/\//.test(d.source_url || "") ? `<p class="recipe-source">From <button type="button" class="ext-link" data-url="${escape(d.source_url)}">${escape(hostname(d.source_url))}</button></p>` : "";
+  const credits = (d.credits || []).length ? `<p class="recipe-source">Credit: ${d.credits.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : "";
+  return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
+    `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
+    (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
+    (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
+    ((d.keywords || []).length ? `<ul class="ext-chips">${d.keywords.map((k) => `<li>${escape(k)}</li>`).join("")}</ul>` : "") +
+    `<div class="recipe-bar">${facts || scaler ? `<dl class="recipe-facts">${facts}${scaler}</dl>` : ""}` +
+      `<div class="ext-toggle" role="group" aria-label="Layout">` +
+        `<button data-action="view" data-value="steps" aria-pressed="${view === "steps"}">Steps</button>` +
+        `<button data-action="view" data-value="table" aria-pressed="${view === "table"}">Table</button>` +
+      `</div>` +
+    `</div>` +
+    source + credits +
+    (view === "table" ? tableView(d, scale) : stepsView(d, scale)) +
+    `<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: "Nothing links this recipe yet. Type % in a note, or link it from a task, event or person." })}</section>` +
+    `<p class="ext-foot"><button type="button" class="ext-link danger" data-go="${escape(record.id)}/delete">Delete recipe</button></p>`;
+}
+
+function hostname(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
 function ingredientLine(i) {
@@ -289,98 +317,93 @@ function shortText(text, n = 40) {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s || "Untitled step";
 }
 
-// The form's fields as text, keyed by input name. Every input runs
-// "draft:<name>" as it changes, so adding, moving or removing a step keeps
-// what was typed elsewhere.
-function fieldsOf(d) {
+// In the form every step after the first lists the earlier steps it takes,
+// ticked from what it takes now, so the default never has to be explained.
+function stepFieldset(step, i, steps, inputs) {
+  const earlier = steps.slice(0, i).map((s, j) =>
+    `<label class="recipe-use"><input type="checkbox" name="step_uses_${i}[]" value="${j}"${inputs[i].includes(j) ? " checked" : ""}><span>${j + 1}. ${escape(shortText(s.instruction))}</span></label>`).join("");
+  const button = (op, label, aria, extra = "") => `<button class="ext-link${extra}" name="op" value="${op}:${i}" aria-label="${aria} step ${i + 1}">${label}</button>`;
+  return `<li class="recipe-edit-step">` +
+    `<div class="recipe-edit-head"><h3>Step ${i + 1}</h3><span class="recipe-edit-tools">` +
+      (i > 0 ? button("up", "Move up", "Move up") : "") +
+      (i < steps.length - 1 ? button("down", "Move down", "Move down") : "") +
+      button("remove", "Remove", "Remove", " danger") +
+    `</span></div>` +
+    `<input type="hidden" name="step_index[]" value="${i}">` +
+    `<div class="ext-row">` +
+      `<label class="ext-field recipe-instruction"><span>Instruction</span><textarea name="step_instruction[]" rows="2" maxlength="2000" placeholder="Cream together until fluffy">${escape(step.instruction || "")}</textarea></label>` +
+      `<label class="ext-field recipe-minutes"><span>Minutes</span><input type="number" name="step_minutes[]" value="${escape(step.minutes ?? "")}" min="0" step="1"></label>` +
+    `</div>` +
+    `<label class="ext-field"><span>Ingredients it adds, one per line</span><textarea name="step_ingredients[]" rows="${Math.max(2, (step.ingredients || []).length + 1)}" placeholder="½ cup butter, softened">${escape((step.ingredients || []).map(ingredientLine).join("\n"))}</textarea></label>` +
+    (earlier ? `<fieldset class="recipe-uses"><legend>Combines</legend>${earlier}</fieldset>` : "") +
+  `</li>`;
+}
+
+function editPage(record, draft) {
+  const d = draft || (record ? record.data : {});
+  const photo = record?.data.photo;
   const steps = d.steps && d.steps.length ? d.steps : [{ instruction: "" }];
   const { inputs } = inputsOf(steps);
-  const f = {
-    recipe_name: d.name || "",
-    description: d.description || "",
-    servings: d.servings == null ? "" : String(d.servings),
-    servings_unit: d.servings_unit || "",
-    prep_minutes: d.prep_minutes == null ? "" : String(d.prep_minutes),
-    cook_minutes: d.cook_minutes == null ? "" : String(d.cook_minutes),
-    source_url: d.source_url || "",
-    keywords: (d.keywords || []).join(", "),
-    steps: steps.length
-  };
-  steps.forEach((s, i) => {
-    f[`step_${i}_instruction`] = s.instruction || "";
-    f[`step_${i}_minutes`] = s.minutes == null ? "" : String(s.minutes);
-    f[`step_${i}_ingredients`] = (s.ingredients || []).map(ingredientLine).join("\n");
-    f[`step_${i}_uses`] = inputs[i].map(String);
-  });
-  return f;
-}
-
-// The steps as the form has them, each with every step it takes in `uses`.
-function formSteps(f) {
-  const out = [];
-  for (let i = 0; i < f.steps; i++) {
-    const step = { instruction: String(f[`step_${i}_instruction`] || "").trim() };
-    const m = parseInt(f[`step_${i}_minutes`], 10);
-    if (m >= 0) step.minutes = m;
-    const ings = String(f[`step_${i}_ingredients`] || "").split("\n").map((l) => l.trim()).filter(Boolean).map(parseIngredient).filter(Boolean);
-    if (ings.length) step.ingredients = ings;
-    step.uses = listOf(f[`step_${i}_uses`]).map(Number).filter((j) => Number.isInteger(j) && j >= 0 && j < i);
-    out.push(step);
-  }
-  return out;
-}
-
-function listOf(value) {
-  if (Array.isArray(value)) return value;
-  if (typeof value === "string" && value.startsWith("[")) {
-    try { const list = JSON.parse(value); return Array.isArray(list) ? list : []; } catch { return []; }
-  }
-  return value == null || value === "" ? [] : [value];
-}
-
-function editPage(record, fields, size) {
-  const steps = formSteps(fields);
-  const field = (name, label, more = {}) => ui.textField({ name, label, value: fields[name] || "", action: `draft:${name}`, ...more });
-  const pair = (a, b) => (size === "compact" ? [a, b] : [ui.columns([a, b])]);
-  const stepCard = (step, i) => {
-    const earlier = steps.slice(0, i).map((s, j) => ({ value: String(j), label: `${j + 1}. ${shortText(s.instruction)}`, checked: listOf(fields[`step_${i}_uses`]).map(String).includes(String(j)) }));
-    const tools = [
-      ...(i > 0 ? [ui.button({ label: "Move up", icon: "chevron-up", variant: "quiet", size: "small", action: "step-up", value: String(i) })] : []),
-      ...(i < steps.length - 1 ? [ui.button({ label: "Move down", icon: "chevron-down", variant: "quiet", size: "small", action: "step-down", value: String(i) })] : []),
-      ui.button({ label: "Remove", variant: "danger", size: "small", action: "step-remove", value: String(i) })
-    ];
-    return ui.card([
-      ui.textArea({ name: `step_${i}_instruction`, label: "Instruction", value: fields[`step_${i}_instruction`] || "", placeholder: "Cream together until fluffy", action: `draft:step_${i}_instruction` }),
-      ui.textField({ name: `step_${i}_minutes`, label: "Minutes", kind: "number", value: fields[`step_${i}_minutes`] || "", action: `draft:step_${i}_minutes` }),
-      ui.textArea({ name: `step_${i}_ingredients`, label: "Ingredients it adds, one per line", value: fields[`step_${i}_ingredients`] || "", placeholder: "½ cup butter, softened", action: `draft:step_${i}_ingredients` }),
-      ...(earlier.length ? [ui.checklist({ name: `step_${i}_uses`, label: "Combines", options: earlier, action: `draft:step_${i}_uses` })] : []),
-      ui.row(tools, { wraps: true })
-    ], { title: `Step ${i + 1}` });
-  };
-  return ui.form([
-    field("recipe_name", "Name", { required: true }),
-    ui.textArea({ name: "description", label: "Description", value: fields.description || "", action: "draft:description" }),
-    ...pair(field("servings", "Makes", { kind: "number" }), field("servings_unit", "Of", { placeholder: "servings" })),
-    ...pair(field("prep_minutes", "Prep", { kind: "number", unit: "min" }), field("cook_minutes", "Cook", { kind: "number", unit: "min" })),
-    ...pair(field("source_url", "Source", { kind: "url", placeholder: "https://" }), field("keywords", "Keywords", { placeholder: "baking", hint: "Separated by commas" })),
-    ui.section([
-      ui.text(`Ingredients are grouped by a category guessed from their name. To pick one, end the line with ${CATEGORIES.map(([id]) => `#${id}`).join(", ")}.`, { style: "hint", tone: "muted" }),
-      ...steps.map(stepCard),
-      ui.row([ui.button({ label: "Add a step", icon: "plus", size: "small", action: "step-add" })])
-    ], { title: "Steps", count: String(steps.length) })
-  ], { label: record ? `Edit ${record.data.name}` : "New recipe", action: "save", submit: "Save", cancel: "cancel", error: problem || null });
+  const field = (name, label, value, type = "text", extra = "") =>
+    `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
+  const cancel = record ? escape(record.id) : "";
+  return `<form class="ext-form" data-action="save" novalidate>` +
+    // The first submit button is the one Enter presses, so Save comes first.
+    `<header><h1>${record ? `Edit ${escape(record.data.name)}` : "New recipe"}</h1><div class="actions"><button type="button" class="btn small" data-go="${cancel}">Cancel</button><button class="btn-primary small" name="op" value="save">Save</button></div></header>` +
+    (problem ? `<p class="ext-error" role="alert">${escape(problem)}</p>` : "") +
+    `<section class="ext-form-section">` +
+      `<div class="ext-photo-field">` +
+        (photo && !draft?.remove_photo ? `<span class="recipe-thumb">${aquamarine.ui.image(photo)}</span>` : "") +
+        aquamarine.ui.imageInput("photo", { label: photo ? "Change photo" : "Add a photo" }) +
+        (draft?.photo_pending ? `<input type="hidden" name="photo_pending" value="${escape(draft.photo_pending)}"><span class="muted">New photo chosen</span>` : "") +
+        (photo ? `<label class="ext-check"><input type="checkbox" name="remove_photo" value="1"${draft?.remove_photo ? " checked" : ""}> Remove photo</label>` : "") +
+      `</div>` +
+      field("recipe_name", "Name", d.name, "text", " maxlength=\"200\" autocomplete=\"off\"") +
+      `<label class="ext-field"><span>Description</span><textarea name="description" rows="2" maxlength="2000">${escape(d.description || "")}</textarea></label>` +
+      `<div class="ext-row">` +
+        field("servings", "Makes", d.servings, "number", " min=\"0\" step=\"any\"") +
+        field("servings_unit", "Of", d.servings_unit, "text", " placeholder=\"servings\" maxlength=\"40\"") +
+        field("prep_minutes", "Prep, minutes", d.prep_minutes, "number", " min=\"0\" step=\"1\"") +
+        field("cook_minutes", "Cook, minutes", d.cook_minutes, "number", " min=\"0\" step=\"1\"") +
+      `</div>` +
+      `<div class="ext-row">` +
+        field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
+        field("keywords", "Keywords", (d.keywords || []).join(", "), "text", " placeholder=\"baking\"") +
+      `</div>` +
+      `<div class="ext-field"><span>Credit</span>${aquamarine.ui.recordPicker("credits", d.credits, { placeholder: "Who this recipe is from" })}</div>` +
+    `</section>` +
+    `<section class="ext-form-section"><h2>Steps</h2>` +
+      `<p class="muted recipe-hint">Ingredients are grouped by a category guessed from their name. To pick one, end the line with ${CATEGORIES.map(([id]) => `#${id}`).join(", ")}.</p>` +
+      `<ol class="recipe-edit-steps">${steps.map((s, i) => stepFieldset(s, i, steps, inputs)).join("")}</ol>` +
+      `<div><button class="btn small" name="op" value="add">Add a step</button></div>` +
+    `</section>` +
+    `<div class="form-actions"><button class="btn-primary" name="op" value="save">Save</button><button type="button" class="btn" data-go="${cancel}">Cancel</button></div>` +
+  `</form>`;
 }
 
 function deletePage(record) {
-  return ui.stack([
-    ui.backButton({ label: record.data.name, action: "go", value: record.id }),
-    ui.heading(`Delete ${record.data.name}?`),
-    ui.text("The recipe is removed from every device."),
-    ui.row([
-      ui.button({ label: "Delete recipe", variant: "danger", action: "delete" }),
-      ui.button({ label: "Keep it", action: "go", value: record.id })
-    ])
-  ]);
+  return `<button type="button" class="ext-back" data-go="${escape(record.id)}">${escape(record.data.name)}</button>` +
+    `<header><h1>Delete ${escape(record.data.name)}?</h1></header>` +
+    `<p>The recipe is removed from every device.</p>` +
+    `<div class="form-actions"><button class="btn-danger" data-action="delete">Delete recipe</button><button class="btn" data-go="${escape(record.id)}">Keep it</button></div>`;
+}
+
+// The steps as the form has them, each with every step it takes listed in
+// `uses`. The first step has no checkboxes, so it takes nothing.
+function formSteps(f) {
+  const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
+  const instructions = list(f.step_instruction);
+  const minutes = list(f.step_minutes);
+  const ingredients = list(f.step_ingredients);
+  return list(f.step_index).map((_, i) => {
+    const step = { instruction: String(instructions[i] || "").trim() };
+    const m = parseInt(minutes[i], 10);
+    if (m >= 0) step.minutes = m;
+    const ings = String(ingredients[i] || "").split("\n").map((l) => l.trim()).filter(Boolean).map(parseIngredient).filter(Boolean);
+    if (ings.length) step.ingredients = ings;
+    step.uses = list(f[`step_uses_${i}`]).map(Number).filter((j) => Number.isInteger(j) && j >= 0 && j < i);
+    return step;
+  });
 }
 
 // Moves the step at `from` to `to`, renumbering every `uses` so each step
@@ -398,7 +421,7 @@ function moveStep(steps, from, to) {
 function compactUses(steps) {
   const out = steps.map((s) => ({ ...s }));
   out.forEach((step, i) => {
-    const uses = step.uses || [];
+    const uses = step.uses;
     delete step.uses;
     const implied = inputsOf(out.slice(0, i + 1)).inputs[i];
     const same = uses.length === implied.length && uses.every((j, k) => j === implied[k]);
@@ -407,127 +430,114 @@ function compactUses(steps) {
   return out;
 }
 
-// Removes blank steps, renumbering `uses` as moveStep does.
-function moveEmpty(steps) {
-  let out = steps;
-  for (let i = out.length - 1; i >= 0; i--) if (!out[i].instruction && !out[i].ingredients) out = moveStep(out, i, null);
-  return out;
-}
+const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
-// The recipe the form describes. Fields the form does not show, such as
-// the photo and credits, are left out so an update keeps them.
-function fieldsToRecipe(f) {
+function formToDraft(f) {
   const num = (v) => (v === "" || v == null ? null : Number(v));
   const int = (v) => (v === "" || v == null ? null : Math.round(Number(v)));
-  const text = (v) => String(v || "").trim() || null;
   return {
+    // The app strips a field called "name", since it would shadow form.name.
     name: String(f.recipe_name || "").trim(),
-    description: text(f.description),
+    description: String(f.description || "").trim() || null,
     servings: num(f.servings) || null,
-    servings_unit: text(f.servings_unit),
+    servings_unit: String(f.servings_unit || "").trim() || null,
     prep_minutes: int(f.prep_minutes),
     cook_minutes: int(f.cook_minutes),
-    source_url: text(f.source_url),
+    source_url: String(f.source_url || "").trim() || null,
     keywords: String(f.keywords || "").split(",").map((k) => k.trim()).filter(Boolean),
-    steps: formSteps(f)
+    credits: [...new Set([f.credits].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20),
+    steps: formSteps(f),
+    photo_pending: [f.photo, f.photo_pending].flat().map((v) => String(v || "")).find((v) => v.startsWith("data:image/")) || null,
+    remove_photo: [f.remove_photo].flat().some(Boolean)
   };
 }
 
 const withoutNulls = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
 
-function editStep(fields, op, at) {
-  let steps = formSteps(fields);
-  if (op === "step-add") steps.push({ instruction: "", uses: steps.length ? [steps.length - 1] : [] });
-  if (op === "step-remove") steps = moveStep(steps, at, null);
-  if (op === "step-up" && at > 0) steps = moveStep(steps, at, at - 1);
-  if (op === "step-down" && at < steps.length - 1) steps = moveStep(steps, at, at + 1);
-  const next = fieldsOf({ ...fieldsToRecipe(fields), steps });
-  // The form shows `uses` as ticked boxes, all of them explicit.
-  steps.forEach((s, i) => { next[`step_${i}_uses`] = (s.uses || []).map(String); });
-  if (!steps.length) next[`step_0_uses`] = [];
-  return { ...fields, ...next };
-}
-
 aquamarine.views.register({
   id: "recipes",
   name: "Recipes",
   icon: "chef-hat",
-  async render({ path, size }) {
+  async render({ path }) {
     const [id, sub] = path.split("/");
-    const editing = id === "new" || sub === "edit";
-    if (!editing) drafts.clear();
+    if (!(id === "new" || sub === "edit")) drafts.clear();
     try {
       if (!id) {
         const everyone = await aquamarine.records.list(COLLECTION);
-        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone, size);
+        return listPage(search ? await aquamarine.records.list(COLLECTION, { query: search }) : everyone, everyone);
       }
-      if (id === "new") {
-        if (!drafts.has(path)) drafts.set(path, fieldsOf({}));
-        return editPage(null, drafts.get(path), size);
-      }
+      if (id === "new") return editPage(null, drafts.get(path));
       const record = await aquamarine.records.get(COLLECTION, id).catch((e) => {
         if (e.message === "not found") return null;
         throw e;
       });
       if (!record) {
-        return ui.stack([
-          ui.backButton({ label: "Recipes", action: "go", value: "" }),
-          ui.heading("This recipe was deleted"),
-          ui.text("Notes that linked to it still show its name.", { tone: "muted" })
-        ]);
+        return `<button type="button" class="ext-back" data-go="">Recipes</button>` +
+          `<header><h1>This recipe was deleted</h1></header>` +
+          `<p class="muted">Notes that linked to it still show its name.</p>`;
       }
-      if (sub === "edit") {
-        if (!drafts.has(path)) drafts.set(path, fieldsOf(record.data));
-        return editPage(record, drafts.get(path), size);
-      }
+      if (sub === "edit") return editPage(record, drafts.get(path));
       if (sub === "delete") return deletePage(record);
-      return recipePage(record, size);
+      return recipePage(record);
     } finally {
       problem = "";
     }
   },
   async action(name, data, { path }) {
     const [id] = path.split("/");
-    const value = String(data.value ?? "");
-    if (name === "go") return { go: value };
-    if (name === "search") { search = value.trim(); return; }
+    if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "filters") { showFilters = !showFilters; return; }
-    if (name === "keyword") { keyword = value; return; }
-    if (name === "time") { maxMinutes = Number(value) || 0; return; }
-    if (name === "sort") { sort = SORTS.some(([v]) => v === value) ? value : "recent"; return; }
+    if (name === "keyword") { keyword = String(data.value || ""); return; }
+    if (name === "time") { maxMinutes = Number(data.value) || 0; return; }
+    if (name === "sort") { sort = SORTS.some(([v]) => v === data.value) ? data.value : "recent"; return; }
     if (name === "clear") { search = ""; keyword = ""; maxMinutes = 0; return; }
-    if (name === "servings") { const n = Number(value); if (n > 0) servingsFor.set(id, n); return; }
-    if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: value === "table" ? "table" : "steps" }); return; }
+    if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
+    if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") {
       const { photo } = (await aquamarine.records.get(COLLECTION, id)).data;
       if (photo) await aquamarine.files.delete(photo).catch(() => {});
       await aquamarine.records.delete(COLLECTION, id);
       return { go: "" };
     }
-    if (name === "cancel") { drafts.delete(path); return { go: id === "new" ? "" : id }; }
-    const fields = drafts.get(path);
-    if (!fields) return;
-    if (name.startsWith("draft:")) {
-      const key = name.slice("draft:".length);
-      fields[key] = key.endsWith("_uses") ? listOf(value).map(String) : value;
-      return;
-    }
-    if (name.startsWith("step-")) { drafts.set(path, editStep(fields, name, Number(value))); return; }
     if (name === "save") {
-      // The submit carries every field; it wins over what the draft kept.
-      Object.assign(fields, data);
-      const recipe = fieldsToRecipe(fields);
-      const steps = moveEmpty(recipe.steps);
-      if (!recipe.name) problem = "Give the recipe a name.";
+      const draft = formToDraft(data);
+      const [op, index] = String(data.op || "save").split(":");
+      const at = Number(index);
+      if (op === "add") draft.steps.push({ instruction: "", uses: draft.steps.length ? [draft.steps.length - 1] : [] });
+      if (op === "remove") draft.steps = moveStep(draft.steps, at, null);
+      if (op === "up" && at > 0) draft.steps = moveStep(draft.steps, at, at - 1);
+      if (op === "down" && at < draft.steps.length - 1) draft.steps = moveStep(draft.steps, at, at + 1);
+      if (op !== "save") { drafts.set(path, draft); return; }
+      const steps = draft.steps.filter((s) => s.instruction || s.ingredients);
+      if (!draft.name) problem = "Give the recipe a name.";
       else if (steps.some((s) => !s.instruction)) problem = "Every step needs an instruction.";
       else if (!steps.length) problem = "Add at least one step.";
-      if (problem) return;
-      recipe.steps = compactUses(steps);
+      if (problem) { drafts.set(path, draft); return; }
+      const { photo_pending, remove_photo, ...fields } = draft;
+      const recipe = { ...fields, steps: compactUses(moveEmpty(draft.steps)) };
+      const before = id === "new" ? null : (await aquamarine.records.get(COLLECTION, id)).data;
+      try {
+        if (photo_pending) recipe.photo = await aquamarine.files.put(photo_pending);
+        else if (remove_photo && before?.photo) recipe.photo = null;
+      } catch {
+        drafts.set(path, { ...draft, photo_pending: null });
+        problem = "That photo could not be saved. Try a smaller one, or save without it.";
+        return;
+      }
       drafts.delete(path);
       if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe))).id };
       await aquamarine.records.update(COLLECTION, id, recipe);
+      // Only once the recipe no longer points at it.
+      if (before?.photo && recipe.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       servingsFor.delete(id);
       return { go: id };
     }
   }
 });
+
+// Removes blank steps, renumbering `uses` as moveStep does.
+function moveEmpty(steps) {
+  let out = steps;
+  for (let i = out.length - 1; i >= 0; i--) if (!out[i].instruction && !out[i].ingredients) out = moveStep(out, i, null);
+  return out;
+}

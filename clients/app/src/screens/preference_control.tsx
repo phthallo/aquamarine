@@ -19,7 +19,19 @@ export interface PreferenceField {
 
 export function PreferenceControl(props: { field: PreferenceField; value: unknown; onChange: (value: unknown) => void }) {
   const current = () => props.value;
-  const set = (value: unknown) => props.onChange(value);
+  const set = (value: unknown) => { if (JSON.stringify(value) !== JSON.stringify(current())) props.onChange(value); };
+  // A number outside min and max is brought inside; one that does not parse
+  // saves nothing and the saved value comes back.
+  const setNumber = (input: HTMLInputElement) => {
+    const text = input.value.trim();
+    let n = text ? Number(text) : NaN;
+    if (Number.isFinite(n)) {
+      if (props.field.min != null) n = Math.max(n, props.field.min);
+      if (props.field.max != null) n = Math.min(n, props.field.max);
+      set(n);
+    }
+    input.value = String(Number.isFinite(n) ? n : current() ?? "");
+  };
   const chosen = () => (Array.isArray(current()) ? (current() as string[]) : []);
   const options = () => (props.field.type === "timezone" ? (timezoneOptions(current() as string) as Option[]) : props.field.options || []);
   return (
@@ -62,7 +74,7 @@ export function PreferenceControl(props: { field: PreferenceField; value: unknow
       </Match>
       <Match when={props.field.type === "number"}>
         <span class="unit">
-          <input type="number" min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => set(Number(e.currentTarget.value))} />
+          <input type="number" min={props.field.min} max={props.field.max} value={(current() as number) ?? ""} onChange={(e) => setNumber(e.currentTarget)} />
           {props.field.unit}
         </span>
       </Match>

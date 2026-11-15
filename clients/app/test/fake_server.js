@@ -249,7 +249,13 @@ export function fakeServer(options = {}) {
     }
     if (path === "/pages" && method === "GET") {
       const ref = u.searchParams.get("reference");
-      const pages = ref ? state.pages.filter((p) => (p.body || "").includes(`](aquamarine:${ref})`)) : state.pages;
+      let pages = ref ? state.pages.filter((p) => (p.body || "").includes(`](aquamarine:${ref})`)) : state.pages;
+      // Like the server: folders and sections on the first page, notes 200 at a time from `offset`.
+      if (!ref) {
+        const offset = Number(u.searchParams.get("offset") || 0);
+        const notes = pages.filter((p) => p.kind !== "folder" && p.kind !== "section");
+        pages = [...(offset ? [] : pages.filter((p) => !notes.includes(p))), ...notes.slice(offset, offset + 200)];
+      }
       return json(pages.map(({ body: _b, ...p }) => p));
     }
     if (path === "/pages" && method === "POST") {

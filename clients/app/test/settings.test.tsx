@@ -56,8 +56,14 @@ describe("settings", () => {
 
   it("saves a change as soon as it is made", async () => {
     const { store, el, show } = await open({ work_days: ["monday"], focus_minutes: 25, routine_reminders: true }, "workday");
-    change(el.querySelector<HTMLInputElement>('input[type="number"]')!, { value: "40" });
+    const focus = el.querySelector<HTMLInputElement>('input[type="number"]')!;
+    change(focus, { value: "40" });
     expect(store.preferences.focus_minutes).toBe(40);
+    change(focus, { value: "999" });
+    expect(store.preferences.focus_minutes).toBe(240);
+    change(focus, { value: "" });
+    expect(store.preferences.focus_minutes).toBe(240);
+    expect(focus.value).toBe("240");
 
     const tuesday = [...el.querySelectorAll(".checks label")].find((l) => l.textContent === "Tue")!.querySelector("input")!;
     change(tuesday, { checked: true });

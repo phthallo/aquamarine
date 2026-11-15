@@ -4,6 +4,7 @@ import type { Store } from "../store";
 import type { OnboardingStep } from "../types";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
+import { confirmLeave } from "./confirm";
 import { PREFERENCE_GROUPS } from "../preference_fields.js";
 import { PreferenceControl, fieldsFor, type PreferenceField } from "./preference_control";
 import { fileName } from "../vault";
@@ -45,7 +46,7 @@ export function WorkspaceFolder(props: { store: Store }) {
             <Button onClick={() => choose(true)} disabled={busy() || !name()}>New folder</Button>
             <Button variant="outline" onClick={() => choose(false)} disabled={busy()}>Use existing folder</Button>
           </div>
-          <div class="row"><Button variant="ghost" size="sm" onClick={() => props.store.signOut()}>Sign out</Button></div>
+          <div class="row"><Button variant="ghost" size="sm" onClick={async () => { if (await confirmLeave(props.store, "Sign out")) props.store.signOut(); }}>Sign out</Button></div>
         </div>
       </div>
     </div>

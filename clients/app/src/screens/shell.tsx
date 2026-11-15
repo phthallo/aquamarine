@@ -17,6 +17,7 @@ import { Notifications } from "./notifications";
 import { Popover, PopoverTrigger, PopoverContent } from "~/ui/popover";
 import { Palette, Glyph, isPaletteKey, keyLabel, paletteKeys, type Command, type Icon, type PaletteItem } from "./palette";
 import { SETTINGS_TABS, confirmSignOut } from "./settings";
+import { confirmLeave } from "./confirm";
 import { reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { currentRoute, INBOX_FILTER } from "../merged_routes";
@@ -359,7 +360,7 @@ export function Shell(props: { store: Store }) {
       { label: "Reload app", kind: "Do", glyph: RotateCw, aliases: ["reload client", "restart", "refresh window"], run: reloadApp },
       ...(vault?.enabled && vault.fs.openFolder ? [{ label: "Open workspace folder", kind: "Do", glyph: FolderOpen, aliases: ["files", "reveal"], run: () => attempt(() => vault.fs.openFolder!(vault.path)) }] : []),
       ...st.accounts.filter((a: { id: string }) => a.id !== s.accountId).map((a: { id: string; name: string }) => ({
-        label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: () => s.switchWorkspace(a.id)
+        label: `Switch to ${a.name}`, kind: "Workspace", glyph: ArrowLeftRight, run: async () => { if (await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }
       })),
       { label: "New workspace", kind: "Workspace", glyph: Plus, run: () => setNewWorkspaceOpen(true) },
       { label: "Sign out", kind: "Do", glyph: LogOut, aliases: ["log out"], run: () => confirmSignOut(s) },
@@ -440,7 +441,7 @@ export function Shell(props: { store: Store }) {
           <DialogTitle>Workspaces</DialogTitle>
           <div class="workspace-list">
             <For each={store().accounts}>{(a) => (
-              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={() => { setMenuOpen(false); if (a.id !== s.accountId) s.switchWorkspace(a.id); }}>
+              <button aria-current={a.id === s.accountId ? "true" : undefined} onClick={async () => { setMenuOpen(false); if (a.id !== s.accountId && await confirmLeave(s, "Switch")) s.switchWorkspace(a.id); }}>
                 <span class="name">
                   {a.name}
                   <Show when={store().vault?.available}>

@@ -177,6 +177,14 @@ describe("sync", () => {
     expect(store.pages.get("p1").body).toContain("[[Other]]");
   });
 
+  it("loads every note when the server answers them a page at a time", async () => {
+    const notes = Array.from({ length: 450 }, (_, i) => ({ id: `n${i}`, kind: "page", title: `Note ${i}`, updated_at: "2026-11-01T10:00:00Z" }));
+    const folder = { id: "f1", kind: "folder", title: "Folder", updated_at: "2026-11-01T10:00:00Z" };
+    const { store } = make({ pages: [folder, ...notes] }, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    expect(store.pages.size).toBe(451);
+  });
+
   it("restores the snapshot before the first sync", async () => {
     const { store } = make({}, { server: "https://s", token: "tok", account: "a1" });
     await store.refresh();

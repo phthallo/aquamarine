@@ -1,29 +1,23 @@
 # Writing an extension
 
 This guide builds a small extension, a reading list, one piece at a time:
-a widget, a form, a command, a tab, and records that MCP clients can add
-to. The full method and scope lists are in the [API reference](api.md); the
-components you can draw are in [Components](components.md); the manifest
-rules and how to get into the community index are in
-[Sharing extensions](../../community/CONTRIBUTING.md).
+a widget, a command, a tab with a form, and records that MCP clients can
+add to. Steps 7 and 8 cover links between records, images and the calendar. The full method and scope lists are in the
+[API reference](api.md); the manifest rules and how to get into the
+community index are in [Sharing extensions](../../community/CONTRIBUTING.md).
 
 ## What you need
 
-- The desktop app. Extensions run only there. The web client does not run
-  them.
-- A checkout of the repository, to add your extension to `community/` and
-  test it.
-- A text editor. There is no build step: the app runs your one JavaScript
-  file as it is. Write plain JavaScript, or bundle into one file yourself.
-
-An extension is a folder with `manifest.json` and one script. The script
-runs in an embedded JavaScript engine on its own thread. Its only binding
-to the app is `aquamarine`. There is no `fetch`, no DOM and no browser
-storage.
+- The desktop app with a workspace folder chosen (Settings → Workspace →
+  Folder). Extensions under development load from
+  `<workspace folder>/.aquamarine/extensions/<id>/`, and only the desktop
+  app reads that folder.
+- A text editor. There is no build step: the app runs `main.js` as it is,
+  so write plain JavaScript or bundle into one file yourself.
 
 ## 1. Make the folder and manifest
 
-Create `community/reading-list/manifest.json`:
+Create `<workspace folder>/.aquamarine/extensions/reading-list/manifest.json`:
 
 ```json
 {
@@ -31,7 +25,7 @@ Create `community/reading-list/manifest.json`:
   "name": "Reading list",
   "version": "0.1.0",
   "minAppVersion": "0.1.0",
-  "description": "Books to read, as a widget.",
+  "description": "Books to read, as a tab and a widget.",
   "author": "You",
   "scopes": [],
   "main": "main.js"
@@ -39,136 +33,64 @@ Create `community/reading-list/manifest.json`:
 ```
 
 The folder name must match `id`. Leave `scopes` empty until the code calls
-something that needs one; the person sees every scope when they enable the
-extension. `minAppVersion` must not be newer than the app, or the app
-refuses the extension.
+something that needs one; every scope is shown to the person when they
+enable the extension.
 
 ## 2. Add a widget
 
-Create `community/reading-list/main.js` next to the manifest:
+Create `main.js` next to the manifest:
 
 ```js
-const ui = aquamarine.ui;
+function escape(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
 
 aquamarine.widgets.register({
   kind: "summary",
   name: "Reading list",
   render() {
-    return ui.empty({ text: "Nothing to read yet." });
+    return "<p>Nothing to read yet.</p>";
   }
 });
 ```
 
-`render` returns a tree built with `aquamarine.ui`, or a promise of one. A
-tree is plain data: `ui.empty({ text })` is
-`{ "empty": { "text": "..." } }`. The app checks it and draws it in the
-person's theme. If the tree breaks a rule, the widget shows an error that
-names the path of the problem. [Components](components.md#ui-builders)
-explains the builders, and the kit reference lists every node and prop.
+`render` returns an HTML string. It may be `async`. The app cleans the HTML
+before showing it: no images, styles, scripts, forms or anything else that
+loads from the network. Escape every value you put in it anyway, so a
+title with a `<` in it shows as text.
 
-## 3. Try it
+## 3. Load it
 
-You have two ways to run the code. Neither needs a build.
+1. Open Settings → Extensions and press Rescan folder.
+2. Reading list appears with "From the extensions folder". Enable it.
+3. Open the widget tray (▣ in the tab strip) and add "Reading list" to a
+   pane.
 
-**In the real runtime, with a test.** Add a case to
-`crates/aquamarine-ext/tests/community.rs`. The file starts your extension
-in the same engine the app uses, with an in-memory stand-in for the app.
-It renders widgets and views, presses buttons, submits forms and checks the
-trees and the records that result. Run it with
-`cargo test -p aquamarine-ext`.
+After every change to `main.js` or the manifest, press Rescan folder
+again. If the code throws while loading, or a registration is invalid, the
+error shows under the extension's name in Settings → Extensions. A folder
+whose manifest is invalid is listed as "Folder skipped" with the reason.
 
-**In the app, through an index.** Add an entry to `community/index.json`
-([Sharing extensions](../../community/CONTRIBUTING.md#adding-it-to-the-index)
-lists the fields), serve the `community` folder over http or https, and in the app
-open Settings → Integrations → Extensions. Press Change index, enter the
-address of your `index.json`, and press Install on the extension. Press
-Enable and confirm. Then open the widget tray and add "Reading list" to a
-pane.
+## 4. Add a command
 
-Installing again replaces the copy only when the index lists a newer
-`version`. Raise `version` in the manifest and in the index each time you
-change the code, and press "Update to X".
-
-If the code throws while it loads, or the manifest breaks a rule, the
-extension shows a "Failed" badge and the reason in Settings → Integrations
-→ Extensions.
-
-Workspace-folder extensions, loaded from `.aquamarine/extensions/`, are not
-supported. An extension is installed from an index only.
-
-## 4. Respond to the person
-
-A tree can hold forms and buttons. When the person uses one, the app calls
-the widget's `action(name, data, { size })`. Add a form that saves a title
-in the extension's settings, which stay on this device:
-
-```js
-const ui = aquamarine.ui;
-
-aquamarine.widgets.register({
-  kind: "summary",
-  name: "Reading list",
-  async render() {
-    const { books = [] } = await aquamarine.settings.get();
-    return ui.stack([
-      books.length
-        ? ui.list({ label: "Books", items: books.map((title) => ({ title, value: title })) })
-        : ui.empty({ text: "Nothing to read yet." }),
-      ui.form([ui.textField({ name: "title", label: "Title", required: true })],
-        { label: "Add a book", action: "add", submit: "Add" })
-    ]);
-  },
-  async action(name, data) {
-    if (name !== "add") return;
-    const { books = [] } = await aquamarine.settings.get();
-    await aquamarine.settings.set({ books: [...books, data.title] });
-    return { toast: `Added ${data.title}` };
-  }
-});
-```
-
-- `name` is the action id from the tree. `data` is the object of the form's
-  fields for a form submit. For a button, a list row or an input outside a
-  form, it is `{ value }`, and `value` is always a string.
-- The widget draws again after each action. The app shows `toast` as a
-  toast.
-- An action may also return `{ go: "path" }` to show that path in a view.
-  From a widget or command it opens the extension's first view.
-- Settings hold at most 64 KB of JSON. Use records for more data, or for
-  data that MCP clients should reach.
-
-## 5. Add a command
-
-A command is a named action. Register it with an id:
+Commands show in the palette (Ctrl+K) as "Reading list: <name>", and a
+widget can run one from a button:
 
 ```js
 aquamarine.commands.register({
-  id: "clear",
-  name: "Clear the reading list",
+  id: "open",
+  name: "Open reading list",
   async run() {
-    await aquamarine.settings.set({ books: [] });
-    return { toast: "Cleared" };
+    await aquamarine.workspace.open("ext/reading-list/books");
   }
 });
 ```
 
-A widget can run a command from a button. Give the button an `action` equal
-to the command's id, and give the widget no `action` function, or handle
-that name in the function yourself:
+In the widget, `<button data-command="open">Open</button>` runs it.
+`workspace.open` only works while a command or a view action runs, so an
+extension cannot move the person around on its own.
 
-```js
-ui.button({ label: "Clear", action: "clear" })
-```
-
-If the widget has an `action` function, it receives every event, and the
-command with that id does not run unless you call your own code. Every
-command is also a row in the palette, under its `name`.
-
-`workspace.open(route)` moves the person to a route, such as `today`. It
-works only while a command or an action runs, so an extension cannot move
-the person on its own.
-
-## 6. Store records
+## 5. Store records
 
 Declare a collection in the manifest. The server checks every record
 against its JSON Schema and stores it encrypted:
@@ -191,10 +113,9 @@ against its JSON Schema and stores it encrypted:
 }
 ```
 
-Raise `version` whenever `collections` or `tools` change. The app registers
-them with the server when the person enables the extension, or presses
-Allow access, and again when an update installs while the extension is
-enabled.
+Bump `version` (to `0.2.0`) whenever `collections` or `tools` change. The
+app registers them with the server only when it sees a new version, so
+without the bump the server keeps the old schema.
 
 The extension reads and writes its own records without any scope:
 
@@ -206,19 +127,14 @@ await aquamarine.records.update("books", book.id, { read: true });
 
 A record is `{ id, collection, data, created_at, updated_at, ... }`; your
 fields are under `data`. `update` merges, and a field set to `null` is
-removed. A collection holds up to 5000 records of up to 256 KB each. A call
-with a collection the manifest does not declare is refused.
+removed. A collection holds up to 5000 records of up to 256 KB each.
 
-The app does not answer `records.*` yet, so these calls reject there with
-"not available in this version of the app yet". The same code runs in the
-test host in `crates/aquamarine-ext/tests/community.rs`.
+## 6. Add a tab
 
-## 7. Add a tab
-
-A view is a tab with its own paths. `render({ path, size })` returns the
-tree for a path, and `action(name, data, { path })` handles events. Paths
-are segments of letters, digits, `-` and `_` separated by `/`; the empty
-path is the view's root.
+A view is a sidebar tab with its own routes. The route
+`ext/reading-list/books/<path>` calls `render({ path })`, and the view
+renders again after each action and whenever the extension's records
+change.
 
 ```js
 aquamarine.views.register({
@@ -227,36 +143,26 @@ aquamarine.views.register({
   icon: "book",
   async render({ path }) {
     if (path === "new") {
-      return ui.stack([
-        ui.backButton({ label: "Reading list", action: "back" }),
-        ui.form([
-          ui.textField({ name: "title", label: "Title", required: true }),
-          ui.textField({ name: "author", label: "Author" })
-        ], { label: "Add a book", action: "add", submit: "Add", cancel: "back" })
-      ]);
+      return `<header><h1>Add a book</h1></header>` +
+        `<form class="ext-form" data-action="add">` +
+          `<label class="ext-field"><span>Title</span><input name="title" required></label>` +
+          `<label class="ext-field"><span>Author</span><input name="author"></label>` +
+          `<div class="form-actions"><button class="btn-primary">Add</button>` +
+          `<button type="button" class="btn" data-go="">Cancel</button></div>` +
+        `</form>`;
     }
     const books = await aquamarine.records.list("books");
-    return ui.stack([
-      ui.row([ui.button({ label: "Add a book", variant: "primary", action: "new" })]),
-      ui.list({
-        label: "Books",
-        empty: "No books yet.",
-        action: "toggle",
-        items: books.map((b) => ({
-          title: b.data.title,
-          subtitle: b.data.author || "",
-          trailing: b.data.read ? "Read" : "",
-          value: b.id
-        }))
-      })
-    ]);
+    const rows = books.map((b) =>
+      `<li>${escape(b.data.title)}${b.data.author ? ` <span class="muted">${escape(b.data.author)}</span>` : ""} ` +
+      `<button class="btn small" data-action="toggle" data-value="${escape(b.id)}">${b.data.read ? "Mark unread" : "Mark read"}</button></li>`
+    ).join("");
+    return `<header><h1>Reading list</h1><div class="actions"><button class="btn small" data-go="new">Add a book</button></div></header>` +
+      (rows ? `<ul class="ext-rows">${rows}</ul>` : `<p class="empty">No books yet.</p>`);
   },
-  async action(name, data) {
-    if (name === "new") return { go: "new" };
-    if (name === "back") return { go: "" };
+  async action(name, data, { path }) {
     if (name === "add") {
       await aquamarine.records.create("books", { title: data.title, ...(data.author ? { author: data.author } : {}) });
-      return { go: "", toast: "Added" };
+      return { go: "" };
     }
     if (name === "toggle") {
       const book = await aquamarine.records.get("books", data.value);
@@ -266,16 +172,47 @@ aquamarine.views.register({
 });
 ```
 
-`icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`. Each
-view gets a sidebar entry and a palette row, and opens at the route
-`ext/<extension>/<view>/<path>`. Test a view with a case in
-`community.rs`, as the recipes and people tests do.
+How the HTML talks back to the extension:
 
-Use [`ui.tabs`](components.md#uitabs) to split a record's page into
-sections, and keep the chosen tab in the path, such as `<record id>/gifts`.
-The people extension does this.
+| Markup | What happens |
+| --- | --- |
+| `data-go="<path>"` | Opens that path in the view. `""` is the view's root. |
+| `<form data-action="x">` | On submit, `action("x", fields, { path })`. A field named `x[]` arrives as a list. |
+| `<button data-action="x" data-value="v">` | On click, `action("x", { value: "v" }, { path })`. |
+| `<input>`/`<select>`/`<textarea>` with `data-action` | On change, `action("x", { value }, { path })`; `value` is the field's value, or `true`/`false` for a checkbox. A checkbox's `data-value` arrives as `item`. A textarea changes when it loses focus after an edit. |
+| `data-url="https://..."` | Opens the address in the system browser. Accepts `https:`, `http:`, `mailto:` and `tel:` links. `href` is removed. |
+| `data-command="<id>"` | Runs one of the extension's commands. |
+| `data-note="<page id>"` | Opens that page of the workspace. |
+| `data-key="n"` | Clicked when the person presses that key outside a text field. `Escape` works too. |
 
-## 8. Link records
+`action` may return `{ go: path }` to move to another path, and `toast`
+for a line in the status bar: `{ toast: "Saved" }`, or
+`{ toast: { text: "Deleted", undo: { action: "restore", value: id } } }`
+for one with an Undo button that runs that action. Paths are segments of
+letters, digits, `-` and `_` separated by `/`, such as `<record id>/edit`.
+
+The same tab, with search, a form built from the schema, editing and
+Delete with Undo, takes one call:
+
+```js
+aquamarine.ui.crud({ id: "books", name: "Reading list", icon: "book", collection: "books", singular: "book" });
+```
+
+[Components](components.md) covers it and the other builders: forms,
+tables, confirmations, dates, charts, page and tag pickers and sortable
+lists.
+
+Do not name a form field `name`, `id` or anything else that is a property
+of a form element: the app removes it. The recipes extension uses
+`recipe_name` for this reason.
+
+`icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`.
+The app's `ext-*` classes (`ext-form`, `ext-field`, `ext-rows`, `ext-chips`,
+`ext-toggle`, `ext-inline`, `ext-search`, `ext-foot` and others) and its
+buttons (`btn`, `btn-primary`, `btn-danger`, `small`) follow the person's
+theme. There is no way to add your own CSS.
+
+## 7. Link records
 
 A collection can be linked from notes, tasks and calendar events. Add
 `references` to the manifest:
@@ -287,13 +224,41 @@ A collection can be linked from notes, tasks and calendar events. Add
 ```
 
 - `prefix` is one character from `@ % & ^ ~ $ !`.
+- `keyword` is a word that opens the same picker when typed with a colon,
+  such as `people:`. It is 2 to 20 lowercase letters and is optional: it
+  defaults to the collection name made singular, so `recipes` gives
+  `recipe:` and `people` stays `people:`. Typing it is not case sensitive.
+  Words that start links, such as `https`, are refused; a collection whose
+  name gives such a word gets no keyword unless you name another. The app keeps
+  `note:`, `task:` and `event:` for its own notes, tasks and events; an
+  extension that also uses one of them is offered alongside them.
+- `icon` is optional and names an icon the pill shows in place of the
+  prefix, such as `user`, `chef-hat` or `map-pin`. It takes the names in
+  [Icons](components.md#icons).
 - `collection` is one of the extension's collections.
-- `title` and `subtitle` name the record fields shown in a picker.
+- `title` and `subtitle` name the record fields shown in the picker.
   `subtitle` is optional.
 - `view` is the `id` of the view that opens a record.
 
-To show the records of your extension that hold refs on a linked record's
-page, add `links`:
+When the person types the prefix or keyword in a note, a picker lists the extension's
+records. Choosing one inserts a link such as
+`[@Anna](aquamarine:people/<record id>)`. The editor shows it as a pill
+with the record's current name, so a rename shows in every note. If
+several extensions claim the same prefix, the editor first asks which one
+to use. Each extension can claim a prefix once.
+
+Opening a reference opens the extension's view at the record id, so the
+view's `render({ path })` gets the id as its path. Your list rows should
+link to `<record id>` for the same reason.
+
+Every linkable thing has a ref, `<extension>/<record id>`. The app's own
+notes, tasks and calendar events are linkable too, as
+`aquamarine/note-<id>`, `aquamarine/task-<id>` and `aquamarine/event-<id>`.
+`ui.recordPicker` suggests notes, tasks and events after extension records.
+Tasks and calendar events have a "Linked" field that links any of these.
+
+To show records of your extension that hold refs on the linked record's
+page, add `links` to the manifest:
 
 ```json
 "links": [
@@ -301,15 +266,54 @@ page, add `links`:
 ]
 ```
 
-At most 10 entries are accepted. The app keeps both lists as written, but
-nothing in the app reads them yet: there is no reference picker, and there
-is no node that shows what links to a record. Declare them only to prepare
-an extension for when there is.
+- `collection` is one of the extension's collections.
+- `fields` names 1 to 10 fields that hold refs. A field can be a ref
+  string, a list of them, or objects containing them (up to 3 levels deep).
+- `title` is the field shown as the link's label.
+- `record` is optional. It names the field with the id to open instead of
+  the record's own id. A list uses its first id. Opening goes through the
+  extension's `references` view.
+- At most 10 entries. Only the newest 500 records of each collection are
+  checked.
 
-## 9. Calendar and files
+The Recipes extension uses
+`{ "collection": "recipes", "fields": ["credits"], "title": "name" }`.
 
-With `read:calendar` and `write:calendar` in `scopes`, the extension can put
-events on the calendar:
+To show the other direction, list everything that links to a record:
+
+```js
+`<section class="section"><h2>Linked from</h2>${aquamarine.ui.mentions(record.id, { empty: `Nothing links ${name} yet.` })}</section>`
+```
+
+`ui.mentions` lists notes, tasks, calendar events and records of
+extensions that declare `links`. It needs no scope, and the extension never
+sees the notes. Bump `version` and rescan after changing `references` or
+`links`. To split a record's page into sections, such as About, Gifts and
+Linked from, use [`ui.tabs`](components.md#uitabs).
+
+## 8. Images and the calendar
+
+**Images.** `aquamarine.files.put(dataUrl)` stores an image (PNG, JPEG,
+WebP or GIF, up to 1 MB) encrypted and returns a handle. Keep the handle
+in a record field. Show it with `ui.image(handle, { alt, round })`. Add a
+`ui.imageInput(name, { label })` to a form to let the person choose a
+photo; it submits a JPEG data URL.
+
+A file is not deleted with the record that holds its handle. Save in this
+order, so a failure never leaves a record pointing at a missing file:
+
+```js
+const photo = await aquamarine.files.put(data.photo);       // 1. store the new file
+await aquamarine.records.update("recipes", id, { photo });   // 2. point the record at it
+if (before.photo) await aquamarine.files.delete(before.photo).catch(() => {}); // 3. delete the old one
+```
+
+When you delete a record, delete its file first. None of these need a
+scope. See [ui.imageInput](components.md#uiimageinput) and the save action
+in the [recipes extension](../../community/recipes/main.js).
+
+**Calendar.** With `read:calendar` and `write:calendar` in `scopes`, the
+extension can put events on the calendar:
 
 ```js
 await aquamarine.calendar.create({
@@ -327,20 +331,18 @@ await aquamarine.calendar.delete(events[0].id);
 
 - `recurrence: "yearly"` shows the event on the same date every year.
 - `record_id` links the event to one of the extension's records.
-- `list`, `update` and `delete` work only on the extension's own events.
+  Clicking the event opens the extension's view at that record.
+- `list` returns only the extension's own events, or only those with the
+  given `record_id`. `update` and `delete` also work only on the
+  extension's own events.
 - Delete a record's events when you delete the record.
 
-`aquamarine.files.put(dataUrl)` stores an encrypted image of up to 1 MB and
-returns a handle to keep in a record. A file is not deleted with the record
-that holds its handle, so delete it yourself. The kit has no node that draws
-an image or lets the person choose one, so an extension cannot show or
-collect images yet.
+`birthdayEvent` and `syncBirthday` in the
+[people extension](../../community/people/main.js) keep one yearly event in
+step with a person's birthday: they create it, move it or delete it each
+time the person is saved.
 
-The app does not answer `calendar.*` or `files.*` yet. `birthdayEvent` and
-`syncBirthday` in the [people extension](../../community/people/main.js)
-show how to keep one yearly event in step with a person's birthday.
-
-## 10. Let MCP clients use the records
+## 9. Let MCP clients use the records
 
 Each entry in the manifest's `tools` becomes an MCP tool named
 `<id>_<name>`, with dashes in the id turned into underscores:
@@ -354,80 +356,67 @@ Each entry in the manifest's `tools` becomes an MCP tool named
 
 This adds `reading_list_add` and `reading_list_list`. The server answers
 them itself; no extension code runs there. The `description` is all the
-MCP client sees, so say what format each field should have. A tool works on
-one collection and one action, so a client can do only what `tools` lists.
-Leave out `delete` unless a client should be able to delete. At most 20
-tools are accepted.
+MCP client sees, so say what format each field should have. Bump `version`
+and rescan.
 
-The tools are registered when the person enables the extension. The app
-does not remove the registration when the extension is disabled or
-uninstalled, so the tools stay on the server with the records. The `scopes`
-array covers the extension's own code, not its tools.
+A tool works on one collection and one action, so a client can do only
+what `tools` lists. Leave out `delete` unless a client should be able to
+delete. The tools go away when the extension is uninstalled, and the
+records stay. The `scopes` array covers the extension's own code, not its
+tools.
 
-## 11. Settings and events
+## 10. Settings and events
 
 `aquamarine.settings.get()` and `settings.set(values)` keep up to 64 KB of
 JSON for the extension on this device only. Use records for anything that
 should sync.
 
-`aquamarine.events.on("change", fn)` runs `fn` when the app redraws its
-extensions after synced data changed. `events.on("view", fn)` is for the
-active tab changing and needs `read:workspace`; the app does not send it
-yet. Both return a function that stops listening. Widgets draw again on a
-change by themselves, so most extensions need neither.
+`aquamarine.events.on("change", fn)` runs `fn` when synced data changes.
+`events.on("view", fn)` runs when the active tab changes and needs
+`read:workspace`. Both return a function that stops listening. Views and
+widgets already re-render on these, so most extensions need neither.
 
 ## What the sandbox allows
 
-The code runs in an embedded JavaScript engine (QuickJS) on its own
-thread. Its only binding to the app is `aquamarine`.
+The code runs in a Web Worker inside a sandboxed frame. Its only binding to
+the app is `aquamarine`.
 
 | Rule | Limit |
 | --- | --- |
-| Network, storage, DOM, timers that reach out | None |
-| `main.js` size | 512 KiB |
-| Memory | 32 MiB |
-| Start-up | Must finish running the top level of the code in 5 s |
-| Widget render | 5 s |
-| View render | 20 s |
-| Command or action | 2 min |
-| Event handler | 5 s |
-| A render's tree | At most 200 KB as JSON, 500 nodes and 6 levels |
+| Network, storage, other workers | None: `fetch`, `XMLHttpRequest`, `WebSocket`, `indexedDB`, `caches`, `importScripts` and the like are removed |
+| DOM | None; return HTML strings |
+| `main.js` size | 512 KB |
+| Start-up | Must finish loading within 10 s |
+| API call | 5 s |
+| Widget render | 5 s, output cut at 200 KB |
+| View render | 20 s, output cut at 200 KB |
+| Command or view action | 2 min |
 | Registrations | 10 widgets, 5 views, 20 commands per extension |
 | Ids (`kind`, view and command `id`) | Lowercase letters, digits and dashes, up to 40 characters |
 
-A call outside the extension's scopes rejects with an error whose `scope`
-property names the missing scope. A call that runs past its deadline is
-interrupted.
-
-A new version that asks for more scopes than the person allowed does not
-run. It stays installed, and its row in Settings → Integrations →
-Extensions shows "This version also asks to: ..." and an Allow access
-button. Allow access shows the scopes again, then replaces the extension's
-token with one that holds them.
+A method outside the extension's scopes rejects with an error whose
+`scope` property names the missing scope. Adding a scope in a new version
+stops the extension until the person disables and enables it again, so
+they see the new request.
 
 ## Debugging
 
-- If the code fails to start, the extension's row shows a Failed badge and
-  "Did not start: <reason>".
-- An error thrown from `render` or `action` shows in place of the widget,
-  as an error notice.
+- Errors from loading, registering, or an event handler show in Settings →
+  Extensions under the extension's name.
+- An error thrown from `render` or `action` shows in place of the widget
+  or view.
 - There is no console. To inspect a value, render it:
-  `ui.text(JSON.stringify(value, null, 2), { style: "pre" })`.
-- "the extension did not answer in time" means a render, call or action ran
-  past its limit above.
-- A tree the app refuses names the path of the problem, such as
-  `/stack/children/2/button/variant`.
+  `<pre class="ext-pre">${escape(JSON.stringify(value, null, 2))}</pre>`.
+- "did not answer in time" means a render, call or action ran past its
+  limit above.
 
 ## Examples
 
 - [word-count](../../community/word-count/main.js): a widget and a command,
-  about 40 lines. It works in the app today.
+  about 40 lines.
 - [recipes](../../community/recipes/main.js): a view with list, detail,
-  edit and delete paths, forms, a table and MCP tools.
-- [people](../../community/people/main.js): a second records-backed view,
-  with calendar events and tasks.
+  edit and delete paths, forms, toggles and MCP tools.
+- [people](../../community/people/main.js): a second records-backed view.
 
-Recipes and People need `records.*`, which the app does not answer yet, so
-they run in the tests and not in the app. When your extension works, follow
-[Sharing extensions](../../community/CONTRIBUTING.md) to add it to the
-index.
+When it works, follow [Sharing extensions](../../community/CONTRIBUTING.md)
+to add it to the index.

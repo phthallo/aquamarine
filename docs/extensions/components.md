@@ -1,188 +1,513 @@
 # Components
 
-An extension draws its screens as trees of the app's own components. It
-does not write HTML or CSS. The app checks each tree, draws it in the
-person's theme, and sends the extension an event when the person uses a
-component. This page shows how to build trees with `aquamarine.ui`. Every
-node, prop, limit and event is listed in the kit reference,
-`docs/extensions/kit-reference.md` in the repository.
+`aquamarine.ui` builds the parts most tabs need, in the app's own `ext-*`
+classes, so they follow the person's theme. Each builder returns HTML that
+a view's `render` can return or put inside its own markup. The ones that
+need the page (pickers, charts, sortable lists, confirmations) are drawn
+by the app after it cleans the HTML; the extension sees only what the
+person submits.
 
-## UI builders
+Start with [`ui.crud`](#uicrud) when a tab is a list of one collection's
+records. Use the smaller builders when it is not.
 
-`aquamarine.ui` has one function for each node kind. The name is the kind
-in camel case: `text-field` is `ui.textField`, `action-bar` is
-`ui.actionBar`.
+## ui.html
+
+A tagged template that escapes every value, so text from a record can go
+straight in:
 
 ```js
-const ui = aquamarine.ui;
-
-ui.stack([
-  ui.heading("Reading list"),
-  ui.text("Nothing to read yet.", { tone: "muted" }),
-  ui.button({ label: "Add a book", variant: "primary", action: "add" })
-]);
+const { html } = aquamarine.ui;
+return html`<h2>${book.data.title}</h2><p>${book.data.notes}</p>`;
 ```
 
-How each builder takes its arguments:
-
-| Kinds | Call | Result |
-| --- | --- | --- |
-| `stack`, `row`, `columns`, `card`, `section`, `form` | `ui.card(children, props)` or `ui.card(props)` | `{ "card": { ...props, "children": children } }` |
-| `heading`, `text` | `ui.heading("Books", props)` or `ui.heading(props)` | `{ "heading": { ...props, "text": "Books" } }` |
-| Every other kind | `ui.button(props)` | `{ "button": { ...props } }` |
-
-A builder only builds the object. It does not check the props. The app
-checks the whole tree when the render returns, and shows an error notice
-instead of a tree it refuses. The notice names the path of the first
-problem, such as `/stack/children/1/button/variant`. Limits: 6 levels deep,
-500 nodes and 200 KB of JSON for an extension's render.
-
-`row` holds only `button`, `back-button`, `link`, `badge` and `chip`. Put
-other nodes in a `stack` or `columns`.
-
-## ui.form
-
-A form groups inputs and sends them together. Give every input inside it a
-`name`.
+The output of another `ui` call is not escaped again, so builders nest:
 
 ```js
-ui.form([
-  ui.textField({ name: "title", label: "Title", required: true }),
-  ui.textField({ name: "author", label: "Author" }),
-  ui.select({ name: "shelf", label: "Shelf", value: "reading",
-    options: [{ value: "reading", label: "Reading" }, { value: "wishlist", label: "Wishlist" }] })
-], { label: "Add a book", action: "add", submit: "Add", cancel: "close" });
+html`<header><h1>Books</h1></header>${aquamarine.ui.stats([{ label: "Read", value: 12 }])}`
 ```
 
-On submit, the widget's or view's `action` is called with `("add", fields)`,
-where `fields` is `{ title, author, shelf }`. A required field left empty
-sends nothing; the app shows the problem beside the field. To show a
-problem of your own, return a tree with `error` set on the form or on the
-field.
+Arrays are joined, and `null`, `undefined`, `true` and `false` render
+nothing, so `${done && html`<span>Done</span>`}` works. `ui.raw(text)`
+marks a string as HTML already, and `ui.escape(text)` escapes one value
+into a plain string.
 
-An input with its own `action`, outside a form or inside one, sends an event
-at every change. Inputs start again from the values in the tree each time
-the extension returns a new tree, so put the current values back in the tree
-you return.
+## ui.crud
 
-## ui.list
+Registers a whole tab over one collection:
 
-Rows with a title, subtitle, trailing text and initials. With an `action`,
-activating a row calls it with the row's `value`.
-
-```js
-ui.list({
-  label: "Books",
-  empty: "No books yet.",
-  action: "open",
-  items: books.map((b) => ({ title: b.data.title, subtitle: b.data.author, value: b.id }))
-});
-```
-
-## ui.table
-
-A table of text cells. With an `action`, activating row `i` calls it with
-`values[i]`.
+| Path | Shows |
+| --- | --- |
+| `""` | The list, with search, sorting, filters and "Show more" |
+| `new` | A form for a new record |
+| `<id>` | The record, with Edit and Delete |
+| `<id>/edit` | The form for that record |
 
 ```js
-ui.table({
-  label: "Books",
-  columns: [{ title: "Title" }, { title: "Pages", end: true }],
-  rows: books.map((b) => [b.data.title, String(b.data.pages)]),
-  action: "open",
-  values: books.map((b) => b.id)
-});
-```
-
-Every cell is a string, and every row has one cell per column. A table
-cannot hold other nodes. It cannot be sorted by the person; sort the rows in
-the extension.
-
-## ui.tabs
-
-Tabs split one screen into sections. The tree does not remember which tab
-is chosen: keep it in the path of a view, in a setting or in a record, and
-send it back as `selected`.
-
-```js
-ui.tabs({
-  label: "Person",
-  action: "show",
-  selected: tab,
-  items: [{ label: "About", value: "about" }, { label: "Gifts", value: "gifts", count: "3" }]
-});
-```
-
-## ui.actionBar
-
-A group of actions that collapses into a menu in a narrow pane. Use it for a
-screen's main actions.
-
-```js
-ui.actionBar({
-  label: "Book actions",
-  actions: [
-    { label: "Add book", icon: "plus", primary: true, action: "add" },
-    { label: "Delete", icon: "trash", danger: true, action: "delete", value: id }
+aquamarine.ui.crud({
+  id: "books",
+  name: "Reading list",
+  icon: "book",
+  collection: "books",
+  singular: "book",
+  subtitle: (r) => r.data.author,
+  sorts: [
+    { id: "recent", label: "Recently changed", key: (r) => r.updated_at, desc: true },
+    { id: "title", label: "Title", key: (r) => r.data.title }
+  ],
+  filters: [
+    { id: "read", label: "Status", options: [{ value: "yes", label: "Read" }, { value: "no", label: "Unread" }],
+      match: (r, v) => !!r.data.read === (v === "yes") }
   ]
 });
 ```
 
-`collapse` on an action is `compact`, `medium` or `never` (default
-`compact`). It sets when the action moves into the menu in a narrower pane.
+The form and the record page come from the collection's schema (see
+[ui.form](#uiform)). Saving checks the schema's types, limits and
+`required` fields and shows what is wrong next to each field. Delete asks
+first, then shows "Deleted book" with Undo, which creates the record again
+under a new id.
 
-## Other content nodes
+| Option | Default | Does |
+| --- | --- | --- |
+| `id`, `name`, `icon` | | As for `views.register`; `id` also names the list's controls |
+| `collection` | | A collection the manifest declares |
+| `singular` | `"item"` | Used in "New book", "Delete this book?" |
+| `title(record)` | `data.name` or `data.title` | The record's name in the list and on its page |
+| `subtitle(record)` | | A second line in the list |
+| `columns` | | Show the list as a [table](#uitable) with these columns instead |
+| `sorts`, `filters`, `text`, `placeholder` | | As for [ui.list](#uilist) |
+| `pageSize` | 50 | Records shown before "Show more" |
+| `fields` | every property | The properties the form and record page show, in order |
+| `defaults` | `{}` | Values a new record's form starts with |
+| `detail(record)` | a list of the fields | The record page's body, as HTML |
+| `beforeSave(data)` | | Returns the data to save, for derived fields |
+| `empty` | "No … yet." | Text when the collection is empty |
+| `action(name, data, ctx)` | | Runs any other action the view's HTML sends |
 
-| Builder | Shows |
+The list reads every record, 500 at a time, so search and sorting see the
+whole collection. Press `n` on the list for a new record, `e` on a record
+to edit it and `Escape` to go back.
+
+## ui.list
+
+A search box, sort menu and filter menus for a list the view renders
+itself. The app runs them, so the view's `action` never sees their
+actions.
+
+```js
+const list = aquamarine.ui.list({
+  id: "books",
+  placeholder: "Search books",
+  pageSize: 50,
+  sorts: [{ id: "title", label: "Title", key: (r) => r.data.title }],
+  filters: [{ id: "author", label: "Author", options: (all) => [...new Set(all.map((r) => r.data.author).filter(Boolean))], match: (r, v) => r.data.author === v }]
+});
+
+async function render() {
+  const { items, active, toolbar, more } = list.apply(await aquamarine.records.list("books"));
+  return html`${toolbar}<ul class="ext-rows">${items.map((b) => html`<li>${b.data.title}</li>`)}</ul>${more}`;
+}
+```
+
+- `text(item)` returns the strings search matches; by default every string in `item.data`.
+- Each sort is `{ id, label, key(item), desc }`. The first is the default, and items without a key go last.
+- Each filter is `{ id, label, all, options, match(item, value) }`. `options` is a list of strings or `{ value, label }`, or a function of every item that returns one.
+- `apply(items)` answers `{ items, total, active, toolbar, more }`: the matching items in order (only the first pages with `pageSize`), how many matched, whether a search or filter is set, the toolbar, and the "Show more" button (empty when everything is shown).
+- `list.search`, `list.sort` and `list.filter(id)` read the current state. A button with `data-action` set to `list.clearAction` clears the search and filters.
+
+## ui.table
+
+```js
+aquamarine.ui.table(books, {
+  id: "books",
+  columns: [
+    { id: "title", label: "Title" },
+    { id: "pages", label: "Pages", align: "end" },
+    { id: "read", label: "Read", value: (r) => (r.data.read ? "Yes" : "") },
+    { id: "added", label: "Added", value: (r) => r.created_at, html: (r) => aquamarine.ui.date(r.created_at) }
+  ],
+  row: (r) => r.id,
+  empty: "No books yet."
+});
+```
+
+A column shows `item.data[id]` unless it has `value(item)`; `html(item)`
+draws the cell instead while `value` still sorts it. With an `id`, each
+header sorts the table, and pressing it again reverses the order; a
+column with `sort: false` does not. `row(item)` makes each row open that
+path. `align: "end"` lines numbers up on the right.
+
+## ui.form
+
+A form from a JSON Schema, or from a declared collection's schema by
+name:
+
+```js
+aquamarine.ui.form("books", book?.data, { action: "save", title: "Edit book", cancel: "" });
+```
+
+Then in `action`:
+
+```js
+if (name === "save") {
+  const { data, errors, ok } = aquamarine.ui.readForm("books", fields);
+  if (!ok) { problems = errors; return; }
+  await aquamarine.records.update("books", path, data);
+}
+```
+
+Pass `errors` (an object of field → message) and `error` (one message for
+the form) back to `ui.form` to show them. Options: `action` (default
+`"save"`), `submit` (button text), `cancel` (a path for a Cancel button),
+`title`, `fields` (which properties, in order) and `confirm` (ask this
+first).
+
+`readForm` answers `{ data, errors, ok }` with the values converted to the
+schema's types. A field left empty is `null` in `data`, which
+`records.update` reads as "remove"; `ui.crud` leaves them out when it
+creates a record.
+
+Each property becomes a field:
+
+| Property | Field |
 | --- | --- |
-| `ui.stat({ label, value, hint })` | A large number with a label |
-| `ui.facts({ label, items: [{ term, value }] })` | Term and value pairs |
-| `ui.progress({ label, value, max })` | A progress bar |
-| `ui.chart({ label, kind, summary, points })` | A bar, line or `spark` chart, with a text summary for screen readers |
-| `ui.badge`, `ui.chip` | A short label, or a label that can run an action |
-| `ui.notice({ kind, text })` | A message such as an error |
-| `ui.empty({ kind, text, button, action })` | An empty, loading, error or deleted state with an optional button |
-| `ui.loading({ text })` | A loading state |
-| `ui.separator()` | A divider |
-| `ui.link({ label, kind, action, value })` | A link that sends an event; it opens nothing itself |
-| `ui.backButton({ label, action })` | A back button that sends an event |
+| `string` | Text, or a text area when `maxLength` is over 200 |
+| `string` with `format` `date`, `date-time`, `email` or `uri` | Date, date and time, email or web address |
+| `integer`, `number` | Number, with `minimum` and `maximum` |
+| `boolean` | Checkbox |
+| `enum` | Menu |
+| array of `enum` | A checkbox for each |
+| array of `string` | A text area, one item per line |
 
-Inputs are `ui.textField`, `ui.textArea`, `ui.checkbox`, `ui.switch`,
-`ui.select`, `ui.segmented`, `ui.checklist` and `ui.dateField`.
+`title` labels the field (otherwise the property name, capitalized) and
+`description` goes under it. Properties marked `readOnly` are left out.
+Two keywords the server ignores tune the form:
+
+- `"x-input"`: `"textarea"`, `"tags"` (a [tag picker](#uitagpicker)), `"note"` (a [page picker](#uinotepicker)), `"hidden"` or any field kind from the table, such as `"text"`.
+- `"x-labels"`: labels for `enum` values, as `{ "value": "Label" }`.
+
+The fields are named `f.<property>`, which keeps a property called `name`
+or `id` from being removed with the form properties of the same name.
+
+## ui.confirm
+
+A button that asks in the app's own dialog before it runs an action:
+
+```js
+aquamarine.ui.confirm({ label: "Delete", action: "delete", value: book.id, message: "Delete this book?", body: "Its notes go too.", danger: true });
+```
+
+`confirm` is the dialog's button text (the label by default). Any button
+or form can do the same with `data-confirm="<question>"`, plus
+`data-confirm-body` and `data-confirm-label`.
 
 ## Fitting the pane
 
-A widget or view render gets `size`, one of `compact`, `medium` or `full`.
-Return a smaller tree for a smaller size. Word count shows the word count
-alone when `size` is `compact`:
+Every widget and tab sits in a pane with a size class: `compact` (under
+420px wide), `medium` (under 640px) or `full`. `render` receives it as
+`size` and runs again when it changes:
 
 ```js
-if (size === "compact") return ui.stack([words, ui.row([button])]);
+aquamarine.widgets.register({ kind: "shelf", name: "Shelf", render: ({ view, note, size }) => /* ... */ });
+aquamarine.views.register({ id: "books", name: "Books", icon: "book", render: ({ path, size }) => /* ... */ });
 ```
 
-The app draws widgets for the `medium` size for now.
+Use `size` to pick a different layout, for example fewer table columns in
+`compact`. For buttons, use [ui.overflowMenu](#uioverflowmenu) and
+[ui.adaptiveButton](#uiadaptivebutton) instead. They adapt without
+rendering again, because the app's stylesheet picks what shows.
+
+## ui.overflowMenu
+
+A row of buttons that moves actions into a "More" menu as the pane
+narrows:
+
+```js
+aquamarine.ui.overflowMenu([
+  { label: "New book", icon: "plus", go: "new", key: "n", primary: true },
+  { label: "Export", icon: "download", action: "export", collapse: "medium" },
+  { label: "Delete all", icon: "trash", action: "wipe", confirm: "Delete every book?", danger: true }
+], { label: "More book actions" });
+```
+
+Each action has a `label` and exactly one of `action`, `go` or `command`.
+Views use `action` and `go`; widgets use `command`. The other fields are
+`icon`, `value`, `key`, `confirm`, `danger` and `primary`, which work as
+they do on [ui.confirm](#uiconfirm) and [keyboard shortcuts](#keyboard-shortcuts),
+and `title`, the tooltip (the label by default).
+
+`collapse` is the largest size at which the action is in the menu:
+`"compact"` (the default), `"medium"` or `"never"`. At that size and
+smaller the action leaves the row. An action with an icon and a `collapse`
+of `"compact"` or `"never"` shows only its icon at `medium` and smaller; its label is
+still the accessible name and tooltip. An action with no icon keeps its
+text until it moves. `"never"` keeps the action in the row at every size.
+
+`key` shortcuts keep working when the button is in the menu. `label` names
+the More button (default "More actions").
+
+## ui.adaptiveButton
+
+A button with an icon and a label that drops the label in a narrow pane:
+
+```js
+aquamarine.ui.adaptiveButton({ label: "Refresh", icon: "refresh", action: "refresh", iconOnly: "medium" });
+```
+
+It takes the same fields as an `overflowMenu` action, and `icon` is
+required. `iconOnly` is the largest size at which only the icon shows:
+`"compact"` (the default), `"medium"` or `"never"`. The label stays as the
+accessible name and tooltip.
 
 ## Icons
 
-`icon` on a button or an action takes a name from the kit's fixed list, such
-as `plus`, `trash`, `search`, `calendar` or `check`. The list is in the kit
-reference. A name outside it makes the tree invalid.
+Extension HTML cannot contain SVG, so the app draws icons from a fixed
+set: `archive`, `book`, `briefcase`, `calendar`, `check`, `check-square`,
+`chef-hat`, `download`, `file`, `film`, `filter`, `folder`, `gift`,
+`heart`, `home`, `map-pin`, `more`, `music`, `pencil`, `plus`, `refresh`,
+`search`, `settings`, `share`, `star`, `tag`, `trash`, `upload`, `user`,
+`users`, `utensils` and `x`. A reference claim's `icon` takes the same
+names. The builders take these names as `icon`. Your own markup can use
+`<span data-icon="plus"></span>`.
 
-## Toasts
+## Toasts and Undo
 
-An action or command returns `{ toast: "Saved" }` to show a line in the
-status bar. The app does not show a widget's toast yet, and a toast has no
-undo button.
+An action can answer a line for the status bar, with a button that runs
+another action:
 
-## What is not available
+```js
+async action(name, data) {
+  if (name === "archive") {
+    await aquamarine.records.update("books", data.value, { archived: true });
+    return { toast: { text: "Archived", undo: { action: "unarchive", value: data.value, label: "Undo" } } };
+  }
+  if (name === "unarchive") await aquamarine.records.update("books", data.value, { archived: null });
+}
+```
 
-The kit has no node for these, so an extension cannot show them yet:
+`{ toast: "Saved" }` shows text alone. The text is plain, up to 200
+characters.
 
-- images, or a field to choose an image;
-- a field that picks a note, a tag or a record;
-- the notes, tasks and events that link to a record;
-- a link that opens a web address;
-- table cells that span columns, or tables the person sorts;
-- lists the person reorders by dragging.
+## ui.date
 
-A tree has no custom CSS or HTML. The app's theme styles every node.
+```js
+aquamarine.ui.date("2026-11-05")               // 5 Nov
+aquamarine.ui.date(record.updated_at, { relative: true })  // 3 hours ago
+```
+
+A `<time>` with the full date and time on hover. A date without a time
+(`YYYY-MM-DD`) is that day wherever the person is. The year shows when it
+is not this year.
+
+## ui.stats
+
+```js
+aquamarine.ui.stats([
+  { label: "Read this year", value: 14 },
+  { label: "Pages", value: "4,210", hint: "≈ 12 a day" }
+]);
+```
+
+## ui.progress
+
+```js
+aquamarine.ui.progress(3, 10, { label: "Chapters" })   // Chapters ▬▬▬──── 3 / 10
+```
+
+`text` replaces "3 / 10".
+
+## ui.checklist
+
+```js
+aquamarine.ui.checklist(steps, { action: "tick", label: (s) => s.text, checked: (s) => s.done, value: (s) => s.id });
+```
+
+Ticking calls `action("tick", { value: true, item: "<id>" })`. `value(item)`
+defaults to `item.id`.
+
+## ui.note
+
+```js
+aquamarine.ui.note(page.id, page.title)
+```
+
+A link that opens one of the workspace's pages. Getting a page's title
+needs `read:notes`; the link itself needs no scope. Widgets can use it
+too.
+
+## ui.notePicker
+
+```js
+html`<label class="ext-field"><span>Related page</span>${aquamarine.ui.notePicker("page", book.data.page)}</label>`
+```
+
+A text box that suggests the workspace's pages by title as the person
+types, and sends the chosen page's id as `page`. Options: `placeholder`,
+`required`. The extension sees only the id of the page the person picks;
+reading it needs `read:notes`.
+
+## ui.tagPicker
+
+```js
+aquamarine.ui.tagPicker("tags", book.data.tags)
+```
+
+Chips with a text box that suggests the workspace's tags. Enter or a
+comma adds what was typed, Backspace removes the last chip. It sends
+`tags[]`, so the action gets `tags` as a list.
+
+## ui.recordPicker
+
+```js
+aquamarine.ui.recordPicker("refs", entry.data.refs)
+```
+
+Chips with a text box that finds records of every running extension whose
+manifest lists `references`, such as people or recipes, by their title. It
+sends `refs[]`, a list of `"<extension>/<record id>"`. The app fills in the
+titles, so an extension can link another's records without being able to
+read them.
+
+## ui.recordLink
+
+```js
+aquamarine.ui.recordLink("recipes/0b9e…")
+```
+
+A link that shows the record's current title, with its reference prefix,
+and opens it in its extension's tab. It reads "Unavailable" when that
+extension is off or the record was deleted.
+
+## ui.choicesPicker
+
+```js
+aquamarine.ui.choicesPicker("with", people.map((p) => ({ value: p.id, label: p.data.name })), entry.data.with_ids, { label: "With" })
+```
+
+Chips with a text box that finds the given options as you type. Backspace
+in the empty box removes the last chip. It sends `with[]`, the chosen
+values, so the action gets `with` as a list.
+
+## ui.sortable
+
+```js
+aquamarine.ui.sortable(steps, { action: "reorder", label: (s) => s.text, value: (s) => s.id });
+```
+
+The person drags an item, or focuses it and presses Alt+Up or Alt+Down.
+Each move calls `action("reorder", { order: ["<id>", ...] })` with every
+item's value in the new order.
+
+## ui.chart
+
+```js
+aquamarine.ui.chart({ type: "bar", label: "Books a month", data: [{ label: "Sep", value: 3 }, { label: "Oct", value: 5 }] });
+aquamarine.ui.chart({ type: "spark", data: [3, 5, 2, 6, 4] });
+```
+
+- `type`: `bar`, `line` or `spark` (a small line with no axes, to sit in a row or a widget).
+- `data`: numbers, or `{ label, value }`. Up to 120 points.
+- `format(value)`: the text the tooltip and table show for a value.
+
+The app draws the chart in the theme's accent color, with a tooltip on
+hover and a table for screen readers. Charts work in widgets as well as
+tabs.
+
+## ui.tabs
+
+```js
+const tabs = [
+  { label: "About", go: record.id },
+  { label: "Gifts", go: `${record.id}/gifts`, count: 3 }
+];
+aquamarine.ui.tabs(tabs, path, { label: `About ${name}` })
+```
+
+A row of tabs that split one record's page into sections. Each `go` is a
+path of the view, as for `data-go`. The tab whose `go` equals `current`
+(the second argument, usually the `path` that `render` received) is marked
+as the one shown. `count` shows a number next to the label and is left out
+when it is 0. `label` is the name a screen reader announces for the row;
+it defaults to "Sections".
+
+## ui.image
+
+```js
+aquamarine.ui.image(recipe.data.photo, { alt: recipe.data.name })
+aquamarine.ui.image(person.data.photo, { round: true })
+```
+
+Draws an image stored with `aquamarine.files.put`. `handle` is the string
+that `put` returned. `alt` is the text for a screen reader; leave it empty
+for a picture that only decorates. `round` crops the image to a small
+circle, for a portrait. Nothing shows when the handle is empty or the
+image cannot be opened, so you can pass `record.data.photo` without
+checking it. Needs no scope.
+
+## ui.imageInput
+
+```js
+html`<label class="ext-field"><span>Photo</span>${aquamarine.ui.imageInput("photo", { label: "Add a photo" })}</label>`
+```
+
+A form field for choosing a photo. The app shrinks it to at most 1024
+pixels a side and submits it as a JPEG `data:` URL in the field `name`.
+Nothing is submitted when no photo was chosen. `label` is the button's
+text and defaults to "Choose a photo".
+
+The field gives you a `data:` URL, not a stored file. Store it in the
+action, in this order: put the new file, update the record, and only then
+delete the old file. A failure part-way then leaves the record pointing at
+a file that exists.
+
+```js
+if (name === "save") {
+  const before = (await aquamarine.records.get("recipes", id)).data;
+  const recipe = { name: data.name };
+  if (String(data.photo).startsWith("data:image/")) recipe.photo = await aquamarine.files.put(data.photo);
+  await aquamarine.records.update("recipes", id, recipe);
+  if (recipe.photo && before.photo) await aquamarine.files.delete(before.photo).catch(() => {});
+}
+```
+
+A form that fails validation renders again without the chosen photo. To
+keep it, carry the `data:` URL in a hidden field, as the recipes
+extension does. Deleting a record does not delete its images: call
+`files.delete` first.
+
+## ui.mentions
+
+```js
+aquamarine.ui.mentions(record.id, { empty: `Nothing links ${name} yet.` })
+```
+
+A list of links to everything that links one of the extension's records,
+for a "Linked from" section: notes, tasks, calendar events, and records of
+extensions whose manifest declares `links` (see
+[Link records](guide.md#7-link-records)). The app
+fills the list in, so the extension needs no scope and never sees what
+links the record. `empty` is the text shown when nothing does. To get the notes
+into your own code, use `notes.mentioning(recordId)` with `read:notes`.
+
+## Keyboard shortcuts
+
+Any button with `data-key` is clicked when the person presses that key
+while the tab is on screen and they are not typing in a field:
+
+```html
+<button class="btn" data-go="new" data-key="n">New book</button>
+```
+
+Use a single letter or a key name such as `Escape`. Shortcuts with Ctrl,
+Alt or Cmd stay the app's.
+
+## Paging records
+
+`records.list` answers up to 500 records. To read past them, pass
+`offset`:
+
+```js
+const next = await aquamarine.records.list("books", { limit: 500, offset: 500 });
+```
+
+`ui.crud` does this itself.

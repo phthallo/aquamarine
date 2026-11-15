@@ -126,7 +126,7 @@ export function CaptureDialog(props: { store: Store; open: boolean; onOpenChange
           onInput={(e) => setText(e.currentTarget.value)}
           placeholder="Call the dentist tomorrow 15m #home"
           ref={(el) => queueMicrotask(() => el.focus())}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(); } }}
         />
         <div class="row">
           <Button onClick={save} disabled={busy()}>Add to inbox</Button>

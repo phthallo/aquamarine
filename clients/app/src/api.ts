@@ -30,6 +30,8 @@ export class ApiError extends Error {
 type Query = Record<string, string>;
 type Fetch = typeof globalThis.fetch;
 
+const PAGE_NOTES = 200;
+
 export interface ApiOptions {
   server: string;
   token?: string | null;
@@ -199,7 +201,26 @@ export class Api {
   reorderProjects(ids: string[]) { return this.post("/projects/reorder", { ids }); }
   deleteProject(id: string) { return this.delete(`/projects/${id}`); }
   // Archived pages come too, so the pages screen can restore them.
-  pages() { return this.get<Page[]>("/pages", { archived: "1" }); }
+  // Notes come PAGE_NOTES at a time from `offset`; folders and sections all come on the first page.
+  async pages() {
+    const isNote = (p: Page) => p.kind !== "folder" && p.kind !== "section";
+    const rows: Page[] = [];
+    const seen = new Set<string>();
+    let notes = 0;
+    for (;;) {
+      const page = await this.get<Page[]>("/pages", notes ? { archived: "1", offset: String(notes) } : { archived: "1" });
+      let newNotes = 0;
+      for (const p of page) {
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        rows.push(p);
+        if (isNote(p)) newNotes++;
+      }
+      notes += newNotes;
+      // A server that does not page answers the same notes again.
+      if (page.filter(isNote).length < PAGE_NOTES || newNotes === 0) return rows;
+    }
+  }
   // Notes that refer to an extension's record, "<extension>/<record id>".
   pagesReferring(ref: string) { return this.get<Page[]>("/pages", { reference: ref }); }
   page(id: string) { return this.get<Page>(`/pages/${id}`); }

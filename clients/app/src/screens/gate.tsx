@@ -8,6 +8,7 @@ import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Logo } from "~/ui/logo";
 import { attempt } from "../notify";
+import { confirmLeave } from "./confirm";
 import { openExternal } from "../platform";
 
 // Screens before the workspace: server address, sign-in, first-run profile
@@ -347,7 +348,7 @@ function NewWorkspaceForm(props: { store: Store; onDone?: () => void }) {
   const [busy, setBusy] = createSignal(false);
   async function save() {
     const value = name().trim();
-    if (!value) return;
+    if (!value || !(await confirmLeave(props.store, "Create"))) return;
     setBusy(true);
     if (await attempt(() => props.store.createWorkspace(value))) props.onDone?.();
     setBusy(false);

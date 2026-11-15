@@ -100,7 +100,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw) return;
+    if (!raw || parsed()?.raw === raw || existing?.title === raw) return;
     let result: Parsed;
     try {
       result = await props.store.api.parse(raw);
@@ -136,7 +136,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     return p && p.title !== p.raw ? `Saved as “${p.title}”` : "";
   };
 
-  function attrs(): Partial<Task> {
+  function values(): Partial<Task> {
     const raw = title().trim();
     const p = parsed();
     return {
@@ -154,6 +154,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       location: location().trim(),
       record_refs: refs()
     };
+  }
+  // Read through values() so a field's untouched form value equals its baseline.
+  const before = values();
+
+  // An existing task gets only the fields that changed.
+  function attrs(): Partial<Task> {
+    const now = values();
+    if (!existing) return now;
+    const changed = (key: string) => JSON.stringify(now[key as keyof Task]) !== JSON.stringify(before[key as keyof Task]);
+    return Object.fromEntries(Object.entries(now).filter(([key]) => changed(key)));
   }
 
   // Saves first so edits made in the sheet are not lost on the way out.
@@ -177,8 +187,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     setPageId(linkedPage(props.store, pageId(), title()) || "");
     const ok = await attempt(async () => {
       // A view's placement (board column, matrix cell) has no control here.
-      const saved = id ? await props.store.updateTask(id, attrs()) : await props.store.createTask({ ...props.patch, ...attrs() });
-      for (const line of pending()) await props.store.createTask({ title: line, parent_id: saved.id });
+      const changes = attrs();
+      let parentId = id;
+      if (!id) parentId = (await props.store.createTask({ ...props.patch, ...changes })).id;
+      else if (Object.keys(changes).length) await props.store.updateTask(id, changes);
+      for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
     });
     setStatus("");
     if (ok) props.onClose(true);

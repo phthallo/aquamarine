@@ -109,7 +109,7 @@ describe("task editor", () => {
     type(q(dialog, "#task-notes"), "Light and warm");
     submit(dialog);
     await wait(10);
-    expect(request(server, "PATCH", "/tasks/t1").body).toMatchObject({ title: "Pack", notes: "Light and warm", priority: 2, tags: ["trip"] });
+    expect(request(server, "PATCH", "/tasks/t1").body).toEqual({ notes: "Light and warm" });
   });
 
   it("asks before deleting and resolves once the task is gone", async () => {

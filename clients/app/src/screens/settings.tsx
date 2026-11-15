@@ -6,7 +6,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
 import { newWorkspace } from "./gate";
-import { confirm } from "./confirm";
+import { confirm, confirmLeave } from "./confirm";
 import { shortList } from "./takedown";
 import { ApiError } from "../api";
 import { Row } from "./settings/row";
@@ -68,7 +68,8 @@ function Fields(props: { store: Store; group: string; only?: (field: PreferenceF
 }
 
 export async function confirmSignOut(store: Store) {
-  if (await confirm("Sign out of this device?", { action: "Sign out", danger: true })) store.signOut();
+  const ok = store.pending ? await confirmLeave(store, "Sign out") : await confirm("Sign out of this device?", { action: "Sign out", danger: true });
+  if (ok) store.signOut();
 }
 
 export function Settings(props: { store: Store; extension?: string }) {
@@ -143,7 +144,11 @@ export function Settings(props: { store: Store; extension?: string }) {
                 <Row label={store().workspaceName} hint={store().userName}>
                   <div class="row">
                     <Show when={store().accounts.length > 1}>
-                      <select onChange={(e) => props.store.switchWorkspace(e.currentTarget.value)}>
+                      <select onChange={async (e) => {
+                        const select = e.currentTarget;
+                        if (await confirmLeave(props.store, "Switch")) props.store.switchWorkspace(select.value);
+                        else select.value = props.store.accountId ?? "";
+                      }}>
                         <For each={store().accounts}>{(a) => <option value={a.id} selected={a.id === store().accountId}>{a.name}</option>}</For>
                       </select>
                     </Show>
