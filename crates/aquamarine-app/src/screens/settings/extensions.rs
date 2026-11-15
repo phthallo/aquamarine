@@ -454,8 +454,10 @@ async fn in_keychain(
         .unwrap_or_else(|_| Err("The keychain did not answer.".into()))
 }
 
+type Work = std::pin::Pin<Box<dyn Future<Output = ()>>>;
+
 fn bind(manager: &Rc<Manager>, g: &ExtensionsState) {
-    let by_id = |work: fn(Rc<Manager>, String) -> std::pin::Pin<Box<dyn Future<Output = ()>>>| {
+    let by_id = |work: fn(Rc<Manager>, String) -> Work| {
         let manager = manager.clone();
         move |index: i32| {
             if let Some(id) = manager.id(index) {

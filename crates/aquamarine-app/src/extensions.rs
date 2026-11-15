@@ -1351,7 +1351,7 @@ fn local(state: &Rc<AppState>, store: &AppStore, call: &Call) -> Result<Value, S
             }
             let mut counts: Vec<_> = counts.into_iter().collect();
             // Stable, so equal counts stay in name order.
-            counts.sort_by(|a, b| b.1.cmp(&a.1));
+            counts.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
             Ok(counts
                 .into_iter()
                 .map(|(name, count)| json!({ "name": name, "count": count }))

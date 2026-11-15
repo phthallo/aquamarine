@@ -578,12 +578,14 @@ pub struct Files {
     inner: Rc<FilesInner>,
 }
 
+type Reporter = Box<dyn Fn(String)>;
+
 struct FilesInner {
     values: RefCell<HashMap<String, String>>,
     /// `None` when nothing is written back.
     db: Option<IdbDatabase>,
     queue: RefCell<WriteQueue>,
-    report: RefCell<Option<Box<dyn Fn(String)>>>,
+    report: RefCell<Option<Reporter>>,
     /// A failure from before `report_errors_to`.
     unreported: RefCell<Option<String>>,
 }

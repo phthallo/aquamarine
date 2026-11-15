@@ -453,10 +453,10 @@ fn tree(json: &str) -> Result<Node, Error> {
 }
 
 fn event_data(event: &Event) -> Value {
-    if event.node.ends_with("/form") || event.node == "/form" {
-        if let Ok(fields @ Value::Object(_)) = serde_json::from_str(&event.value) {
-            return fields;
-        }
+    if event.node.ends_with("/form")
+        && let Ok(fields @ Value::Object(_)) = serde_json::from_str(&event.value)
+    {
+        return fields;
     }
     json!({ "value": event.value })
 }

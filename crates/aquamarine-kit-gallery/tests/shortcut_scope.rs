@@ -6,6 +6,7 @@ use slint::ComponentHandle as _;
 use slint::platform::{Key, WindowEvent};
 
 slint::slint! {
+    #[edition = "1.19"]
     import { ShortcutScope, KitShortcuts } from "../../aquamarine-kit/ui/shortcuts.slint";
     export { KitShortcuts }
 
