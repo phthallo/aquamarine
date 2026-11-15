@@ -5,6 +5,19 @@ on:
   push:
     branches: [ main ]
 
+# The Rust jobs build the way the development machine's rcheck scripts do.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  # mold for host artifacts only: RUSTFLAGS would also reach rust-lld on wasm32.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
+  # Slint's winit backend, the keychain (libdbus) and the emoji font the
+  # reference renders load.
+  SLINT_PACKAGES: libdbus-1-dev libfontconfig1-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev libudev-dev fonts-noto-color-emoji
+
 jobs:
   scan_ruby:
     runs-on: ubuntu-latest
@@ -88,3 +101,424 @@ jobs:
           # RAILS_MASTER_KEY: ${{ secrets.RAILS_MASTER_KEY }}
           # REDIS_URL: redis://localhost:6379/0
         run: bin/rails db:test:prepare test
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-rust
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: ${{ env.SLINT_PACKAGES }}
+          cache-key: rust
+          free-disk: "true"
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test aquamarine-core, aquamarine-kit and aquamarine-ext
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-core -p aquamarine-kit -p aquamarine-ext
+
+      - name: Test the server library
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-server --lib
+
+      - name: Test the app's UI
+        if: ${{ !cancelled() }}
+        run: cargo test -p aquamarine-app --test ui
+
+      # Each render and its -diff.png, written under CARGO_TARGET_TMPDIR.
+      - name: Upload the app's reference renders
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-reference-renders
+          path: target/tmp/**/*.png
+          if-no-files-found: ignore
+
+  kit_gallery:
+    name: Kit gallery
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-kit-gallery
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: ${{ env.SLINT_PACKAGES }}
+          cache-key: kit-gallery
+          free-disk: "true"
+
+      # The repo carries only Inter; emoji come from fonts-noto-color-emoji.
+      - name: Visual regression
+        run: cargo test -p aquamarine-kit-gallery
+
+      - name: Upload the gallery renders
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kit-gallery-renders
+          path: target/tmp/**/*.png
+          if-no-files-found: ignore
+
+  web:
+    name: Web build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-web
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      # One job, as the rcheck web variant: fat LTO peaks at 6.4 GB in one rustc.
+      CARGO_BUILD_JOBS: 1
+      # 3.25 MiB brotli for the first screen (docs/web-build-plan.md, "Decisions after W2").
+      FIRST_SCREEN_BROTLI_MAX_KIB: 3328
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: brotli fonts-noto-color-emoji
+          cache-key: web
+          free-disk: "true"
+
+      - name: Cache wasm-bindgen and binaryen
+        id: web-tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/web-tools
+          key: web-tools-wasm-bindgen-0.2.130-binaryen-133
+
+      # The layout script/web-build.sh expects under WEB_TOOLS. The sums are
+      # the published SHA-256 of each release archive.
+      - name: Download wasm-bindgen 0.2.130 and binaryen 133
+        if: steps.web-tools.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          printf '%s  %s\n' \
+            9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
+            2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 binaryen-version_133-x86_64-linux.tar.gz \
+            | sha256sum -c -
+          mkdir -p web-tools/wasm-bindgen-0.2.130 web-tools/binaryen-133
+          tar -xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -C web-tools/wasm-bindgen-0.2.130
+          tar -xzf binaryen-version_133-x86_64-linux.tar.gz -C web-tools/binaryen-133
+
+      - name: Build the web app
+        shell: bash
+        env:
+          WEB_TOOLS: ${{ runner.temp }}/web-tools
+        run: script/web-build.sh 2>&1 | tee "$RUNNER_TEMP/web-build.log"
+
+      # Uploaded before the size check, so the contract job gets the build
+      # even while the first screen is over the target.
+      - name: Upload the web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: clients/web/dist
+          retention-days: 7
+
+      - name: Check the first screen's size
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/web-build.log"
+          # web-build.sh prints "first screen  <raw> KiB  <gzip> KiB  <brotli> KiB".
+          row=$(awk '/^first screen/ { print $3, $5, $7 }' "$log")
+          read -r raw gz brotli <<<"$row"
+          if [ -z "$brotli" ]; then
+            echo "::error::web-build.sh printed no first screen row"
+            exit 1
+          fi
+          over=$(awk -v b="$brotli" -v max="$FIRST_SCREEN_BROTLI_MAX_KIB" 'BEGIN { printf "%.1f", b - max }')
+          {
+            echo "### Web build size"
+            echo
+            echo "| First screen | Raw | Gzip | Brotli |"
+            echo "|---|---|---|---|"
+            echo "| this build | $raw KiB | $gz KiB | $brotli KiB |"
+            echo
+            echo "Target: at most $FIRST_SCREEN_BROTLI_MAX_KIB KiB (3.25 MiB) brotli. Difference: $over KiB."
+            echo
+            echo '```'
+            sed -n '/^file /,$p' "$log"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          if awk -v b="$brotli" -v max="$FIRST_SCREEN_BROTLI_MAX_KIB" 'BEGIN { exit !(b > max) }'; then
+            echo "::error::first screen is $brotli KiB brotli, $over KiB over the $FIRST_SCREEN_BROTLI_MAX_KIB KiB target"
+            exit 1
+          fi
+
+  contract:
+    name: Contract
+    # Runs when the web job only failed its size check; the web-app cases need its build.
+    needs: web
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-contract
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_USER: aquamarine
+          POSTGRES_PASSWORD: aquamarine
+          POSTGRES_DB: aquamarine_contract
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
+      CONTRACT_DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
+      AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS: "true"
+      AQUAMARINE_WEB_CLIENT: slint
+      # Not secrets: the values the integrations cases sign and compare with
+      # (crates/aquamarine-contract/tests/cases/integrations.rs).
+      AQUAMARINE_SLACK_CLIENT_ID: contract-slack-id
+      AQUAMARINE_SLACK_CLIENT_SECRET: contract-slack-secret
+      AQUAMARINE_SLACK_SIGNING_SECRET: contract-slack-signing-secret
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: libpq-dev
+          cache-key: contract
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # published.html and site.html, which both servers read from clients/app/dist.
+      - name: Build the Solid client
+        working-directory: clients/app
+        run: |
+          npm install -g pnpm@10
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Download the web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: clients/web/dist
+
+      # Fresh at-rest keys each run; both servers share them and the database.
+      - name: Generate encryption keys
+        run: |
+          for name in AQUAMARINE_ENCRYPTION_PRIMARY_KEY AQUAMARINE_ENCRYPTION_KEY_DERIVATION_SALT; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$name=$value" >>"$GITHUB_ENV"
+          done
+
+      # Rails owns the schema; the Rust server adds its own tables when it starts.
+      - name: Prepare the database
+        env:
+          RAILS_ENV: test
+        run: bin/rails db:prepare
+
+      - name: Build the server and the contract suite
+        id: build
+        run: |
+          cargo build -p aquamarine-server --bin aquamarine-server
+          cargo test -p aquamarine-contract --test contract --no-run
+
+      # Rails in its test environment queues jobs without running them and
+      # keeps mail in memory, so the hooks run mail and webhook jobs and write
+      # mail to files the suite reads.
+      - name: Contract suite against Rails
+        env:
+          CONTRACT_BASE_URL: http://127.0.0.1:3970
+          CONTRACT_TARGET: rails
+          CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rails
+        run: |
+          mkdir -p "$CONTRACT_MAIL_DIR"
+          hooks="$RUNNER_TEMP/contract_hooks.rb"
+          cat >"$hooks" <<'RUBY'
+          require "active_support/lazy_load_hooks"
+          ActiveSupport.on_load(:after_initialize) do
+            DeliverWebhookJob.queue_adapter = :async
+            ActionMailer::MailDeliveryJob.queue_adapter = :async
+            ActionMailer::Base.delivery_method = :file
+            ActionMailer::Base.file_settings = { location: ENV.fetch("CONTRACT_MAIL_DIR") }
+          end
+          RUBY
+          RAILS_ENV=test RUBYOPT="-rbundler/setup -r$hooks" \
+            bin/rails server -b 127.0.0.1 -p 3970 >"$RUNNER_TEMP/rails.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 90); do
+            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
+          cargo test -p aquamarine-contract --test contract
+
+      - name: Contract suite against the Rust server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          CONTRACT_BASE_URL: http://127.0.0.1:3971
+          CONTRACT_TARGET: rust
+          CONTRACT_MAIL_DIR: ${{ runner.temp }}/mail/rust
+          AQUAMARINE_ENV: test
+          AQUAMARINE_BIND: 127.0.0.1:3971
+          AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
+          AQUAMARINE_CLIENT_DIST: ${{ github.workspace }}/clients/app/dist
+          AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/web/dist
+        run: |
+          mkdir -p "$CONTRACT_MAIL_DIR"
+          target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for _ in $(seq 90); do
+            curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up" && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null "$CONTRACT_BASE_URL/up"
+          cargo test -p aquamarine-contract --test contract
+
+      - name: Upload the server logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-server-logs
+          path: |
+            ${{ runner.temp }}/rails.log
+            ${{ runner.temp }}/rust.log
+          if-no-files-found: ignore
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-deny
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      # Advisories, licences (deny.toml), bans and sources.
+      - name: Check dependencies
+        run: cargo deny check
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-audit
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit Cargo.lock
+        run: cargo audit
+
+  mutants:
+    name: cargo mutants
+    if: github.event_name == 'pull_request'
+    # Reports surviving mutants without blocking the pull request.
+    continue-on-error: true
+    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-mutants
+      cancel-in-progress: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          packages: ${{ env.SLINT_PACKAGES }}
+          cache-key: mutants
+          free-disk: "true"
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+
+      - name: Diff against the base branch
+        id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE_REF...HEAD" -- '*.rs' >"$RUNNER_TEMP/pr.diff"
+          if [ -s "$RUNNER_TEMP/pr.diff" ]; then
+            echo "rust=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "No Rust files changed." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Mutate the changed code
+        if: steps.diff.outputs.rust == 'true'
+        run: cargo mutants --in-place --in-diff "$RUNNER_TEMP/pr.diff" --timeout 300 --build-timeout 1800
+
+      - name: List surviving mutants
+        if: ${{ always() && steps.diff.outputs.rust == 'true' }}
+        run: |
+          {
+            echo "### Surviving mutants"
+            echo
+            echo '```'
+            cat mutants.out/missed.txt 2>/dev/null || echo "none"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the mutants report
+        if: ${{ always() && steps.diff.outputs.rust == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-out
+          path: mutants.out
+          if-no-files-found: ignore

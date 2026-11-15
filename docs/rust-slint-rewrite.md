@@ -565,22 +565,35 @@ time with the Slint builds.
 
 ## CI
 
-Today `.github/workflows/ci.yml` runs only brakeman, bundler-audit, rubocop
-and the Rails tests. There is no client CI. Add Rust jobs:
+`.github/workflows/ci.yml` runs brakeman, bundler-audit, rubocop and the
+Rails tests, plus these Rust jobs:
 
-- Build for x86_64 Linux, Android and wasm. Add iOS on a macOS runner once iOS
-  work starts.
-- `clippy`.
-- Tests.
-- `cargo deny`.
-- `cargo audit`.
-- `cargo mutants` on changed code.
-- The kit gallery's visual regression. The runner installs Noto Color Emoji
-  from the distribution package (`fonts-noto-color-emoji` on Ubuntu); the
-  repo carries only Inter.
-- While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
-  against a throwaway database and fail if any fixture changes, so the API
-  types cannot drift from the server.
+- [x] Build for x86_64 Linux and wasm.
+      Result: the Rust job builds and tests on x86_64 Linux and the Web build
+      job builds wasm; CI has not run them yet.
+- [ ] Build for Android, and for iOS on a macOS runner. Deferred by the owner.
+- [x] `clippy`.
+      Result: `cargo fmt --all --check` and `cargo clippy --workspace
+      --all-targets -- -D warnings` in the Rust job; CI has not run it yet.
+- [x] Tests.
+      Result: core, kit, ext, the server library and the app's UI tests, with
+      the reference renders uploaded on failure, plus the contract suite
+      against Rails and the Rust server; CI has not run them yet.
+- [x] `cargo deny`.
+      Result: the cargo deny job with `deny.toml`, which allows
+      GPL-3.0-or-later and the licences in `Cargo.lock`; CI has not run it yet.
+- [x] `cargo audit`.
+      Result: the cargo audit job; CI has not run it yet.
+- [x] `cargo mutants` on changed code.
+      Result: a non-blocking job on pull requests for the changed `.rs` files;
+      CI has not run it yet.
+- [x] The kit gallery's visual regression. The runner installs Noto Color Emoji
+      from the distribution package (`fonts-noto-color-emoji` on Ubuntu); the
+      repo carries only Inter.
+      Result: the Kit gallery job; CI has not run it yet.
+- [ ] While Rails serves the API: rerun `crates/aquamarine-core/tests/api/capture.rb`
+      against a throwaway database and fail if any fixture changes, so the API
+      types cannot drift from the server.
 
 ## Checks on every change
 

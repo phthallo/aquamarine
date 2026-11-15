@@ -1,0 +1,42 @@
+# cargo deny check: run by the Deny job in .github/workflows/ci.yml.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+# Aquamarine is GPL-3.0-or-later. The rest are the licences in Cargo.lock
+# that some crate needs (where a crate offers a choice, one of these is
+# enough). Slint is taken under GPL-3.0-only, which a GPLv3 build can use.
+allow = [
+  "GPL-3.0-or-later",
+  "GPL-3.0-only",
+  "0BSD",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The [patch.crates-io] Slint revision in Cargo.toml.
+allow-git = ["https://github.com/slint-ui/slint"]
