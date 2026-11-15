@@ -25,6 +25,7 @@ pub const CASES: &[Case] = &[
     case("ai/needs-ai-on", needs_ai_on),
     case("ai/run-refusals", run_refusals),
     case("ai/action-refusals", action_refusals),
+    case("ai/extension-record-undo", extension_record_undo),
     case("ai/ask-refusals", ask_refusals),
     // Rails' test adapter never runs the job that calls the model.
     rust_only("ai/run-against-a-local-model", run_against_local_model),
@@ -982,6 +983,53 @@ fn action_refusals(env: &Env) -> Outcome {
     .refused(404, "not found")?;
     ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
         .same("/status", json!("rejected"))
+}
+
+fn proposed(ws: &Workspace, run: Uuid, tool: &str, arguments: Value) -> Result<Uuid, String> {
+    ws.env.insert(
+        sqlx::query("INSERT INTO ai_actions (ai_run_id, user_id, account_id, tool, arguments, summary, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING id")
+            .bind(run)
+            .bind(ws.user_id)
+            .bind(ws.account_id)
+            .bind(tool.to_string())
+            .bind(arguments)
+            .bind(format!("People: {tool}")),
+    )
+}
+
+/// Undoing an extension tool's change deletes what it created and puts
+/// back what it overwrote.
+fn extension_record_undo(env: &Env) -> Outcome {
+    const PEOPLE: &str = "/extensions/people/records/people";
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    let (_, second) = conversation(&ws)?;
+    let add = proposed(&ws, second, "people_add", json!({ "name": "Lee" }))?;
+    ws.post(&format!("/ai/actions/{add}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    if ws.get(PEOPLE)?.pluck("", "data") != vec![json!({ "name": "Lee" })] {
+        return Err("applying people_add made no person".into());
+    }
+    ws.post(&format!("/ai/actions/{add}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ws.get(PEOPLE)?.same("", json!([]))?;
+
+    let mo = ws.create(PEOPLE, json!({ "data": { "name": "Mo", "nickname": "M" } }))?;
+    let rename = proposed(
+        &ws,
+        second,
+        "people_update",
+        json!({ "id": mo, "name": "Maureen" }),
+    )?;
+    ws.post(&format!("/ai/actions/{rename}/apply"), json!({}))?
+        .same("/status", json!("applied"))?;
+    let path = format!("{PEOPLE}/{mo}");
+    ws.get(&path)?
+        .same("/data", json!({ "name": "Maureen", "nickname": "M" }))?;
+    ws.post(&format!("/ai/actions/{rename}/undo"), json!({}))?
+        .same("/status", json!("undone"))?;
+    ws.get(&path)?
+        .same("/data", json!({ "name": "Mo", "nickname": "M" }))
 }
 
 /// Ask needs the workspace's key and model, a question, and some notes.

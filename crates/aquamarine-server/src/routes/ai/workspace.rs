@@ -1,8 +1,8 @@
 //! `McpWorkspace#run` for the tools the in-app assistant and MCP clients
 //! call: the workspace's notes, tasks, events and routines. Reads run when
 //! asked; writes run only from `Ai::Executor`, and the publication tools
-//! run at once through `publication`. Extension tools are not ported yet
-//! (see docs/server-routes.md).
+//! run at once through `publication`. Extension tools run in
+//! `extension_tools.rs`.
 use std::collections::HashMap;
 
 use chrono::{Days, NaiveTime};

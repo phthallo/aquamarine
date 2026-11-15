@@ -7,8 +7,10 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::extension_tools::{self, Declared};
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_search};
+use crate::auth::Session;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::sealed;
 use crate::routes::tasks::Ws;
@@ -37,6 +39,7 @@ pub(super) struct Tool {
     pub(super) write: bool,
     pub(super) server: Option<servers::Stored>,
     pub(super) remote_name: Option<String>,
+    pub(super) extension: Option<Declared>,
 }
 
 impl Tool {
@@ -77,12 +80,21 @@ fn ask_definition() -> Value {
     })
 }
 
-/// The workspace tools, which need no database to list.
-pub(super) fn workspace_tool(name: &str) -> Option<Tool> {
-    workspace::tools()
+/// `workspace_tool`: a workspace or extension tool by name, without loading
+/// remote servers. `key_ring`: whether the request's token carries keys.
+pub(super) async fn workspace_tool(
+    conn: &mut PgConnection,
+    account: Uuid,
+    name: &str,
+    key_ring: bool,
+) -> Result<Option<Tool>, ApiError> {
+    if let Some(tool) = workspace::tools().into_iter().find(|t| t.name == name) {
+        return Ok(Some(from_workspace(tool)));
+    }
+    Ok(extension_tools(conn, account, key_ring)
+        .await?
         .into_iter()
-        .find(|t| t.name == name)
-        .map(from_workspace)
+        .find(|t| t.name == name))
 }
 
 fn from_workspace(tool: workspace::Tool) -> Tool {
@@ -93,6 +105,58 @@ fn from_workspace(tool: workspace::Tool) -> Tool {
         write: tool.write,
         server: None,
         remote_name: None,
+        extension: None,
+    }
+}
+
+/// The extension tools of `workspace_tools`, after the workspace tools.
+async fn extension_tools(
+    conn: &mut PgConnection,
+    account: Uuid,
+    key_ring: bool,
+) -> Result<Vec<Tool>, ApiError> {
+    let mut taken: HashSet<String> = workspace::tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    taken.insert(ASK.into());
+    taken.insert(WEB_SEARCH.into());
+    let mut tools = Vec::new();
+    for declared in extension_tools::declared(conn, account).await? {
+        // Without a key ring (the in-app assistant) a proposed write would
+        // store the record's text in plain form.
+        if declared.encrypted() && !key_ring {
+            continue;
+        }
+        if !taken.insert(declared.name.clone()) {
+            continue;
+        }
+        tools.push(Tool::of_extension(declared));
+    }
+    Ok(tools)
+}
+
+impl Tool {
+    pub(super) fn of_extension(declared: Declared) -> Self {
+        let description = format!(
+            "[{} extension] {}",
+            declared.install.name,
+            declared.description()
+        );
+        let mut input_schema = Map::new();
+        input_schema.insert("type".into(), json!("object"));
+        if let Value::Object(input) = declared.input() {
+            input_schema.extend(input);
+        }
+        Self {
+            name: declared.name.clone(),
+            description: description.chars().take(1_000).collect(),
+            input_schema: Value::Object(input_schema),
+            write: declared.write(),
+            server: None,
+            remote_name: None,
+            extension: Some(declared),
+        }
     }
 }
 
@@ -131,6 +195,16 @@ impl Toolbox {
                 tools.push(from_workspace(tool));
             }
         }
+        // The in-app assistant has no key ring.
+        let extension = extension_tools(conn, account, false).await?;
+        let mut taken: HashSet<String> = workspace::tools()
+            .iter()
+            .map(|t| t.name.to_string())
+            .chain(extension.iter().map(|t| t.name.clone()))
+            .collect();
+        taken.insert(ASK.into());
+        taken.insert(WEB_SEARCH.into());
+        tools.extend(extension);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
             tools.push(Tool {
@@ -147,14 +221,9 @@ impl Toolbox {
                 write: false,
                 server: None,
                 remote_name: None,
+                extension: None,
             });
         }
-        let mut taken: HashSet<String> = workspace::tools()
-            .iter()
-            .map(|t| t.name.to_string())
-            .collect();
-        taken.insert(ASK.into());
-        taken.insert(WEB_SEARCH.into());
         for server in servers::of_user(conn, user).await? {
             if !server.enabled || !server.authorized() {
                 continue;
@@ -193,6 +262,7 @@ impl Toolbox {
                     write: !server.allowed_tool(tool.get("name").unwrap_or(&Value::Null)),
                     server: Some(server.clone()),
                     remote_name: Some(remote),
+                    extension: None,
                 });
             }
         }
@@ -230,6 +300,20 @@ impl Toolbox {
             servers::call_tool(conn, server, remote, Value::Object(args))
                 .await?
                 .unwrap_or_else(|message| (message, true))
+        } else if let Some(declared) = &tool.extension {
+            // Reads only: whatever a read logs is dropped.
+            let mut writes = Writes::new(ws.account_id);
+            let reply = extension_tools::run(
+                conn,
+                ws.account_id,
+                ws.zone,
+                None,
+                &mut writes.changes,
+                declared,
+                &args,
+            )
+            .await?;
+            (reply.text, reply.error)
         } else if tool.name == WEB_SEARCH {
             self.web_search(&args).await?
         } else if workspace::PUBLICATION_TOOLS.contains(&tool.name.as_str()) {
@@ -288,14 +372,19 @@ impl Toolbox {
     }
 }
 
-/// `Ai::Summary.for`.
+/// `Ai::Summary.for`. `session`: an MCP client's, whose token may carry
+/// keys.
 pub(super) async fn summary(
     conn: &mut PgConnection,
     tool: &Tool,
     args: &Map<String, Value>,
     account: Uuid,
     zone: Tz,
+    session: Option<&Session>,
 ) -> Result<String, ApiError> {
+    if let Some(declared) = &tool.extension {
+        return extension_tools::summary(conn, account, zone, session, declared, args).await;
+    }
     if let (Some(server), Some(remote)) = (&tool.server, &tool.remote_name) {
         let hint = args
             .values()

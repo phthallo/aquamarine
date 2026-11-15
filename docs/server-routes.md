@@ -654,10 +654,12 @@ as `create_sealed_event` and `forget_sealed_text!` do
 encrypted calendar always refuses the event, since this server holds no
 key ring.
 
-Deferred:
-
-- Extension tools and the `open_extension` context, until extension records
-  are ported.
+Extension tools (`extension_tools.rs`) follow the workspace tools in the
+toolbox, minus any in an end-to-end encrypted collection, since the in-app
+assistant has no key ring. They run on the extension record functions the
+`/extensions/:id/records` routes use, and undo restores, deletes or
+recreates the record (`ai/extension-record-undo`). The `<context>` names
+the open extension as `open_extension`.
 
 Differences from Rails:
 
@@ -1098,8 +1100,11 @@ Differences from Rails:
   is dropped before `rmcp` sees it, since `rmcp` answers 400 and the gem
   ignores the header. A known version still selects `rmcp`'s lifecycle
   for that version.
-- Extension tools are not served (`McpWorkspace` adds one per installed
-  extension tool), until extension records reach unit 16's toolbox.
+
+Extension tools are listed after the workspace tools, one per tool an
+installed extension declares, for a token with `read:extensions` or
+`write:extensions` (`mcp/extension-tools`). A token that carries keys
+reaches only the collections it holds the key for.
 
 Not covered by a case: writes to an end-to-end encrypted collection (the
 id-only action) and `notes_publish`'s link confirmation.

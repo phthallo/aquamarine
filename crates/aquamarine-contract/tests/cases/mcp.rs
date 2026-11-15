@@ -17,6 +17,7 @@ pub const CASES: &[Case] = &[
     case("mcp/writes-are-recorded", writes_are_recorded),
     case("mcp/resources", resources),
     case("mcp/publication-tools", publication_tools),
+    case("mcp/extension-tools", extension_tools),
 ];
 
 /// The tools a full token lists, in order: `McpWorkspace::TOOLS` without
@@ -547,6 +548,82 @@ fn publication_tools(env: &Env) -> Outcome {
         .exec(sqlx::query("SELECT 1 FROM ai_actions WHERE account_id = $1").bind(ws.account_id))?;
     if actions != 0 {
         return Err(format!("the publication tools left {actions} actions"));
+    }
+    Ok(())
+}
+
+/// An installed extension's tools follow the workspace tools, write through
+/// the manifest's schema and are recorded like any other write.
+fn extension_tools(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    super::extensions::install(&ws, "people")?;
+    let manifest = super::extensions::manifest("people")?;
+    let declared: Vec<Value> = manifest["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| json!(format!("people_{}", t["name"].as_str().unwrap_or_default())))
+        .collect();
+    let tools = rpc(&ws, &ws.token, "tools/list", json!({}))?;
+    let names = tools.pluck("/result/tools", "name");
+    let expected: Vec<Value> = ALL_TOOLS.iter().map(|n| json!(n)).chain(declared).collect();
+    if names != expected {
+        return Err(format!(
+            "with People installed, a full token lists {names:?}"
+        ));
+    }
+    let add = format!("/result/tools/{}", ALL_TOOLS.len());
+    tools.same(&format!("{add}/name"), json!("people_add"))?;
+    tools.same(
+        &format!("{add}/description"),
+        json!(format!(
+            "People: {}",
+            manifest["tools"][0]["description"]
+                .as_str()
+                .unwrap_or_default()
+        )),
+    )?;
+    tools.same(&format!("{add}/inputSchema/required"), json!(["name"]))?;
+
+    let made = structured(&call_tool(&ws, "people_add", json!({ "name": "Lee" }))?)?;
+    let id = made["id"].as_str().unwrap_or_default().to_string();
+    let rest = ws.get(&format!("/extensions/people/records/people/{id}"))?;
+    rest.ok()?;
+    if made != rest.body {
+        return Err(format!(
+            "people_add answered {}, the API {}",
+            excerpt(&made),
+            excerpt(&rest.body)
+        ));
+    }
+    let found = structured(&call_tool(&ws, "people_find", json!({ "query": "lee" }))?)?;
+    if found["items"]
+        .as_array()
+        .map(|items| items.iter().map(|r| r["id"].clone()).collect::<Vec<_>>())
+        != Some(vec![json!(id)])
+    {
+        return Err(format!("people_find answered {}", excerpt(&found)));
+    }
+    env.insert(
+        sqlx::query(
+            "SELECT id FROM ai_actions WHERE account_id = $1 AND tool = 'people_add' \
+             AND status = 'applied' AND client = 'Contract' AND result->>'id' = $2",
+        )
+        .bind(ws.account_id)
+        .bind(id.clone()),
+    )
+    .map_err(|_| "people_add left no applied action for the client".to_string())?;
+
+    tool_error(
+        &call_tool(&ws, "people_add", json!({}))?,
+        "Missing required arguments: name",
+    )?;
+    let listed = ws.get("/extensions/people/records/people")?;
+    if listed.pluck("", "id") != vec![json!(id)] {
+        return Err(format!(
+            "a refused people_add saved {:?}",
+            listed.pluck("", "id")
+        ));
     }
     Ok(())
 }

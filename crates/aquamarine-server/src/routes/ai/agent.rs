@@ -638,7 +638,7 @@ async fn handle(
         return Ok(result(&call.id, text, error));
     }
     let args = tool.sent_args(&input);
-    let summary = toolbox::summary(conn, tool, &args, run.account_id, ws.zone).await?;
+    let summary = toolbox::summary(conn, tool, &args, run.account_id, ws.zone, None).await?;
     let now = time::now();
     let action: Uuid = sqlx::query_scalar(
         "INSERT INTO ai_actions (ai_run_id, user_id, account_id, remote_mcp_server_id, tool, \
@@ -732,7 +732,7 @@ fn context_ids(context: &Map<String, Value>, key: &str) -> Vec<Uuid> {
 }
 
 /// `context_records`: the records the user had open or selected, read from
-/// this workspace only. The open extension is not described yet.
+/// this workspace only.
 async fn context_records(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -801,6 +801,20 @@ async fn context_records(
     if let Some(screen) = context.get("screen").filter(|s| params::present(s)) {
         let screen: String = params::to_s(screen).chars().take(40).collect();
         records.insert("screen".into(), json!(screen));
+    }
+    if let Some(extension_id) = context.get("extension_id").filter(|e| params::present(e)) {
+        let found =
+            crate::routes::extensions::find(conn, account, &params::to_s(extension_id)).await?;
+        if let Some(install) = found {
+            records.insert(
+                "open_extension".into(),
+                json!({
+                    "name": install.name,
+                    "collections": install.collection_names(),
+                    "tools": install.tool_names(),
+                }),
+            );
+        }
     }
     Ok(records)
 }

@@ -1,0 +1,416 @@
+//! The tools installed extensions declare (`McpWorkspace.extension_tools`
+//! and `run_extension`), their summary line (`Ai::Summary.extension`), and
+//! what `Ai::Executor` keeps to undo them.
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use super::executor::Failure;
+use super::toolbox::quoted;
+use super::workspace::{self, Reply};
+use crate::auth::Session;
+use crate::changes::Changes;
+use crate::json_schema::ruby_to_s;
+use crate::key_ring::Keys;
+use crate::routes::extension_records::{self, LIST_LIMIT, Records};
+use crate::routes::extensions::{self, Install};
+use crate::{ApiError, encryption, params};
+
+/// `ExtensionInstall::READ_ACTIONS`.
+const READ_ACTIONS: &[&str] = &["list", "get"];
+
+/// One tool an install declares, under its MCP name.
+#[derive(Clone)]
+pub(super) struct Declared {
+    pub(super) name: String,
+    pub(super) install: Install,
+    tool: Value,
+}
+
+impl Declared {
+    fn field(&self, key: &str) -> String {
+        self.tool.get(key).map(ruby_to_s).unwrap_or_default()
+    }
+
+    fn action(&self) -> String {
+        self.field("action")
+    }
+
+    fn collection(&self) -> String {
+        self.field("collection")
+    }
+
+    /// The tool's own name, such as "import".
+    pub(super) fn tool_name(&self) -> String {
+        self.field("name")
+    }
+
+    pub(super) fn description(&self) -> String {
+        self.field("description")
+    }
+
+    /// `McpWorkspace.extension_scope`.
+    pub(super) fn scope(&self) -> &'static str {
+        if READ_ACTIONS.contains(&self.action().as_str()) {
+            "read:extensions"
+        } else {
+            "write:extensions"
+        }
+    }
+
+    pub(super) fn write(&self) -> bool {
+        self.scope().starts_with("write:")
+    }
+
+    pub(super) fn encrypted(&self) -> bool {
+        self.install.encrypted(&self.collection())
+    }
+
+    /// `McpWorkspace.extension_input`.
+    pub(super) fn input(&self) -> Value {
+        let id = json!({ "type": "string", "description": "The record's id" });
+        let schema = self
+            .install
+            .schema_for(&self.collection())
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        match self.action().as_str() {
+            "list" => json!({ "properties": {
+                "query": { "type": "string", "description": "Text any field contains" },
+                "filter": { "type": "object", "description": "Keep records whose fields contain these values; a list matches when it holds every item" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": LIST_LIMIT },
+                "offset": { "type": "integer", "minimum": 0, "description": "Matching records to skip, for the next page" },
+            } }),
+            "get" | "delete" => json!({ "properties": { "id": id }, "required": ["id"] }),
+            "create" => Value::Object(schema),
+            "update" => {
+                let mut schema = schema;
+                schema.remove("required");
+                let mut properties = Map::new();
+                properties.insert("id".into(), id);
+                if let Some(Value::Object(declared)) = schema.get("properties") {
+                    properties.extend(declared.clone());
+                }
+                schema.insert("properties".into(), Value::Object(properties));
+                schema.insert("required".into(), json!(["id"]));
+                Value::Object(schema)
+            }
+            _ => json!({}),
+        }
+    }
+}
+
+/// `McpWorkspace.extension_tools`: by MCP name, a later install's tool
+/// taking the place of an earlier one of the same name.
+pub(super) async fn declared(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<Vec<Declared>, ApiError> {
+    let mut out: Vec<Declared> = Vec::new();
+    for install in extensions::all(conn, account).await? {
+        for tool in install.tools() {
+            let declared = Declared {
+                name: extensions::tool_name(&install.extension_id, tool),
+                install: install.clone(),
+                tool: tool.clone(),
+            };
+            match out.iter_mut().find(|d| d.name == declared.name) {
+                Some(slot) => *slot = declared,
+                None => out.push(declared),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// `install.records(collection)` with the key ring of `session`, which only
+/// an MCP client's aqm_ token has.
+async fn records(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    install: Install,
+    collection: String,
+) -> Result<Records, ApiError> {
+    let keys = match session {
+        Some(session) => {
+            Keys::load(conn, session, account, &install.extension_id, &collection).await?
+        }
+        None => None,
+    };
+    Ok(Records {
+        account_id: account,
+        zone,
+        install,
+        collection,
+        keys,
+        at_rest: encryption::key()?.clone(),
+    })
+}
+
+async fn records_of(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    declared: &Declared,
+) -> Result<Records, ApiError> {
+    let install = declared.install.clone();
+    records(conn, account, zone, session, install, declared.collection()).await
+}
+
+/// `McpWorkspace#run_extension`, answered as `run` answers it.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    changes: &mut Changes,
+    declared: &Declared,
+    args: &Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    workspace::reply(execute(conn, account, zone, session, changes, declared, args).await)
+}
+
+async fn execute(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    changes: &mut Changes,
+    declared: &Declared,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    let records = records_of(conn, account, zone, session, declared).await?;
+    // A token that carries keys reaches only the collections it has keys for.
+    let encrypted = declared.encrypted();
+    let holds = encrypted && records.sealing_version().is_some();
+    if (encrypted || records.keys.is_some()) && !holds {
+        return Err(ApiError::forbidden(format!(
+            "this token does not carry the key for {}'s {}",
+            records.install.extension_id, records.collection
+        )));
+    }
+    let id = args.get("id").map(params::to_s);
+    let mut data = args.clone();
+    data.remove("id");
+    Ok(match declared.action().as_str() {
+        "list" => {
+            let needle = args
+                .get("query")
+                .map(|q| params::strip(&ruby_to_s(q)).to_lowercase())
+                .filter(|n| !n.is_empty());
+            let filter = args.get("filter").filter(|f| params::present(f)).cloned();
+            let limit = match args.get("limit") {
+                None | Some(Value::Null | Value::Bool(false)) => LIST_LIMIT,
+                Some(value) => workspace::to_i(value),
+            };
+            let offset = args.get("offset").map_or(0, workspace::to_i);
+            Value::Array(
+                extension_records::search(conn, &records, needle, filter, limit, offset).await?,
+            )
+        }
+        "get" => extension_records::find(conn, &records, id.as_deref())
+            .await?
+            .json(&records)?,
+        "create" => extension_records::create(conn, &records, changes, data, None)
+            .await?
+            .json(&records)?,
+        "update" => {
+            let record = extension_records::find(conn, &records, id.as_deref()).await?;
+            let before = record.payload(&records)?;
+            let mut payload = before.as_object().cloned().unwrap_or_default();
+            payload.extend(data);
+            payload.retain(|_, v| !v.is_null());
+            extension_records::save(conn, &records, changes, record, &before, payload)
+                .await?
+                .json(&records)?
+        }
+        "delete" => {
+            let record = extension_records::find(conn, &records, id.as_deref()).await?;
+            extension_records::destroy(conn, changes, record.id).await?;
+            json!({ "deleted": args.get("id") })
+        }
+        _ => Value::Null,
+    })
+}
+
+/// `Ai::Summary.extension`: the record's name or title when it names one,
+/// else the first name, title or text the tool was given.
+pub(super) async fn summary(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    declared: &Declared,
+    args: &Map<String, Value>,
+) -> Result<String, ApiError> {
+    let truthy = |v: &&Value| !matches!(v, Value::Null | Value::Bool(false));
+    let mut label: Option<Value> = None;
+    if args.get("id").is_some_and(params::present) {
+        let records = records_of(conn, account, zone, session, declared).await?;
+        let id = args.get("id").map(params::to_s);
+        let found = match extension_records::find(conn, &records, id.as_deref()).await {
+            Ok(record) => Some(record),
+            Err(error) if error.status().as_u16() == 404 => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(record) = found.filter(|r| r.readable(&records)) {
+            let payload = record.payload(&records)?;
+            label = payload
+                .get("name")
+                .filter(truthy)
+                .or_else(|| payload.get("title").filter(truthy))
+                .cloned();
+        }
+    }
+    let label = label.or_else(|| {
+        args.get("name")
+            .filter(truthy)
+            .or_else(|| args.get("title").filter(truthy))
+            .or_else(|| {
+                args.values()
+                    .find(|v| v.as_str().is_some_and(|s| !params::blank(s)))
+            })
+            .cloned()
+    });
+    let shown = label
+        .filter(params::present)
+        .map(|l| format!(" {}", quoted(&params::to_s(&l))))
+        .unwrap_or_default();
+    let text = format!(
+        "{}: {}{shown}",
+        declared.install.name,
+        declared.tool_name().replace('_', " ")
+    );
+    Ok(text.chars().take(300).collect())
+}
+
+/// `extension_snapshot`: a record's data before an update or delete. A
+/// deleted record comes back under its old id, so records that point at it
+/// still resolve. An end-to-end encrypted record stays out of the undo log.
+pub(super) async fn snapshot(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    session: Option<&Session>,
+    declared: &Declared,
+    id: &str,
+) -> Result<Option<Value>, ApiError> {
+    let action = declared.action();
+    if action != "update" && action != "delete" {
+        return Ok(None);
+    }
+    let records = records_of(conn, account, zone, session, declared).await?;
+    let record = extension_records::find(conn, &records, Some(id)).await?;
+    if record.sealed() {
+        return Ok(None);
+    }
+    let payload = record.payload(&records)?;
+    let id = record.id.to_string();
+    Ok(Some(if action == "update" {
+        json!({ "kind": "extension_record", "id": id, "payload": payload })
+    } else {
+        json!({
+            "kind": "recreate_extension_record",
+            "id": id,
+            "payload": payload,
+            "extension_id": record.extension_id,
+            "collection": record.collection,
+        })
+    }))
+}
+
+/// `revert` of the extension record kinds; `false` for any other kind.
+pub(super) async fn revert(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    changes: &mut Changes,
+    undo: &Value,
+) -> Result<bool, Failure> {
+    let text = |key: &str| undo.get(key).map(params::to_s).unwrap_or_default();
+    let payload = undo
+        .get("payload")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    match undo.get("kind").and_then(Value::as_str) {
+        Some("extension_record") => {
+            let (id, extension_id, collection) = located(conn, account, &text("id")).await?;
+            let records = declared_records(conn, account, zone, &extension_id, collection).await?;
+            let record = extension_records::find(conn, &records, Some(&id.to_string())).await?;
+            let before = record.payload(&records)?;
+            extension_records::save(conn, &records, changes, record, &before, payload).await?;
+        }
+        Some("destroy_extension_record") => {
+            let (id, _, _) = located(conn, account, &text("id")).await?;
+            extension_records::destroy(conn, changes, id).await?;
+        }
+        Some("recreate_extension_record") => {
+            let id = Uuid::parse_str(&text("id")).map_err(|_| ApiError::not_found())?;
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM extension_records WHERE account_id = $1 AND id = $2)",
+            )
+            .bind(account)
+            .bind(id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if exists {
+                return Err(Failure::Refused("This record was already put back.".into()));
+            }
+            let records = declared_records(
+                conn,
+                account,
+                zone,
+                &text("extension_id"),
+                text("collection"),
+            )
+            .await?;
+            extension_records::create(conn, &records, changes, payload, Some(id)).await?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// `account.extension_records.find(id)`: the record's id, extension and
+/// collection.
+async fn located(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: &str,
+) -> Result<(Uuid, String, String), ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    sqlx::query_as(
+        "SELECT id, extension_id, collection FROM extension_records \
+         WHERE account_id = $1 AND id = $2",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)
+}
+
+/// The collection a record undo writes to, or the validation error Rails
+/// gives once its install or collection is gone.
+async fn declared_records(
+    conn: &mut PgConnection,
+    account: Uuid,
+    zone: Tz,
+    extension_id: &str,
+    collection: String,
+) -> Result<Records, ApiError> {
+    let install = extensions::find(conn, account, extension_id)
+        .await?
+        .filter(|i| i.collection(&collection))
+        .ok_or_else(|| {
+            params::invalid(&[format!("Collection is not declared by {extension_id}")])
+        })?;
+    records(conn, account, zone, None, install, collection).await
+}

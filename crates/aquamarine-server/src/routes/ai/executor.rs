@@ -10,9 +10,11 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::actions::{Action, forget_sealed_text};
-use super::toolbox::{RESULT_LIMIT, workspace_tool};
+use super::extension_tools;
+use super::toolbox::{RESULT_LIMIT, Tool, workspace_tool};
 use super::workspace::{self, SealedEvent, Writes};
 use super::{internal, servers};
+use crate::auth::Session;
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::routes::calendar;
@@ -62,18 +64,19 @@ pub(super) async fn apply(
         apply_remote(conn, action).await?;
         return Ok(Events::new(ws.account_id));
     }
-    Ok(apply_workspace(conn, action, ws, sealed).await?.0)
+    Ok(apply_workspace(conn, action, ws, sealed, None).await?.0)
 }
 
 /// `apply!` of an MCP client's change, which is never remote, with the
 /// tool's own answer (`response`); `None` when a record it reads first is
-/// gone.
+/// gone. `session` is the client's, whose token may carry keys.
 pub(super) async fn apply_for_client(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
+    session: &Session,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
-    apply_workspace(conn, action, ws, None).await
+    apply_workspace(conn, action, ws, None, Some(session)).await
 }
 
 /// `McpWorkspace#call_encrypted`: a write run without the undo snapshot,
@@ -82,14 +85,15 @@ pub(super) async fn apply_for_client(
 pub(super) async fn run_unlogged(
     conn: &mut PgConnection,
     ws: &Ws,
-    name: &str,
+    session: &Session,
+    tool: &Tool,
     args: &Map<String, Value>,
 ) -> Result<(Events, workspace::Reply), ApiError> {
     sqlx::query("SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
     let mut writes = Writes::new(ws.account_id);
-    let reply = workspace::run(conn, ws, &mut writes, name, args).await?;
+    let reply = run(conn, ws, Some(session), &mut writes, tool, args).await?;
     if reply.error {
         sqlx::query("ROLLBACK TO SAVEPOINT executor")
             .execute(&mut *conn)
@@ -106,15 +110,43 @@ pub(super) async fn run_unlogged(
     Ok((events, reply))
 }
 
+/// A workspace or extension tool run now.
+async fn run(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    session: Option<&Session>,
+    writes: &mut Writes,
+    tool: &Tool,
+    args: &Map<String, Value>,
+) -> Result<workspace::Reply, ApiError> {
+    match &tool.extension {
+        Some(declared) => {
+            extension_tools::run(
+                conn,
+                ws.account_id,
+                ws.zone,
+                session,
+                &mut writes.changes,
+                declared,
+                args,
+            )
+            .await
+        }
+        None => workspace::run(conn, ws, writes, &tool.name, args).await,
+    }
+}
+
 async fn apply_workspace(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
     sealed: Option<SealedEvent>,
+    session: Option<&Session>,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
     let account = ws.account_id;
     let name = action.tool.as_str();
-    let Some(tool) = workspace_tool(name) else {
+    let key_ring = session.is_some_and(|s| s.token_secret().is_some());
+    let Some(tool) = workspace_tool(conn, account, name, key_ring).await? else {
         return Err(Failure::Refused(format!("Unknown tool {name}.")));
     };
     let args = tool.sent_args(&action.arguments);
@@ -131,7 +163,7 @@ async fn apply_workspace(
             "Your calendar is end-to-end encrypted. Accept this event in the Aquamarine app, which encrypts it.",
         ));
     }
-    let done = apply_logged(conn, action, ws, name, &args, sealed.as_ref()).await?;
+    let done = apply_logged(conn, action, ws, session, &tool, &args, sealed.as_ref()).await?;
     if sealed.is_some() && done.1.is_some() {
         forget_sealed_text(conn, action).await?;
     }
@@ -143,7 +175,8 @@ async fn apply_logged(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
-    name: &str,
+    session: Option<&Session>,
+    tool: &Tool,
     args: &Map<String, Value>,
     sealed: Option<&SealedEvent>,
 ) -> Result<(Events, Option<workspace::Reply>), Failure> {
@@ -152,7 +185,7 @@ async fn apply_logged(
         .execute(&mut *conn)
         .await?;
     let mut writes = Writes::new(account);
-    let ran = run_workspace(conn, ws, &mut writes, name, args, sealed).await;
+    let ran = run_workspace(conn, ws, session, &mut writes, tool, args, sealed).await;
     let (reply, undo) = match ran {
         Ok(Some(done)) => done,
         Ok(None) => {
@@ -196,13 +229,21 @@ async fn apply_logged(
 async fn run_workspace(
     conn: &mut PgConnection,
     ws: &Ws,
+    session: Option<&Session>,
     writes: &mut Writes,
-    name: &str,
+    tool: &Tool,
     args: &Map<String, Value>,
     sealed: Option<&SealedEvent>,
 ) -> Result<Option<(workspace::Reply, Option<Value>)>, ApiError> {
+    let name = tool.name.as_str();
     let id = args.get("id").map(params::to_s).unwrap_or_default();
-    let before = match snapshot(conn, ws, name, &id).await {
+    let before = match &tool.extension {
+        Some(declared) => {
+            extension_tools::snapshot(conn, ws.account_id, ws.zone, session, declared, &id).await
+        }
+        None => snapshot(conn, ws, name, &id).await,
+    };
+    let before = match before {
         Ok(before) => before,
         Err(error) if error.status() == StatusCode::NOT_FOUND => return Ok(None),
         Err(error) => return Err(error),
@@ -210,12 +251,17 @@ async fn run_workspace(
     let started = time::now();
     let reply = match sealed {
         Some(sealed) => workspace::create_sealed_event(conn, ws, writes, args, sealed).await?,
-        None => workspace::run(conn, ws, writes, name, args).await?,
+        None => run(conn, ws, session, writes, tool, args).await?,
     };
     if reply.error {
         return Ok(Some((reply, None)));
     }
-    let mut undo = before.or_else(|| created(name, reply.structured.as_ref()));
+    let made = if tool.extension.is_some() {
+        "create"
+    } else {
+        name
+    };
+    let mut undo = before.or_else(|| created(made, reply.structured.as_ref()));
     if name == "tasks_complete"
         && let Some(Value::Object(fields)) = undo.as_mut()
     {
@@ -481,6 +527,7 @@ fn created(name: &str, result: Option<&Value>) -> Option<Value> {
         "notes_create" => "archive_page",
         "tasks_create" => "destroy_task",
         "events_create" => "destroy_event",
+        "create" => "destroy_extension_record",
         _ => return None,
     };
     Some(json!({ "kind": kind, "id": id }))
@@ -508,6 +555,9 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
         Some("page" | "unarchive" | "archive_page") => ("pages", "Page"),
         Some("task" | "destroy_task") => ("tasks", "Task"),
         Some("event" | "destroy_event") => ("calendar_events", "CalendarEvent"),
+        Some("extension_record" | "destroy_extension_record") => {
+            ("extension_records", "ExtensionRecord")
+        }
         _ => return Ok(None),
     };
     let Some(id) = undo
@@ -545,7 +595,9 @@ async fn stamped(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let parent = if table == "calendar_events" {
+    // Extension records have neither a parent nor tags.
+    let plain = table == "extension_records";
+    let parent = if table == "calendar_events" || plain {
         "NULL::uuid"
     } else {
         "parent_id"
@@ -572,7 +624,11 @@ async fn stamped(
                 iso8601(at, ws.zone),
                 row.try_get::<Option<Uuid>, _>("parent_id")?
                     .map(|p| p.to_string()),
-                names.remove(&id).unwrap_or_default().join(", "),
+                if plain {
+                    Value::Null
+                } else {
+                    json!(names.remove(&id).unwrap_or_default().join(", "))
+                },
             ]))
         })
         .collect()
@@ -717,7 +773,11 @@ async fn revert(
             calendar::destroy_event(conn, changes, account, ws.zone, &id).await?;
         }
         Some("recreate_event") => recreate_event(conn, ws, changes, undo, &attrs).await?,
-        _ => return Err(refused("This change cannot be undone.")),
+        _ => {
+            if !extension_tools::revert(conn, account, ws.zone, changes, undo).await? {
+                return Err(refused("This change cannot be undone."));
+            }
+        }
     }
     Ok(())
 }

@@ -27,7 +27,7 @@ impl From<Error> for ApiError {
     }
 }
 
-fn key() -> Result<&'static Key, Error> {
+pub(crate) fn key() -> Result<&'static Key, Error> {
     static KEY: OnceLock<Option<Key>> = OnceLock::new();
     KEY.get_or_init(|| Key::from_env().ok())
         .as_ref()

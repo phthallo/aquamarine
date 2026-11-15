@@ -109,6 +109,7 @@ impl FromRequestParts<AppState> for ExtensionId {
 const COLUMNS: &str =
     "id, extension_id, name, version, declaration, encrypted_collections, updated_at";
 
+#[derive(Clone)]
 pub(crate) struct Install {
     pub(crate) id: Uuid,
     pub extension_id: String,
@@ -159,29 +160,36 @@ impl Install {
         self.extension_id == CORE
     }
 
-    fn tool_names(&self) -> Vec<String> {
-        let tools = match self.declaration.get("tools") {
+    /// The tools the declaration lists.
+    pub(crate) fn tools(&self) -> &[Value] {
+        match self.declaration.get("tools") {
             Some(Value::Array(tools)) => tools.as_slice(),
             _ => &[],
-        };
-        tools
+        }
+    }
+
+    pub(crate) fn tool_names(&self) -> Vec<String> {
+        self.tools()
             .iter()
             .map(|tool| tool_name(&self.extension_id, tool))
             .collect()
     }
 
-    pub(crate) fn json(&self, zone: Tz) -> Value {
-        let collections: Vec<&String> = self
-            .collections()
+    /// `collections.keys`, in the order jsonb keeps them.
+    pub(crate) fn collection_names(&self) -> Vec<&String> {
+        self.collections()
             .map(|c| jsonb_order(c).into_iter().map(|(k, _)| k).collect())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn json(&self, zone: Tz) -> Value {
         json!({
             "extension_id": self.extension_id,
             "name": self.name,
             "version": self.version,
             "updated_at": time::json(self.updated_at, zone),
             "encrypted_collections": self.encrypted_collections,
-            "collections": collections,
+            "collections": self.collection_names(),
             "tools": self.tool_names(),
         })
     }
@@ -208,6 +216,23 @@ pub(crate) async fn find(
     .fetch_optional(&mut *conn)
     .await?;
     Ok(row.as_ref().map(Install::from).transpose()?)
+}
+
+/// `account.extension_installs.order(:extension_id)`.
+pub(crate) async fn all(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Vec<Install>, ApiError> {
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 ORDER BY extension_id"
+    ))
+    .bind(account_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(Install::from)
+        .collect::<Result<_, sqlx::Error>>()?)
 }
 
 /// `GET /extensions`, by name.

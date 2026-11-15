@@ -16,6 +16,7 @@ pub(crate) mod agent;
 pub mod ask;
 pub mod endpoint;
 mod executor;
+mod extension_tools;
 mod mcp;
 pub(crate) mod oauth;
 pub mod providers;

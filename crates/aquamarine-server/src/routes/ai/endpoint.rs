@@ -36,6 +36,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
+use super::extension_tools::{self, Declared};
 use super::workspace::{self, AI_TOOLS, ANY_READ, Reply, Writes};
 use super::{actions, toolbox};
 use crate::auth::{self, Account, READ_SCOPES, Session, User};
@@ -174,7 +175,7 @@ async fn create(
     if let Some(error) = malformed(&message) {
         return Ok(Json(error).into_response());
     }
-    if let Some(denial) = denial(&message, &caller.session) {
+    if let Some(denial) = denial(&message, &caller).await? {
         return Err(ApiError::with(StatusCode::FORBIDDEN, denial));
     }
     // `rmcp` refuses a discovery without the 2026-07-28 request `_meta`,
@@ -309,9 +310,10 @@ fn malformed(message: &Map<String, Value>) -> Option<Value> {
 /// `McpWorkspace.denial`: the 403 body when the token lacks the scope a
 /// message needs. A message the server refuses anyway (an unknown tool or
 /// URI) needs none.
-fn denial(message: &Map<String, Value>, session: &Session) -> Option<Value> {
+async fn denial(message: &Map<String, Value>, caller: &Caller) -> Result<Option<Value>, ApiError> {
+    let session = &caller.session;
     if session.full() {
-        return None;
+        return Ok(None);
     }
     let empty = Map::new();
     let params = message
@@ -319,29 +321,42 @@ fn denial(message: &Map<String, Value>, session: &Session) -> Option<Value> {
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let field = |key: &str| params.get(key).map(params::to_s).unwrap_or_default();
-    let scope = match message.get("method").and_then(Value::as_str)? {
-        "tools/call" => {
+    let scope = match message.get("method").and_then(Value::as_str) {
+        Some("tools/call") => {
             let name = field("name");
-            let tool = workspace::tools()
+            let core = workspace::tools()
                 .into_iter()
-                .find(|t| t.name == name && !AI_TOOLS.contains(&t.name))?;
-            if tool.scope == ANY_READ {
-                return (!READ_SCOPES.iter().any(|s| session.allows(s))).then(
-                    || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
-                );
+                .find(|t| t.name == name && !AI_TOOLS.contains(&t.name));
+            match core {
+                Some(tool) if tool.scope == ANY_READ => {
+                    return Ok((!READ_SCOPES.iter().any(|s| session.allows(s))).then(
+                        || json!({ "error": "a read scope is required", "scopes": READ_SCOPES }),
+                    ));
+                }
+                Some(tool) => tool.scope,
+                None => {
+                    let mut conn = caller.state.pool.acquire().await?;
+                    let declared = extension_tools::declared(&mut conn, caller.account.id).await?;
+                    match declared.into_iter().find(|d| d.name == name) {
+                        Some(tool) => tool.scope(),
+                        None => return Ok(None),
+                    }
+                }
             }
-            tool.scope
         }
-        "resources/read" => {
+        Some("resources/read") => {
             let uri = field("uri");
             let family = uri.strip_prefix(URI_PREFIX).unwrap_or(&uri);
             let family = family.split('/').next().unwrap_or_default();
-            RESOURCES.iter().find(|r| r.0 == family)?.3
+            match RESOURCES.iter().find(|r| r.0 == family) {
+                Some(resource) => resource.3,
+                None => return Ok(None),
+            }
         }
-        _ => return None,
+        _ => return Ok(None),
     };
-    (!session.allows(scope))
-        .then(|| json!({ "error": format!("scope {scope} required"), "scopes": [scope] }))
+    Ok((!session.allows(scope))
+        .then(|| json!({ "error": format!("scope {scope} required"), "scopes": [scope] })))
 }
 
 /// The MCP server of one request's workspace; [`Caller`] comes with the
@@ -540,11 +555,13 @@ impl ServerHandler for Handler {
     ) -> Result<ListToolsResult, ErrorData> {
         let caller = caller(&context)?;
         let tools: Vec<Value> = served_tools(&caller)
+            .await
+            .map_err(internal)?
             .into_iter()
             .map(|tool| {
-                let mut schema = tool.input_schema;
+                let mut schema = tool.input_schema();
                 schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
-                json!({ "name": tool.name, "description": tool.description, "inputSchema": schema })
+                json!({ "name": tool.name(), "description": tool.description(), "inputSchema": schema })
             })
             .collect();
         result(json!({ "tools": tools }))
@@ -557,12 +574,17 @@ impl ServerHandler for Handler {
     ) -> Result<CallToolResponse, ErrorData> {
         let caller = caller(&context)?;
         let name = request.name.to_string();
-        let Some(tool) = served_tools(&caller).into_iter().find(|t| t.name == name) else {
+        let Some(tool) = served_tools(&caller)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .find(|t| t.name() == name)
+        else {
             return Err(invalid_params(format!("Tool not found: {name}")));
         };
         let args = request.arguments.unwrap_or_default();
-        let missing: Vec<&str> = tool
-            .input_schema
+        let schema = tool.input_schema();
+        let missing: Vec<&str> = schema
             .get("required")
             .and_then(Value::as_array)
             .into_iter()
@@ -574,13 +596,16 @@ impl ServerHandler for Handler {
             let text = format!("Missing required arguments: {}", missing.join(", "));
             return tool_result(workspace::failure(&text, Map::new()));
         }
-        let problems =
-            crate::json_schema::problems(&tool.input_schema, &Value::Object(args.clone()));
+        let problems = crate::json_schema::problems(&schema, &Value::Object(args.clone()));
         if !problems.is_empty() {
             let text = format!("Invalid arguments: {}", problems.join(", "));
             return tool_result(workspace::failure(&text, Map::new()));
         }
-        let reply = call(&caller, &tool, args).await.map_err(internal)?;
+        let reply = match tool {
+            Served::Core(tool) => call(&caller, &tool, args).await,
+            Served::Extension(declared) => call_extension(&caller, &declared, args).await,
+        };
+        let reply = reply.map_err(internal)?;
         tool_result(reply)
     }
 
@@ -674,13 +699,154 @@ async fn find_record(
     workspace::one(conn, &caller.ws(), record_type, id).await
 }
 
-/// The tools `McpWorkspace#server` lists for the token: `TOOLS` it has
-/// the scope for. Extension tools are not served yet.
-fn served_tools(caller: &Caller) -> Vec<workspace::Tool> {
-    workspace::tools()
+/// A tool the MCP server lists: one of `TOOLS`, or an extension's.
+enum Served {
+    Core(workspace::Tool),
+    Extension(Declared),
+}
+
+impl Served {
+    fn name(&self) -> &str {
+        match self {
+            Self::Core(tool) => tool.name,
+            Self::Extension(declared) => &declared.name,
+        }
+    }
+
+    fn description(&self) -> String {
+        match self {
+            Self::Core(tool) => tool.description.to_string(),
+            Self::Extension(declared) => {
+                format!("{}: {}", declared.install.name, declared.description())
+            }
+        }
+    }
+
+    /// The input schema, an object unless it says otherwise.
+    fn input_schema(&self) -> Value {
+        match self {
+            Self::Core(tool) => tool.input_schema.clone(),
+            Self::Extension(declared) => {
+                let mut schema = declared.input();
+                if schema.get("type").is_none() {
+                    schema["type"] = json!("object");
+                }
+                schema
+            }
+        }
+    }
+}
+
+/// The tools `McpWorkspace#server` lists for the token: `TOOLS`, then the
+/// extension tools, that it has the scope for.
+async fn served_tools(caller: &Caller) -> Result<Vec<Served>, ApiError> {
+    let mut tools: Vec<Served> = workspace::tools()
         .into_iter()
         .filter(|t| !AI_TOOLS.contains(&t.name) && caller.allowed(t.scope))
-        .collect()
+        .map(Served::Core)
+        .collect();
+    let mut conn = caller.state.pool.acquire().await?;
+    tools.extend(
+        extension_tools::declared(&mut conn, caller.account.id)
+            .await?
+            .into_iter()
+            .filter(|d| caller.allowed(d.scope()))
+            .map(Served::Extension),
+    );
+    Ok(tools)
+}
+
+/// `McpWorkspace#call` of an extension tool: a read runs now; a write to an
+/// end-to-end encrypted collection runs as `call_encrypted`, and any other
+/// write goes through `Ai::Executor`.
+async fn call_extension(
+    caller: &Caller,
+    declared: &Declared,
+    args: Map<String, Value>,
+) -> Result<Reply, ApiError> {
+    let pool = &caller.state.pool;
+    let ws = caller.ws();
+    let session = Some(&caller.session);
+    if !declared.write() {
+        let mut conn = pool.acquire().await?;
+        // Reads only: whatever a read logs is dropped.
+        let mut writes = Writes::new(ws.account_id);
+        return extension_tools::run(
+            &mut conn,
+            ws.account_id,
+            ws.zone,
+            session,
+            &mut writes.changes,
+            declared,
+            &args,
+        )
+        .await;
+    }
+    let mut tx = pool.begin().await?;
+    let key_ring = caller.session.token_secret().is_some();
+    let tool = toolbox::workspace_tool(&mut tx, ws.account_id, &declared.name, key_ring).await?;
+    let (events, reply) = match tool {
+        Some(tool) if !declared.encrypted() => {
+            let args = tool.sent_args(&Value::Object(args));
+            let summary =
+                toolbox::summary(&mut tx, &tool, &args, ws.account_id, ws.zone, session).await?;
+            let name = tool.name.as_str();
+            let id = record(
+                &mut tx,
+                caller,
+                name,
+                Value::Object(args),
+                &summary,
+                "proposed",
+            )
+            .await?;
+            let action = actions::reload(&mut tx, id).await?;
+            match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
+                Ok((events, Some(reply))) => (events, reply),
+                Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
+                // Dropping the transaction drops the proposed action too.
+                Err(Failure::Refused(message)) => {
+                    return Ok(workspace::failure(&message, Map::new()));
+                }
+                Err(Failure::Api(error)) => return Err(error),
+            }
+        }
+        _ => {
+            // Without a key ring the tool is refused before it writes.
+            let tool = toolbox::Tool::of_extension(declared.clone());
+            let (events, reply) =
+                executor::run_unlogged(&mut tx, &ws, &caller.session, &tool, &args).await?;
+            if !reply.error && declared.encrypted() {
+                let summary = format!(
+                    "{}: {} (end-to-end encrypted record)",
+                    declared.install.name,
+                    declared.tool_name().replace('_', " ")
+                );
+                let id = args
+                    .get("id")
+                    .filter(|id| !id.is_null())
+                    .or_else(|| reply.structured.as_ref().and_then(|s| s.get("id")))
+                    .cloned();
+                let arguments = match id {
+                    Some(id) => json!({ "id": id }),
+                    None => json!({}),
+                };
+                record(
+                    &mut tx,
+                    caller,
+                    &declared.name,
+                    arguments,
+                    &summary,
+                    "applied",
+                )
+                .await?;
+            }
+            (events, reply)
+        }
+    };
+    tx.commit().await?;
+    events.send(pool);
+    Ok(reply)
 }
 
 /// `McpWorkspace#call`: a read runs now; a write goes through
@@ -721,8 +887,13 @@ async fn call(
         && sealed::current_version(&mut tx, ws.account_id, collection)
             .await?
             .is_some();
+    let key_ring = caller.session.token_secret().is_some();
+    let tool = toolbox::workspace_tool(&mut tx, ws.account_id, name, key_ring)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let (events, reply) = if sealed {
-        let (events, reply) = executor::run_unlogged(&mut tx, &ws, name, &args).await?;
+        let (events, reply) =
+            executor::run_unlogged(&mut tx, &ws, &caller.session, &tool, &args).await?;
         if !reply.error {
             let id = args
                 .get("id")
@@ -738,9 +909,16 @@ async fn call(
         }
         (events, reply)
     } else {
-        let tool = toolbox::workspace_tool(name).ok_or_else(ApiError::not_found)?;
         let args = tool.sent_args(&Value::Object(args));
-        let summary = toolbox::summary(&mut tx, &tool, &args, ws.account_id, ws.zone).await?;
+        let summary = toolbox::summary(
+            &mut tx,
+            &tool,
+            &args,
+            ws.account_id,
+            ws.zone,
+            Some(&caller.session),
+        )
+        .await?;
         let id = record(
             &mut tx,
             caller,
@@ -751,7 +929,7 @@ async fn call(
         )
         .await?;
         let action = actions::reload(&mut tx, id).await?;
-        match executor::apply_for_client(&mut tx, &action, &ws).await {
+        match executor::apply_for_client(&mut tx, &action, &ws, &caller.session).await {
             Ok((events, Some(reply))) => (events, reply),
             Ok((events, None)) => (events, workspace::failure("not found", Map::new())),
             // Dropping the transaction drops the proposed action too.

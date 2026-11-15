@@ -58,7 +58,7 @@ const RECORD: &str = "ExtensionRecord";
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_CIPHERTEXT_BYTES: usize = MAX_BYTES * 4 / 3 + 64;
 const MAX_PER_COLLECTION: i64 = 5000;
-const LIST_LIMIT: i64 = 500;
+pub(crate) const LIST_LIMIT: i64 = 500;
 /// `SealedRows::BATCH` and `MAX_STAMPS`.
 const BATCH: usize = 100;
 const MAX_STAMPS: i64 = 20_000;
@@ -88,7 +88,7 @@ impl Records {
     }
 
     /// The current key version when the request can seal data under it.
-    fn sealing_version(&self) -> Option<i32> {
+    pub(crate) fn sealing_version(&self) -> Option<i32> {
         let current = self.current_version();
         self.keys
             .as_ref()
@@ -362,7 +362,9 @@ pub(crate) async fn search(
     let order = "ORDER BY updated_at DESC, id DESC";
     if needle.is_none() && filter.is_none() {
         let rows = records
-            .scoped(&format!("SELECT {COLUMNS} {SCOPE} {order} OFFSET $4 LIMIT $5"))
+            .scoped(&format!(
+                "SELECT {COLUMNS} {SCOPE} {order} OFFSET $4 LIMIT $5"
+            ))
             .bind(offset)
             .bind(limit.min(MAX_PER_COLLECTION - offset))
             .fetch_all(&mut *conn)
