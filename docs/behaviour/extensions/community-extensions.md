@@ -4,7 +4,7 @@
 
 The repository ships three extensions in `community/`, listed in `community/index.json`: Word count 2.0.0, Recipes 2.0.0 and People 3.0.0. They are installed like any extension ([manage extensions](manage-extensions.md)) and are the examples the extension guide leans on. All three draw kit trees, not HTML.
 
-Only Word count works in the desktop app today. Recipes and People store records and call `records.*`, `calendar.*` and `tasks.create`, which the app does not answer yet, and the app has no tab for a view. Their behaviour below is what the tests in `crates/aquamarine-ext/tests/community.rs` check against a stand-in for the app.
+All three run in the desktop app. Recipes and People open as views from the sidebar and store their records on the server with their own tokens. Their detailed behaviour below is what the tests in `crates/aquamarine-ext/tests/community.rs` check against a stand-in for the app; `crates/aquamarine-app/tests/ui/extension_views.rs` drives both through the app.
 
 ## The simple case
 
@@ -115,7 +115,6 @@ The person is left on the form with their text, or on the record.
 
 ## Open questions and verification
 
-- Which release of the app answers `records.*`, `calendar.*` and `tasks.create`, and opens views: not decided.
 - Kept tests (`crates/aquamarine-ext/tests/community.rs`): `word_count_counts_the_open_note_and_every_note_on_request`, `word_count_keeps_to_the_word_count_in_a_compact_tile`, `recipes_saves_a_new_recipe_with_its_ingredients_parsed`, `recipes_adding_a_step_keeps_what_was_typed_and_combines_the_step_before`, `recipes_scales_servings_switches_to_the_table_and_deletes`, `recipes_list_filters_by_search_and_clears`, `people_saves_a_person_with_their_birthday_on_the_calendar_and_contacts`, `people_logs_a_hangout_splits_a_bill_and_deleting_keeps_what_others_share`.
 
 Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.

@@ -51,7 +51,7 @@ An extension that fails to load, or whose code throws while it starts, shows a "
 - **Enable:** the extension's widgets become available in the widget tray. An extension that asks for no scopes says "It asks for no access to your data."
 - **Disable:** the token is revoked, the extension stops and its widgets show "This widget's extension is not running."
 - **Uninstall:** the confirm "Uninstall <name>?" says "Its token is revoked and its settings on this device are removed." Its records stay on the server.
-- **Update:** the row shows "Update to X" when the index has a newer version. Pressing it installs that version, and the extension keeps running if the new version asks for no more scopes than the person allowed.
+- **Update:** the row shows "Update to X" when the index has a newer version. Pressing it installs that version, and the extension keeps running if the new version asks for no more scopes than the person allowed. Such an update first registers the new version's collections and tools with the server, as Enable does; if the server refuses, the old version stays installed and the error shows.
 - **Held update:** a version that asks for more scopes is installed but does not run. The row reads "This version also asks to: <scopes>." and shows "Allow access". Pressing it confirms the scopes again, revokes the old token and mints a new one.
 - **Start:** enabled extensions start again when a workspace opens. An extension whose manifest asks for more than it was granted does not start.
 
@@ -63,7 +63,7 @@ An extension that fails to load, or whose code throws while it starts, shows a "
 | Custom index | No badge. | Emptying the address restores the server's. |
 | Workspace | Enabled state and tokens are per workspace on this device. | Switching loads that workspace's. |
 | Web app | The group is not shown. | No effect. |
-| Declares MCP tools | The tools register with the server when the extension is enabled. | No effect. |
+| Declares MCP tools | The tools register with the server when the extension is enabled or updated. | No effect. |
 
 ## Cancel and interrupt
 
@@ -120,6 +120,6 @@ The person is left with the extension in its last settled state: installed or no
 
 - Looks like a bug: sign-out does not revoke extension tokens, and Disable and Uninstall do not remove the extension's registration or tools from the server.
 - Whether the server serves `/extensions/index.json` and the community folders: Not confirmed. The code that answers them is not in the server yet.
-- Kept tests: in `crates/aquamarine-app/tests/ui/settings_extensions.rs`, `installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninstalls` and `an_update_asking_for_more_is_held_until_access_is_allowed`. In `crates/aquamarine-ext/tests/sandbox.rs`, `an_extension_that_allocates_without_end_fails_at_the_memory_limit_and_keeps_running`, `an_infinite_loop_is_interrupted_at_the_deadline` and `a_call_outside_the_manifests_scopes_is_refused_before_it_reaches_the_app`.
+- Kept tests: in `crates/aquamarine-app/tests/ui/settings_extensions.rs`, `installs_from_the_index_enables_with_a_scoped_token_then_disables_and_uninstalls` and `an_update_asking_for_more_is_held_until_access_is_allowed` and `an_update_within_the_granted_scopes_registers_the_new_version`. In `crates/aquamarine-ext/tests/sandbox.rs`, `an_extension_that_allocates_without_end_fails_at_the_memory_limit_and_keeps_running`, `an_infinite_loop_is_interrupted_at_the_deadline` and `a_call_outside_the_manifests_scopes_is_refused_before_it_reaches_the_app`.
 
 Verified against Aquamarine commit `90841c9a9cb3f28632056735bdaad637b158a943`.

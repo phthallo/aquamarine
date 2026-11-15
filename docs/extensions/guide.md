@@ -130,10 +130,10 @@ aquamarine.widgets.register({
 - `name` is the action id from the tree. `data` is the object of the form's
   fields for a form submit. For a button, a list row or an input outside a
   form, it is `{ value }`, and `value` is always a string.
-- The widget draws again after each action. The app does not show `toast`
-  or follow `go` from a widget yet.
-- An action may also return `{ go: "path" }` in a view, to show another
-  path.
+- The widget draws again after each action. The app shows `toast` as a
+  toast.
+- An action may also return `{ go: "path" }` to show that path in a view.
+  From a widget or command it opens the extension's first view.
 - Settings hold at most 64 KB of JSON. Use records for more data, or for
   data that MCP clients should reach.
 
@@ -161,8 +161,8 @@ ui.button({ label: "Clear", action: "clear" })
 ```
 
 If the widget has an `action` function, it receives every event, and the
-command with that id does not run unless you call your own code. The app
-does not list commands in the palette yet.
+command with that id does not run unless you call your own code. Every
+command is also a row in the palette, under its `name`.
 
 `workspace.open(route)` moves the person to a route, such as `today`. It
 works only while a command or an action runs, so an extension cannot move
@@ -193,8 +193,8 @@ against its JSON Schema and stores it encrypted:
 
 Raise `version` whenever `collections` or `tools` change. The app registers
 them with the server when the person enables the extension, or presses
-Allow access. Updating an extension does not register them again, so after
-an update that changes them, press Disable and then Enable.
+Allow access, and again when an update installs while the extension is
+enabled.
 
 The extension reads and writes its own records without any scope:
 
@@ -266,9 +266,9 @@ aquamarine.views.register({
 });
 ```
 
-`icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`. The
-app opens no views yet: it registers them but has no tab for them. Only
-widgets show in panes today. Test a view with a case in
+`icon` is one of `chef-hat`, `users`, `book`, `heart`, `star` or `box`. Each
+view gets a sidebar entry and a palette row, and opens at the route
+`ext/<extension>/<view>/<path>`. Test a view with a case in
 `community.rs`, as the recipes and people tests do.
 
 Use [`ui.tabs`](components.md#uitabs) to split a record's page into

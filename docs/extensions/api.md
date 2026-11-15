@@ -182,14 +182,13 @@ and 20 commands.
 | `aquamarine.commands.register` | `{ id, name, run }` | Adds a command. `run()` may return an action result. |
 | `aquamarine.events.on` | `name, handler` | Listens for an app notice. Returns a function that stops listening. |
 
-The desktop app shows widgets in panes today. It does not yet open views or
-list commands in the palette. A view's `render` and `action` are called
-only by code that hosts the extension, such as the tests in
-`crates/aquamarine-ext/tests/community.rs`. A command runs today when a
-widget's button sends an action named like it.
+The desktop app shows widgets in panes. Each view gets a sidebar entry and
+a palette row, and opens at the route `ext/<extension>/<view>/<path>`.
+Each command is a palette row, and also runs when a widget's button sends
+an action named like it.
 
-The app asks a widget to draw for the `medium` size, because panes do not
-report their size yet.
+`size` is the size class of the widget's tile or the view's screen area:
+`compact` below 420 px wide, `medium` below 640 px, else `full`.
 
 ### Trees and events
 
@@ -220,8 +219,8 @@ for a form submit, and `{ value }` for anything else, where `value` is
 always a string. The table of values per node is in the kit reference.
 
 An action or command may return `{ go, toast }`. `go` is a path of the
-view to show. `toast` is text for the status line, or `{ text }`. The app
-reads neither from a widget's action yet, so nothing shows them.
+view to show: the view that sent the action, or the extension's first view
+for a widget or command. `toast` is text for a toast, or `{ text }`.
 
 An action or command that returns nothing is fine. The tree is drawn
 again after every action.
@@ -235,7 +234,7 @@ again after every action.
 | `change` | The app redraws its extensions because synced data changed | none |
 | `view` | The active tab changed. Needs `read:workspace` | `{ route, pageId }` |
 
-The app sends `change`. It does not send `view` yet.
+The app sends `change`, and `view` on each navigation.
 
 ### Limits
 
