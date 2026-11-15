@@ -2,20 +2,19 @@
 //! web app shell, outside the API. Pages are compared by status, headers,
 //! the title, the `h1` and links, not by markup.
 //!
-//! The web app cases need the server started with
-//! `AQUAMARINE_WEB_CLIENT=slint` and a Slint build in `clients/web/dist`;
-//! `site/web-app` also needs the Slack client id of the integrations cases.
+//! The web app cases need a client build in `AQUAMARINE_WEB_DIST` (default
+//! `clients/app/dist`) whose index.html loads a script from `./assets/`, and
+//! the server in the test environment.
 use std::collections::HashMap;
 
-use aquamarine_contract::{Env, Outcome, Resp, Workspace};
+use aquamarine_contract::{Env, Outcome, Resp};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::integrations::{Jar, browse, redirects_to_path, start as start_oauth};
-use super::signin::{Browser, USER_AGENT, page, redirect_to, status};
+use super::signin::{Browser, page, redirect_to, status};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -238,85 +237,39 @@ fn start(env: &Env) -> Outcome {
     redirect_to(&new.get(&format!("/{account}/start"))?, "/profile/new")
 }
 
-/// The JSON the server puts in the page for the client. The build's page
-/// names the tag in a comment above it, so the last one is the server's.
+/// The tags the server puts first in the build's `<head>`: the base the
+/// build's relative asset paths resolve against, then the boot script.
+const BOOT_SCRIPT: &str = r#"<head><base href="/client/"><script nonce=""#;
+
+/// The server, token and workspace the boot script stores for the client.
 fn boot(resp: &Resp) -> Result<Value, String> {
-    serde_json::from_str(boot_text(resp)?)
+    let json = body(resp)
+        .split_once(BOOT_SCRIPT)
+        .and_then(|(_, rest)| rest.split_once("\n  var boot = "))
+        .and_then(|(_, rest)| rest.split_once(";\n"))
+        .map(|(json, _)| json)
+        .ok_or_else(|| format!("{}: no boot script", resp.path))?;
+    serde_json::from_str(json)
         .map_err(|e| format!("{}: the boot JSON does not parse: {e}", resp.path))
 }
 
-/// [`boot`] as the page carries it.
-fn boot_text(resp: &Resp) -> Result<&str, String> {
-    body(resp)
-        .rsplit_once(r#"<script type="application/json" id="boot">"#)
-        .and_then(|(_, rest)| rest.split_once("</script>"))
-        .map(|(json, _)| json)
-        .ok_or_else(|| format!("{}: no boot JSON", resp.path))
-}
-
-/// The flash of an OAuth callback that lands in the web app goes into the
-/// boot JSON, and the next load no longer has it.
-fn web_app_flash(ws: &Workspace) -> Outcome {
-    let mut jar = Jar::default();
-    let state = start_oauth(ws, &mut jar)?;
-    let declined = browse(
-        ws,
-        &mut jar,
-        &format!("/integrations/slack/callback?error=access_denied&state={state}"),
-    )?;
-    let app = format!("/{}/app", ws.account_id);
-    redirects_to_path(&declined, &app)?;
-    let bearer = format!("Bearer {}", ws.token);
-    let mut load = || -> Result<Resp, String> {
-        let cookies = jar.header();
-        let resp = ws.env.call_out(
-            "GET",
-            &app,
-            &[
-                ("User-Agent", USER_AGENT),
-                ("Accept", "text/html"),
-                ("Authorization", &bearer),
-                ("Cookie", &cookies),
-            ],
-            None,
-        )?;
-        jar.keep(&resp);
-        page(&resp)?;
-        Ok(resp)
-    };
-    let landed = load()?;
-    let flash = r#","flash":[{"kind":"alert","message":"Slack declined the connection."}]}"#;
-    if !boot_text(&landed)?.ends_with(flash) {
-        return Err(format!(
-            "{app}: the boot JSON should end with the callback's flash, {flash}"
-        ));
-    }
-    if boot(&load()?)?.get("flash").is_some() {
-        return Err(format!("{app}: a reload should not show the flash again"));
-    }
-    Ok(())
-}
-
-/// The web app's policy: its script nonce is the module script's and its
-/// style hashes are the page's `<style>` blocks.
+/// The web app's policy: the desktop app's with its relay script's hash,
+/// plus the boot script's nonce.
 fn web_app_policy(resp: &Resp) -> Outcome {
     let policy = resp
         .header("content-security-policy")
         .ok_or_else(|| format!("{}: no content security policy", resp.path))?;
     let nonce = body(resp)
-        .split_once(r#"<script type="module" nonce=""#)
+        .split_once(BOOT_SCRIPT)
         .and_then(|(_, rest)| rest.split_once('"'))
         .map(|(nonce, _)| nonce)
-        .ok_or_else(|| format!("{}: the module script has no nonce", resp.path))?;
-    let styles: String = body(resp)
-        .split("<style>")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("</style>"))
-        .map(|(css, _)| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(css))))
-        .collect();
+        .ok_or_else(|| format!("{}: the boot script has no nonce", resp.path))?;
+    let relay = include_str!("../../../../clients/app/src/extensions/relay.js");
+    let relay = STANDARD.encode(Sha256::digest(relay.trim()));
     let expected = format!(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; connect-src 'self'; \
-         img-src 'self' data: blob:; style-src 'self'{styles}; font-src 'self'; object-src 'none'; \
+        "default-src 'self'; script-src 'self' blob: 'sha256-{relay}' 'nonce-{nonce}'; worker-src blob:; \
+         connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
+         style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
          base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );
     if policy == expected {
@@ -357,12 +310,6 @@ fn web_app(env: &Env) -> Outcome {
     kim.bearer = Some(ws.token.clone());
     let first = kim.get(&app)?;
     page(&first)?;
-    if first.header("cache-control") != Some("no-store") {
-        return Err(format!(
-            "{app}: cache-control is {:?}",
-            first.header("cache-control")
-        ));
-    }
     web_app_policy(&first)?;
     let tokens = web_app_tokens(env, ws.identity_id)?;
     let [token] = tokens.as_slice() else {
@@ -422,57 +369,38 @@ fn web_app(env: &Env) -> Outcome {
     let (_, _, _, token) = env.identity("site", None)?;
     let mut new = Browser::new(env);
     new.bearer = Some(token);
-    redirect_to(&new.get(&app)?, "/profile/new")?;
-
-    web_app_flash(&ws)
+    redirect_to(&new.get(&app)?, "/profile/new")
 }
 
-/// `/app-assets`: the build's hashed files, as their brotli copy when the
-/// browser takes it, cached for a year.
+/// `/client`: the build's files, which the page's relative paths reach
+/// through its base, served as Rails' public file server sends them in the
+/// test environment.
 fn web_app_assets(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let mut kim = Browser::new(env);
     kim.bearer = Some(ws.token.clone());
     let shell = kim.get(&format!("/{}/app", ws.account_id))?;
     page(&shell)?;
-    let wasm = attrs(body(&shell), "href")
+    let script = attrs(body(&shell), "src")
         .into_iter()
-        .find(|href| href.starts_with("/app-assets/") && href.ends_with("/aquamarine_web_bg.wasm"))
-        .ok_or("the page preloads no wasm module")?
-        .to_string();
-    let dir = wasm.trim_end_matches("aquamarine_web_bg.wasm");
+        .find(|src| src.starts_with("./assets/") && src.ends_with(".js"))
+        .ok_or("the page loads no script from ./assets/")?;
+    let js = format!("/client/{}", script.trim_start_matches("./"));
 
-    let fetch = |path: &str, encoding: &str| {
-        env.call_out("GET", path, &[("Accept-Encoding", encoding)], None)
-    };
-    let served = |resp: &Resp, content_type: &str, encoding: Option<&str>| -> Outcome {
-        status(resp, 200)?;
-        let expected = [
-            ("content-type", Some(content_type)),
-            ("content-encoding", encoding),
-            ("cache-control", Some("public, max-age=31556952, immutable")),
-            ("vary", Some("accept-encoding")),
-        ];
-        for (name, value) in expected {
-            if resp.header(name) != value {
-                return Err(format!("{}: {name} is {:?}", resp.path, resp.header(name)));
-            }
+    let resp = env.call_out("GET", &js, &[], None)?;
+    status(&resp, 200)?;
+    let expected = [
+        ("content-type", Some("text/javascript")),
+        ("cache-control", Some("public, max-age=3600")),
+    ];
+    for (name, value) in expected {
+        if resp.header(name) != value {
+            return Err(format!("{js}: {name} is {:?}", resp.header(name)));
         }
-        let length = resp.header("content-length").and_then(|l| l.parse().ok());
-        if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
-            return Err(format!("{}: no length or last-modified", resp.path));
-        }
-        Ok(())
-    };
-    served(&fetch(&wasm, "br, gzip")?, "application/wasm", Some("br"))?;
-    let js = format!("{dir}aquamarine_web.js");
-    served(
-        &fetch(&js, "gzip, deflate, br")?,
-        "text/javascript",
-        Some("br"),
-    )?;
-    let font = format!("{dir}inter-italic-latin.ttf");
-    served(&fetch(&font, "identity")?, "font/ttf", None)?;
-    status(&fetch(&format!("{dir}missing.wasm"), "br")?, 404)?;
-    status(&fetch("/app-assets/missing", "")?, 404)
+    }
+    let length = resp.header("content-length").and_then(|l| l.parse().ok());
+    if length != Some(resp.bytes.len()) || resp.header("last-modified").is_none() {
+        return Err(format!("{js}: no length or last-modified"));
+    }
+    status(&env.call_out("GET", "/client/assets/missing.js", &[], None)?, 404)
 }

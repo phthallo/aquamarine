@@ -101,7 +101,6 @@ jobs:
       DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
       CONTRACT_DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
       AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS: "true"
-      AQUAMARINE_WEB_CLIENT: slint
       # Not secrets: the values the integrations cases sign and compare with
       # (crates/aquamarine-contract/tests/cases/integrations.rs).
       AQUAMARINE_SLACK_CLIENT_ID: contract-slack-id
@@ -115,25 +114,18 @@ jobs:
       - name: Set up Rust
         uses: ./.github/actions/rust
         with:
-          packages: brotli
           cache-key: contract
 
-      # Per-change CI does not build the wasm app. The site/web-app cases test
-      # how the server serves a build, so it gets one laid out the way
-      # script/web-build.sh writes it, with placeholder wasm and JS.
-      - name: Stage a stand-in web build
+      # Per-change CI does not build the client. The site/web-app cases test
+      # how the server serves a build, so it gets one laid out the way Vite
+      # writes clients/app/dist, with a placeholder script.
+      - name: Stage a stand-in client build
         run: |
-          assets=clients/web/dist/app-assets/0000000000000000
-          mkdir -p "$assets"
-          printf '\0asm\1\0\0\0' >"$assets/aquamarine_web_bg.wasm"
-          echo 'export default async function init() {}' >"$assets/aquamarine_web.js"
-          cp clients/web/fonts/geist-mono-latin.ttf clients/web/fonts/inter-italic-latin.ttf "$assets/"
-          for file in "$assets"/*; do
-            gzip -9 -k -f "$file"
-            brotli -q 11 -k -f "$file"
-          done
-          sed -e 's|@EMOJI_FONT@||' -e 's|@ASSETS@|/app-assets/0000000000000000|g' \
-            clients/web/index.html >clients/web/dist/index.html
+          mkdir -p clients/app/dist/assets
+          echo 'export {};' >clients/app/dist/assets/index-00000000.js
+          printf '%s\n' '<!doctype html>' '<html lang="en">' '  <head>' \
+            '    <script type="module" crossorigin src="./assets/index-00000000.js"></script>' \
+            '  </head>' '  <body><div id="app"></div></body>' '</html>' >clients/app/dist/index.html
 
       # Fresh at-rest keys each run.
       - name: Generate encryption keys
@@ -159,7 +151,7 @@ jobs:
           AQUAMARINE_ENV: test
           AQUAMARINE_BIND: 127.0.0.1:3971
           AQUAMARINE_MAIL_DIR: ${{ runner.temp }}/mail/rust
-          AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/web/dist
+          AQUAMARINE_WEB_DIST: ${{ github.workspace }}/clients/app/dist
         run: |
           mkdir -p "$CONTRACT_MAIL_DIR"
           target/debug/aquamarine-server >"$RUNNER_TEMP/rust.log" 2>&1 &

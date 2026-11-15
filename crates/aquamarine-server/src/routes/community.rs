@@ -12,8 +12,8 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use super::web_app::{content_type, safe_path, send_file};
-use crate::{ApiError, AppState, site};
+use super::web_app::{content_type, public_cache_control, safe_path, send_file};
+use crate::{ApiError, AppState};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -27,16 +27,6 @@ fn dir() -> PathBuf {
         .into()
 }
 
-/// `config.public_file_server.headers` for the environment; development
-/// sets none unless `rails dev:cache` is on.
-fn cache_control() -> Option<&'static str> {
-    match site::environment().as_str() {
-        "production" => Some("public, max-age=31556952"),
-        "test" => Some("public, max-age=3600"),
-        _ => None,
-    }
-}
-
 /// `GET /extensions/*path`.
 async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
     let mut response = if safe_path(&path) {
@@ -46,7 +36,7 @@ async fn file(Path(path): Path<String>, headers: HeaderMap) -> Response {
     };
     let ok = response.status().is_success();
     let out = response.headers_mut();
-    if ok && let Some(cache) = cache_control() {
+    if ok && let Some(cache) = public_cache_control() {
         out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     }
     // rack-cors: `origins "*"`, GET and OPTIONS, no credentials.

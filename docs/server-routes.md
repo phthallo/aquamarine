@@ -933,17 +933,17 @@ Cases: `site/home`, `site/docs`, `site/start`, `site/web-app`,
 `site/web-app-assets`, `signin/return-to-the-web-app`. Pages are compared by
 status, the security headers and content security policy, the title, the
 `h1`, the current nav link and in-docs links resolving to an id, not by
-markup. The web app cases need both servers started with
-`AQUAMARINE_WEB_CLIENT=slint` and a Slint build in `clients/web/dist`.
+markup. The web app cases need a client build in `clients/app/dist` (or
+`AQUAMARINE_WEB_DIST`).
 
 - [x] GET /
 - [x] GET /docs
 - [x] GET /docs/:page (pages: api, mcp, publishing, self-hosting, extensions, extension-components, extension-api, sharing-extensions)
 - [x] GET /:account_id
 - [x] GET /:account_id/start
-- [x] GET /:account_id/app (web unit W10). Result: the Slint page with the boot JSON, a "Web app" device token made once per identity, the nonce policy and `no-store`.
-- [x] GET /:account_id/app/*path (W10). Result: the same page, for reloads and deep links.
-- [x] GET /app-assets/* (W10). Result: the build's hashed files, `.br` or `.gz` for wasm, JS and TTF when accepted, cached for a year.
+- [x] GET /:account_id/app. Result: the client build's index.html with `<base href="/client/">` and the nonce'd boot script, a "Web app" device token made once per identity, and `AppController`'s policy with the relay script's hash.
+- [x] GET /:account_id/app/*path. Result: the same page, for reloads and deep links.
+- [x] GET /client/*. Result: the client build's files, as Rails serves `public/client`, with per-environment `Cache-Control`.
 - [x] GET /extensions/* (case `extensions/community-index`). Result: the community extension index, manifests and main files from `community/`, with Rails' static types, `Last-Modified`, per-environment `Cache-Control` and `Access-Control-Allow-Origin: *`.
 
 `routes/community.rs` serves `/extensions/*` from `$AQUAMARINE_COMMUNITY_DIR`
@@ -964,13 +964,11 @@ the cookie; and an OAuth or MCP sign-in started with the "Web app" device
 token returns to `/:account_id/app/settings/integrations` or `/settings/ai`.
 
 `routes/web_app.rs` holds the page and the asset files. The page is read per
-request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/web/dist`,
-relative to the working directory) and served only when
-`AQUAMARINE_WEB_CLIENT=slint`; otherwise the route is this server's 404, as
-the Solid client is not ported. A missing build, or one with no module
-script, answers 503. The page's boot JSON carries the flash a callback
-redirected with as `"flash":[{"kind":…,"message":…}]` and uses it up, as
-`AppController` does; without one the key is left out.
+request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/app/dist`,
+relative to the working directory); a missing build answers 503. The boot
+script is `AppController#bootstrap` byte for byte, and the page leaves the
+flash in the session, as `AppController` does. The relay script's hash is
+taken from `clients/app/src/extensions/relay.js` at compile time.
 
 `routes/home.rs` holds the site layout (`SiteController`'s nonce policy,
 header and theme script), the home page and the start redirects; the home
@@ -998,11 +996,10 @@ Differences from Rails:
 - An account id with a format suffix, such as `/<id>.json`, is looked up as
   given and redirects to `/accounts`; Rails reads the suffix as the format.
   `/<id>/app.json` is this server's 404.
-- The web app page always carries the `csrf-token` meta tag; Rails' test
-  environment leaves it out.
-- `/app-assets` answers no range requests, and a path with an empty, `.` or
-  `..` segment is this server's 404; Rails passes those on to the routes.
-  An `If-Modified-Since` equal to the file's time answers 304, as in Rails.
+- `/client` answers no range requests, does not serve a directory's
+  `index.html`, and a path with an empty, `.` or `..` segment is this
+  server's 404; Rails passes those on to the routes. An `If-Modified-Since`
+  equal to the file's time answers 304, as in Rails.
 
 ### Unit 23: Published pages and custom domains (out of API)
 

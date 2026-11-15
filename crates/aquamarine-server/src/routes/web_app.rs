@@ -1,9 +1,9 @@
-//! The Slint web app (`AppController` with `AQUAMARINE_WEB_CLIENT=slint`):
-//! `/:account_id/app` and its deep links serve the build's index.html with a
-//! "Web app" device token in it, and `/app-assets` serves the build's hashed
-//! files (config/initializers/web_client.rb). The build is read from
-//! `AQUAMARINE_WEB_DIST` (default `clients/web/dist`) on each request, so the
-//! client can be rebuilt without restarting the server.
+//! The web app (`AppController`): `/:account_id/app` and its deep links
+//! serve the client build's index.html with a "Web app" device token in a
+//! boot script, and `/client/*` serves the build's files (Rails'
+//! `public/client` links to it). The build is read from `AQUAMARINE_WEB_DIST`
+//! (default `clients/app/dist`) on each request, so the client can be
+//! rebuilt without restarting the server.
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
@@ -16,7 +16,6 @@ use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, Utc};
-use regex::Regex;
 use sha2::{Digest, Sha256};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
@@ -24,31 +23,29 @@ use uuid::Uuid;
 use super::home::nonce;
 use super::integrations::member;
 use crate::browser::{Browser, html, redirect};
-use crate::{ApiError, AppState, auth, time, token};
+use crate::{ApiError, AppState, auth, site, time, token};
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/{account_id}/app", get(show))
         .route("/{account_id}/app/{*rest}", get(show_route))
-        .route("/app-assets/{*path}", get(asset))
+        .route("/client/{*path}", get(asset))
         .method_not_allowed_fallback(super::not_found)
 }
 
-/// The tag the build's page starts its module script with; the boot JSON
-/// goes in front of it and the script gets the nonce.
-const MODULE_SCRIPT: &str = r#"<script type="module">"#;
-/// `1.year.to_i`, as the Rails middleware sends it.
-const ASSET_CACHE: &str = "public, max-age=31556952, immutable";
-
-/// Whether `/:account_id/app` serves the Slint build (`Aquamarine.web_client`).
-/// The Solid build is not ported, so without it the route is not found.
-fn slint() -> bool {
-    std::env::var("AQUAMARINE_WEB_CLIENT").is_ok_and(|v| v == "slint")
-}
+/// `RELAY_HASH`: the script of the hidden frame extension workers start
+/// from (clients/app/src/extensions/sandbox.ts), allowed by hash.
+static RELAY_HASH: LazyLock<String> = LazyLock::new(|| {
+    let relay = include_str!("../../../../clients/app/src/extensions/relay.js");
+    format!(
+        "'sha256-{}'",
+        STANDARD.encode(Sha256::digest(relay.trim().as_bytes()))
+    )
+});
 
 fn dist() -> PathBuf {
     std::env::var("AQUAMARINE_WEB_DIST")
-        .unwrap_or_else(|_| "clients/web/dist".into())
+        .unwrap_or_else(|_| "clients/app/dist".into())
         .into()
 }
 
@@ -68,9 +65,6 @@ async fn show_route(
 }
 
 async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
-    if !slint() {
-        return ApiError::not_found().into_response();
-    }
     let r: Result<Response, ApiError> = async {
         let Some(identity) = b.signed_in.as_ref().map(|s| s.identity_id) else {
             return Ok(b.request_authentication());
@@ -88,55 +82,55 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
                 return Ok(redirect("/accounts"));
             }
         };
-        let page = std::fs::read_to_string(dist().join("index.html")).ok();
-        let Some(page) = page.filter(|p| p.contains(MODULE_SCRIPT)) else {
-            return Ok((
+        let Ok(page) = std::fs::read_to_string(dist().join("index.html")) else {
+            let mut response = (
                 StatusCode::SERVICE_UNAVAILABLE,
                 [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                "The web app is not built. Run script/web-build.sh.",
+                "The client is not built. Run pnpm build in clients/app.",
             )
-                .into_response());
+                .into_response();
+            set_policy(&mut response, None);
+            return Ok(response);
         };
         let token = web_app_token(&state, &b, identity).await?;
-        let flashes: Vec<serde_json::Value> = b
-            .take_flashes()
-            .into_iter()
-            .map(|(kind, message)| serde_json::json!({ "kind": kind, "message": message }))
-            .collect();
-        let flash = if flashes.is_empty() {
-            String::new()
-        } else {
-            format!(r#","flash":{}"#, serde_json::Value::Array(flashes))
-        };
         let boot = format!(
-            r#"{{"server":{},"token":{},"account":{}{flash}}}"#,
+            r#"{{"server":{},"token":{},"account":{}}}"#,
             serde_json::Value::String(b.base_url()),
             serde_json::Value::String(token),
             serde_json::Value::String(account.to_string()),
         );
         let nonce = nonce();
-        let csrf = format!(
-            "<meta name=\"csrf-param\" content=\"authenticity_token\" />\n<meta name=\"csrf-token\" content=\"{}\" />",
-            b.csrf_token()
+        let head = format!(
+            "<head><base href=\"/client/\"><script nonce=\"{nonce}\">\n//<![CDATA[\n{}\n//]]>\n</script>",
+            bootstrap(&json_escape(&boot))
         );
-        let body = page.replacen("<head>", &format!("<head>{csrf}"), 1).replacen(
-            MODULE_SCRIPT,
-            &format!(
-                "<script type=\"application/json\" id=\"boot\">{}</script>\n<script type=\"module\" nonce=\"{nonce}\">",
-                json_escape(&boot)
-            ),
-            1,
-        );
-        let mut response = html(body);
-        let headers = response.headers_mut();
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        if let Ok(value) = HeaderValue::from_str(&policy(&page, &nonce)) {
-            headers.insert(header::CONTENT_SECURITY_POLICY, value);
-        }
+        let mut response = html(page.replacen("<head>", &head, 1));
+        set_policy(&mut response, Some(&nonce));
         Ok(response)
     }
     .await;
     b.finish(r)
+}
+
+/// `bootstrap`: keeps the cached snapshot when the same person reopens the
+/// same workspace; anything else starts the client fresh.
+fn bootstrap(boot: &str) -> String {
+    format!(
+        r#"(function () {{
+  var boot = {boot};
+  var ls = window.localStorage;
+  if (ls.getItem("server") !== boot.server || ls.getItem("token") !== boot.token) ls.clear();
+  ls.setItem("server", boot.server);
+  ls.setItem("token", boot.token);
+  ls.setItem("needs_profile", "false");
+  if (ls.getItem("account") !== boot.account) {{
+    ls.removeItem("snapshot");
+    ls.setItem("cursor", "0");
+    ls.setItem("account", boot.account);
+  }}
+}})();
+"#
+    )
 }
 
 /// `identity.sessions.devices.find_or_create_by!(name: "Web app")`.
@@ -167,8 +161,7 @@ async fn web_app_token(state: &AppState, b: &Browser, identity: Uuid) -> Result<
     Ok(token)
 }
 
-/// `ERB::Util.json_escape`, over JSON whose strings ActiveSupport already
-/// wrote with `<`, `>` and `&` escaped.
+/// The escaping ActiveSupport's `to_json` applies inside strings.
 fn json_escape(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
@@ -184,21 +177,34 @@ fn json_escape(json: &str) -> String {
     out
 }
 
-/// The page's policy: wasm compiles, only this server is reached, and the
-/// page's own `<style>` blocks are allowed by hash so a style nonce does not
-/// turn off the canvas's CSSOM writes.
-fn policy(page: &str, nonce: &str) -> String {
-    static STYLE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)<style>(.*?)</style>").expect("a valid pattern"));
-    let styles: String = STYLE
-        .captures_iter(page)
-        .map(|c| format!(" 'sha256-{}'", STANDARD.encode(Sha256::digest(&c[1]))))
-        .collect();
-    format!(
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; connect-src 'self'; \
-         img-src 'self' data: blob:; style-src 'self'{styles}; font-src 'self'; object-src 'none'; \
-         base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-    )
+/// `AppController`'s policy: the desktop app's (tauri.conf.json), except
+/// that the web app only talks to its own server and an extension index
+/// over https, and allows inline styles for the custom CSS preference. The
+/// script nonce is added only when the page used one, as Rails does.
+fn set_policy(response: &mut Response, nonce: Option<&str>) {
+    let nonce = nonce.map_or_else(String::new, |n| format!(" 'nonce-{n}'"));
+    let policy = format!(
+        "default-src 'self'; script-src 'self' blob: {}{nonce}; worker-src blob:; \
+         connect-src 'self' https:; img-src 'self' data: blob: http: https:; \
+         style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; \
+         base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+        *RELAY_HASH
+    );
+    if let Ok(value) = HeaderValue::from_str(&policy) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+}
+
+/// `config.public_file_server.headers` for the environment; development
+/// sets none unless `rails dev:cache` is on.
+pub(super) fn public_cache_control() -> Option<&'static str> {
+    match site::environment().as_str() {
+        "production" => Some("public, max-age=31556952"),
+        "test" => Some("public, max-age=3600"),
+        _ => None,
+    }
 }
 
 /// `Rack::Mime.mime_type` for the files a build holds; anything else is
@@ -222,12 +228,12 @@ pub(super) fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// The types that have `.br` and `.gz` copies next to them.
+/// `ActionDispatch::FileHandler`'s default compressible types, which it
+/// looks for `.br` and `.gz` copies of.
 fn compressible(content_type: &str) -> bool {
-    matches!(
-        content_type,
-        "application/wasm" | "text/javascript" | "font/ttf"
-    )
+    content_type.starts_with("text/")
+        || content_type == "application/javascript"
+        || content_type == "image/svg+xml"
 }
 
 /// Whether `Accept-Encoding` names `encoding`, by word as Rails matches it.
@@ -242,13 +248,14 @@ fn accepts(headers: &HeaderMap, encoding: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case(encoding))
 }
 
-/// `GET /app-assets/*path`: a file of the build, as its `.br` or `.gz` copy
-/// when the browser takes one.
+/// `GET /client/*path`: a file of the build, as Rails' static file server
+/// sends `public/client`, with a `.br` or `.gz` copy when there is one and
+/// the browser takes it.
 async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
     if !safe_path(&path) {
         return ApiError::not_found().into_response();
     }
-    let file = dist().join("app-assets").join(&path);
+    let file = dist().join(&path);
     let content_type = content_type(&path);
     let mut vary = false;
     let mut chosen = None;
@@ -272,7 +279,9 @@ async fn asset(Path(path): Path<String>, headers: HeaderMap) -> Response {
         return response;
     }
     let out = response.headers_mut();
-    out.insert(header::CACHE_CONTROL, HeaderValue::from_static(ASSET_CACHE));
+    if let Some(cache) = public_cache_control() {
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    }
     if vary {
         out.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }

@@ -48,7 +48,6 @@ Required in production:
 | `AQUAMARINE_SMTP_PORT` | Default 587. |
 | `AQUAMARINE_SMTP_USER` | Optional. When set, the server logs in with PLAIN auth. |
 | `AQUAMARINE_SMTP_PASSWORD` | Used only when the user is set. |
-| `AQUAMARINE_WEB_CLIENT` | Set to `slint` at the switch (step 3). The image sets it. |
 
 A wrong `SECRET_KEY_BASE` logs everyone out. A wrong encryption key or salt
 is worse: the server cannot read any encrypted column, such as extension
@@ -63,7 +62,7 @@ Optional, with the default when unset:
 | `AQUAMARINE_LOG` | One log level for all targets. Default `info`. |
 | `AQUAMARINE_SCHEME`, `AQUAMARINE_PORT` | Public origin (`site.rs`). In production the defaults are `https` and no port. |
 | `AQUAMARINE_MAIL_FROM` | The From address. Default `Aquamarine <no-reply@AQUAMARINE_HOST>`. |
-| `AQUAMARINE_WEB_DIST` | Where the Slint web build is read from. Default `clients/web/dist`, relative to the working directory. The image sets `/app/clients/web/dist`. |
+| `AQUAMARINE_WEB_DIST` | Where the client build (`/:account/app` and `/client/*`) is read from. Default `clients/app/dist`, relative to the working directory. The image sets `/app/clients/app/dist`. |
 | `AQUAMARINE_COMMUNITY_DIR` | Source of `/extensions/*`. Default `community`. The image sets `/app/community`. |
 | `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS` | Lets webhooks and AI provider URLs reach private addresses. Unset means off in production. |
 | `AQUAMARINE_<PROVIDER>_CLIENT_ID`, `_CLIENT_SECRET`, `_SIGNING_SECRET` | Slack, Google Calendar and Todoist OAuth (`routes/connections.rs`). Names are in `.env.example`. |
@@ -86,7 +85,7 @@ Variables the Rust server does not read:
 The server reads these relative to its working directory unless the variable
 above moves them:
 
-- `clients/web/dist`, built with `script/web-build.sh`.
+- `clients/app/dist`, built with `pnpm build` in `clients/app`.
 - `community/`.
 
 The server renders published pages itself and does not read
@@ -175,8 +174,8 @@ Solid Queue are not run by the Rust server.
 1. Stop Rails (Puma and Thruster).
 2. Stop the Solid Queue worker (`bin/jobs`, or the Puma plugin if
    `SOLID_QUEUE_IN_PUMA` is set).
-3. Start `aquamarine-server` with the environment from step 1 and
-   `AQUAMARINE_WEB_CLIENT=slint`. There is no separate worker. The server
+3. Start `aquamarine-server` with the environment from step 1. There is no
+   separate worker. The server
    runs its job runner and recurring scheduler in the same process.
 4. Read the log. It should show `listening`. If step 2 left the migrations to
    the server, it should also show "schema exists; recorded the baseline
@@ -218,18 +217,16 @@ The owner does these by hand in the `aquamarine` app.
      its URL from them for the primary database `aquamarine_production`.
    - sqlx is built without TLS, so a `DATABASE_URL` must not require it.
      `sslmode=require` fails. Coolify's internal network connection is plain.
-   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_CLIENT`,
-     `AQUAMARINE_WEB_DIST` and `AQUAMARINE_COMMUNITY_DIR`. Leave them unset
-     in Coolify.
+   - The image sets `AQUAMARINE_BIND`, `AQUAMARINE_WEB_DIST` and
+     `AQUAMARINE_COMMUNITY_DIR`. Leave them unset in Coolify.
    - Keep the Rails-only variables for the rollback.
 6. Deploy, then run the checks in step 4.
 
 ## 4. Checks after the switch
 
 1. Sign in with the account you normally use.
-2. Open `/:account/app`. The Slint page should load. A 404 means
-   `AQUAMARINE_WEB_CLIENT` is not `slint`. A 503 means `clients/web/dist` is
-   missing or has no module script.
+2. Open `/:account/app`. The client should load. A 503 means
+   `AQUAMARINE_WEB_DIST` has no `index.html`.
 3. Load one published page. The server renders it itself, so a failure
    points at the server log.
 4. Send a test magic-link email: sign out and request an emailed sign-in

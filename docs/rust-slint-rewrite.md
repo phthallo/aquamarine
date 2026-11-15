@@ -1,5 +1,13 @@
 # Rust and Slint rewrite
 
+> **2026-11-15: Slint client stopped.** The Rust server
+> (`crates/aquamarine-server`) stays. The Tauri/SolidJS client in
+> `clients/app` stays as the client: one Vite build serves the desktop app
+> and the web app at `/:account_id/app`, now served by the Rust server and
+> its image. The Slint crates and `clients/web` stay in the tree but are not
+> built or served. The parity list in `docs/rewrite/parity-gaps.md` is
+> obsolete. The client sections below are kept as a record.
+
 Decided 2026-11-11. The SolidJS and Tauri client is replaced by a Slint
 client, and the Rails backend by a Rust backend (axum + sqlx). Both share a
 Rust crate, `aquamarine-core`. The client goes first, then the backend. The

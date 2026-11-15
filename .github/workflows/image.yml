@@ -7,10 +7,10 @@ on:
     # feat/rust-slint until it merges: Coolify runs its sha tag from the cutover on.
     branches: [ main, feat/rust-slint ]
     # A commit that only bumps the tag Coolify deploys builds nothing.
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'app/assets/stylesheets/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   # Pull requests build the image without pushing it.
   pull_request:
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/app/**', '!clients/app/src-tauri/**', 'app/assets/stylesheets/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   workflow_dispatch:
 
 concurrency:
@@ -21,51 +21,52 @@ permissions:
   contents: read
 
 jobs:
-  # The web app takes about 20 minutes to build, so it is cached by its
-  # inputs: every crate but the server's and the contract tests'.
+  # The client build (clients/app), served at /:account/app. It is cached by
+  # its inputs: the client without the Tauri shell, and the stylesheet it
+  # imports.
   web:
     name: Build the web app
     # feat/rust-slint's pushes already build the same commit.
     if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Restore the web build
+      - name: Restore the client build
         id: dist
         uses: actions/cache@v4
         with:
-          path: clients/web/dist
-          key: web-dist-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'script/web-build.sh', 'script/web-tools.sh', 'clients/web/**', 'crates/**', '!crates/aquamarine-server/**', '!crates/aquamarine-contract/**') }}
+          path: clients/app/dist
+          key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**', 'app/assets/stylesheets/**') }}
 
-      - name: Set up Rust
+      - name: Set up pnpm
         if: steps.dist.outputs.cache-hit != 'true'
-        uses: ./.github/actions/rust
+        uses: pnpm/action-setup@v4
         with:
-          packages: brotli fonts-noto-color-emoji
-          cache-key: web
-          free-disk: "true"
+          version: 10
 
-      - name: Download the wasm tools
+      - name: Set up Node
         if: steps.dist.outputs.cache-hit != 'true'
-        run: script/web-tools.sh "$RUNNER_TEMP/web-tools"
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: clients/app/pnpm-lock.yaml
 
-      # One job: the web profile's fat LTO peaks at about 6.4 GB in one rustc.
-      - name: Build the web app
+      - name: Build the client
         if: steps.dist.outputs.cache-hit != 'true'
-        env:
-          WEB_TOOLS: ${{ runner.temp }}/web-tools
-          CARGO_BUILD_JOBS: "1"
-          CARGO_INCREMENTAL: "0"
-        run: script/web-build.sh --locked
+        working-directory: clients/app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
 
-      - name: Upload the web build
+      - name: Upload the client build
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
-          path: clients/web/dist
+          path: clients/app/dist
           if-no-files-found: error
           retention-days: 1
 

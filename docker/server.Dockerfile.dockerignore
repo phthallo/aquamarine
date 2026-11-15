@@ -5,15 +5,15 @@
 !Cargo.lock
 !rust-toolchain.toml
 !crates
-!clients/web
+!clients/app
+!app/assets/stylesheets
 !community
 !docs/extensions
-!script/web-build.sh
-!script/web-tools.sh
 !ci-out
 
 **/target
 **/node_modules
-clients/web/dist
+clients/app/dist
+clients/app/src-tauri
 **/.claude
 **/*.mp4
