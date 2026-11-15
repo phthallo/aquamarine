@@ -18,7 +18,7 @@ use i_slint_core::model::{ModelChangeListener, ModelChangeListenerContainer};
 use serde_json::{Value, json};
 use slint::Model;
 
-const ACCOUNT: &str = "ade724a4-4b12-4f9e-84fe-51f130e55528";
+const ACCOUNT: &str = "00000000-0000-4000-8000-000000000003";
 
 /// Offline until `online`; then answers page creates and updates with the
 /// page as sent. Every request is logged.

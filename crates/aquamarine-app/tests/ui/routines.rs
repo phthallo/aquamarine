@@ -15,8 +15,8 @@ use slint::{ComponentHandle, LogicalPosition};
 
 use crate::common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
 
-const MORNING: &str = "e23dff87-a26d-46e0-8c34-d88169d079b4";
-const RUN: &str = "bf210d15-fa52-402e-93b4-974f5c5a9f46";
+const MORNING: &str = "00000000-0000-4000-8000-000000000034";
+const RUN: &str = "00000000-0000-4000-8000-000000000039";
 
 fn recorded(name: &str) -> Value {
     let path = format!(

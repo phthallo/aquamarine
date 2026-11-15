@@ -19,9 +19,9 @@ use slint::platform::WindowEvent;
 
 use crate::common::{FakeServer, TempDir, match_references, signed_in_with, wait_until};
 
-const PROVIDER: &str = "9cab6c06-8ffc-4209-8707-e30032135fde";
-const SERVER: &str = "212540ad-7e37-4cc1-bbb8-80e04a7c23a6";
-const CONVERSATION: &str = "5aab2e3f-1407-4a20-8056-94e7f5d21b5b";
+const PROVIDER: &str = "00000000-0000-4000-8000-000000000058";
+const SERVER: &str = "00000000-0000-4000-8000-000000000059";
+const CONVERSATION: &str = "00000000-0000-4000-8000-000000000065";
 
 /// Tall enough to show the whole AI tab.
 const DESKTOP_TALL: Viewport = Viewport {
@@ -276,7 +276,7 @@ fn adding_a_header_server_sends_its_header_and_connects_to_it() {
 
 #[test]
 fn signing_in_to_a_server_opens_the_browser_and_reads_the_servers_once_back() {
-    let sign_in = "/ai/servers/dfce5f6a-07a4-454c-aaa3-4bc5df963195/sign_in";
+    let sign_in = "/ai/servers/00000000-0000-4000-8000-000000000060/sign_in";
     let (_dir, server, app) = opened(
         "settings-ai-sign-in",
         vec![(

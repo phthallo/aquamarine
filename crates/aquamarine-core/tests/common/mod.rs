@@ -14,7 +14,7 @@ use aquamarine_core::store::{
 };
 use aquamarine_core::workspace_folder::{Folder, FolderError};
 
-pub const ACCOUNT: &str = "ade724a4-4b12-4f9e-84fe-51f130e55528";
+pub const ACCOUNT: &str = "00000000-0000-4000-8000-000000000003";
 
 /// The server cannot be reached: every write waits in the outbox.
 pub struct Offline;

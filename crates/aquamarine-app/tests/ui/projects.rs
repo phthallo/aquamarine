@@ -18,7 +18,7 @@ use crate::common::{
     signed_in_with, wait_until,
 };
 
-const GARDEN_TAG: &str = "7fe0f739-e85c-49c7-b4a2-2ae91e0c9464";
+const GARDEN_TAG: &str = "00000000-0000-4000-8000-000000000055";
 
 fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)

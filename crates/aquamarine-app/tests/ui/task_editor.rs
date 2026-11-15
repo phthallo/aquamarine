@@ -18,7 +18,7 @@ use crate::common::{
     wait_until,
 };
 
-const TASK: &str = "0544e2d8-8106-4d79-b2b2-9f117cf3e8ed";
+const TASK: &str = "00000000-0000-4000-8000-000000000017";
 
 /// Tall enough that the whole dialog is on screen: fields scrolled out of
 /// the dialog are not in the accessibility tree.

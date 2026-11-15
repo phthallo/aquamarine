@@ -14,10 +14,10 @@ use slint::{ComponentHandle, LogicalPosition};
 
 use crate::common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
 
-const GARDEN: &str = "/settings/tags/7fe0f739-e85c-49c7-b4a2-2ae91e0c9464";
-const FRIENDS: &str = "/settings/tags/0e1de0b6-66b9-4a36-b998-81c74b8f81de";
-const PRIVATE: &str = "/settings/tags/26d74586-2ceb-406c-87a7-e33e88ae44d5";
-const WEBHOOK: &str = "/settings/webhooks/95e50c73-b2b0-44da-8e58-e8bb94dddfb7";
+const GARDEN: &str = "/settings/tags/00000000-0000-4000-8000-000000000055";
+const FRIENDS: &str = "/settings/tags/00000000-0000-4000-8000-000000000088";
+const PRIVATE: &str = "/settings/tags/00000000-0000-4000-8000-000000000089";
+const WEBHOOK: &str = "/settings/webhooks/00000000-0000-4000-8000-000000000047";
 
 fn recorded(name: &str) -> Value {
     let path = format!(

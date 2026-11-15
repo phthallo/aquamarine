@@ -18,10 +18,10 @@ use crate::common::{
     FakeServer, TempDir, chord, key, match_references, press, signed_in_with, wait_until,
 };
 
-const RUN: &str = "13f84a6a-3a97-449d-923d-dbd1bd06d780";
-const CONVERSATION: &str = "5aab2e3f-1407-4a20-8056-94e7f5d21b5b";
-const WATER: &str = "039640e7-c523-402b-b400-0f45fa4601fe";
-const WEED: &str = "3a13a58a-9528-477a-8daa-d3aeefebcd5d";
+const RUN: &str = "00000000-0000-4000-8000-000000000066";
+const CONVERSATION: &str = "00000000-0000-4000-8000-000000000065";
+const WATER: &str = "00000000-0000-4000-8000-000000000061";
+const WEED: &str = "00000000-0000-4000-8000-000000000063";
 
 fn recorded(name: &str) -> Value {
     let path = format!(

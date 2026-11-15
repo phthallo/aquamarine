@@ -16,10 +16,10 @@ use slint::{ComponentHandle, LogicalPosition};
 
 use crate::common::{FakeServer, TempDir, key, match_references, page, signed_in_with, wait_until};
 
-const ANA: &str = "/settings/members/8c7f7af6-0abd-448f-ac20-39a65a6bb794";
-const ZOE: &str = "/settings/invitations/fbb0f1a3-d833-4db8-a07d-47fb412278ac";
-const BLUE_KEY: &str = "/settings/passkeys/8038e808-13ad-4df3-b626-2347d681ae6d";
-const LAPTOP: &str = "/settings/devices/64525edf-3826-4996-a905-b952de1d3b62";
+const ANA: &str = "/settings/members/00000000-0000-4000-8000-000000000049";
+const ZOE: &str = "/settings/invitations/00000000-0000-4000-8000-000000000053";
+const BLUE_KEY: &str = "/settings/passkeys/00000000-0000-4000-8000-000000000054";
+const LAPTOP: &str = "/settings/devices/00000000-0000-4000-8000-000000000009";
 
 /// Tall enough to show the Account tab down to the account key's "Start".
 const DESKTOP_TALL: Viewport = Viewport {

@@ -30,7 +30,7 @@ use serde_json::json;
 use slint::platform::{Key as SlintKey, WindowEvent};
 use slint::{ComponentHandle, Model};
 
-const ACCOUNT: &str = "ade724a4-4b12-4f9e-84fe-51f130e55528";
+const ACCOUNT: &str = "00000000-0000-4000-8000-000000000003";
 
 /// Never answers, so every write stays on this device.
 struct Offline;

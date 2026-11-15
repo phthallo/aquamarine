@@ -137,7 +137,7 @@ fn publishing_sends_the_note_and_shows_its_public_link() {
 
     button(window, "Publish");
     wait_until("the link", || {
-        window.global::<PublishState>().get_url() == "https://notes.test/p/ideas-haflew"
+        window.global::<PublishState>().get_url() == "https://notes.test/p/ideas-fake"
     });
     assert_eq!(calls(&server, Method::Put, PLAN).len(), 1);
     assert_eq!(
