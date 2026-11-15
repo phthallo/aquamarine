@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import { workspace } from "../src/screens/workspace";
@@ -48,6 +48,10 @@ async function setup(layout) {
 }
 
 describe("workspace", () => {
+  // Routine tabs import their screen lazily. A cold import can finish after
+  // the file's jsdom is torn down, where Solid's module setup needs `window`.
+  beforeAll(() => import("../src/screens/routines"));
+
   it("lays leaves out as nested splits and follows the open note", async () => {
     const { ws } = await setup({
       root: { type: "split", dir: "row", children: [leaf({ kind: "toc" }), { type: "split", dir: "col", children: [leaf({ kind: "counts" }), { type: "main" }, leaf({ kind: "recent" })], sizes: [1, 4, 1] }, leaf({ kind: "links" })], sizes: [1, 3, 1] }

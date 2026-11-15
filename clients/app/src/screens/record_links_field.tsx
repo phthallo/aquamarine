@@ -8,6 +8,7 @@ import type { Store } from "../store";
 import { recordSuggestions, type Suggestion } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { linkPill, linkedFrom, type Backlink, type Pill } from "../links";
+import { floatList } from "./float_list";
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 
@@ -53,7 +54,7 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
     if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, list.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
     else if (e.key === "Enter" && open() && list[active()]) { e.preventDefault(); pick(list[active()]); }
-    else if (e.key === "Escape" && open()) { e.stopPropagation(); setOpen(false); }
+    else if (e.key === "Escape" && open()) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
     else if (e.key === "Backspace" && !text() && props.value.length) props.onChange(props.value.slice(0, -1));
   }
   const label = (ref: string) => pills().get(ref)?.text ?? (pills().has(ref) ? "Unavailable" : "…");
@@ -77,7 +78,7 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
           id={props.id}
           ref={input}
           value={text()}
-          placeholder={props.value.length ? undefined : "Link people, notes, tasks or other records"}
+          placeholder={props.value.length ? undefined : "Link a record"}
           autocomplete="off"
           role="combobox"
           aria-expanded={open() && options().length > 0}
@@ -91,7 +92,7 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
         />
       </div>
       <Show when={open() && options().length > 0}>
-        <ul id={`${props.id}-list`} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+        <ul id={`${props.id}-list`} ref={floatList} role="listbox" onMouseDown={(e) => e.preventDefault()}>
           <For each={options()}>{(s, i) => (
             <li id={`${props.id}-opt-${i()}`} role="option" aria-selected={i() === active()} onMouseEnter={() => setActive(i())} onClick={() => pick(s)}>
               <Show when={iconNamed(s.icon)}>{(Icon) => <span class="ref-icon"><Dynamic component={Icon()} size={12} aria-hidden="true" /></span>}</Show>

@@ -28,8 +28,9 @@ export function Members(props: { store: Store }) {
     if (await attempt(() => api().removeMember(m.id))) setList({ ...list(), members: list().members.filter((x) => x.id !== m.id) });
   }
 
-  async function withdraw(id: string) {
-    if (await attempt(() => api().deleteInvitation(id))) setList({ ...list(), invitations: list().invitations.filter((x) => x.id !== id) });
+  async function withdraw(i: { id: string; email_address: string }) {
+    if (!(await confirm(`Withdraw the invite to ${i.email_address}?`, { body: "The link in their email stops working.", action: "Withdraw", danger: true }))) return;
+    if (await attempt(() => api().deleteInvitation(i.id))) setList({ ...list(), invitations: list().invitations.filter((x) => x.id !== i.id) });
   }
 
   return (
@@ -50,7 +51,7 @@ export function Members(props: { store: Store }) {
         <Row label={i.email_address} hint="Invited">
           <div class="row">
             <span class="chip">pending</span>
-            <Show when={manager()}><Button size="sm" variant="outline" onClick={() => withdraw(i.id)}>Withdraw</Button></Show>
+            <Show when={manager()}><Button size="sm" variant="outline" onClick={() => withdraw(i)}>Withdraw</Button></Show>
           </div>
         </Row>
       )}</For>

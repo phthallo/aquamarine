@@ -3,12 +3,35 @@ import solid from "vite-plugin-solid";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const src = fileURLToPath(new URL("./src/", import.meta.url));
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+
+// The Image workflow and the Dockerfile pass the commit; a checkout asks git.
+function gitCommit() {
+  if (process.env.AQUAMARINE_GIT_SHA) return process.env.AQUAMARINE_GIT_SHA;
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || "dev";
+  } catch {
+    return "dev";
+  }
+}
+const build = { version, commit: gitCommit().slice(0, 7), built_at: process.env.AQUAMARINE_BUILT_AT || new Date().toISOString() };
+
+// dist/version.json: the server's GET /version reports the build it serves.
+function versionFile(): Plugin {
+  return {
+    name: "version-file",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify(build) });
+    }
+  };
+}
 
 // bin/dev rebuilds without emptying dist, so the running app never loses its
 // files mid-build. Assets of the build before last are removed afterwards;
@@ -34,10 +57,14 @@ function removeStaleAssets(): Plugin {
 // The stylesheet and the task views come from the Rails app so the two
 // clients share them.
 export default defineConfig({
-  plugins: [solid(), tailwindcss(), removeStaleAssets()],
+  plugins: [solid(), tailwindcss(), removeStaleAssets(), versionFile()],
   clearScreen: false,
-  // Extensions compare their minAppVersion against this.
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  // Extensions compare their minAppVersion against __APP_VERSION__.
+  define: {
+    __APP_VERSION__: JSON.stringify(version),
+    __APP_COMMIT__: JSON.stringify(build.commit),
+    __APP_BUILT_AT__: JSON.stringify(build.built_at)
+  },
   // Relative asset paths let one build serve Tauri and the Rails /app route.
   base: "./",
   resolve: { alias: [{ find: /^~\//, replacement: src }] },
