@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "keys_share",
     "keys_key_token",
     "keys_forget",
+    "session_token_get",
+    "session_token_set",
 ];
 
 fn main() {

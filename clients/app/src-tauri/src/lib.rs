@@ -1,11 +1,12 @@
 // The app is the web frontend in a system webview. It talks to the
 // Aquamarine server over HTTPS directly, so the Rust side only opens the
 // window and the system browser, gives the local vault its folder, and
-// holds the keys for encrypted collections (the device key in the OS
-// keychain, the account and collection keys in this process).
+// holds the keys for encrypted collections (the device key and the session
+// token in the OS keychain, the account and collection keys in this process).
 mod device_key;
 mod keys;
 mod memory;
+mod session_token;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -38,7 +39,9 @@ pub fn run() {
             keys::keys_rekey,
             keys::keys_share,
             keys::keys_key_token,
-            keys::keys_forget
+            keys::keys_forget,
+            session_token::session_token_get,
+            session_token::session_token_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

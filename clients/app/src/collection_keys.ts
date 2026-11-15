@@ -203,6 +203,10 @@ export class CollectionKeys {
     }
   }
 
+  // Whether the encrypted collections are known yet; until then version()
+  // is null for every collection.
+  get loaded() { return this.installs != null; }
+
   version(extensionId: string, collection: string): number | null {
     return this.installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
   }
@@ -430,6 +434,11 @@ export function keysFor(owner: KeyOwner) {
     KEYCHAINS.set(owner, keys);
   }
   return keys;
+}
+
+// The owner's keys if anything has asked for them yet; none means none are loaded.
+export function loadedKeys(owner: object) {
+  return KEYCHAINS.get(owner);
 }
 
 export function forgetKeys(owner: object) {

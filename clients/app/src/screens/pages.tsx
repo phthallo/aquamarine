@@ -124,6 +124,9 @@ function PageEditor(props: PageViewProps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
   let dirty = false;
+  // The body the unsaved edit started from. A body from elsewhere that
+  // arrives while editing is not shown, so it must not become the base.
+  let base: { body: string | undefined } | null = null;
   // Whether this editor made the page, so leaving it blank throws it away.
   let created = false;
   const blank = () => !body().trim() && ["", "untitled"].includes(title().trim().toLowerCase());
@@ -157,12 +160,14 @@ function PageEditor(props: PageViewProps) {
     if (saving) { dirty = true; return; }
     if (!serverId() && blank()) { setState(""); return; }
     const attrs = { title: title().trim() || "Untitled", body: body() };
+    const started = base?.body;
+    base = null;
     setState("Saving");
     saving = attempt(async () => {
       const id = serverId();
       if (id) {
         // A note this device cannot decrypt can still be renamed.
-        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs);
+        await props.store.updatePage(id, page()?.locked ? { title: attrs.title } : attrs, { base: started });
       } else {
         const made = await props.store.createPage(attrs.title, attrs.body, props.parentId ?? null);
         created = true;
@@ -183,6 +188,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function changed() {
+    base ??= { body: page()?.body };
     setState("Editing");
     clearTimeout(timer);
     timer = setTimeout(save, 800);

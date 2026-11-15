@@ -785,6 +785,55 @@ describe("end-to-end encrypted note bodies", () => {
     await store.flush();
     expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("typed over");
   });
+
+  it("keeps note text sealed in the copy saved on this device, and opens it again after a reload", async () => {
+    const { server, store, id, pagesKey } = await encryptedPage("Lunch with Anna");
+    await store.loadPage(id);
+    server.state.down = true;
+    await store.updatePage(id, { body: "Dinner with Bob" });
+    await store.flush();
+    await store.snapshot();
+    expect(store.read("snapshot")).not.toMatch(/Lunch|Dinner|Diary/);
+
+    // Read back as a relaunch does. jsdom has no IndexedDB, so the device
+    // key lives only as long as this store's keys.
+    store.pages.clear();
+    store.restore();
+    expect(store.pages.get(id)).toMatchObject({ title: "", locked: true });
+    server.state.down = false;
+    await store.openSaved();
+    expect(store.pages.get(id)).toMatchObject({ title: "Diary", body: "Dinner with Bob" });
+    expect(store.pages.get(id)).not.toHaveProperty("locked");
+    await store.flush();
+    const sent = server.state.pages.find((p: { id: string }) => p.id === id)!;
+    expect(JSON.parse(await cc.decrypt(pagesKey, sent.ciphertext, cc.recordAad("a1", CORE, "pages", id, 1)))).toMatchObject({ body: "Dinner with Bob" });
+  });
+
+  it("leaves a note it fails to seal out of the saved copy and fetches it again after a reload", async () => {
+    const { store, id } = await encryptedPage("Lunch with Anna");
+    await store.loadPage(id);
+    const seal = vi.spyOn(keysFor(store), "seal").mockRejectedValue(new Error("cannot seal"));
+    await store.snapshot();
+    seal.mockRestore();
+    expect(store.read("snapshot")).toContain(id);
+    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+
+    store.pages.clear();
+    store.restore();
+    expect(store.pages.has(id)).toBe(false);
+    store.start();
+    await vi.waitFor(() => expect(store.pages.get(id)?.title).toBe("Diary"));
+    store.stop();
+  });
+
+  it("seals a copy this device saved before it sealed note text", async () => {
+    const { store, id } = await encryptedPage("Lunch with Anna");
+    store.write("snapshot", JSON.stringify({ pages: [{ id, title: "Diary", body: "Lunch with Anna", tags: [], links: [] }], outbox: [] }));
+    store.restore();
+    await store.openSaved();
+    expect(store.read("snapshot")).toContain(id);
+    expect(store.read("snapshot")).not.toMatch(/Lunch|Diary/);
+  });
 });
 
 describe("extension tabs", () => {

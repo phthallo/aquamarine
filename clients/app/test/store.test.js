@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { mockIPC, clearMocks } from "@tauri-apps/api/mocks";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 
@@ -115,6 +116,48 @@ describe("sign-in", () => {
     expect(store.signedIn).toBe(false);
     expect(store.read("snapshot")).toBeNull();
     expect(store.server).toBe("https://s");
+  });
+
+  it("in the web build, sign out also ends the browser session the app was opened from", async () => {
+    const meta = Object.assign(document.createElement("meta"), { name: "csrf-token", content: "fake-csrf" });
+    document.head.append(meta);
+    try {
+      const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+      await store.signOut();
+      const ends = server.state.requests.filter((r) => r.method === "DELETE" && r.path === "/session");
+      expect(ends.map((r) => [r.headers.Authorization, r.headers["X-CSRF-Token"]])).toEqual([["Bearer tok", undefined], [undefined, "fake-csrf"]]);
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it("in the desktop app, moves the session token into the system keychain and clears it there on sign out", async () => {
+    // Stands in for src-tauri/src/session_token.rs; other commands answer nothing.
+    let kept = null;
+    mockIPC((cmd, args) => {
+      if (cmd === "session_token_get") return kept;
+      if (cmd === "session_token_set") kept = args.token || null;
+      return null;
+    });
+    try {
+      const server = fakeServer();
+      const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
+      const store = await Store.open(storage, { fetch: server.fetch });
+      expect(kept).toBe("tok");
+      expect(storage.getItem("token")).toBeNull();
+      await store.sync();
+      expect(server.state.requests.at(-1).headers.Authorization).toBe("Bearer tok");
+
+      const again = await Store.open(storage, { fetch: server.fetch });
+      expect(again.signedIn).toBe(true);
+      again.stop();
+      store.stop();
+      await again.signOut();
+      expect(kept).toBeNull();
+      expect((await Store.open(storage, { fetch: server.fetch })).signedIn).toBe(false);
+    } finally {
+      clearMocks();
+    }
   });
 });
 
@@ -549,5 +592,39 @@ describe("outbox", () => {
     server.state.down = false;
     await store.flush();
     expect(server.state.pages.map((p) => [p.title, p.body]).sort()).toEqual([["Draft", "new"], ["Home", "two"]]);
+  });
+
+  it("makes no conflict copy when only the note's title or tags changed elsewhere", async () => {
+    const { store, server } = make({}, { server: "https://s", token: "tok", account: "a1" });
+    await store.refresh();
+    await store.loadPage("p1");
+    server.state.down = true;
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    Object.assign(server.state.pages.find((p) => p.id === "p1"), { title: "Renamed", updated_at: "2026-11-03T12:00:00Z" });
+    server.state.down = false;
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Renamed", "mine"]]);
+  });
+
+  it("makes one conflict copy when the edit's send fails after the copy was made", async () => {
+    const server = fakeServer();
+    let failSave = true;
+    const fetch = (url, init = {}) => {
+      if (failSave && init.method === "PATCH" && new URL(url).pathname.endsWith("/pages/p1")) {
+        failSave = false;
+        return Promise.reject(new TypeError("fetch failed"));
+      }
+      return server.fetch(url, init);
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    await store.loadPage("p1");
+    Object.assign(server.state.pages.find((p) => p.id === "p1"), { body: "theirs", updated_at: "2026-11-03T12:00:00Z" });
+    await store.updatePage("p1", { body: "mine" });
+    await store.flush();
+    expect(store.pending).toBe(1);
+    await store.flush();
+    expect(server.state.pages.map((p) => [p.title, p.body])).toEqual([["Home", "mine"], ["Home (conflict copy)", "theirs"]]);
   });
 });
