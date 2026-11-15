@@ -39,7 +39,7 @@ name=aquamarine_web
 
 for tool in "$wasm_bindgen" "$wasm_opt"; do
   if [ ! -x "$tool" ]; then
-    echo "web-build: $tool is missing (see docs/web-build-plan.md, unit W0)" >&2
+    echo "web-build: $tool is missing; run script/web-tools.sh" >&2
     exit 1
   fi
 done

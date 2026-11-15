@@ -7,23 +7,100 @@ on:
     # feat/rust-slint until it merges: Coolify runs its sha tag from the cutover on.
     branches: [ main, feat/rust-slint ]
     # A commit that only bumps the tag Coolify deploys builds nothing.
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   # Pull requests build the image without pushing it.
   pull_request:
-    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml' ]
+    paths: [ 'docker/**', '!docker/coolify.Dockerfile', 'crates/**', 'clients/web/**', 'script/**', 'community/**', 'Cargo.*', 'rust-toolchain.toml', '.github/workflows/image.yml', '.github/actions/rust/**' ]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  image:
-    name: Build and push the server image
+  # The web app takes about 20 minutes to build, so it is cached by its
+  # inputs: every crate but the server's and the contract tests'.
+  web:
+    name: Build the web app
     # feat/rust-slint's pushes already build the same commit.
     if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Restore the web build
+        id: dist
+        uses: actions/cache@v4
+        with:
+          path: clients/web/dist
+          key: web-dist-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'script/web-build.sh', 'script/web-tools.sh', 'clients/web/**', 'crates/**', '!crates/aquamarine-server/**', '!crates/aquamarine-contract/**') }}
+
+      - name: Set up Rust
+        if: steps.dist.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust
+        with:
+          packages: brotli fonts-noto-color-emoji
+          cache-key: web
+          free-disk: "true"
+
+      - name: Download the wasm tools
+        if: steps.dist.outputs.cache-hit != 'true'
+        run: script/web-tools.sh "$RUNNER_TEMP/web-tools"
+
+      # One job: the web profile's fat LTO peaks at about 6.4 GB in one rustc.
+      - name: Build the web app
+        if: steps.dist.outputs.cache-hit != 'true'
+        env:
+          WEB_TOOLS: ${{ runner.temp }}/web-tools
+          CARGO_BUILD_JOBS: "1"
+          CARGO_INCREMENTAL: "0"
+        run: script/web-build.sh --locked
+
+      - name: Upload the web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: clients/web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  server:
+    name: Build the server
+    if: github.event_name != 'pull_request' || github.head_ref != 'feat/rust-slint'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust
+        with:
+          cache-key: image-server
+
+      - name: Build the server
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo build --release --locked -p aquamarine-server --bin aquamarine-server
+
+      - name: Upload the server
+        uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: target/release/aquamarine-server
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: Build and push the server image
+    needs: [ web, server ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -33,9 +110,21 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      # The Rust and wasm builds need the space.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Download the web build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: ci-out/web-dist
+
+      - name: Download the server
+        uses: actions/download-artifact@v4
+        with:
+          name: server
+          path: ci-out
+
+      # Artifacts do not keep file modes.
+      - name: Make the server executable
+        run: chmod 755 ci-out/aquamarine-server
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -53,6 +142,7 @@ jobs:
         with:
           context: .
           file: docker/server.Dockerfile
+          build-args: BIN_SOURCE=prebuilt
           platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
           # A manual run from another branch pushes only its sha tag.

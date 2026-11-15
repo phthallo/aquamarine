@@ -5,6 +5,13 @@
 # (docs/rewrite/cutover.md). Built from the repo root:
 #   docker build -f docker/server.Dockerfile .
 # The context is filtered by docker/server.Dockerfile.dockerignore.
+#
+# The Image workflow builds the server and the web app outside Docker, where
+# its caches work better, and passes them in:
+#   docker build -f docker/server.Dockerfile --build-arg BIN_SOURCE=prebuilt .
+# with the binary at ci-out/aquamarine-server and the web app at
+# ci-out/web-dist. BuildKit then skips the build stages.
+ARG BIN_SOURCE=server
 
 # The toolchain from rust-toolchain.toml, with the wasm32 target. The wasm
 # tools below are x86_64 builds, so this image builds on x86_64 hosts only.
@@ -31,20 +38,8 @@ FROM toolchain AS deps
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y brotli fonts-noto-color-emoji && \
     rm -rf /var/lib/apt/lists /var/cache/apt/archives
-# wasm-bindgen must equal the crate in Cargo.lock. The sums are the published
-# SHA-256 of each release archive.
-WORKDIR /web-tools
-RUN curl -fsSLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz && \
-    curl -fsSLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz && \
-    printf '%s  %s\n' \
-      9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
-      2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 binaryen-version_133-x86_64-linux.tar.gz \
-      | sha256sum -c - && \
-    mkdir -p wasm-bindgen-0.2.130 binaryen-133 && \
-    tar -xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz -C wasm-bindgen-0.2.130 && \
-    tar -xzf binaryen-version_133-x86_64-linux.tar.gz -C binaryen-133 && \
-    rm ./*.tar.gz
-WORKDIR /src
+COPY script/web-tools.sh /tmp/
+RUN /tmp/web-tools.sh /web-tools
 ENV CARGO_INCREMENTAL=0
 COPY --from=planner /src/recipe.json recipe.json
 # One job: the web profile's fat LTO peaks at about 6.4 GB in one rustc,
@@ -81,6 +76,13 @@ RUN cargo build --release --locked -p aquamarine-server --bin aquamarine-server 
     install -D target/release/aquamarine-server /out/aquamarine-server && \
     rm -rf target
 
+# The same two outputs at the same paths, built by the Image workflow.
+FROM scratch AS prebuilt
+COPY ci-out/aquamarine-server /out/aquamarine-server
+COPY ci-out/web-dist /src/clients/web/dist
+
+FROM ${BIN_SOURCE} AS built
+
 FROM docker.io/library/debian:trixie-slim
 
 # curl is for the health check, Coolify's included.
@@ -92,8 +94,8 @@ RUN groupadd --system --gid 1000 aquamarine && \
     useradd aquamarine --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin
 
 WORKDIR /app
-COPY --from=server /out/aquamarine-server /usr/local/bin/aquamarine-server
-COPY --from=server /src/clients/web/dist clients/web/dist
+COPY --from=built /out/aquamarine-server /usr/local/bin/aquamarine-server
+COPY --from=built /src/clients/web/dist clients/web/dist
 COPY community community
 
 # Docker lets unprivileged users bind ports below 1024 inside the container
