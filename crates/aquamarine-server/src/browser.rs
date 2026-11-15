@@ -319,7 +319,7 @@ impl Browser {
     }
 
     /// The flash a rendered page shows and so uses up.
-    fn take_flashes(&mut self) -> Vec<(String, String)> {
+    pub fn take_flashes(&mut self) -> Vec<(String, String)> {
         let Some(flash) = self.data.remove("flash") else {
             return Vec::new();
         };

@@ -65,7 +65,11 @@ class AppController < ApplicationController
       return render plain: "The web app is not built. Run script/web-build.sh.", status: :service_unavailable
     end
     head_tags = helpers.csrf_meta_tags
-    boot_tag = %(<script type="application/json" id="boot">#{ERB::Util.json_escape(boot.to_json)}</script>)
+    data = boot
+    # Reading the flash uses it up, as a rendered page does.
+    messages = flash.filter_map { |kind, message| { kind: kind, message: message.to_s } if message.present? }
+    data[:flash] = messages if messages.any?
+    boot_tag = %(<script type="application/json" id="boot">#{ERB::Util.json_escape(data.to_json)}</script>)
     module_tag = %(<script type="module" nonce="#{content_security_policy_nonce}">)
     html = page.sub("<head>", "<head>#{head_tags}").sub(SLINT_MODULE_SCRIPT, "#{boot_tag}\n#{module_tag}")
     response.headers["Cache-Control"] = "no-store"

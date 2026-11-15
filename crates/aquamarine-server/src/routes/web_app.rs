@@ -99,8 +99,18 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
                 .into_response());
         };
         let token = web_app_token(&state, &b, identity).await?;
+        let flashes: Vec<serde_json::Value> = b
+            .take_flashes()
+            .into_iter()
+            .map(|(kind, message)| serde_json::json!({ "kind": kind, "message": message }))
+            .collect();
+        let flash = if flashes.is_empty() {
+            String::new()
+        } else {
+            format!(r#","flash":{}"#, serde_json::Value::Array(flashes))
+        };
         let boot = format!(
-            r#"{{"server":{},"token":{},"account":{}}}"#,
+            r#"{{"server":{},"token":{},"account":{}{flash}}}"#,
             serde_json::Value::String(b.base_url()),
             serde_json::Value::String(token),
             serde_json::Value::String(account.to_string()),

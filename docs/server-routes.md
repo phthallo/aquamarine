@@ -737,8 +737,11 @@ Differences from Rails:
 
 - The browser routes accept a plain bearer token or the signed
   `session_token` cookie, the token first, but a signed-out browser is not
-  sent to sign in and back: `return_to` is not stored. Flash messages are not set, and
-  `allow_browser` is not applied.
+  sent to sign in and back: `return_to` is not stored, and `allow_browser`
+  is not applied. The callback sets Rails' flash for a mismatched attempt,
+  a declined one, a connection and a provider that is not configured; when
+  the provider refuses the code or cannot be stored, it sets none, where
+  Rails shows the provider's error.
 - The pending OAuth attempt (state, PKCE verifier, workspace, user) lives in
   server memory behind an `aquamarine_oauth` cookie, for an hour, not in the
   Rails session. A restart drops attempts in flight. The callback also checks
@@ -963,7 +966,9 @@ request from `$AQUAMARINE_WEB_DIST/index.html` (default `clients/web/dist`,
 relative to the working directory) and served only when
 `AQUAMARINE_WEB_CLIENT=slint`; otherwise the route is this server's 404, as
 the Solid client is not ported. A missing build, or one with no module
-script, answers 503.
+script, answers 503. The page's boot JSON carries the flash a callback
+redirected with as `"flash":[{"kind":…,"message":…}]` and uses it up, as
+`AppController` does; without one the key is left out.
 
 `routes/home.rs` holds the site layout (`SiteController`'s nonce policy,
 header and theme script), the home page and the start redirects; the home

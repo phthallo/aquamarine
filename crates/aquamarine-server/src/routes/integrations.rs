@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use super::connections::{self, credentials};
 use crate::auth;
-use crate::browser::{cookie, redirect};
+use crate::browser::{Browser, cookie, redirect};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
 use crate::{ApiError, AppState, jobs, time};
@@ -220,6 +220,7 @@ async fn start(
 async fn callback(
     State(state): State<AppState>,
     Path(provider): Path<String>,
+    mut b: Browser,
     request: Request,
 ) -> Result<Response, ApiError> {
     let (parts, _) = request.into_parts();
@@ -228,9 +229,10 @@ async fn callback(
         Err(response) => return Ok(response),
     };
     let attempt = take(&parts);
-    let mut response = finish(&state, &parts, &provider, user, attempt).await?;
+    let response = finish(&state, &parts, &mut b, &provider, user, attempt).await;
+    let mut response = b.finish(response);
     if let Ok(value) = HeaderValue::from_str(&set_cookie("", Some(0))) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     Ok(response)
 }
@@ -238,20 +240,26 @@ async fn callback(
 async fn finish(
     state: &AppState,
     parts: &Parts,
+    b: &mut Browser,
     provider: &str,
     user: Uuid,
     attempt: Option<Pending>,
 ) -> Result<Response, ApiError> {
+    const MISMATCH: &str = "The connection attempt did not match. Try again.";
     let sent_state = query(parts, "state").unwrap_or_default();
     let attempt = match attempt {
         Some(a) if member(state, user, a.account_id).await? => a,
-        _ => return Ok(redirect("/accounts")),
+        _ => {
+            b.flash("alert", MISMATCH);
+            return Ok(redirect("/accounts"));
+        }
     };
     let matches = attempt.provider == provider
         && attempt.user_id == user
         && !attempt.state.is_empty()
         && auth::constant_time_eq(attempt.state.as_bytes(), sent_state.as_bytes());
     if !matches {
+        b.flash("alert", MISMATCH);
         return Ok(redirect("/accounts"));
     }
     let app = if attempt.web {
@@ -259,7 +267,9 @@ async fn finish(
     } else {
         app_path(attempt.account_id)
     };
+    let name = connections::provider(provider).map_or(provider, |p| p.name);
     if query(parts, "error").is_some_and(|e| !params::blank(&e)) {
+        b.flash("alert", &format!("{name} declined the connection."));
         return Ok(redirect(&app));
     }
     let code = query(parts, "code").unwrap_or_default();
@@ -277,8 +287,17 @@ async fn finish(
             if let Err(error) = queue::enqueue_now(&state.pool, job).await {
                 tracing::error!(%error, provider, "enqueueing the first sync");
             }
+            b.flash("notice", &format!("{name} connected."));
         }
-        Err(failure) => failure.log(provider),
+        Err(failure) => {
+            failure.log(provider);
+            if matches!(failure, oauth::Failure::NotConfigured) {
+                b.flash(
+                    "alert",
+                    &format!("{provider} is not configured on this server."),
+                );
+            }
+        }
     }
     Ok(redirect(&app))
 }

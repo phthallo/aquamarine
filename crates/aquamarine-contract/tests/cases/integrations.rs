@@ -139,7 +139,7 @@ pub(super) fn web_app_device<'e>(ws: &Workspace<'e>) -> Result<Workspace<'e>, St
 
 /// Starts connecting Slack: the path of the start URL the API answers,
 /// then the browser's redirect to Slack.
-fn start(ws: &Workspace, jar: &mut Jar) -> Result<String, String> {
+pub(super) fn start(ws: &Workspace, jar: &mut Jar) -> Result<String, String> {
     let created = ws.post("/settings/connections", json!({ "provider": "slack" }))?;
     if created.status == 422 {
         return Err(

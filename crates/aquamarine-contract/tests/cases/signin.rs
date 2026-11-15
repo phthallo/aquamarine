@@ -25,7 +25,8 @@ pub const CASES: &[Case] = &[
 ];
 
 /// A browser `allow_browser versions: :modern` lets through.
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+pub(super) const USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("x-frame-options", "SAMEORIGIN"),

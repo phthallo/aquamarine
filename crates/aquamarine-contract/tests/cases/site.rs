@@ -3,17 +3,19 @@
 //! the title, the `h1` and links, not by markup.
 //!
 //! The web app cases need the server started with
-//! `AQUAMARINE_WEB_CLIENT=slint` and a Slint build in `clients/web/dist`.
+//! `AQUAMARINE_WEB_CLIENT=slint` and a Slint build in `clients/web/dist`;
+//! `site/web-app` also needs the Slack client id of the integrations cases.
 use std::collections::HashMap;
 
-use aquamarine_contract::{Env, Outcome, Resp};
+use aquamarine_contract::{Env, Outcome, Resp, Workspace};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::signin::{Browser, page, redirect_to, status};
+use super::integrations::{Jar, browse, redirects_to_path, start as start_oauth};
+use super::signin::{Browser, USER_AGENT, page, redirect_to, status};
 use super::{Case, case};
 
 pub const CASES: &[Case] = &[
@@ -204,13 +206,60 @@ fn start(env: &Env) -> Outcome {
 /// The JSON the server puts in the page for the client. The build's page
 /// names the tag in a comment above it, so the last one is the server's.
 fn boot(resp: &Resp) -> Result<Value, String> {
-    let json = body(resp)
+    serde_json::from_str(boot_text(resp)?)
+        .map_err(|e| format!("{}: the boot JSON does not parse: {e}", resp.path))
+}
+
+/// [`boot`] as the page carries it.
+fn boot_text(resp: &Resp) -> Result<&str, String> {
+    body(resp)
         .rsplit_once(r#"<script type="application/json" id="boot">"#)
         .and_then(|(_, rest)| rest.split_once("</script>"))
         .map(|(json, _)| json)
-        .ok_or_else(|| format!("{}: no boot JSON", resp.path))?;
-    serde_json::from_str(json)
-        .map_err(|e| format!("{}: the boot JSON does not parse: {e}", resp.path))
+        .ok_or_else(|| format!("{}: no boot JSON", resp.path))
+}
+
+/// The flash of an OAuth callback that lands in the web app goes into the
+/// boot JSON, and the next load no longer has it.
+fn web_app_flash(ws: &Workspace) -> Outcome {
+    let mut jar = Jar::default();
+    let state = start_oauth(ws, &mut jar)?;
+    let declined = browse(
+        ws,
+        &mut jar,
+        &format!("/integrations/slack/callback?error=access_denied&state={state}"),
+    )?;
+    let app = format!("/{}/app", ws.account_id);
+    redirects_to_path(&declined, &app)?;
+    let bearer = format!("Bearer {}", ws.token);
+    let mut load = || -> Result<Resp, String> {
+        let cookies = jar.header();
+        let resp = ws.env.call_out(
+            "GET",
+            &app,
+            &[
+                ("User-Agent", USER_AGENT),
+                ("Accept", "text/html"),
+                ("Authorization", &bearer),
+                ("Cookie", &cookies),
+            ],
+            None,
+        )?;
+        jar.keep(&resp);
+        page(&resp)?;
+        Ok(resp)
+    };
+    let landed = load()?;
+    let flash = r#","flash":[{"kind":"alert","message":"Slack declined the connection."}]}"#;
+    if !boot_text(&landed)?.ends_with(flash) {
+        return Err(format!(
+            "{app}: the boot JSON should end with the callback's flash, {flash}"
+        ));
+    }
+    if boot(&load()?)?.get("flash").is_some() {
+        return Err(format!("{app}: a reload should not show the flash again"));
+    }
+    Ok(())
 }
 
 /// The web app's policy: its script nonce is the module script's and its
@@ -338,7 +387,9 @@ fn web_app(env: &Env) -> Outcome {
     let (_, _, _, token) = env.identity("site", None)?;
     let mut new = Browser::new(env);
     new.bearer = Some(token);
-    redirect_to(&new.get(&app)?, "/profile/new")
+    redirect_to(&new.get(&app)?, "/profile/new")?;
+
+    web_app_flash(&ws)
 }
 
 /// `/app-assets`: the build's hashed files, as their brotli copy when the

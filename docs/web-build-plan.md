@@ -348,6 +348,17 @@ build can be removed after W8 plus W11.
 Extensions on web stay off until the sandbox step defines its runtime
 trait; that step adds a Worker implementation for wasm.
 
+## Open items
+
+- [ ] Flash messages in the web app. OAuth and MCP callbacks redirect to
+      `/:account/app` or one of its settings pages with a flash ("Slack
+      connected.", "Slack declined the connection.", errors). Both servers
+      put it in the boot JSON as `"flash":[{"kind":…,"message":…}]`, with
+      `kind` `notice` or `alert`, and leave the key out when there is none;
+      loading the page uses it up (`site/web-app` checks this). Still to do
+      in `aquamarine-web` and the app: read `flash` and show each message as
+      a toast, an `alert` as an error.
+
 ## Riskiest unknown
 
 Whether an optimized `wasm32` build of `aquamarine-app` fits in rcheck's
