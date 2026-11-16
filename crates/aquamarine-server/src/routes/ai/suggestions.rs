@@ -1,0 +1,968 @@
+//! `POST /ai/suggestions`: new tasks, events, notes, people and links the
+//! user's model reads in note paragraphs. Nothing is stored; the app makes
+//! an accepted suggestion through the record's own create route. A cheap
+//! model first labels each paragraph, and only labelled ones go on to the
+//! user's model. Results are kept in memory by paragraph text, so an
+//! unchanged paragraph never reaches a model twice.
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::post;
+use axum::{Json, Router};
+use chrono::{NaiveDate, NaiveDateTime};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
+use super::{internal, require_ai_enabled};
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::routes::{captures, sealed};
+use crate::{ApiError, AppState, time};
+
+pub struct SuggestionsController;
+
+impl Controller for SuggestionsController {
+    const PATH: &'static str = "ai/suggestions";
+    const READ: Rule = Rule::Refused;
+    const WRITE: Rule = Rule::Refused;
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/ai/suggestions", post(create))
+}
+
+const MAX_PARAGRAPHS: usize = 8;
+const MAX_CHARS: usize = 2_000;
+const MIN_CONFIDENCE: f64 = 0.35;
+/// Requests that reach a model, per user.
+const RATE: u32 = 30;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// The labelling model for an Anthropic provider. Other providers label
+/// with their own model, since their cheapest one is not known.
+const CLASSIFIER_MODEL: &str = "claude-haiku-5-5";
+const CLASSIFY_TOKENS: u32 = 2_048;
+/// A paragraph goes on to stage two for each kind scored at least this.
+const FLAG_AT: f64 = 0.5;
+const EXTRACT_TOKENS: u32 = 4_096;
+const KINDS: [&str; 5] = ["task", "event", "note", "person", "link"];
+/// The model's flat field set; each kind keeps its own.
+const FIELDS: [&str; 7] = [
+    "title",
+    "due_on",
+    "scheduled_at",
+    "starts_at",
+    "ends_at",
+    "name",
+    "url",
+];
+const DATE_FIELDS: [&str; 4] = ["due_on", "scheduled_at", "starts_at", "ends_at"];
+const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+/// A kind's fields, and those it lists as blanks when empty.
+fn kind_fields(kind: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match kind {
+        "task" => (&["title", "due_on", "scheduled_at"], &["title", "due_on"]),
+        "event" => (&["title", "starts_at", "ends_at"], &["title", "starts_at"]),
+        "note" => (&["title"], &["title"]),
+        "person" => (&["name"], &["name"]),
+        _ => (&["title", "url"], &["url"]),
+    }
+}
+
+/// One validated suggestion, before it is matched to a request's
+/// paragraph id. Spans count UTF-16 code units, as JavaScript strings do.
+#[derive(Clone, Debug, PartialEq)]
+struct Found {
+    start: usize,
+    end: usize,
+    kind: &'static str,
+    fields: Map<String, Value>,
+    blanks: Vec<String>,
+    confidence: f64,
+}
+
+impl Found {
+    fn json(&self, paragraph: &str) -> Value {
+        json!({
+            "paragraph_id": paragraph,
+            "span": [self.start, self.end],
+            "kind": self.kind,
+            "fields": self.fields,
+            "blanks": self.blanks,
+            "confidence": self.confidence,
+            "label": label(self.kind, &self.fields, &self.blanks),
+        })
+    }
+}
+
+/// The plan shown at the end of the line, such as "task · due ___".
+fn label(kind: &str, fields: &Map<String, Value>, blanks: &[String]) -> String {
+    let (field, word) = match kind {
+        "task" => ("due_on", "due"),
+        "event" => ("starts_at", "at"),
+        "person" => ("name", "name"),
+        "link" => ("url", "url"),
+        _ => ("title", "title"),
+    };
+    match fields.get(field).and_then(Value::as_str) {
+        Some(value) if !blanks.iter().any(|b| b == field) => {
+            let value = value.replace('T', " ");
+            if matches!(kind, "person" | "note") {
+                format!("{kind} · {value}")
+            } else {
+                format!("{kind} · {word} {value}")
+            }
+        }
+        _ => format!("{kind} · {word} ___"),
+    }
+}
+
+type Key = [u8; 32];
+
+/// Suggestions by paragraph with when each was last used, in memory and
+/// bounded. A restart empties it.
+#[derive(Default)]
+pub struct Cache {
+    entries: Mutex<HashMap<Key, (Vec<Found>, u64)>>,
+    tick: AtomicU64,
+}
+
+impl Cache {
+    const LIMIT: usize = 4_096;
+
+    fn get(&self, key: &[u8; 32]) -> Option<Vec<Found>> {
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed);
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let (found, used) = entries.get_mut(key)?;
+        *used = tick;
+        Some(found.clone())
+    }
+
+    fn put(&self, key: [u8; 32], found: Vec<Found>) {
+        let tick = self.tick.fetch_add(1, Ordering::Relaxed);
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if entries.len() >= Self::LIMIT && !entries.contains_key(&key) {
+            // Drops the least recently used quarter at once, so a full cache
+            // sorts once per LIMIT / 4 inserts.
+            let mut ages: Vec<u64> = entries.values().map(|(_, used)| *used).collect();
+            ages.sort_unstable();
+            let cut = ages[Self::LIMIT / 4];
+            entries.retain(|_, (_, used)| *used >= cut);
+        }
+        entries.insert(key, (found, tick));
+    }
+}
+
+/// What a paragraph's suggestions depend on besides its text: whose they
+/// are, the model that read it, and the day relative dates resolved from.
+fn cache_key(
+    user: Uuid,
+    account: Uuid,
+    provider: &Provider,
+    today: NaiveDate,
+    text: &str,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for part in [
+        user.to_string().as_str(),
+        &account.to_string(),
+        &provider.id.to_string(),
+        provider.kind(),
+        provider.model(),
+        &today.to_string(),
+        text,
+    ] {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+struct Paragraph {
+    id: String,
+    text: String,
+}
+
+/// A match the app already underlines, in UTF-16 code units.
+struct Known {
+    paragraph: Option<String>,
+    start: usize,
+    end: usize,
+    kind: String,
+}
+
+impl Known {
+    /// Whether this match already covers `found`: the same thing at an
+    /// overlapping place.
+    fn covers(&self, found: &Found) -> bool {
+        let same = match self.kind.as_str() {
+            "person" => found.kind == "person",
+            "title" | "page" | "note" => matches!(found.kind, "note" | "link"),
+            "tag" => found.kind == "note",
+            _ => false,
+        };
+        same && self.start < found.end && found.start < self.end
+    }
+}
+
+fn paragraphs(params: &Params) -> Result<Vec<Paragraph>, ApiError> {
+    let Some(Value::Array(sent)) = params.get("paragraphs") else {
+        return Err(params::invalid(&["Paragraphs can't be blank".into()]));
+    };
+    if sent.len() > MAX_PARAGRAPHS {
+        return Err(params::invalid(&[format!(
+            "Paragraphs are too many (maximum is {MAX_PARAGRAPHS})"
+        )]));
+    }
+    sent.iter()
+        .map(|p| {
+            let id = p.get("id").map(params::to_s).unwrap_or_default();
+            let text = p.get("text").map(params::to_s).unwrap_or_default();
+            if params::blank(&id) {
+                return Err(params::invalid(&["Paragraph id can't be blank".into()]));
+            }
+            if text.chars().count() > MAX_CHARS {
+                return Err(params::invalid(&[format!(
+                    "Paragraph is too long (maximum is {MAX_CHARS} characters)"
+                )]));
+            }
+            Ok(Paragraph { id, text })
+        })
+        .collect()
+}
+
+/// `known`, each with a two-number `span`. One without a `paragraph_id`
+/// belongs to the only paragraph sent.
+fn known(params: &Params) -> Vec<Known> {
+    let Some(Value::Array(sent)) = params.get("known") else {
+        return Vec::new();
+    };
+    sent.iter()
+        .filter_map(|k| {
+            let span = k.get("span")?.as_array()?;
+            let [start, end] = span.as_slice() else {
+                return None;
+            };
+            Some(Known {
+                paragraph: k.get("paragraph_id").map(params::to_s),
+                start: usize::try_from(start.as_u64()?).ok()?,
+                end: usize::try_from(end.as_u64()?).ok()?,
+                kind: k.get("kind").map(params::to_s).unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+fn known_for<'a>(known: &'a [Known], paragraph: &str, only: bool) -> Vec<&'a Known> {
+    known
+        .iter()
+        .filter(|k| match &k.paragraph {
+            Some(id) => id == paragraph,
+            None => only,
+        })
+        .collect()
+}
+
+fn refused(status: StatusCode, message: &str) -> ApiError {
+    ApiError::new(status, message)
+}
+
+/// `POST /ai/suggestions`.
+async fn create(
+    ctx: Ctx<SuggestionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let paragraphs = paragraphs(&params)?;
+    let known = known(&params);
+    let mut conn = state.pool.acquire().await?;
+    let allow_sealed = params.get("allow_sealed").and_then(params::boolean) == Some(true);
+    if !allow_sealed
+        && sealed::current_version(&mut conn, ctx.account.id, "pages")
+            .await?
+            .is_some()
+    {
+        return Err(refused(
+            StatusCode::CONFLICT,
+            "Notes in this workspace are encrypted, so they are not sent to a model.",
+        ));
+    }
+    let Some(chosen) = providers::chosen(&mut conn, ctx.user.id).await? else {
+        return Err(refused(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Add an AI provider in Settings > AI first.",
+        ));
+    };
+    let provider = providers::load(&mut conn, chosen)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    drop(conn);
+
+    let today = time::today(ctx.zone);
+    let keys: Vec<[u8; 32]> = paragraphs
+        .iter()
+        .map(|p| cache_key(ctx.user.id, ctx.account.id, &provider, today, &p.text))
+        .collect();
+    let mut found: Vec<Option<Vec<Found>>> = paragraphs
+        .iter()
+        .zip(&keys)
+        .map(|(p, key)| {
+            if params::blank(&p.text) {
+                Some(Vec::new())
+            } else {
+                state.suggestions.get(key)
+            }
+        })
+        .collect();
+    let missing: Vec<usize> = (0..paragraphs.len())
+        .filter(|&i| found[i].is_none())
+        .collect();
+    if !missing.is_empty() {
+        if state.rate_limits.exceeded_for(
+            "ai/suggestions",
+            None,
+            Some(ctx.user.id),
+            RATE,
+            RATE_WINDOW,
+        ) {
+            return Err(refused(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many suggestion requests. Try again in a minute.",
+            ));
+        }
+        // Known matches stay out of the prompt: the cache key does not cover
+        // them, so they are filtered below instead.
+        let texts: Vec<String> = missing
+            .iter()
+            .map(|&i| paragraphs[i].text.clone())
+            .collect();
+        let zone = ctx.zone;
+        let read = tokio::task::spawn_blocking(move || suggest(&provider, &texts, today, zone))
+            .await
+            .map_err(|_| internal("the suggestion request panicked"))?;
+        let read = read.map_err(|message| refused(StatusCode::BAD_GATEWAY, &message))?;
+        for (&i, each) in missing.iter().zip(read) {
+            state.suggestions.put(keys[i], each.clone());
+            found[i] = Some(each);
+        }
+    }
+
+    let only = paragraphs.len() == 1;
+    let suggestions: Vec<Value> = paragraphs
+        .iter()
+        .zip(found)
+        .flat_map(|(p, each)| {
+            let covering = known_for(&known, &p.id, only);
+            each.unwrap_or_default()
+                .into_iter()
+                .filter(|f| !covering.iter().any(|k| k.covers(f)))
+                .map(|f| f.json(&p.id))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    Ok(Json(json!({ "suggestions": suggestions })))
+}
+
+const CLASSIFY_SYSTEM: &str = "You sort paragraphs from a person's own notes. For each \
+paragraph id, give every choice the probability, from 0 to 1, that the paragraph asks \
+for or clearly mentions a new record of that kind:
+- task: something the writer has to do
+- event: something that happens at a time or on a day
+- note: a topic worth a note of its own
+- person: a named person
+- link: a web address
+Most paragraphs mention none, so most probabilities are low.";
+
+const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
+new records: task, event, note, person or link.
+
+Rules:
+- quote is the exact words from the paragraph the record comes from, copied character \
+for character.
+- Fill a field only with what the paragraph says. If it does not say it, leave the \
+field as an empty string and put its name in blanks. Never guess a date, time, name \
+or address.
+- Dates: due_on is YYYY-MM-DD. scheduled_at, starts_at and ends_at are local times as \
+YYYY-MM-DDTHH:MM. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
+date_words is the exact words that state the date or time, or an empty string.
+- A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
+ends_at. A note uses title. A person uses name. A link uses title and url.
+- Fields a kind does not use are empty strings.
+- confidence is how sure you are the writer wants this record, from 0 to 1.
+- Propose nothing for a paragraph that asks for nothing.";
+
+fn classify_schema(choices: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "paragraphs": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": { "type": "string" },
+                        "scores": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "choice": { "type": "string", "enum": choices },
+                                    "p": { "type": "number" },
+                                },
+                                "required": ["choice", "p"],
+                                "additionalProperties": false,
+                            },
+                        },
+                    },
+                    "required": ["id", "scores"],
+                    "additionalProperties": false,
+                },
+            },
+        },
+        "required": ["paragraphs"],
+        "additionalProperties": false,
+    })
+}
+
+fn extract_schema() -> Value {
+    let mut properties = Map::new();
+    properties.insert("paragraph".into(), json!({ "type": "string" }));
+    properties.insert("quote".into(), json!({ "type": "string" }));
+    properties.insert("kind".into(), json!({ "type": "string", "enum": KINDS }));
+    for field in FIELDS {
+        properties.insert(field.into(), json!({ "type": "string" }));
+    }
+    properties.insert("date_words".into(), json!({ "type": "string" }));
+    properties.insert(
+        "blanks".into(),
+        json!({ "type": "array", "items": { "type": "string", "enum": FIELDS } }),
+    );
+    properties.insert("confidence".into(), json!({ "type": "number" }));
+    let required: Vec<&String> = properties.keys().collect();
+    json!({
+        "type": "object",
+        "properties": {
+            "suggestions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                    "additionalProperties": false,
+                },
+            },
+        },
+        "required": ["suggestions"],
+        "additionalProperties": false,
+    })
+}
+
+fn tagged(id: usize, text: &str) -> String {
+    format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
+}
+
+/// Both stages for the paragraphs not in the cache: each one's validated
+/// suggestions, in order, or the message the user sees.
+fn suggest(
+    provider: &Provider,
+    texts: &[String],
+    today: NaiveDate,
+    zone: Tz,
+) -> Result<Vec<Vec<Found>>, String> {
+    let scores = ModelClassifier { provider }.classify(texts, &KINDS)?;
+    let flagged: Vec<(usize, Vec<&str>)> = scores
+        .iter()
+        .enumerate()
+        .filter_map(|(i, scores)| {
+            let kinds: Vec<&str> = scores
+                .iter()
+                .filter(|s| s.p >= FLAG_AT)
+                .map(|s| s.choice)
+                .collect();
+            (!kinds.is_empty()).then_some((i, kinds))
+        })
+        .collect();
+    let mut out = vec![Vec::new(); texts.len()];
+    if flagged.is_empty() {
+        return Ok(out);
+    }
+    let mut prompt = format!(
+        "Today is {} in the time zone {}.\n\n",
+        today.format("%A %-d %B %Y (%Y-%m-%d)"),
+        zone.name()
+    );
+    for (i, kinds) in &flagged {
+        prompt.push_str(&tagged(*i, &texts[*i]));
+        prompt.push_str(&format!("\nKinds seen: {}.\n\n", kinds.join(", ")));
+    }
+    let extracted = structured(
+        provider,
+        EXTRACT_SYSTEM,
+        prompt.trim_end().to_string(),
+        "propose_records",
+        extract_schema(),
+        EXTRACT_TOKENS,
+        false,
+    )?;
+    for raw in extracted
+        .get("suggestions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(i) = raw
+            .get("paragraph")
+            .map(params::to_s)
+            .and_then(|id| id.trim().parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .filter(|i| flagged.iter().any(|(f, _)| f == i))
+        else {
+            continue;
+        };
+        if let Some(found) = validate(raw, &texts[i], today, zone) {
+            out[i].push(found);
+        }
+    }
+    Ok(out)
+}
+
+/// One choice's probability for a paragraph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Score {
+    choice: &'static str,
+    p: f64,
+}
+
+/// Stage one: a fixed list of choices in, a probability per choice out for
+/// each paragraph, in the paragraphs' order. Kept free of any provider's
+/// shape so another decision model can stand in for the default.
+trait SuggestionClassifier {
+    fn classify(
+        &self,
+        paragraphs: &[String],
+        choices: &[&'static str],
+    ) -> Result<Vec<Vec<Score>>, String>;
+}
+
+/// The default: the cheapest model of the user's provider, or the user's
+/// own model when the endpoint does not know the cheap one.
+struct ModelClassifier<'a> {
+    provider: &'a Provider,
+}
+
+impl SuggestionClassifier for ModelClassifier<'_> {
+    fn classify(
+        &self,
+        paragraphs: &[String],
+        choices: &[&'static str],
+    ) -> Result<Vec<Vec<Score>>, String> {
+        let provider = self.provider;
+        let all: String = paragraphs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| tagged(i, t))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let ask = |p: &Provider, cheap: bool| {
+            structured(
+                p,
+                CLASSIFY_SYSTEM,
+                all.clone(),
+                "score_paragraphs",
+                classify_schema(choices),
+                CLASSIFY_TOKENS,
+                cheap,
+            )
+        };
+        let answer = if provider.kind() != "anthropic" || provider.model() == CLASSIFIER_MODEL {
+            ask(provider, false)
+        } else {
+            let unknown = format!(
+                "{} does not know the model {CLASSIFIER_MODEL}.",
+                provider.name()
+            );
+            match ask(&provider.with_model(CLASSIFIER_MODEL), true) {
+                Err(e) if e == unknown => ask(provider, false),
+                other => other,
+            }
+        }?;
+        Ok(scores(&answer, paragraphs.len(), choices))
+    }
+}
+
+/// Each paragraph's probability for every choice, from the model's answer:
+/// 0 for a choice or paragraph it left out, clamped to 0..1.
+fn scores(answer: &Value, count: usize, choices: &[&'static str]) -> Vec<Vec<Score>> {
+    let mut out: Vec<Vec<Score>> = (0..count)
+        .map(|_| {
+            choices
+                .iter()
+                .map(|&choice| Score { choice, p: 0.0 })
+                .collect()
+        })
+        .collect();
+    for entry in answer
+        .get("paragraphs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(i) = entry
+            .get("id")
+            .map(params::to_s)
+            .and_then(|id| id.trim().parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&i| i < count)
+        else {
+            continue;
+        };
+        for given in entry
+            .get("scores")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let choice = given.get("choice").map(params::to_s).unwrap_or_default();
+            let Some(p) = given.get("p").and_then(Value::as_f64) else {
+                continue;
+            };
+            if let Some(score) = out[i].iter_mut().find(|s| s.choice == choice) {
+                score.p = p.clamp(0.0, 1.0);
+            }
+        }
+    }
+    out
+}
+
+/// One request whose answer must match `schema`: Anthropic's structured
+/// output, or a required function call elsewhere. `cheap` asks for little
+/// thinking, which only the labelling model is known to accept.
+fn structured(
+    provider: &Provider,
+    system: &str,
+    user: String,
+    name: &str,
+    schema: Value,
+    max_tokens: u32,
+    cheap: bool,
+) -> Result<Value, String> {
+    let unreadable = || format!("{} sent an answer that could not be read.", provider.name());
+    if provider.kind() == "anthropic" {
+        let mut output = json!({ "format": { "type": "json_schema", "schema": schema } });
+        if cheap {
+            output["effort"] = json!("low");
+        }
+        let body = json!({
+            "model": provider.model(),
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": [{ "role": "user", "content": user }],
+            "output_config": output,
+        });
+        let message = anthropic_messages(provider, &body)?;
+        match message.get("stop_reason").and_then(Value::as_str) {
+            Some("refusal") => return Err("The model declined to do that.".into()),
+            Some("max_tokens") => return Err(unreadable()),
+            _ => {}
+        }
+        let text = message
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|b| b.get("text"))
+            .map(params::to_s)
+            .unwrap_or_default();
+        serde_json::from_str(&text).map_err(|_| unreadable())
+    } else {
+        let body = json!({
+            "model": provider.model(),
+            "max_tokens": max_tokens,
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": user },
+            ],
+            "tools": [{ "type": "function", "function": {
+                "name": name, "description": "Give the answer.", "parameters": schema,
+            } }],
+            "tool_choice": { "type": "function", "function": { "name": name } },
+        });
+        let answer = openai_chat(provider, &body)?;
+        let arguments = answer
+            .pointer("/choices/0/message/tool_calls/0/function/arguments")
+            .ok_or_else(unreadable)?;
+        match arguments {
+            Value::String(text) => serde_json::from_str(text).map_err(|_| unreadable()),
+            Value::Object(_) => Ok(arguments.clone()),
+            _ => Err(unreadable()),
+        }
+    }
+}
+
+/// A suggestion as the model gave it, checked against its paragraph:
+/// `None` when its quote is not in the text, its kind is unknown or its
+/// confidence is too low. A field it listed as blank, and a date the text
+/// does not state, are left blank.
+fn validate(raw: &Value, text: &str, today: NaiveDate, zone: Tz) -> Option<Found> {
+    let kind = *KINDS
+        .iter()
+        .find(|k| raw.get("kind").and_then(Value::as_str) == Some(**k))?;
+    let confidence = raw
+        .get("confidence")
+        .and_then(Value::as_f64)?
+        .clamp(0.0, 1.0);
+    if confidence < MIN_CONFIDENCE {
+        return None;
+    }
+    let (start, end) = locate(
+        text,
+        &raw.get("quote").map(params::to_s).unwrap_or_default(),
+    )?;
+    let (fields, blankable) = kind_fields(kind);
+    let listed: Vec<String> = raw
+        .get("blanks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(params::to_s)
+        .collect();
+    let date_words = raw.get("date_words").map(params::to_s).unwrap_or_default();
+    let stated = date_stated(&date_words, text, today, zone);
+    let mut kept = Map::new();
+    for &field in fields {
+        if listed.iter().any(|b| b == field) {
+            continue;
+        }
+        let value = raw.get(field).map(params::to_s).unwrap_or_default();
+        let value = params::strip(&value).to_string();
+        if value.is_empty() {
+            continue;
+        }
+        let value = if DATE_FIELDS.contains(&field) {
+            match date_value(field, &value, stated) {
+                Some(value) => value,
+                None => continue,
+            }
+        } else if field == "url" {
+            if !text.contains(&value) {
+                continue;
+            }
+            value
+        } else {
+            value
+        };
+        kept.insert(field.into(), json!(value));
+    }
+    let blanks = blankable
+        .iter()
+        .filter(|f| !kept.contains_key(**f))
+        .map(|f| (*f).to_string())
+        .collect();
+    Some(Found {
+        start,
+        end,
+        kind,
+        fields: kept,
+        blanks,
+        confidence,
+    })
+}
+
+/// What the paragraph says about the date: `None` when it states none,
+/// otherwise the day the quick-add parser reads from the date words, if it
+/// reads one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stated {
+    None,
+    Day(NaiveDate),
+    Unparsed,
+}
+
+/// Date words count only when they are in the paragraph and hold a date or
+/// time: a day the quick-add parser reads, a digit or a month name.
+fn date_stated(words: &str, text: &str, today: NaiveDate, zone: Tz) -> Stated {
+    let words = params::strip(words);
+    if words.is_empty() || !text.to_lowercase().contains(&words.to_lowercase()) {
+        return Stated::None;
+    }
+    if let Some(day) = captures::named_day(words, today, zone) {
+        return Stated::Day(day);
+    }
+    let lower = words.to_lowercase();
+    let month = lower
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .any(|w| w.len() >= 3 && MONTHS.iter().any(|m| w.starts_with(m)));
+    if month || lower.chars().any(|c| c.is_ascii_digit()) {
+        Stated::Unparsed
+    } else {
+        Stated::None
+    }
+}
+
+/// A date field in its form, kept only when the paragraph states a date
+/// and, where the parser read a day, it is that day.
+fn date_value(field: &str, value: &str, stated: Stated) -> Option<String> {
+    let (day, out) = if field == "due_on" {
+        let day = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
+        (day, day.format("%Y-%m-%d").to_string())
+    } else {
+        let at = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
+            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S"))
+            .ok()?;
+        (at.date(), at.format("%Y-%m-%dT%H:%M").to_string())
+    };
+    match stated {
+        Stated::None => None,
+        Stated::Day(named) if named != day => None,
+        _ => Some(out),
+    }
+}
+
+/// Where `quote` is in `text`, in UTF-16 code units: exactly, or else
+/// ignoring ASCII case.
+fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
+    let quote = params::strip(quote);
+    if quote.is_empty() {
+        return None;
+    }
+    let at = text
+        .find(quote)
+        .or_else(|| text.to_ascii_lowercase().find(&quote.to_ascii_lowercase()))?;
+    let start = text[..at].encode_utf16().count();
+    Some((start, start + quote.encode_utf16().count()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TODAY: (i32, u32, u32) = (2026, 11, 16);
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(TODAY.0, TODAY.1, TODAY.2).unwrap()
+    }
+
+    #[test]
+    fn spans_count_utf16_units_and_quotes_must_be_in_the_text() {
+        assert_eq!(locate("Café 🎉 call Sam", "call Sam"), Some((8, 16)));
+        assert_eq!(locate("Call Sam", "call sam"), Some((0, 8)));
+        assert_eq!(locate("Call Sam", "email Sam"), None);
+    }
+
+    #[test]
+    fn dates_need_words_in_the_text_that_state_them() {
+        let text = "Send the report to Ana tomorrow, and the deck by Nov 21. Book a room soon.";
+        let tz = Tz::UTC;
+        // The parser's day wins over the model's.
+        assert_eq!(
+            date_value(
+                "due_on",
+                "2026-11-17",
+                date_stated("tomorrow", text, today(), tz)
+            ),
+            Some("2026-11-17".into())
+        );
+        assert_eq!(
+            date_value(
+                "due_on",
+                "2026-11-18",
+                date_stated("tomorrow", text, today(), tz)
+            ),
+            None
+        );
+        // Words the parser cannot read still count with a month or a digit.
+        assert_eq!(
+            date_value(
+                "due_on",
+                "2026-11-21",
+                date_stated("Nov 21", text, today(), tz)
+            ),
+            Some("2026-11-21".into())
+        );
+        // No date words, words not in the text, or words with no date.
+        for words in ["", "next Tuesday", "soon"] {
+            assert_eq!(
+                date_value(
+                    "due_on",
+                    "2026-11-20",
+                    date_stated(words, text, today(), tz)
+                ),
+                None,
+                "{words}"
+            );
+        }
+        assert_eq!(
+            date_value(
+                "starts_at",
+                "2026-11-17T15:00:00",
+                Stated::Day(today().succ_opt().unwrap())
+            ),
+            Some("2026-11-17T15:00".into())
+        );
+        assert_eq!(date_value("due_on", "Friday", Stated::Unparsed), None);
+    }
+
+    #[test]
+    fn blanks_replace_guesses_and_fields_stay_within_the_kind() {
+        let text = "Call Sam about the lease";
+        let raw = json!({
+            "paragraph": "1", "quote": "Call Sam about the lease", "kind": "task",
+            "title": "Call Sam about the lease", "due_on": "2026-11-20", "scheduled_at": "",
+            "starts_at": "", "ends_at": "", "name": "Sam", "url": "", "date_words": "",
+            "blanks": [], "confidence": 0.8,
+        });
+        let found = validate(&raw, text, today(), Tz::UTC).unwrap();
+        assert_eq!(
+            found.fields,
+            json!({ "title": "Call Sam about the lease" })
+                .as_object()
+                .unwrap()
+                .clone()
+        );
+        assert_eq!(found.blanks, vec!["due_on".to_string()]);
+        assert_eq!(
+            label(found.kind, &found.fields, &found.blanks),
+            "task · due ___"
+        );
+
+        let mut listed = raw.clone();
+        listed["blanks"] = json!(["title"]);
+        assert_eq!(
+            validate(&listed, text, today(), Tz::UTC).unwrap().blanks,
+            vec!["title", "due_on"]
+        );
+
+        let mut low = raw.clone();
+        low["confidence"] = json!(0.3);
+        assert_eq!(validate(&low, text, today(), Tz::UTC), None);
+    }
+
+    #[test]
+    fn a_full_cache_drops_the_least_recently_used() {
+        let cache = Cache::default();
+        let key = |n: usize| {
+            let mut k = [0u8; 32];
+            k[..8].copy_from_slice(&n.to_le_bytes());
+            k
+        };
+        for n in 0..Cache::LIMIT {
+            cache.put(key(n), Vec::new());
+        }
+        assert!(cache.get(&key(0)).is_some());
+        cache.put(key(Cache::LIMIT), Vec::new());
+        assert!(cache.get(&key(0)).is_some());
+        assert!(cache.get(&key(1)).is_none());
+        assert!(cache.get(&key(Cache::LIMIT)).is_some());
+    }
+}

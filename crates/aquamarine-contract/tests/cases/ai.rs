@@ -38,6 +38,9 @@ pub const CASES: &[Case] = &[
         "ai/find-tools-loads-other-services",
         find_tools_loads_other_services,
     ),
+    // Rails has no suggestions route.
+    rust_only("ai/suggestions-from-a-local-model", suggestions),
+    rust_only("ai/suggestion-refusals", suggestion_refusals),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -1564,4 +1567,148 @@ fn run_against_local_model(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// The labelling model's answer: only the first paragraph scores high.
+const LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[{\"id\":\"1\",\"scores\":[{\"choice\":\"task\",\"p\":0.9},{\"choice\":\"person\",\"p\":0.6}]},{\"id\":\"2\",\"scores\":[{\"choice\":\"note\",\"p\":0.1}]}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The user's model: a task with a guessed due date and no date words, a
+/// person, and a note below the confidence floor.
+const PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7},{\"paragraph\":\"1\",\"quote\":\"the lease\",\"kind\":\"note\",\"title\":\"Lease\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.2}]}"}],"stop_reason":"end_turn"}"#;
+
+/// Paragraphs go to the cheap model first and only the flagged one reaches
+/// the user's model. A guessed date becomes a blank, a low-confidence
+/// proposal is dropped, an unchanged paragraph is answered without a
+/// model, and a match the app already shows is left out.
+fn suggestions(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, requests.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let paragraphs = json!([
+            { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+            { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+        ]);
+        let task = json!({
+            "paragraph_id": "p1", "span": [0, 24], "kind": "task",
+            "fields": { "title": "Call Sam about the lease" }, "blanks": ["due_on"],
+            "confidence": 0.8, "label": "task · due ___",
+        });
+        let person = json!({
+            "paragraph_id": "p1", "span": [5, 8], "kind": "person",
+            "fields": { "name": "Sam" }, "blanks": [], "confidence": 0.7,
+            "label": "person · Sam",
+        });
+        let first = ws.post(
+            "/ai/suggestions",
+            json!({ "page_id": null, "paragraphs": paragraphs, "known": [] }),
+        )?;
+        first.status(200)?;
+        first.same("/suggestions", json!([task, person]))?;
+        {
+            let requests = requests.lock().unwrap();
+            let [labels, proposals] = requests.as_slice() else {
+                return Err(format!("the model took {} requests", requests.len()));
+            };
+            let labels: Value = serde_json::from_str(&labels.body).map_err(|e| e.to_string())?;
+            let proposals: Value =
+                serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+            let asked = |v: &Value| {
+                v["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            if labels["model"] != json!("claude-haiku-5-5")
+                || labels["output_config"]["format"]["type"] != json!("json_schema")
+                || !asked(&labels).contains("The weather was nice.")
+            {
+                return Err(format!("labels: {}", aquamarine_contract::excerpt(&labels)));
+            }
+            if proposals["model"] != json!("claude-contract")
+                || !asked(&proposals).contains("Call Sam about the lease")
+                || asked(&proposals).contains("weather")
+            {
+                return Err(format!(
+                    "proposals: {}",
+                    aquamarine_contract::excerpt(&proposals)
+                ));
+            }
+        }
+        let again = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": paragraphs,
+                "known": [{ "paragraph_id": "p1", "span": [5, 8], "kind": "person", "ref": "x" }],
+            }),
+        )?;
+        again.status(200)?;
+        again.same("/suggestions", json!([task]))?;
+        let count = requests.lock().unwrap().len();
+        if count != 2 {
+            return Err(format!(
+                "the cached paragraphs reached the model: {count} requests"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+/// AI off, no provider, too many paragraphs, a scoped token, and an
+/// encrypted workspace without the opt-in are refused before any model
+/// is asked; with the opt-in the request goes on to the provider.
+fn suggestion_refusals(env: &Env) -> Outcome {
+    let one = json!({ "paragraphs": [{ "id": "p1", "text": "Call Sam", "hash": "a" }] });
+    let off = env.workspace()?;
+    off.post("/ai/suggestions", one.clone())?
+        .refused(403, "Turn on AI in Settings > AI first.")?;
+    let ws = enabled(env)?;
+    ws.post("/ai/suggestions", one.clone())?
+        .refused(422, "Add an AI provider in Settings > AI first.")?;
+    let token = ws.scoped(&["read:notes", "write:notes"])?;
+    env.call(
+        "POST",
+        "/ai/suggestions",
+        Some(&token),
+        Some(&ws.account()),
+        Body::Json(&one),
+    )?
+    .status(403)?;
+    let nine: Vec<Value> = (0..9)
+        .map(|i| json!({ "id": format!("p{i}"), "text": "x", "hash": "h" }))
+        .collect();
+    ws.post("/ai/suggestions", json!({ "paragraphs": nine }))?
+        .refused(422, "Paragraphs are too many (maximum is 8)")?;
+    ws.post(
+        "/ai/suggestions",
+        json!({ "paragraphs": [{ "id": "p1", "text": "x".repeat(2_001) }] }),
+    )?
+    .refused(422, "Paragraph is too long (maximum is 2000 characters)")?;
+    ws.create(
+        "/ai/providers",
+        json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
+    )?;
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    ws.post("/ai/suggestions", one.clone())?.refused(
+        409,
+        "Notes in this workspace are encrypted, so they are not sent to a model.",
+    )?;
+    let mut opted = one;
+    opted["allow_sealed"] = json!(true);
+    ws.post("/ai/suggestions", opted)?
+        .refused(502, "Could not reach Local.")
 }

@@ -328,6 +328,11 @@ fn parse_line(
     Ok(r)
 }
 
+/// The day the quick-add parser reads from `text`, if it names one.
+pub(crate) fn named_day(text: &str, today: NaiveDate, zone: Tz) -> Option<NaiveDate> {
+    parse_line(text, today, zone, &[]).ok()?.due_on
+}
+
 /// `CaptureParser::REPEATS`.
 fn repeat(word: &str) -> Option<&'static str> {
     match word {

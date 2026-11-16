@@ -1522,6 +1522,14 @@
           "path": "/ai/actions/:id",
           "scope": "full",
           "description": "Replaces a proposed action's arguments, checked against the tool's input schema. Answers 409 once it was decided and 422 for invalid arguments."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/suggestions",
+          "scope": "full",
+          "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs (paragraphs: id and text, at most 2,000 characters each; known: matches the app already shows, by paragraph_id and span). Each suggestion has paragraph_id, span (UTF-16 offsets), kind, fields, blanks (fields the text does not state, left empty), confidence (0.35 to 1) and label. A cheap model picks the paragraphs worth reading and only those reach the user's model; an unchanged paragraph is answered from memory. Nothing is saved. Answers 403 with AI off, 422 without a provider, 409 when the workspace's notes are encrypted unless allow_sealed is true, 429 past 30 model requests a minute, and 502 when the provider fails."
         }
       ]
     },
