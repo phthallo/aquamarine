@@ -500,6 +500,10 @@ pub struct AiSettings {
     /// Added to the assistant's system prompt; the default ones until the
     /// user saves their own.
     pub ai_instructions: String,
+    /// The user saved a Jev API key for labelling note paragraphs. The key
+    /// itself is never answered.
+    #[serde(default)]
+    pub jev_key_set: bool,
 }
 
 /// `PATCH /ai/settings`.
@@ -509,6 +513,11 @@ pub struct AiSettingsInput {
     pub ai_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_instructions: Option<String>,
+    /// A blank key keeps the saved one; `clear_jev_key` removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jev_api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_jev_key: Option<bool>,
 }
 
 /// `POST /ask`: a question answered from the workspace's notes.

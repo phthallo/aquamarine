@@ -77,6 +77,7 @@ None of these are sealed. The server reads them.
 | Webhook | `url`, `events`, `secret` | plaintext | `secret` is `has_secure_token`, not encrypted (`app/models/webhook.rb:8`, `db/schema.rb:652-662`). |
 | Connection (Google, Slack, Todoist) | `access_token`, `refresh_token`, `secondary_token` | server-keyed | `app/models/connection.rb:7`. |
 | AiProvider, WebSearchProvider | `api_key` | server-keyed | `app/models/ai_provider.rb:11`, `app/models/web_search_provider.rb:24`. |
+| User | `jev_api_key` | server-keyed | The user's TypeSafe Jev key. Only when it is saved, note suggestions send paragraph text and candidate titles to Jev; never for a sealed workspace (`crates/aquamarine-server/src/routes/ai/jev.rs`). |
 | RemoteMcpServer | `header_value`, OAuth client secret, client information, tokens, pending state | server-keyed | `app/models/remote_mcp_server.rb:14`. |
 | AiRun | `prompt`, `context`, `transcript`, `reply` | plaintext | `db/schema.rb:67-81`. Cleared for tools of a collection when it first becomes sealed (`app/models/extension_install.rb:69-85`). |
 | AiAction | `arguments`, `summary`, `result`, `undo` | plaintext | `db/schema.rb:29-47`. Same redaction on sealing. A calendar event the app seals on accept drops its text afterwards (`app/models/ai_action.rb:28-33`). |

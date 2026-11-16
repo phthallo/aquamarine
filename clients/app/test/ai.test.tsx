@@ -17,7 +17,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief" };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", jev_key_set: false };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -26,6 +26,10 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     const body = init.body ? JSON.parse(init.body as string) : {};
     ai.push({ method, path, body });
     if (path === "/ai/settings" && method === "GET") return json(settings);
+    if (path === "/ai/settings" && ("jev_api_key" in body || "clear_jev_key" in body)) {
+      settings.jev_key_set = !body.clear_jev_key;
+      return json(settings);
+    }
     if (path === "/ai/settings") return json({ ...settings, ...body });
     if (path === "/ai/servers") return json({ id: "s1", name: body.name, url: body.url, enabled: true, auth_kind: body.auth_kind, status: "needs_sign_in", tools: [], last_error: null }, 201);
     if (path === "/ai/servers/s2" && method === "PATCH") {
@@ -153,6 +157,34 @@ describe("AI", () => {
     await wait();
     expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { ai_instructions: "answer in french" } });
     expect(el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions"]')!.value).toBe("answer in french");
+    el.remove();
+    store.stop();
+  });
+
+  it("saves a Jev key without showing it again, and removes it after asking", async () => {
+    const { ai, fetch } = aiServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+
+    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Jev API key"])')!;
+    fireEvent.input(form.querySelector('[aria-label="Jev API key"]')!, { target: { value: " jev-secret " } });
+    fireEvent.submit(form);
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { jev_api_key: "jev-secret" } });
+    expect(el.querySelector('[aria-label="Jev API key"]')).toBeNull();
+    expect(el.textContent).toContain("Key saved");
+    expect(el.innerHTML).not.toContain("jev-secret");
+
+    fireEvent.click([...el.querySelectorAll("button")].find((b) => b.textContent === "Remove")!);
+    await wait();
+    const ask = document.querySelector<HTMLElement>(".confirm")!;
+    [...ask.querySelectorAll("button")].find((b) => b.textContent === "Remove")!.click();
+    await wait();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { clear_jev_key: true } });
+    expect(el.querySelector('[aria-label="Jev API key"]')).not.toBeNull();
     el.remove();
     store.stop();
   });

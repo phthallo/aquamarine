@@ -49,6 +49,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           </Row>
         </div>
         <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />
+        <JevKey store={props.store} keySet={s().jev_key_set} onChange={setState} />
         <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled} onChange={setServers} replace={replaceServer} reload={load} />
         <AiHistory store={props.store} />
@@ -224,6 +225,45 @@ const SEARCH_KINDS: Record<AiWebSearch["kind"], { label: string; url: string }> 
 // A visible label above one input of a form.
 function Field(props: { label: string; children: JSX.Element }) {
   return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
+}
+
+// The key is write-only: the server only says whether one is saved.
+function JevKey(props: { store: Store; keySet: boolean; onChange: (s: AiSettings) => void }) {
+  const api = () => props.store.api;
+  const [key, setKey] = createSignal("");
+  const hint = "Classifies paragraphs before your main model runs. Off for encrypted workspaces.";
+
+  async function save(e: SubmitEvent) {
+    e.preventDefault();
+    const jev_api_key = key().trim();
+    if (!jev_api_key) return;
+    if (await attempt(async () => props.onChange(await api().updateAiSettings({ jev_api_key })))) setKey("");
+  }
+  async function remove() {
+    if (!(await confirm("Remove the Jev key?", { body: "Your main model's provider classifies paragraphs instead.", action: "Remove", danger: true }))) return;
+    await attempt(async () => props.onChange(await api().updateAiSettings({ clear_jev_key: true })));
+  }
+
+  return (
+    <div class="group">
+      <h2>Decision model (Jev)</h2>
+      <Show when={props.keySet} fallback={
+        <form class="row block ai-form" onSubmit={save}>
+          <div class="hint">{hint}</div>
+          <div class="ai-fields">
+            <Field label="Jev API key">
+              <input type="password" autocomplete="off" required aria-label="Jev API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
+            </Field>
+          </div>
+          <div class="form-actions"><Button size="sm" type="submit">Save key</Button></div>
+        </form>
+      }>
+        <Row label="Key saved" hint={hint}>
+          <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
+        </Row>
+      </Show>
+    </div>
+  );
 }
 
 function WebSearch(props: { store: Store; search: AiWebSearch | null; enabled: boolean; onChange: (s: AiWebSearch | null) => void }) {

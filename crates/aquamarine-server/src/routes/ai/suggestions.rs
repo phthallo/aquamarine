@@ -3,7 +3,9 @@
 //! an accepted suggestion through the record's own create route. A cheap
 //! model first labels each paragraph, and only labelled ones go on to the
 //! user's model. Results are kept in memory by paragraph text, so an
-//! unchanged paragraph never reaches a model twice.
+//! unchanged paragraph never reaches a model twice. With a Jev key and
+//! notes that are not encrypted, Jev labels the paragraphs and decides
+//! which suggestions are records the app sent as candidates.
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,7 +21,11 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::jev::{self, Jev};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
+use super::references::{
+    self, Candidate, Grouped, NEW, ProposedReferences, Reference, ReferenceResolver,
+};
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -51,7 +57,9 @@ const CLASSIFY_TOKENS: u32 = 2_048;
 /// A paragraph goes on to stage two for each kind scored at least this.
 const FLAG_AT: f64 = 0.5;
 const EXTRACT_TOKENS: u32 = 4_096;
-const KINDS: [&str; 5] = ["task", "event", "note", "person", "link"];
+pub(super) const KINDS: [&str; 5] = ["task", "event", "note", "person", "link"];
+/// A title longer than this is left blank.
+const MAX_TITLE: usize = 60;
 /// The model's flat field set; each kind keeps its own.
 const FIELDS: [&str; 7] = [
     "title",
@@ -73,8 +81,8 @@ fn kind_fields(kind: &str) -> (&'static [&'static str], &'static [&'static str])
         "task" => (&["title", "due_on", "scheduled_at"], &["title", "due_on"]),
         "event" => (&["title", "starts_at", "ends_at"], &["title", "starts_at"]),
         "note" => (&["title"], &["title"]),
-        "person" => (&["name"], &["name"]),
-        _ => (&["title", "url"], &["url"]),
+        "person" => (&["title", "name"], &["title", "name"]),
+        _ => (&["title", "url"], &["title", "url"]),
     }
 }
 
@@ -88,11 +96,13 @@ struct Found {
     fields: Map<String, Value>,
     blanks: Vec<String>,
     confidence: f64,
+    /// The candidate this is, with its probability.
+    same_as: Option<(String, f64)>,
 }
 
 impl Found {
-    fn json(&self, paragraph: &str) -> Value {
-        json!({
+    fn json(&self, paragraph: &str, group: Option<&str>) -> Value {
+        let mut out = json!({
             "paragraph_id": paragraph,
             "span": [self.start, self.end],
             "kind": self.kind,
@@ -100,7 +110,29 @@ impl Found {
             "blanks": self.blanks,
             "confidence": self.confidence,
             "label": label(self.kind, &self.fields, &self.blanks),
-        })
+        });
+        if let Some((id, p)) = &self.same_as {
+            out["same_as"] = json!({ "id": id, "p": p });
+        }
+        if let Some(group) = group {
+            out["group"] = json!(group);
+        }
+        out
+    }
+
+    /// What grouping reads: its title or name, and its day.
+    fn grouped(&self) -> Grouped<'_> {
+        let text = |field: &str| self.fields.get(field).and_then(Value::as_str);
+        let day = ["due_on", "starts_at", "scheduled_at"]
+            .iter()
+            .find_map(|f| text(f))
+            .and_then(|v| NaiveDate::parse_from_str(v.get(..10)?, "%Y-%m-%d").ok());
+        Grouped {
+            kind: self.kind,
+            words: text("title").or_else(|| text("name")).unwrap_or(""),
+            day,
+            same_as: self.same_as.as_ref().map(|(id, _)| id.as_str()),
+        }
     }
 }
 
@@ -163,11 +195,13 @@ impl Cache {
 }
 
 /// What a paragraph's suggestions depend on besides its text: whose they
-/// are, the model that read it, and the day relative dates resolved from.
+/// are, the models that read it, the day relative dates resolved from, and
+/// the candidates it was matched against.
 fn cache_key(
     user: Uuid,
     account: Uuid,
     provider: &Provider,
+    context: &str,
     today: NaiveDate,
     text: &str,
 ) -> [u8; 32] {
@@ -178,6 +212,7 @@ fn cache_key(
         &provider.id.to_string(),
         provider.kind(),
         provider.model(),
+        context,
         &today.to_string(),
         text,
     ] {
@@ -284,14 +319,14 @@ async fn create(
 ) -> Result<Json<Value>, ApiError> {
     require_ai_enabled(&ctx.user)?;
     let paragraphs = paragraphs(&params)?;
+    let candidates = references::candidates(&params, &KINDS)?;
     let known = known(&params);
     let mut conn = state.pool.acquire().await?;
     let allow_sealed = params.get("allow_sealed").and_then(params::boolean) == Some(true);
-    if !allow_sealed
-        && sealed::current_version(&mut conn, ctx.account.id, "pages")
-            .await?
-            .is_some()
-    {
+    let sealed = sealed::current_version(&mut conn, ctx.account.id, "pages")
+        .await?
+        .is_some();
+    if sealed && !allow_sealed {
         return Err(refused(
             StatusCode::CONFLICT,
             "Notes in this workspace are encrypted, so they are not sent to a model.",
@@ -306,12 +341,33 @@ async fn create(
     let provider = providers::load(&mut conn, chosen)
         .await?
         .ok_or_else(ApiError::not_found)?;
+    // Jev is a third party the user did not pick as their model, so the
+    // opt-in for encrypted notes does not reach it.
+    let jev = if sealed {
+        None
+    } else {
+        jev::key(&mut conn, ctx.user.id).await?.map(Jev::new)
+    };
     drop(conn);
 
     let today = time::today(ctx.zone);
+    let context = format!(
+        "{}\n{}",
+        if jev.is_some() { "jev" } else { "" },
+        Value::Array(candidates.iter().map(Candidate::json).collect())
+    );
     let keys: Vec<[u8; 32]> = paragraphs
         .iter()
-        .map(|p| cache_key(ctx.user.id, ctx.account.id, &provider, today, &p.text))
+        .map(|p| {
+            cache_key(
+                ctx.user.id,
+                ctx.account.id,
+                &provider,
+                &context,
+                today,
+                &p.text,
+            )
+        })
         .collect();
     let mut found: Vec<Option<Vec<Found>>> = paragraphs
         .iter()
@@ -347,9 +403,11 @@ async fn create(
             .map(|&i| paragraphs[i].text.clone())
             .collect();
         let zone = ctx.zone;
-        let read = tokio::task::spawn_blocking(move || suggest(&provider, &texts, today, zone))
-            .await
-            .map_err(|_| internal("the suggestion request panicked"))?;
+        let read = tokio::task::spawn_blocking(move || {
+            suggest(&provider, jev.as_ref(), &texts, &candidates, today, zone)
+        })
+        .await
+        .map_err(|_| internal("the suggestion request panicked"))?;
         let read = read.map_err(|message| refused(StatusCode::BAD_GATEWAY, &message))?;
         for (&i, each) in missing.iter().zip(read) {
             state.suggestions.put(keys[i], each.clone());
@@ -358,7 +416,7 @@ async fn create(
     }
 
     let only = paragraphs.len() == 1;
-    let suggestions: Vec<Value> = paragraphs
+    let kept: Vec<(&str, Found)> = paragraphs
         .iter()
         .zip(found)
         .flat_map(|(p, each)| {
@@ -366,9 +424,16 @@ async fn create(
             each.unwrap_or_default()
                 .into_iter()
                 .filter(|f| !covering.iter().any(|k| k.covers(f)))
-                .map(|f| f.json(&p.id))
+                .map(|f| (p.id.as_str(), f))
                 .collect::<Vec<_>>()
         })
+        .collect();
+    let grouped: Vec<Grouped> = kept.iter().map(|(_, f)| f.grouped()).collect();
+    let groups = references::groups(&grouped);
+    let suggestions: Vec<Value> = kept
+        .iter()
+        .zip(&groups)
+        .map(|((id, f), group)| f.json(id, group.as_deref()))
         .collect();
     Ok(Json(json!({ "suggestions": suggestions })))
 }
@@ -396,9 +461,14 @@ or address.
 YYYY-MM-DDTHH:MM. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
 date_words is the exact words that state the date or time, or an empty string.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
-ends_at. A note uses title. A person uses name. A link uses title and url.
+ends_at. A note uses title. A person uses title and name. A link uses title and url.
+- title is a short name for the record in your own words, at most 60 characters, \
+not the whole sentence. A person's title is their name.
 - Fields a kind does not use are empty strings.
 - confidence is how sure you are the writer wants this record, from 0 to 1.
+- same_as is the id of the existing record the proposal is about, from the list of \
+existing records, or \"new\". same_as_p is the probability, from 0 to 1, that it is \
+that record. A link can be about an existing note.
 - Propose nothing for a paragraph that asks for nothing.";
 
 fn classify_schema(choices: &[&str]) -> Value {
@@ -434,7 +504,9 @@ fn classify_schema(choices: &[&str]) -> Value {
     })
 }
 
-fn extract_schema() -> Value {
+fn extract_schema(candidates: &[Candidate]) -> Value {
+    let mut same_as: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+    same_as.push(NEW);
     let mut properties = Map::new();
     properties.insert("paragraph".into(), json!({ "type": "string" }));
     properties.insert("quote".into(), json!({ "type": "string" }));
@@ -448,6 +520,11 @@ fn extract_schema() -> Value {
         json!({ "type": "array", "items": { "type": "string", "enum": FIELDS } }),
     );
     properties.insert("confidence".into(), json!({ "type": "number" }));
+    properties.insert(
+        "same_as".into(),
+        json!({ "type": "string", "enum": same_as }),
+    );
+    properties.insert("same_as_p".into(), json!({ "type": "number" }));
     let required: Vec<&String> = properties.keys().collect();
     json!({
         "type": "object",
@@ -471,15 +548,36 @@ fn tagged(id: usize, text: &str) -> String {
     format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
 }
 
+/// Jev's answer, or else the default's. Jev's failure is logged by what
+/// failed only: never the text or the key.
+fn jev_or<T>(
+    jev: Option<Result<T, String>>,
+    stage: &'static str,
+    default: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match jev {
+        Some(Ok(answer)) => Ok(answer),
+        Some(Err(error)) => {
+            tracing::warn!(stage, %error, "Jev failed; the default answered instead");
+            default()
+        }
+        None => default(),
+    }
+}
+
 /// Both stages for the paragraphs not in the cache: each one's validated
 /// suggestions, in order, or the message the user sees.
 fn suggest(
     provider: &Provider,
+    jev: Option<&Jev>,
     texts: &[String],
+    candidates: &[Candidate],
     today: NaiveDate,
     zone: Tz,
 ) -> Result<Vec<Vec<Found>>, String> {
-    let scores = ModelClassifier { provider }.classify(texts, &KINDS)?;
+    let scores = jev_or(jev.map(|j| j.classify(texts, &KINDS)), "labels", || {
+        ModelClassifier { provider }.classify(texts, &KINDS)
+    })?;
     let flagged: Vec<(usize, Vec<&str>)> = scores
         .iter()
         .enumerate()
@@ -501,6 +599,15 @@ fn suggest(
         today.format("%A %-d %B %Y (%Y-%m-%d)"),
         zone.name()
     );
+    if candidates.is_empty() {
+        prompt.push_str("Existing records: none.\n\n");
+    } else {
+        prompt.push_str("Existing records, one JSON object per line:\n");
+        for c in candidates {
+            prompt.push_str(&format!("{}\n", c.json()));
+        }
+        prompt.push('\n');
+    }
     for (i, kinds) in &flagged {
         prompt.push_str(&tagged(*i, &texts[*i]));
         prompt.push_str(&format!("\nKinds seen: {}.\n\n", kinds.join(", ")));
@@ -510,10 +617,13 @@ fn suggest(
         EXTRACT_SYSTEM,
         prompt.trim_end().to_string(),
         "propose_records",
-        extract_schema(),
+        extract_schema(candidates),
         EXTRACT_TOKENS,
         false,
     )?;
+    // Each kept suggestion with its paragraph, quote and the model's answer
+    // about the existing records.
+    let mut kept: Vec<(usize, Found, String, (String, f64))> = Vec::new();
     for raw in extracted
         .get("suggestions")
         .and_then(Value::as_array)
@@ -530,23 +640,67 @@ fn suggest(
             continue;
         };
         if let Some(found) = validate(raw, &texts[i], today, zone) {
-            out[i].push(found);
+            let quote = raw.get("quote").map(params::to_s).unwrap_or_default();
+            let same_as = (
+                raw.get("same_as")
+                    .map(params::to_s)
+                    .unwrap_or_else(|| NEW.into()),
+                raw.get("same_as_p").and_then(Value::as_f64).unwrap_or(0.0),
+            );
+            kept.push((i, found, quote, same_as));
         }
+    }
+    // Only suggestions with a candidate of a kind they fit are decided.
+    let (asked, answers): (Vec<Reference>, Vec<(String, f64)>) = kept
+        .iter()
+        .filter_map(|(i, found, quote, same_as)| {
+            let choices: Vec<&Candidate> =
+                candidates.iter().filter(|c| c.fits(found.kind)).collect();
+            (!choices.is_empty()).then(|| {
+                let reference = Reference {
+                    kind: found.kind,
+                    title: found.fields.get("title").and_then(Value::as_str),
+                    quote,
+                    paragraph: &texts[*i],
+                    choices,
+                };
+                (reference, same_as.clone())
+            })
+        })
+        .unzip();
+    let resolved = if asked.is_empty() {
+        Vec::new()
+    } else {
+        jev_or(jev.map(|j| j.resolve(&asked)), "references", || {
+            ProposedReferences { answers }.resolve(&asked)
+        })?
+    };
+    let picks: Vec<Option<(String, f64)>> = asked
+        .iter()
+        .zip(&resolved)
+        .map(|(r, p)| references::pick(r, p))
+        .collect();
+    let mut picks = picks.into_iter();
+    for (i, mut found, _, _) in kept {
+        if candidates.iter().any(|c| c.fits(found.kind)) {
+            found.same_as = picks.next().flatten();
+        }
+        out[i].push(found);
     }
     Ok(out)
 }
 
 /// One choice's probability for a paragraph.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Score {
-    choice: &'static str,
-    p: f64,
+pub(super) struct Score {
+    pub(super) choice: &'static str,
+    pub(super) p: f64,
 }
 
 /// Stage one: a fixed list of choices in, a probability per choice out for
 /// each paragraph, in the paragraphs' order. Kept free of any provider's
 /// shape so another decision model can stand in for the default.
-trait SuggestionClassifier {
+pub(super) trait SuggestionClassifier {
     fn classify(
         &self,
         paragraphs: &[String],
@@ -759,10 +913,19 @@ fn validate(raw: &Value, text: &str, today: NaiveDate, zone: Tz) -> Option<Found
                 continue;
             }
             value
+        } else if field == "title" && value.chars().count() > MAX_TITLE {
+            continue;
         } else {
             value
         };
         kept.insert(field.into(), json!(value));
+    }
+    if kind == "person"
+        && !kept.contains_key("title")
+        && let Some(name) = kept.get("name").and_then(Value::as_str)
+        && name.chars().count() <= MAX_TITLE
+    {
+        kept.insert("title".into(), json!(name));
     }
     let blanks = blankable
         .iter()
@@ -776,6 +939,7 @@ fn validate(raw: &Value, text: &str, today: NaiveDate, zone: Tz) -> Option<Found
         fields: kept,
         blanks,
         confidence,
+        same_as: None,
     })
 }
 
@@ -940,6 +1104,13 @@ mod tests {
         listed["blanks"] = json!(["title"]);
         assert_eq!(
             validate(&listed, text, today(), Tz::UTC).unwrap().blanks,
+            vec!["title", "due_on"]
+        );
+
+        let mut long = raw.clone();
+        long["title"] = json!("Call Sam about the lease and ".repeat(3));
+        assert_eq!(
+            validate(&long, text, today(), Tz::UTC).unwrap().blanks,
             vec!["title", "due_on"]
         );
 

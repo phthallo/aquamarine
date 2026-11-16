@@ -41,6 +41,9 @@ pub const CASES: &[Case] = &[
     // Rails has no suggestions route.
     rust_only("ai/suggestions-from-a-local-model", suggestions),
     rust_only("ai/suggestion-refusals", suggestion_refusals),
+    rust_only("ai/suggestions-labelled-by-jev", suggestions_by_jev),
+    rust_only("ai/suggestions-without-jev", suggestions_without_jev),
+    rust_only("ai/suggestion-references", suggestion_references),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -1089,7 +1092,10 @@ fn action_batch(env: &Env) -> Outcome {
         return Err(format!("batch: {}", accepted.at("/results")));
     }
     accepted.same("/results/0/action/status", json!("applied"))?;
-    accepted.same("/results/1/error", json!("This change was already rejected."))?;
+    accepted.same(
+        "/results/1/error",
+        json!("This change was already rejected."),
+    )?;
     accepted.same("/results/1/action/status", json!("rejected"))?;
     accepted.same("/results/2/error", json!("not found"))?;
     let mut titles = ws.get("/tasks")?.pluck("", "title");
@@ -1110,8 +1116,11 @@ fn action_batch(env: &Env) -> Outcome {
         json!({ "ids": [water.to_string()], "decision": "maybe" }),
     )?
     .refused(422, "Decision must be accept, skip or undo.")?;
-    ws.post("/ai/actions/batch", json!({ "ids": [], "decision": "skip" }))?
-        .refused(422, "Decide 1 to 100 changes at a time.")
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [], "decision": "skip" }),
+    )?
+    .refused(422, "Decide 1 to 100 changes at a time.")
 }
 
 /// A proposal's arguments can change until it is decided, and only to
@@ -1128,20 +1137,29 @@ fn action_edit(env: &Env) -> Outcome {
     edited.status(200)?;
     edited.same("/arguments", json!({ "title": "Water the beds" }))?;
     edited.same("/status", json!("proposed"))?;
-    if !edited.at("/summary").as_str().is_some_and(|s| s.contains("Water the beds")) {
+    if !edited
+        .at("/summary")
+        .as_str()
+        .is_some_and(|s| s.contains("Water the beds"))
+    {
         return Err(format!("summary: {}", edited.at("/summary")));
     }
     ws.patch(&path, json!({ "arguments": {} }))?
         .refused(422, "Missing required arguments: title")?;
     let wrong = ws.patch(&path, json!({ "arguments": { "title": 5 } }))?;
     wrong.status(422)?;
-    if !wrong.at("/error").as_str().is_some_and(|e| e.starts_with("Invalid arguments: ")) {
+    if !wrong
+        .at("/error")
+        .as_str()
+        .is_some_and(|e| e.starts_with("Invalid arguments: "))
+    {
         return Err(format!("invalid arguments: {}", wrong.at("/error")));
     }
     ws.patch(&path, json!({ "arguments": "Water" }))?
         .refused(422, "Arguments must be an object.")?;
     ws.post(&format!("{path}/apply"), json!({}))?.ok()?;
-    ws.get("/tasks")?.same("/0/title", json!("Water the beds"))?;
+    ws.get("/tasks")?
+        .same("/0/title", json!("Water the beds"))?;
     let late = ws.patch(&path, json!({ "arguments": { "title": "Too late" } }))?;
     late.refused(409, "This change was already applied.")?;
     late.same("/action/arguments", json!({ "title": "Water the beds" }))?;
@@ -1607,7 +1625,7 @@ fn suggestions(env: &Env) -> Outcome {
         });
         let person = json!({
             "paragraph_id": "p1", "span": [5, 8], "kind": "person",
-            "fields": { "name": "Sam" }, "blanks": [], "confidence": 0.7,
+            "fields": { "title": "Sam", "name": "Sam" }, "blanks": [], "confidence": 0.7,
             "label": "person · Sam",
         });
         let first = ws.post(
@@ -1698,6 +1716,13 @@ fn suggestion_refusals(env: &Env) -> Outcome {
         json!({ "paragraphs": [{ "id": "p1", "text": "x".repeat(2_001) }] }),
     )?
     .refused(422, "Paragraph is too long (maximum is 2000 characters)")?;
+    let many: Vec<Value> = (0..21)
+        .map(|i| json!({ "id": format!("c{i}"), "kind": "task", "title": "Call Sam" }))
+        .collect();
+    let mut crowded = one.clone();
+    crowded["candidates"] = json!(many);
+    ws.post("/ai/suggestions", crowded)?
+        .refused(422, "Candidates are too many (maximum is 20)")?;
     ws.create(
         "/ai/providers",
         json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
@@ -1711,4 +1736,279 @@ fn suggestion_refusals(env: &Env) -> Outcome {
     opted["allow_sealed"] = json!(true);
     ws.post("/ai/suggestions", opted)?
         .refused(502, "Could not reach Local.")
+}
+
+/// Jev's answer for the two paragraphs of `suggestions`: only the first
+/// scores high, for a task and a person.
+const JEV_LABELS: &str = r#"{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.6},"p0_link":{"noul":0.02},"p1_task":{"noul":0.05},"p1_event":{"noul":0.1},"p1_note":{"noul":0.2},"p1_person":{"noul":0.01},"p1_link":{"noul":0.01}}}"#;
+
+/// Jev's answer about the task suggestion: likely an existing record, and
+/// most likely `t1`.
+const JEV_REFERENCES: &str = r#"{"answers":{"s0_existing":{"type":"noul","noul":0.8},"s0_which":{"type":"choice","choice":"t1","confidence":0.6,"probabilities":{"t1":0.75,"t2":0.25}}}}"#;
+
+const JEV_KEY: &str = "jev-contract-7777";
+
+/// The requests each local listener got.
+fn taken(
+    requests: &std::sync::Mutex<Vec<super::settings::Delivery>>,
+) -> Vec<super::settings::Delivery> {
+    requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|d| super::settings::Delivery {
+            head: d.head.clone(),
+            body: d.body.clone(),
+        })
+        .collect()
+}
+
+/// Saves the Jev key and checks it is only ever answered as set.
+fn save_jev_key(ws: &Workspace<'_>) -> Outcome {
+    let saved = ws.patch("/ai/settings", json!({ "jev_api_key": JEV_KEY }))?;
+    saved.status(200)?;
+    saved.same("/jev_key_set", json!(true))?;
+    let shown = ws.get("/ai/settings")?;
+    shown.same("/jev_key_set", json!(true))?;
+    shown.same("/providers", json!([]))?;
+    for body in [&saved.body, &shown.body] {
+        if body.to_string().contains(JEV_KEY) {
+            return Err("the Jev key was answered".into());
+        }
+    }
+    let kept = ws.patch("/ai/settings", json!({ "jev_api_key": "" }))?;
+    kept.same("/jev_key_set", json!(true))
+}
+
+/// With a Jev key, Jev labels the paragraphs in one request with the
+/// user's key, only the paragraph it flags reaches the user's model, and
+/// Jev decides in one more request which candidate a suggestion is.
+fn suggestions_by_jev(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let jev = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |request, _| {
+        let references = request.body.contains("s0_which");
+        (
+            200,
+            if references {
+                JEV_REFERENCES
+            } else {
+                JEV_LABELS
+            },
+        )
+    });
+    let result = (|| {
+        let _ = jev_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        save_jev_key(&ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        ws.get("/ai/settings")?
+            .same("/providers/0/name", json!("Claude"))?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [
+                    { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+                    { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+                ],
+                "candidates": [
+                    { "id": "t1", "kind": "task", "title": "Call Sam" },
+                    { "id": "t2", "kind": "task", "title": "Renew the lease" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/kind", json!("task"))?;
+        found.same("/suggestions/1/kind", json!("person"))?;
+        // The user's model named no record, so this is Jev's answer: the
+        // Noul's 0.8 times the Choice's 0.75.
+        found.same("/suggestions/0/same_as/id", json!("t1"))?;
+        let p = found.at("/suggestions/0/same_as/p").as_f64().unwrap_or(0.0);
+        if (p - 0.6).abs() > 1e-9 {
+            return Err(format!("same_as p is {p}, expected 0.6"));
+        }
+        found.same("/suggestions/1/same_as", Value::Null)?;
+        let jev = taken(&jev);
+        let [labels, references] = jev.as_slice() else {
+            return Err(format!("Jev took {} requests", jev.len()));
+        };
+        let references: Value =
+            serde_json::from_str(&references.body).map_err(|e| e.to_string())?;
+        if references["questions"]["s0_which"]["type"] != json!("choice")
+            || references["questions"]["s0_which"]["criteria"]["t2"]["title"]
+                != json!("Renew the lease")
+            || references["questions"]["s0_existing"]["type"] != json!("noul")
+            || references["questions"].as_object().map_or(0, |q| q.len()) != 2
+        {
+            return Err(format!(
+                "references: {}",
+                aquamarine_contract::excerpt(&references)
+            ));
+        }
+        if labels.header("authorization") != Some(format!("Bearer {JEV_KEY}").as_str()) {
+            return Err("Jev was not sent the user's key".into());
+        }
+        let labels: Value = serde_json::from_str(&labels.body).map_err(|e| e.to_string())?;
+        let questions = labels["questions"].as_object().map_or(0, |q| q.len());
+        if labels["model"] != json!("jev-1.14.0")
+            || labels["state"]["p1"] != json!("The weather was nice.")
+            || questions != 10
+            || labels["questions"]["p0_task"]["type"] != json!("noul")
+        {
+            return Err(format!("labels: {}", aquamarine_contract::excerpt(&labels)));
+        }
+        let model = taken(&model);
+        let [proposals] = model.as_slice() else {
+            return Err(format!("the model took {} requests", model.len()));
+        };
+        if proposals.body.contains("claude-haiku-5-5")
+            || !proposals.body.contains("Call Sam about the lease")
+            || proposals.body.contains("weather")
+        {
+            return Err("the user's model was not asked about the flagged paragraph only".into());
+        }
+        let removed = ws.patch("/ai/settings", json!({ "clear_jev_key": true }))?;
+        removed.same("/jev_key_set", json!(false))
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = jev_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// When Jev fails the default model labels the paragraphs instead, and an
+/// encrypted workspace never sends Jev any text, even with the opt-in that
+/// lets it reach the user's own model.
+fn suggestions_without_jev(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let jev = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |_, _| {
+        (500, r#"{"error":"down"}"#)
+    });
+    let result = (|| {
+        let _ = jev_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        save_jev_key(&ws)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let paragraphs = json!([
+            { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+            { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+        ]);
+        let fallen = ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?;
+        fallen.status(200)?;
+        fallen.same("/suggestions/0/kind", json!("task"))?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (1, 2) {
+            return Err(format!(
+                "Jev took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+        let sealed = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": paragraphs, "allow_sealed": true }),
+        )?;
+        sealed.status(200)?;
+        sealed.same("/suggestions/0/kind", json!("task"))?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (1, 4) {
+            return Err(format!(
+                "sealed: Jev took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = jev_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// Both paragraphs are about events.
+const REF_LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[{\"id\":\"1\",\"scores\":[{\"choice\":\"event\",\"p\":0.9}]},{\"id\":\"2\",\"scores\":[{\"choice\":\"event\",\"p\":0.8}]}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The same meeting twice: once named as the candidate `e1`, once as an id
+/// the app never sent.
+const REF_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Budget meeting with Ana\",\"kind\":\"event\",\"title\":\"Budget meeting with Ana\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"same_as\":\"e1\",\"same_as_p\":0.9},{\"paragraph\":\"2\",\"quote\":\"budget meeting\",\"kind\":\"event\",\"title\":\"Budget meeting\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7,\"same_as\":\"e9\",\"same_as_p\":0.95}]}"}],"stop_reason":"end_turn"}"#;
+
+/// A suggestion matched to a candidate names it with its probability, one
+/// naming an id the app did not send names none, and suggestions about the
+/// same meeting in two paragraphs share a group.
+fn suggestion_references(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { REF_LABELS } else { REF_PROPOSALS })
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [
+                    { "id": "p1", "text": "Budget meeting with Ana", "hash": "a" },
+                    { "id": "p2", "text": "Bring the slides to the budget meeting", "hash": "b" },
+                ],
+                "candidates": [
+                    { "id": "e1", "kind": "event", "title": "Budget meeting", "start": "2026-11-20T10:00" },
+                    { "id": "t1", "kind": "task", "title": "Print slides" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/same_as", json!({ "id": "e1", "p": 0.9 }))?;
+        found.same("/suggestions/1/same_as", Value::Null)?;
+        found.same("/suggestions/0/group", json!("g1"))?;
+        found.same("/suggestions/1/group", json!("g1"))?;
+        found.same("/suggestions/1/fields/title", json!("Budget meeting"))?;
+        let model = taken(&model);
+        let [_, proposals] = model.as_slice() else {
+            return Err(format!("the model took {} requests", model.len()));
+        };
+        let proposals: Value = serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+        if !proposals.to_string().contains(r#"\"id\":\"e1\""#) {
+            return Err(format!(
+                "the candidates were not sent: {}",
+                aquamarine_contract::excerpt(&proposals)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
 }

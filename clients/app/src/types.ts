@@ -516,6 +516,7 @@ export interface AiSettings {
   servers: AiServer[];
   web_search: AiWebSearch | null;
   ai_instructions: string;
+  jev_key_set: boolean;
 }
 
 export interface AiAction {
