@@ -69,6 +69,9 @@
       "key_hint": null
     },
     "ai_instructions": "Answer in French.",
-    "jev_key_set": false
+    "decision_format": "system_one",
+    "decision_base_url": null,
+    "decision_model": null,
+    "decision_key_set": false
   }
 }

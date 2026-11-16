@@ -49,7 +49,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           </Row>
         </div>
         <Providers store={props.store} providers={s().providers} onChange={(list) => { setProviders(list); }} reload={load} />
-        <JevKey store={props.store} keySet={s().jev_key_set} onChange={setState} />
+        <DecisionModel store={props.store} settings={s()} onChange={setState} />
         <WebSearch store={props.store} search={s().web_search} enabled={s().ai_enabled} onChange={(web_search) => setState({ ...state()!, web_search })} />
         <Servers store={props.store} servers={s().servers} enabled={s().ai_enabled} onChange={setServers} replace={replaceServer} reload={load} />
         <AiHistory store={props.store} />
@@ -227,39 +227,104 @@ function Field(props: { label: string; children: JSX.Element }) {
   return <label class="field"><span class="label">{props.label}</span>{props.children}</label>;
 }
 
-// The key is write-only: the server only says whether one is saved.
-function JevKey(props: { store: Store; keySet: boolean; onChange: (s: AiSettings) => void }) {
-  const api = () => props.store.api;
-  const [key, setKey] = createSignal("");
-  const hint = "Classifies paragraphs before your main model runs. Off for encrypted workspaces.";
+const DECISION_FORMATS: Record<AiSettings["decision_format"], { label: string; url: string; model: string; hint: string }> = {
+  system_one: {
+    label: "TypeSafe System One",
+    url: "https://api.typesafe.ai",
+    model: "jev-1.14.0",
+    hint: "TypeSafe, or a gateway that serves System One such as OpenRouter, Vercel or Pydantic. The key is optional with your own base URL."
+  },
+  cloudflare: {
+    label: "Cloudflare Clef",
+    url: "https://api.cloudflare.com/client/v4/accounts/<account id>",
+    model: "clef",
+    hint: "Clef on Workers AI. Put your account ID in the base URL. The key is a Cloudflare API token."
+  }
+};
 
+// Base URLs of gateways that serve System One unchanged.
+const SYSTEM_ONE_URLS = [
+  "https://api.typesafe.ai",
+  "https://openrouter.ai/api",
+  "https://ai-gateway.vercel.sh/typesafe",
+  "https://gateway-us.pydantic.dev/proxy/typesafe"
+];
+
+// The key is write-only: the server only says whether one is saved.
+function DecisionModel(props: { store: Store; settings: AiSettings; onChange: (s: AiSettings) => void }) {
+  const api = () => props.store.api;
+  const s = () => props.settings;
+  const [editing, setEditing] = createSignal(false);
+  const [format, setFormat] = createSignal(s().decision_format);
+  const [baseUrl, setBaseUrl] = createSignal(s().decision_base_url ?? "");
+  const [model, setModel] = createSignal(s().decision_model ?? "");
+  const [key, setKey] = createSignal("");
+  const set = () => s().decision_key_set || !!s().decision_base_url;
+  const hint = "Classifies paragraphs before your main model runs. Off for encrypted workspaces.";
+  const info = () => DECISION_FORMATS[format()];
+  // The default endpoint needs a key; the user's own may not.
+  const keyRequired = () => !s().decision_key_set && format() === "system_one" && !baseUrl().trim();
+
+  function edit() {
+    setFormat(s().decision_format); setBaseUrl(s().decision_base_url ?? ""); setModel(s().decision_model ?? ""); setKey("");
+    setEditing(true);
+  }
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    const jev_api_key = key().trim();
-    if (!jev_api_key) return;
-    if (await attempt(async () => props.onChange(await api().updateAiSettings({ jev_api_key })))) setKey("");
+    const attrs = { decision_format: format(), decision_base_url: baseUrl().trim(), decision_model: model().trim(), decision_api_key: key().trim() || undefined };
+    if (await attempt(async () => props.onChange(await api().updateAiSettings(attrs)))) {
+      setKey("");
+      setEditing(false);
+    }
   }
   async function remove() {
-    if (!(await confirm("Remove the Jev key?", { body: "Your main model's provider classifies paragraphs instead.", action: "Remove", danger: true }))) return;
-    await attempt(async () => props.onChange(await api().updateAiSettings({ clear_jev_key: true })));
+    if (!(await confirm("Remove the decision model?", { body: "Your main model's provider classifies paragraphs instead.", action: "Remove", danger: true }))) return;
+    const attrs = { clear_decision_key: true, decision_format: "", decision_base_url: "", decision_model: "" };
+    if (await attempt(async () => props.onChange(await api().updateAiSettings(attrs)))) {
+      setFormat("system_one"); setBaseUrl(""); setModel("");
+    }
   }
+  const summary = () => {
+    const f = DECISION_FORMATS[s().decision_format];
+    return [s().decision_model ?? f.model, s().decision_base_url ?? f.url, s().decision_key_set ? "key saved" : "no key"].join(" · ");
+  };
 
   return (
     <div class="group">
-      <h2>Decision model (Jev)</h2>
-      <Show when={props.keySet} fallback={
+      <h2>Decision model</h2>
+      <Show when={set() && !editing()} fallback={
         <form class="row block ai-form" onSubmit={save}>
           <div class="hint">{hint}</div>
           <div class="ai-fields">
-            <Field label="Jev API key">
-              <input type="password" autocomplete="off" required aria-label="Jev API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
+            <Field label="API format">
+              <select aria-label="API format" value={format()} onChange={(e) => setFormat(e.currentTarget.value as AiSettings["decision_format"])}>
+                <option value="system_one">{DECISION_FORMATS.system_one.label}</option>
+                <option value="cloudflare">{DECISION_FORMATS.cloudflare.label}</option>
+              </select>
+            </Field>
+            <Field label={format() === "cloudflare" ? "Base URL" : "Base URL, optional"}>
+              <input type="url" list={format() === "system_one" ? "decision-urls" : undefined} required={format() === "cloudflare"} placeholder={info().url} aria-label="Decision base URL" value={baseUrl()} onInput={(e) => setBaseUrl(e.currentTarget.value)} />
+              <datalist id="decision-urls"><For each={SYSTEM_ONE_URLS}>{(url) => <option value={url} />}</For></datalist>
+            </Field>
+            <Field label="Model, optional">
+              <input type="text" placeholder={info().model} aria-label="Decision model" value={model()} onInput={(e) => setModel(e.currentTarget.value)} />
+            </Field>
+            <Field label={keyRequired() ? "API key" : "API key, optional"}>
+              <input type="password" autocomplete="off" required={keyRequired()} placeholder={s().decision_key_set ? "Blank keeps the saved key" : ""} aria-label="Decision API key" value={key()} onInput={(e) => setKey(e.currentTarget.value)} />
             </Field>
           </div>
-          <div class="form-actions"><Button size="sm" type="submit">Save key</Button></div>
+          <div class="hint">{info().hint}</div>
+          <div class="form-actions">
+            <Show when={editing()}><Button size="sm" variant="outline" type="button" onClick={() => setEditing(false)}>Cancel</Button></Show>
+            <Button size="sm" type="submit">Save</Button>
+          </div>
         </form>
       }>
-        <Row label="Key saved" hint={hint}>
-          <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
+        <Row label={DECISION_FORMATS[s().decision_format].label} hint={`${summary()}. ${hint}`}>
+          <div class="row">
+            <Button size="sm" variant="outline" onClick={edit}>Edit</Button>
+            <Button size="sm" variant="destructive" onClick={remove}>Remove</Button>
+          </div>
         </Row>
       </Show>
     </div>

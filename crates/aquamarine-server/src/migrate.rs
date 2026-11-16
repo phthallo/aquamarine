@@ -34,6 +34,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261115130000",
         include_str!("../migrations/20261115130000_add_jev_api_key_to_users.sql"),
     ),
+    (
+        "20261115140000",
+        include_str!("../migrations/20261115140000_add_decision_model_to_users.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.

@@ -516,7 +516,11 @@ export interface AiSettings {
   servers: AiServer[];
   web_search: AiWebSearch | null;
   ai_instructions: string;
-  jev_key_set: boolean;
+  decision_format: "system_one" | "cloudflare";
+  /** Null means the format's default. */
+  decision_base_url: string | null;
+  decision_model: string | null;
+  decision_key_set: boolean;
 }
 
 export interface AiAction {

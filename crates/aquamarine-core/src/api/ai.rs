@@ -500,10 +500,24 @@ pub struct AiSettings {
     /// Added to the assistant's system prompt; the default ones until the
     /// user saves their own.
     pub ai_instructions: String,
-    /// The user saved a Jev API key for labelling note paragraphs. The key
-    /// itself is never answered.
+    /// The decision model that labels note paragraphs: `system_one` or
+    /// `cloudflare`.
+    #[serde(default = "system_one")]
+    pub decision_format: String,
+    /// The endpoint the user set; null means the format's default.
     #[serde(default)]
-    pub jev_key_set: bool,
+    pub decision_base_url: Option<String>,
+    /// The model the user set; null means the format's default.
+    #[serde(default)]
+    pub decision_model: Option<String>,
+    /// The user saved a key for the decision model. The key itself is never
+    /// answered.
+    #[serde(default)]
+    pub decision_key_set: bool,
+}
+
+fn system_one() -> String {
+    "system_one".into()
 }
 
 /// `PATCH /ai/settings`.
@@ -513,11 +527,20 @@ pub struct AiSettingsInput {
     pub ai_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_instructions: Option<String>,
-    /// A blank key keeps the saved one; `clear_jev_key` removes it.
+    /// Blank means the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jev_api_key: Option<String>,
+    pub decision_format: Option<String>,
+    /// Blank means the format's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clear_jev_key: Option<bool>,
+    pub decision_base_url: Option<String>,
+    /// Blank means the format's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_model: Option<String>,
+    /// A blank key keeps the saved one; `clear_decision_key` removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_decision_key: Option<bool>,
 }
 
 /// `POST /ask`: a question answered from the workspace's notes.

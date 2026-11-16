@@ -528,10 +528,10 @@ it too. The `test` routes send what `Ai::AnthropicClient`,
 timeouts, no redirects, and the Anthropic client's single retry. The cases
 point them at a listener on 127.0.0.1:3989, so run Rust with
 `AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS=1` and the encryption variables above.
-The `ai/suggestions` cases answer as Jev on 127.0.0.1:3994, so also set
-`AQUAMARINE_JEV_BASE_URL=http://127.0.0.1:3994` (it defaults to
-`https://api.typesafe.ai`). The user's Jev key is the encrypted
-`users.jev_api_key` column.
+The `ai/suggestions` cases save 127.0.0.1:3994 as the user's decision model
+base URL and answer as it there. The decision model is the user's
+`users.decision_format`, `decision_base_url` and `decision_model` columns,
+with the key in the encrypted `users.decision_api_key` column.
 No side effects are deferred: these routes write nothing outside their own
 tables. Differences from Rails:
 
