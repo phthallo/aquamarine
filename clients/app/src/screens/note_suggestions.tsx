@@ -445,6 +445,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const also: Extra[] = [];
     for (const item of s.ai().on ? ai.items(frame.blocks) : []) {
       const sug = item.suggestion;
+      // Checking an item keeps its text, so an earlier answer still matches.
+      if (item.block.done) continue;
       // An answer from before the line had a list under it.
       if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
       // A group holds within one answer; the same existing record holds

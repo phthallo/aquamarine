@@ -20,7 +20,8 @@ A paragraph is not sent when:
 - it was already there when the note opened;
 - its text was already answered (answers are kept on the device by the paragraph's text);
 - it is under 12 characters, or under 3 when it sits under other lines (see below);
-- it is a line ending in ":" with lines under it, which is read only as context for them.
+- it is a line ending in ":" with lines under it, which is read only as context for them;
+- it is a checked item ("- [x] call Sam") or a struck-out line ("~~call Sam~~"). These get no underlines from the device either, and the server proposes nothing for them.
 
 The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows.
 
@@ -46,6 +47,16 @@ The device's underlines and the server both read the shorthand of notes:
 - times: "3p", "3pm", "3:30p", "15:00", "@ 5" (1 to 7 is afternoon or evening: "@ 5" is 17:00), "noon", "midnight". "fri am" and "fri pm" name the day only;
 - ranges: "2-4pm" and "9–10:30" give an event its start and end. Without am, pm or minutes ("pages 2-4") it is not a time;
 - numeric dates: "11/20" is read in the order of the date format chosen in Settings. Without a chosen format only a date that can be read one way counts ("20/11" but not "4/5"). "1/2" and other small fractions are left alone.
+
+### Shorthand and several things in one paragraph
+
+The model is told how notes are written:
+- "w/" (with), "re" or "re:" (about), "b4" (before), "asap", "mtg" (meeting), "appt" (appointment), "fu" or "f/u" (follow up). Titles are written out in full words.
+- A line starting with "TODO", "todo" or "[ ]" is a task. The device also treats a date on a "TODO" line as a task's due date.
+- "greg -> send slides", "greg → send slides" and "greg to send deck by fri" are tasks titled as what the person does ("Greg sends slides"), with the person as a separate suggestion.
+- Under "Attendees:" or "Present:", each name is a person. Under "Action items:", "AIs:" or "Next steps:", each line is a task.
+- Something already done ("met with greg yesterday", "called mum") gives no task or event, at most the people in it.
+- A paragraph about several things gets a suggestion for each, each underlining its own words. "I have a meeting next week with the design team, and on Saturday I'm cooking wings with Greg. There's also an apartment inspection next Wednesday with Alice for Bob." gives three events and three people.
 
 In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. Turning it on asks first and names every host that receives text, for example "Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai)." The device keeps the hosts the user agreed to; when a host is added later, such as a decision model set up after the opt-in, the switch turns off and nothing is sent until the user agrees again. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
 

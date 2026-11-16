@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
-import { MASK, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
+import { MASK, isTodo, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -96,16 +96,19 @@ export function richBlocks(doc: Node): Block[] {
     if (!node.isTextblock) return true;
     if (node.type.spec.code) return false;
     let text = "";
+    let struck = node.childCount > 0;
     node.forEach((child) => {
+      if (child.isText && child.text!.trim() && !child.marks.some((m) => m.type === schema.marks.strike)) struck = false;
       const hidden = !child.isText || child.marks.some((m) => m.type === schema.marks.link || m.type === schema.marks.code);
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
-    const task = parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node;
+    const task = (parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node) || isTodo(text);
     const at = doc.resolve(pos);
     let level = 0;
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
-    blocks.push({ from: pos + 1, text, task, ...shape });
+    const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
+    blocks.push({ from: pos + 1, text, task, ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}) });
     return false;
   });
   return blocks;

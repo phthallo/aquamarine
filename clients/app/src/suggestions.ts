@@ -166,8 +166,9 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
 
 // A line or text block of the note: `from` is where its text starts in the
 // editor, `task` that it is an open task list item. `level` is set on list
-// items, larger when nested deeper; `heading` is a heading's level.
-export interface Block { from: number; text: string; task?: boolean; level?: number; heading?: number }
+// items, larger when nested deeper; `heading` is a heading's level. `done`
+// is a checked item or a struck-out line, which gets no suggestions.
+export interface Block { from: number; text: string; task?: boolean; level?: number; heading?: number; done?: boolean }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -266,6 +267,9 @@ export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: 
 
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
+// "TODO call the bank" or "- todo: call the bank" reads as a task.
+export const isTodo = (text: string) => /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:TODO|todo)\b:?\s/.test(text);
+
 export function sourceBlocks(doc: string): Block[] {
   const blocks: Block[] = [];
   let at = 0;
@@ -287,7 +291,8 @@ export function sourceBlocks(doc: string): Block[] {
     const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
-    blocks.push({ from, text: line, task: !!task, ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}) });
+    const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(line);
+    blocks.push({ from, text: line, task: !!task || isTodo(line),...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}) });
   });
   return blocks;
 }
@@ -360,6 +365,7 @@ export class SuggestionTracker {
       const here = block === caretBlock;
       const offset = here ? caret! - block.from : -1;
       const place = places[i];
+      if (block.done) continue;
       for (const s of findSuggestions(block.text, vocab, anchor, place.chain.length ? contextDay(frame.blocks, place, anchor) : null, this.clock.dateOrder?.() ?? null)) {
         // A line with a list under it names the day for the list; it is
         // not a plan of its own.

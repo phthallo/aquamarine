@@ -26,6 +26,19 @@ describe("finding suggestions", () => {
     expect(blocks.map((b) => [b.text, b.task])).toEqual([["- [ ] call Ada", true], ["end", false]]);
     expect(blocks[0].from).toBe(19);
   });
+
+  it("reads TODO lines as tasks, and checked or struck-out lines as done", () => {
+    const lines = ["TODO: call the bank", "- todo call the bank", "todos are piling up", "- [x] call the bank", "~~call the bank~~", "call the ~~bank~~ office"];
+    expect(sourceBlocks(lines.join("\n")).map((b) => [b.task, !!b.done])).toEqual([
+      [true, false], [true, false], [false, false], [false, true], [false, true], [false, false]
+    ]);
+  });
+
+  it("underlines nothing on a done line", () => {
+    const shown = (text: string) => tracked().update({ blocks: sourceBlocks(text), caret: null, changed: false }).visible.map((s) => s.text);
+    expect(shown("- [ ] call Ada friday")).toEqual(["Ada", "friday"]);
+    expect(shown("- [x] call Ada friday\n~~call Ada friday~~")).toEqual([]);
+  });
 });
 
 // Types `text` one character at a time with the caret at its end, focused.

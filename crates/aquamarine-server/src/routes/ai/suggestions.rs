@@ -507,7 +507,9 @@ for or clearly mentions a new record of that kind:
 - link: a web address
 A paragraph may start with \"(under: ...)\": the headings and lines it sits under. \
 Score the paragraph itself, read in that context, so \"pay rent\" under \"next week i \
-need to:\" is a task.
+need to:\" is a task. Shorthand counts: \"greg -> send slides\", \"TODO call bank\" and \
+\"[ ] book flights\" are tasks, \"mtg w/ greg tmrw\" an event. Something already done \
+(\"called mum\") is no task or event.
 Most paragraphs mention none, so most probabilities are low.";
 
 const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
@@ -534,6 +536,18 @@ bullets it sits under. Read the paragraph in that context, but quote only the \
 paragraph, never the context. When the paragraph names no date, a date the context \
 names applies to it, and date_words are then those words from the context. When the \
 context says \"next week\", a weekday in the paragraph is that day of next week.
+- Notes use shorthand words: w/ (with), re or re: (about), b4 (before), asap, mtg \
+(meeting), appt (appointment), fu or f/u (follow up). Write titles out in full words.
+- A paragraph about several things gets one proposal for each, each quoting its own \
+words: \"meeting next week, cooking wings with Greg on Saturday\" is two events and a \
+person.
+- A line starting with TODO, todo or [ ] is a task. \"greg -> send slides\", \
+\"greg → send slides\" and \"greg to send deck by fri\" are tasks for that person, titled \
+as what they do (\"Greg sends slides\"), and the name is also a person.
+- Under a line like \"Attendees:\" or \"Present:\", each name is a person. Under a \
+heading or line like \"Action items:\", \"AIs:\" or \"Next steps:\", each line is a task.
+- Something already done or past (\"met with greg yesterday\", \"called mum\") is no \
+task or event; at most the people in it.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
 ends_at. A note uses title. A person uses title and name. A link uses title and url.
 - title is a short name for the record in your own words, at most 60 characters, \
@@ -1033,6 +1047,9 @@ fn structured(
 /// does not state, are left blank.
 fn validate(raw: &Value, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> Option<Found> {
     let text = paragraph.text.as_str();
+    if done(text) {
+        return None;
+    }
     let kind = *KINDS
         .iter()
         .find(|k| raw.get("kind").and_then(Value::as_str) == Some(**k))?;
@@ -1166,6 +1183,19 @@ const WEEKDAYS: [&str; 7] = [
 fn words_of(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
+}
+
+/// A checked item ("- [x] call Sam") or a struck-out line ("~~call Sam~~"):
+/// already done, so nothing to propose.
+fn done(text: &str) -> bool {
+    let line = text.trim_start();
+    let line = line
+        .strip_prefix(['-', '*', '+'])
+        .map_or(line, str::trim_start);
+    let line = line.trim_end();
+    line.starts_with("[x]")
+        || line.starts_with("[X]")
+        || (line.len() > 4 && line.starts_with("~~") && line.ends_with("~~"))
 }
 
 /// Date words with the shorthand of notes written out, so the quick-add
@@ -1382,6 +1412,21 @@ mod tests {
                 .and_then(Value::as_str)
                 .map(String::from)
         })
+    }
+
+    #[test]
+    fn checked_and_struck_lines_get_nothing() {
+        for text in [
+            "- [x] call Sam",
+            "[X] call Sam",
+            "~~call Sam~~",
+            "- ~~call Sam~~",
+        ] {
+            assert!(done(text), "{text}");
+        }
+        for text in ["- [ ] call Sam", "call ~~Sam~~ Ana", "~~"] {
+            assert!(!done(text), "{text}");
+        }
     }
 
     #[test]

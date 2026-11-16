@@ -55,6 +55,7 @@ pub const CASES: &[Case] = &[
     ),
     rust_only("ai/decision-model-refusals", decision_model_refusals),
     rust_only("ai/suggestion-references", suggestion_references),
+    rust_only("ai/suggestions-in-prose", suggestions_in_prose),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -2188,6 +2189,114 @@ const REF_LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[
 /// The same meeting twice: once named as the candidate `e1`, once as an id
 /// the app never sent.
 const REF_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Budget meeting with Ana\",\"kind\":\"event\",\"title\":\"Budget meeting with Ana\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"same_as\":\"e1\",\"same_as_p\":0.9},{\"paragraph\":\"2\",\"quote\":\"budget meeting\",\"kind\":\"event\",\"title\":\"Budget meeting\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7,\"same_as\":\"e9\",\"same_as_p\":0.95}]}"}],"stop_reason":"end_turn"}"#;
+
+/// The owner's example of a paragraph about several things.
+const PROSE: &str = "I have a meeting next week with the design team, and on Saturday I'm cooking wings with Greg. There's also an apartment inspection next Wednesday with Alice for Bob.";
+
+/// An Anthropic answer whose text is `body` as JSON.
+fn anthropic_text(body: Value) -> String {
+    json!({ "content": [{ "type": "text", "text": body.to_string() }], "stop_reason": "end_turn" })
+        .to_string()
+}
+
+static PROSE_LABELS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    anthropic_text(json!({ "paragraphs": [{ "id": "1", "scores": [
+        { "choice": "event", "p": 0.9 }, { "choice": "person", "p": 0.8 },
+    ] }] }))
+});
+
+/// The stand-in's proposals for PROSE: an event for each thing, and each
+/// person, every one quoting its own words.
+static PROSE_PROPOSALS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let one = |kind: &str, quote: &str, title: &str, name: &str| {
+        json!({
+            "paragraph": "1", "quote": quote, "kind": kind, "title": title, "due_on": "",
+            "scheduled_at": "", "starts_at": "", "ends_at": "", "name": name, "url": "",
+            "date_words": "", "blanks": [], "confidence": 0.8,
+        })
+    };
+    anthropic_text(json!({ "suggestions": [
+        one("event", "a meeting next week with the design team", "Design team meeting", ""),
+        one("event", "cooking wings with Greg", "Cook wings with Greg", ""),
+        one("person", "Greg", "Greg", "Greg"),
+        one("event", "an apartment inspection next Wednesday", "Apartment inspection", ""),
+        one("person", "Alice", "Alice", "Alice"),
+        one("person", "Bob", "Bob", "Bob"),
+    ] }))
+});
+
+/// A paragraph about several things gets a suggestion for each, each over
+/// its own words, none merged into another.
+fn suggestions_in_prose(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (
+            200,
+            if haiku {
+                PROSE_LABELS.as_str()
+            } else {
+                PROSE_PROPOSALS.as_str()
+            },
+        )
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": PROSE }] }),
+        )?;
+        found.status(200)?;
+        let shown: Vec<(String, String)> = found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                let span = |i: usize| s["span"][i].as_u64().unwrap_or(0) as usize;
+                (
+                    s["kind"].as_str().unwrap_or("").to_string(),
+                    PROSE[span(0)..span(1)].to_string(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("event", "a meeting next week with the design team"),
+            ("event", "cooking wings with Greg"),
+            ("person", "Greg"),
+            ("event", "an apartment inspection next Wednesday"),
+            ("person", "Alice"),
+            ("person", "Bob"),
+        ]
+        .iter()
+        .map(|(k, q)| (k.to_string(), q.to_string()))
+        .collect();
+        if shown != want {
+            return Err(format!("suggestions over: {shown:?}"));
+        }
+        if found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|s| !s["group"].is_null())
+        {
+            return Err("different things were grouped as one".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
 
 /// A suggestion matched to a candidate names it with its probability, one
 /// naming an id the app did not send names none, and suggestions about the

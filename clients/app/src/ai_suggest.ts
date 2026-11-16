@@ -169,7 +169,7 @@ export class AiSuggester {
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
     const long = ({ block, context }: Sent) => block.text.replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
     const wanted = this.sendable(blocks)
-      .filter((s) => !s.leadIn && long(s) && s.block.text.length <= MAX_CHARS && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
+      .filter((s) => !s.leadIn && !s.block.done && long(s) && s.block.text.length <= MAX_CHARS && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
