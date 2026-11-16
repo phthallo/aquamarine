@@ -45,6 +45,7 @@ A sealed row keeps its sealed columns blank and stores the fields as JSON in
 | CalendarEvent | all fields when `source != "aquamarine"` | plaintext | Events from Google are never sealed (`app/models/calendar_event.rb:62-68`). |
 | ExtensionRecord (encrypted collection) | whole record | sealed | `data` is nil, `ciphertext` holds the record (`app/models/extension_record.rb:1-8`, `:75-84`). |
 | ExtensionRecord | `id`, `extension_id`, `collection`, `created_at`, `updated_at`, `key_version` | plaintext | `db/schema.rb:192-202`. |
+| ExtensionRecord (any collection) | tags | plaintext | Workspace tags, as for pages: rows in `tags` and `taggings` with `taggable_type` `ExtensionRecord`, sent next to the ciphertext in sealed collections, so the server can count, rename and filter by them (`crates/aquamarine-server/src/routes/extension_records.rs`, `retag`). |
 | ExtensionFile | `ciphertext` | sealed in transit | The device encrypts the file under a per-file key and stores that key inside the extension record. The file is as private as its record: unreadable to the server only when the record's collection is sealed (`app/models/extension_file.rb:1-5`, `:28-30`). |
 | CollectionKey | `wrapped_key`, `ephemeral_public_key` | sealed to the holder | The server cannot open it (`app/models/collection_key.rb:1-6`). `extension_id`, `collection`, `key_version`, holder and signer ids are plaintext (`db/schema.rb:129-143`). |
 
@@ -252,7 +253,7 @@ consent page does not exist (`docs/research/key-wrapped-tokens.md:152`).
 | 3 | `docs/research/key-wrapped-tokens.md:50` and `:159` say turning encryption on is refused in a workspace with more than one member. `app/controllers/api/v1/extension_encryptions_controller.rb:67-69` wraps the key for every member instead. Not confirmed by a test whether a refusal remains elsewhere. |
 | 4 | Where do the Rails Active Record encryption keys come from in production? Nothing in `config/` sets them. The server can read all server-keyed fields either way. |
 | 5 | Parameter filter does not cover `title`, `body`, `notes`, `prompt`, `selection` or `text`. Is that accepted for non-sealed fields, and should a sealed workspace's publish request be filtered? The Rust backend's logger needs a rule. |
-| 6 | Tasks, projects, routines, captures, notifications and tags are never sealed, though pages and events are. Intended, or planned? The plan's rule "no plaintext in logs" assumes this boundary. |
+| 6 | Tasks, projects, routines, captures, notifications and tags are never sealed, though pages, events and extension records are; a sealed record's tags are plaintext too. Intended, or planned? The plan's rule "no plaintext in logs" assumes this boundary. |
 | 7 | `pages.record_refs` is cleared on sealing, but `tasks.record_refs` stays plaintext (`db/schema.rb:625`). Intended? |
 | 8 | Webhooks send plaintext task data and the ciphertext of sealed pages. Should the webhook payload for a sealed page omit the ciphertext and legacy title? |
 | 9 | The webhook `secret` and `sessions.token` are stored as plaintext. The Rust backend can keep this or store digests; the sessions lookup would change. |

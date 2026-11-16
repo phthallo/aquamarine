@@ -16,6 +16,8 @@ export interface StoredRecord {
   collection: string;
   created_at: string;
   updated_at: string;
+  // Workspace tag names, never sealed.
+  tags?: string[];
   data?: Record<string, unknown>;
   ciphertext?: string;
   key_version?: number;
@@ -400,15 +402,22 @@ export class CollectionKeys {
 }
 
 // Record search for a collection the server cannot read, matching
-// ExtensionRecord.search: `query` matches any text case-insensitively,
-// `filter` keeps records whose data contains it.
-export function search(rows: StoredRecord[], { query, filter, limit, offset }: { query?: string; filter?: unknown; limit?: number; offset?: number }) {
+// ExtensionRecord.search: `query` matches any text or tag case-insensitively,
+// `filter` keeps records whose data contains it, `tag` those with that tag.
+export function search(rows: StoredRecord[], { query, filter, tag, limit, offset }: { query?: string; filter?: unknown; tag?: string; limit?: number; offset?: number }) {
   const needle = query?.trim().toLowerCase();
+  const wanted = tag == null ? "" : tagName(tag);
   let out = rows;
+  if (wanted) out = out.filter((r) => (r.tags ?? []).includes(wanted));
   if (filter != null) out = out.filter((r) => contains(r.data, filter));
-  if (needle) out = out.filter((r) => values(r.data).some((v) => v.toLowerCase().includes(needle)));
+  if (needle) out = out.filter((r) => [...(r.tags ?? []), ...values(r.data)].some((v) => v.toLowerCase().includes(needle)));
   const skip = Math.min(Math.max(Math.trunc(offset || 0), 0), 5000);
   return out.slice(skip, skip + Math.min(Math.max(Math.trunc(limit ?? 500), 1), 500));
+}
+
+// Tag's `normalizes :name`.
+export function tagName(name: string) {
+  return name.trim().toLowerCase().replace(/ /g, "-");
 }
 
 function values(node: unknown): string[] {

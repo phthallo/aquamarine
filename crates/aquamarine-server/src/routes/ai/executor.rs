@@ -598,9 +598,7 @@ async fn stamped(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    // Extension records have neither a parent nor tags.
-    let plain = table == "extension_records";
-    let parent = if table == "calendar_events" || plain {
+    let parent = if table == "calendar_events" || table == "extension_records" {
         "NULL::uuid"
     } else {
         "parent_id"
@@ -627,11 +625,7 @@ async fn stamped(
                 iso8601(at, ws.zone),
                 row.try_get::<Option<Uuid>, _>("parent_id")?
                     .map(|p| p.to_string()),
-                if plain {
-                    Value::Null
-                } else {
-                    json!(names.remove(&id).unwrap_or_default().join(", "))
-                },
+                json!(names.remove(&id).unwrap_or_default().join(", ")),
             ]))
         })
         .collect()

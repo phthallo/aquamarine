@@ -30,7 +30,7 @@ use crate::changes::Changes;
 use crate::json_schema::{self, ruby_eq, ruby_to_s};
 use crate::key_ring::Keys;
 use crate::params::{self, Params};
-use crate::{ApiError, AppState, at_rest, preferences, time};
+use crate::{ApiError, AppState, at_rest, preferences, tags, time};
 
 pub struct ExtensionRecordsController;
 
@@ -63,8 +63,27 @@ pub(crate) const LIST_LIMIT: i64 = 500;
 const BATCH: usize = 100;
 const MAX_STAMPS: i64 = 20_000;
 
-const COLUMNS: &str =
-    "id, extension_id, collection, data, ciphertext, key_version, created_at, updated_at";
+macro_rules! tag_names {
+    () => {
+        "ARRAY(SELECT t.name::text FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
+         WHERE tg.taggable_type = 'ExtensionRecord' AND tg.taggable_id = extension_records.id \
+         ORDER BY tg.created_at, tg.id) AS tags"
+    };
+}
+
+/// A record's tag names, oldest first. Tags stay out of the sealed data, as
+/// a page's do, so they are listed and counted with the workspace's others.
+pub(crate) const TAG_NAMES: &str = tag_names!();
+
+const COLUMNS: &str = concat!(
+    "id, extension_id, collection, data, ciphertext, key_version, created_at, updated_at, ",
+    tag_names!()
+);
+
+/// `$4`, when not null, keeps the records carrying the tag of that name.
+const TAGGED: &str = "AND ($4::text IS NULL OR id IN (SELECT tg.taggable_id FROM taggings tg \
+    JOIN tags t ON t.id = tg.tag_id WHERE tg.taggable_type = 'ExtensionRecord' \
+    AND t.account_id = $1 AND t.name = $4))";
 
 /// One collection of an install as a request or an MCP tool reaches it:
 /// `install.records(collection)` with the request's key ring.
@@ -241,6 +260,7 @@ pub(crate) struct Record {
     key_version: Option<i32>,
     created_at: NaiveDateTime,
     pub(crate) updated_at: NaiveDateTime,
+    pub(crate) tags: Vec<String>,
 }
 
 impl Record {
@@ -254,6 +274,7 @@ impl Record {
             key_version: row.try_get("key_version")?,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
+            tags: row.try_get("tags")?,
         })
     }
 
@@ -316,6 +337,7 @@ impl Record {
             "collection": self.collection,
             "created_at": time::json(self.created_at, zone),
             "updated_at": time::json(self.updated_at, zone),
+            "tags": self.tags,
         })
     }
 }
@@ -347,24 +369,37 @@ pub(crate) async fn find(
     Ok(Record::from(&row)?)
 }
 
-/// `ExtensionRecord.search`: the newest first, narrowed by `needle` (text
-/// any field contains, lowercased) and `filter`.
+/// What `search` keeps: text any field or tag contains, lowercased, data
+/// that contains `filter`, and records carrying the tag named `tag`.
+#[derive(Default)]
+pub(crate) struct Narrow {
+    pub(crate) needle: Option<String>,
+    pub(crate) filter: Option<Value>,
+    pub(crate) tag: Option<String>,
+}
+
+/// `ExtensionRecord.search`: the newest first, narrowed by `narrow`.
 pub(crate) async fn search(
     conn: &mut PgConnection,
     records: &Records,
-    needle: Option<String>,
-    filter: Option<Value>,
+    narrow: Narrow,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Value>, ApiError> {
+    let Narrow {
+        needle,
+        filter,
+        tag,
+    } = narrow;
     let offset = offset.clamp(0, MAX_PER_COLLECTION);
     let limit = limit.clamp(1, LIST_LIMIT);
     let order = "ORDER BY updated_at DESC, id DESC";
     if needle.is_none() && filter.is_none() {
         let rows = records
             .scoped(&format!(
-                "SELECT {COLUMNS} {SCOPE} {order} OFFSET $4 LIMIT $5"
+                "SELECT {COLUMNS} {SCOPE} {TAGGED} {order} OFFSET $5 LIMIT $6"
             ))
+            .bind(tag)
             .bind(offset)
             .bind(limit.min(MAX_PER_COLLECTION - offset))
             .fetch_all(&mut *conn)
@@ -374,8 +409,9 @@ pub(crate) async fn search(
 
     let rows = records
         .scoped(&format!(
-            "SELECT {COLUMNS} {SCOPE} {order} LIMIT {MAX_PER_COLLECTION}"
+            "SELECT {COLUMNS} {SCOPE} {TAGGED} {order} LIMIT {MAX_PER_COLLECTION}"
         ))
+        .bind(tag)
         .fetch_all(&mut *conn)
         .await?;
     let mut found = Vec::new();
@@ -387,7 +423,7 @@ pub(crate) async fn search(
             continue;
         }
         if let Some(needle) = &needle {
-            let mut texts = Vec::new();
+            let mut texts: Vec<&str> = record.tags.iter().map(String::as_str).collect();
             strings(&payload, &mut texts);
             if !texts.iter().any(|t| t.to_lowercase().contains(needle)) {
                 continue;
@@ -483,8 +519,14 @@ async fn index(
         Some(value) => to_i(value),
     };
     let filter = filter.filter(|f| !f.is_empty()).map(Value::Object);
+    let tag = Some(tags::normalize(&params.text("tag"))).filter(|t| !t.is_empty());
     let mut conn = state.pool.acquire().await?;
-    let found = search(&mut conn, records, needle, filter, limit, offset).await?;
+    let narrow = Narrow {
+        needle,
+        filter,
+        tag,
+    };
+    let found = search(&mut conn, records, narrow, limit, offset).await?;
     Ok(Json(Value::Array(found)))
 }
 
@@ -776,12 +818,46 @@ pub(crate) async fn save(
     Ok(record)
 }
 
+/// Sets `record`'s tags to `names` when given. A change moves `updated_at`,
+/// which devices compare to refresh their copy of a sealed record.
+pub(crate) async fn retag(
+    conn: &mut PgConnection,
+    records: &Records,
+    changes: &mut Changes,
+    mut record: Record,
+    names: Option<Vec<String>>,
+) -> Result<Record, ApiError> {
+    let Some(names) = names else {
+        return Ok(record);
+    };
+    let mut wanted: Vec<String> = names.iter().map(|n| tags::normalize(n)).collect();
+    wanted.sort();
+    wanted.dedup();
+    let mut current = record.tags.clone();
+    current.sort();
+    if wanted == current {
+        return Ok(record);
+    }
+    record.tags =
+        tags::set_names(conn, changes, records.account_id, RECORD, record.id, &names).await?;
+    record.updated_at = sqlx::query_scalar(
+        "UPDATE extension_records SET updated_at = $2 WHERE id = $1 RETURNING updated_at",
+    )
+    .bind(record.id)
+    .bind(time::now())
+    .fetch_one(&mut *conn)
+    .await?;
+    changes.updated(RECORD, record.id);
+    Ok(record)
+}
+
 /// `record.destroy!`.
 pub(crate) async fn destroy(
     conn: &mut PgConnection,
     changes: &mut Changes,
     id: Uuid,
 ) -> Result<(), ApiError> {
+    tags::remove_all(conn, RECORD, id).await?;
     sqlx::query("DELETE FROM extension_records WHERE id = $1")
         .bind(id)
         .execute(&mut *conn)
@@ -840,6 +916,14 @@ async fn create_record(
         let payload = data(&params)?;
         create(&mut tx, records, &mut changes, payload, None).await?
     };
+    let record = retag(
+        &mut tx,
+        records,
+        &mut changes,
+        record,
+        tags::requested(&params),
+    )
+    .await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);
@@ -858,7 +942,10 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let record = find(&mut tx, records, access.id.as_deref()).await?;
     let mut changes = Changes::new(records.account_id);
-    let record = if params.has("ciphertext") {
+    let names = tags::requested(&params);
+    let record = if names.is_some() && !params.has("ciphertext") && !params.has("data") {
+        record
+    } else if params.has("ciphertext") {
         let (ciphertext, key_version) = sealed(&params);
         if let Some(error) = ciphertext_problems(records, &ciphertext, key_version) {
             return Err(params::invalid(&[error]));
@@ -894,6 +981,7 @@ async fn update(
         payload.retain(|_, v| !v.is_null());
         save(&mut tx, records, &mut changes, record, &before, payload).await?
     };
+    let record = retag(&mut tx, records, &mut changes, record, names).await?;
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(&state.pool);

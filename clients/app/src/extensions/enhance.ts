@@ -5,6 +5,7 @@ import type { Store } from "../store";
 import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./host";
 import { coreSuggestions, linkPill, linkedFrom, parseCoreRef, type Backlink, type Pill } from "../links";
+import { tagName } from "../collection_keys";
 
 export const PAGE_ID = /^[\w-]+$/;
 const RECORD_REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
@@ -13,11 +14,25 @@ const SUGGESTIONS = 8;
 // `icon` names the record's icon; a frame gets it drawn, as `svg`.
 export interface Suggestion { value: string; label: string; icon?: string | null; svg?: string }
 
-function knownTags(store: Store) {
+const TAG_USES_MS = 30_000;
+const tagUses = new WeakMap<Store, { at: number; names: Promise<string[]> }>();
+
+// Every tag in the workspace, most used first: the store holds only those
+// on pages and tasks, so events' and records' come from the server.
+function knownTags(store: Store): Promise<string[]> {
+  let hit = tagUses.get(store);
+  if (!hit || Date.now() - hit.at > TAG_USES_MS) {
+    const names = store.api.tagUses()
+      .then((all) => all.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => t.name))
+      .catch(() => [] as string[]);
+    hit = { at: Date.now(), names };
+    tagUses.set(store, hit);
+  }
   const counts = new Map<string, number>();
   for (const page of store.pageList) for (const tag of page.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
   for (const task of store.tasks.values()) for (const tag of task.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  const local = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
+  return hit.names.then((all) => [...new Set([...local, ...all])]);
 }
 
 // Records to link, as "<extension>/<id>" with the label a note's link would
@@ -49,10 +64,10 @@ export function suggestions(store: Store, kind: string, text: string, exclude: s
       .map((p) => ({ value: p.id, label: p.title || "Untitled" }));
   }
   if (kind === "tags") {
-    return knownTags(store)
+    return knownTags(store).then((names) => names
       .filter((t) => !exclude.includes(t) && (!needle || t.toLowerCase().includes(needle)))
       .slice(0, SUGGESTIONS)
-      .map((t) => ({ value: t, label: t }));
+      .map((t) => ({ value: t, label: t })));
   }
   return [];
 }
@@ -124,6 +139,14 @@ export function prepareHtml(html: string, store: Store | null) {
   root.querySelectorAll<HTMLInputElement>("input[data-picker=note]").forEach((input) => {
     input.removeAttribute("data-label");
     if (store && PAGE_ID.test(input.value)) input.dataset.label = store.pages.get(input.value)?.title || "Untitled";
+  });
+  const colors = store?.tagColors ?? {};
+  root.querySelectorAll<HTMLElement>("[data-tag]").forEach((chip) => {
+    const color = colors[tagName(chip.dataset.tag || "")];
+    if (color) chip.classList.add("tinted", `c-${color}`);
+  });
+  root.querySelectorAll<HTMLInputElement>("input[data-picker=tags]").forEach((input) => {
+    input.dataset.colors = JSON.stringify(colors);
   });
   return root.innerHTML;
 }

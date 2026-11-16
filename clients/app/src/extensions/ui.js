@@ -160,6 +160,13 @@ export function choicesPicker(name, options, selected, { label = "Choose" } = {}
   return html`<select multiple class="ext-picker" data-picker="choices" name="${name}[]" aria-label="${label}">${items}</select>`;
 }
 
+// The host colours it like the tag's other chips. `link: false` draws it
+// without opening the tag, for inside a row that is itself a button.
+export function tag(name, { link = true } = {}) {
+  if (typeof name !== "string" || !name.trim()) return html``;
+  return link ? html`<button type="button" class="chip tag" data-tag="${name}">${name}</button>` : html`<span class="chip tag" data-tag="${name}">${name}</span>`;
+}
+
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
 // The app fills in the titles of the records these name; the extension
@@ -580,13 +587,22 @@ export function createUi({ call, collections = {}, registerView }) {
     if (!def || typeof def !== "object") throw new Error("ui.crud needs a definition");
     const id = controlId(def.id, "a crud view");
     const collection = def.collection;
-    const schema = schemaOf(collection);
     if (typeof collection !== "string") throw new Error("ui.crud needs the name of a collection");
+    // `tags: true` edits the record's workspace tags as one more field.
+    const tagged = def.tags === true;
+    const declared = schemaOf(collection);
+    const schema = tagged ? { ...declared, properties: { ...((declared && declared.properties) || {}), tags: { type: "array", items: { type: "string" }, "x-input": "tags", title: "Tags" } } } : declared;
+    const valuesOf = (record) => (tagged ? { ...record.data, tags: record.tags || [] } : record.data);
+    const split = (values) => {
+      if (!tagged) return [values, undefined];
+      const { tags, ...data } = values;
+      return [data, { tags: tags || [] }];
+    };
     const one = def.singular || "item";
     const title = typeof def.title === "function" ? def.title : (r) => r.data.name ?? r.data.title ?? "Untitled";
     const subtitle = typeof def.subtitle === "function" ? def.subtitle : null;
     const control = list({ id, placeholder: def.placeholder || `Search ${String(def.name).toLowerCase()}`, sorts: def.sorts, filters: def.filters, text: def.text, pageSize: def.pageSize ?? 50 });
-    const formFields = def.fields;
+    const formFields = tagged && Array.isArray(def.fields) ? [...def.fields, "tags"] : def.fields;
     // What the person typed when a save failed, keyed by the form's path.
     const drafts = new Map();
     // Deleted records, so the toast's Undo can bring one back.
@@ -595,8 +611,9 @@ export function createUi({ call, collections = {}, registerView }) {
     const own = (what) => `${CRUD}:${id}:${what}`;
 
     const facts = (record) => {
+      const values = valuesOf(record);
       const rows = propertiesOf(schema, formFields).map(([key, prop]) => {
-        const v = record.data[key];
+        const v = values[key];
         if (v == null || v === "" || (Array.isArray(v) && !v.length)) return "";
         const kind = fieldKind(prop);
         if (kind === "hidden") return "";
@@ -605,6 +622,7 @@ export function createUi({ call, collections = {}, registerView }) {
           : kind === "note" ? noteLink(v, "Open page")
           : kind === "select" ? optionLabel(prop, v)
           : kind === "checkboxes" ? v.map((x) => optionLabel(prop.items, x)).join(", ")
+          : tagged && key === "tags" ? v.map((t) => tag(t))
           : Array.isArray(v) ? v.join(", ") : v;
         return html`<dt>${prop.title || humanize(key)}</dt><dd>${shown}</dd>`;
       });
@@ -650,7 +668,7 @@ export function createUi({ call, collections = {}, registerView }) {
       } catch {
         return html`<button type="button" class="ext-back" data-go="">${def.name}</button><div class="ext-empty"><p>This ${one} is gone.</p></div>`;
       }
-      if (sub === "edit") return renderForm(`${recordId}/edit`, record.data, `Edit ${one}`, recordId);
+      if (sub === "edit") return renderForm(`${recordId}/edit`, valuesOf(record), `Edit ${one}`, recordId);
       const body = typeof def.detail === "function" ? await def.detail(record) : facts(record);
       const remove = confirmButton({ label: "Delete", action: own("delete"), value: recordId, message: `Delete this ${one}?`, danger: true });
       return html`<button type="button" class="ext-back" data-go="" data-key="Escape">${def.name}</button><header><h1>${title(record)}</h1><div class="actions"><button type="button" class="btn" data-go="${recordId}/edit" data-key="e">Edit</button>${remove}</div></header>${body}`;
@@ -668,10 +686,10 @@ export function createUi({ call, collections = {}, registerView }) {
         return;
       }
       try {
-        const payload = typeof def.beforeSave === "function" ? (await def.beforeSave(values)) || values : values;
+        const [payload, options] = split(typeof def.beforeSave === "function" ? (await def.beforeSave(values)) || values : values);
         const record = editing
-          ? await call("records.update", [collection, recordId, payload])
-          : await call("records.create", [collection, withoutNulls(payload)]);
+          ? await call("records.update", [collection, recordId, payload, options])
+          : await call("records.create", [collection, withoutNulls(payload), options]);
         drafts.delete(path);
         return { go: record.id, toast: "Saved" };
       } catch (e) {
@@ -687,14 +705,14 @@ export function createUi({ call, collections = {}, registerView }) {
         const record = await call("records.get", [collection, recordId]);
         await call("records.delete", [collection, recordId]);
         const key = String(++deletedSeq);
-        deleted.set(key, record.data);
+        deleted.set(key, record);
         return { go: "", toast: { text: `Deleted ${one}`, undo: { action: own("restore"), value: key } } };
       }
       if (what === "restore") {
         const saved = deleted.get(String(data.value || ""));
         if (!saved) return;
         deleted.delete(String(data.value));
-        const record = await call("records.create", [collection, saved]);
+        const record = await call("records.create", [collection, saved.data, tagged ? { tags: saved.tags || [] } : undefined]);
         return { go: record.id, toast: "Restored" };
       }
     });
@@ -721,7 +739,7 @@ export function createUi({ call, collections = {}, registerView }) {
   const api = Object.freeze({
     html, raw, escape: escapeHtml, list, table, crud, form, readForm: read,
     confirm: confirmButton, date: formatDate, stats, progress, checklist,
-    note: noteLink, notePicker, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
+    note: noteLink, notePicker, tag, tagPicker, choicesPicker, recordPicker, recordLink, sortable, chart, overflowMenu, adaptiveButton, mentions, image, imageInput, tabs
   });
   return { api, act };
 }

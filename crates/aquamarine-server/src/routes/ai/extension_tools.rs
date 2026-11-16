@@ -13,9 +13,9 @@ use crate::auth::Session;
 use crate::changes::Changes;
 use crate::json_schema::ruby_to_s;
 use crate::key_ring::Keys;
-use crate::routes::extension_records::{self, LIST_LIMIT, Records};
+use crate::routes::extension_records::{self, LIST_LIMIT, Narrow, Records};
 use crate::routes::extensions::{self, Install};
-use crate::{ApiError, encryption, params};
+use crate::{ApiError, encryption, params, tags};
 
 /// `ExtensionInstall::READ_ACTIONS`.
 const READ_ACTIONS: &[&str] = &["list", "get"];
@@ -76,15 +76,26 @@ impl Declared {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+        let tags = json!({ "type": "array", "items": { "type": "string" }, "description": "Tag names, shared with pages and tasks; replaces the record's tags" });
         match self.action().as_str() {
             "list" => json!({ "properties": {
-                "query": { "type": "string", "description": "Text any field contains" },
+                "query": { "type": "string", "description": "Text any field or tag contains" },
                 "filter": { "type": "object", "description": "Keep records whose fields contain these values; a list matches when it holds every item" },
+                "tag": { "type": "string", "description": "Keep records with this tag" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": LIST_LIMIT },
                 "offset": { "type": "integer", "minimum": 0, "description": "Matching records to skip, for the next page" },
             } }),
             "get" | "delete" => json!({ "properties": { "id": id }, "required": ["id"] }),
-            "create" => Value::Object(schema),
+            "create" => {
+                let mut schema = schema;
+                let mut properties = match schema.remove("properties") {
+                    Some(Value::Object(declared)) => declared,
+                    _ => Map::new(),
+                };
+                properties.insert("tags".into(), tags);
+                schema.insert("properties".into(), Value::Object(properties));
+                Value::Object(schema)
+            }
             "update" => {
                 let mut schema = schema;
                 schema.remove("required");
@@ -93,6 +104,7 @@ impl Declared {
                 if let Some(Value::Object(declared)) = schema.get("properties") {
                     properties.extend(declared.clone());
                 }
+                properties.insert("tags".into(), tags);
                 schema.insert("properties".into(), Value::Object(properties));
                 schema.insert("required".into(), json!(["id"]));
                 Value::Object(schema)
@@ -198,6 +210,7 @@ async fn execute(
     let id = args.get("id").map(params::to_s);
     let mut data = args.clone();
     data.remove("id");
+    let names = data.remove("tags").map(|t| tag_names(&t));
     Ok(match declared.action().as_str() {
         "list" => {
             let needle = args
@@ -205,28 +218,40 @@ async fn execute(
                 .map(|q| params::strip(&ruby_to_s(q)).to_lowercase())
                 .filter(|n| !n.is_empty());
             let filter = args.get("filter").filter(|f| params::present(f)).cloned();
+            let tag = args
+                .get("tag")
+                .map(|t| tags::normalize(&params::to_s(t)))
+                .filter(|t| !t.is_empty());
             let limit = match args.get("limit") {
                 None | Some(Value::Null | Value::Bool(false)) => LIST_LIMIT,
                 Some(value) => workspace::to_i(value),
             };
             let offset = args.get("offset").map_or(0, workspace::to_i);
-            Value::Array(
-                extension_records::search(conn, &records, needle, filter, limit, offset).await?,
-            )
+            let narrow = Narrow {
+                needle,
+                filter,
+                tag,
+            };
+            Value::Array(extension_records::search(conn, &records, narrow, limit, offset).await?)
         }
         "get" => extension_records::find(conn, &records, id.as_deref())
             .await?
             .json(&records)?,
-        "create" => extension_records::create(conn, &records, changes, data, None)
-            .await?
-            .json(&records)?,
+        "create" => {
+            let record = extension_records::create(conn, &records, changes, data, None).await?;
+            extension_records::retag(conn, &records, changes, record, names)
+                .await?
+                .json(&records)?
+        }
         "update" => {
             let record = extension_records::find(conn, &records, id.as_deref()).await?;
             let before = record.payload(&records)?;
             let mut payload = before.as_object().cloned().unwrap_or_default();
             payload.extend(data);
             payload.retain(|_, v| !v.is_null());
-            extension_records::save(conn, &records, changes, record, &before, payload)
+            let record =
+                extension_records::save(conn, &records, changes, record, &before, payload).await?;
+            extension_records::retag(conn, &records, changes, record, names)
                 .await?
                 .json(&records)?
         }
@@ -313,16 +338,27 @@ pub(super) async fn snapshot(
     let payload = record.payload(&records)?;
     let id = record.id.to_string();
     Ok(Some(if action == "update" {
-        json!({ "kind": "extension_record", "id": id, "payload": payload })
+        json!({ "kind": "extension_record", "id": id, "payload": payload, "tags": record.tags })
     } else {
         json!({
             "kind": "recreate_extension_record",
             "id": id,
             "payload": payload,
+            "tags": record.tags,
             "extension_id": record.extension_id,
             "collection": record.collection,
         })
     }))
+}
+
+/// A `tags` argument, a list or comma-separated text, as tag names.
+fn tag_names(value: &Value) -> Vec<String> {
+    match value {
+        Value::Array(items) => {
+            tags::split(&items.iter().map(params::to_s).collect::<Vec<_>>().join(","))
+        }
+        other => tags::split(&params::to_s(other)),
+    }
 }
 
 /// `revert` of the extension record kinds; `false` for any other kind.
@@ -339,13 +375,16 @@ pub(super) async fn revert(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let names = undo.get("tags").map(tag_names);
     match undo.get("kind").and_then(Value::as_str) {
         Some("extension_record") => {
             let (id, extension_id, collection) = located(conn, account, &text("id")).await?;
             let records = declared_records(conn, account, zone, &extension_id, collection).await?;
             let record = extension_records::find(conn, &records, Some(&id.to_string())).await?;
             let before = record.payload(&records)?;
-            extension_records::save(conn, &records, changes, record, &before, payload).await?;
+            let record =
+                extension_records::save(conn, &records, changes, record, &before, payload).await?;
+            extension_records::retag(conn, &records, changes, record, names).await?;
         }
         Some("destroy_extension_record") => {
             let (id, _, _) = located(conn, account, &text("id")).await?;
@@ -371,7 +410,9 @@ pub(super) async fn revert(
                 text("collection"),
             )
             .await?;
-            extension_records::create(conn, &records, changes, payload, Some(id)).await?;
+            let record =
+                extension_records::create(conn, &records, changes, payload, Some(id)).await?;
+            extension_records::retag(conn, &records, changes, record, names).await?;
         }
         _ => return Ok(false),
     }

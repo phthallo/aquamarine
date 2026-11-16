@@ -19,6 +19,7 @@
           "collection": "people",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "data": {
             "name": "Lee",
             "birthday": "--04-12",
@@ -38,6 +39,7 @@
           "collection": "people",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "data": {
             "name": "Mo"
           }
@@ -55,6 +57,7 @@
           "collection": "people",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "data": {
             "name": "Lee",
             "birthday": "--04-12",
@@ -74,6 +77,7 @@
           "collection": "recipes",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
           "key_version": 1
         }
@@ -2427,6 +2431,7 @@
           "collection": "recipes",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
           "key_version": 1
         }
@@ -2443,6 +2448,7 @@
           "collection": "recipes",
           "created_at": "2026-11-12T00:00:00.000Z",
           "updated_at": "2026-11-12T00:00:00.000Z",
+          "tags": [],
           "ciphertext": "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
           "key_version": 1
         }

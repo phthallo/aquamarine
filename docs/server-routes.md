@@ -472,8 +472,10 @@ Cases: `extensions/update-and-index`, `extensions/destroy`,
 `extensions/records-update-and-show`, `extensions/records-destroy`,
 `extensions/refused`, `extensions/records-refused`,
 `extensions/records-tokens`, `extensions/records-search`,
-`extensions/records-sealed`. Record writes record changes. Sealed records and
-files are in units 19 and 20.
+`extensions/records-sealed`, `extensions/records-tags`,
+`extensions/records-sealed-tags`. Record writes record changes. A record's
+`tags` are taggings of type `ExtensionRecord`, kept beside sealed data in the
+clear. Sealed records and files are in units 19 and 20.
 
 Ported without collection crypto: a client without an end-to-end encrypted
 collection's key gets and sends `ciphertext` (including `stamps` and `ids`),
