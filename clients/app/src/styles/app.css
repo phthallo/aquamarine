@@ -872,6 +872,13 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .suggest-card .suggest-card-value, .suggest-card .suggest-blank { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .suggest-card .suggest-blank { color: var(--ink-3); letter-spacing: 1px; }
 .suggest-card .suggest-card-value:hover, .suggest-card .suggest-blank:hover { color: var(--accent); }
+.suggest-card .suggest-batch-summary { padding: 0 6px; font-weight: 600; overflow-wrap: anywhere; }
+.suggest-batch { display: grid; gap: 2px; max-height: 240px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-size: 12px; }
+.suggest-batch label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+.suggest-batch label:hover { background: var(--surface-2); }
+.suggest-batch input { margin: 0; accent-color: var(--accent); }
+.suggest-batch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest-batch-when { color: var(--ink-3); white-space: nowrap; }
 .suggest-card-actions { display: flex; gap: 6px; justify-content: flex-end; padding-top: 2px; }
 .suggest-card-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .suggest-card-actions button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }

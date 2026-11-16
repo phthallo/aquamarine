@@ -292,6 +292,51 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
+  it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const titles: Record<string, [string, string]> = { "- pay rent": ["Pay rent", ""], "- call the landlord friday": ["Call the landlord", "2026-11-27"], "- book flights": ["Book flights", ""] };
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => titles[p.text]).map((p) => {
+        const [title, due_on] = titles[p.text];
+        return { paragraph_id: p.id, span: [2, p.text.length], kind: "task", fields: { title, ...(due_on ? { due_on } : {}) }, blanks: due_on ? [] : ["due_on"], confidence: 0.8, label: "Task" };
+      });
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n");
+
+    const marks = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")];
+      expect(m).toHaveLength(3);
+      return m;
+    });
+    marks[0].click();
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")];
+    expect(items()[0].textContent).toBe("Create 3 tasks for next week…");
+    items()[0].click();
+    const card = q<HTMLElement>(document.body, ".suggest-card");
+    const rows = [...card.querySelectorAll("li")];
+    expect(rows.map((r) => q(r, ".suggest-batch-title").textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    q<HTMLInputElement>(rows[2], "input").click();
+    const add = q<HTMLButtonElement>(card, ".primary");
+    expect(add.textContent).toBe("Add 2");
+    add.click();
+    const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/tasks") as { body: { title: string; due_on?: string } }[];
+    await vi.waitFor(() => expect(created().map((r) => [r.body.title, r.body.due_on])).toEqual([["Pay rent", "2026-11-23"], ["Call the landlord", "2026-11-27"]]));
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(1));
+    screen.dispose!();
+    localStorage.clear();
+  });
+
   // Auto only applies away from the paragraph being written, so the caret
   // ends on the empty line after it.
   const write = (el: Element, text: string) => {

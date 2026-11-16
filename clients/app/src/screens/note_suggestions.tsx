@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, dayLabel, MAX_VISIBLE, noteStructure, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayLabel, MAX_VISIBLE, noteStructure, plainLine, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { useStore } from "../solid";
@@ -288,13 +288,31 @@ function recordLink(r: AiCandidate): Link {
   return { kind: "reference", markdown: referenceMarkdown("", r.title, CORE, id), href: referenceHref(CORE, id), label: referenceLabel("", r.title) };
 }
 
-function cardFields(c: Card): Fields {
+type Draft = Pick<Card, "kind" | "title" | "when" | "end">;
+
+function cardFields(c: Draft): Fields {
   const title = c.title.trim();
   if (c.kind === "event") return { title, starts_at: c.when, ...(c.end ? { ends_at: c.end } : {}) };
   return { title, due_on: c.when.slice(0, 10), ...(c.when.includes("T") ? { scheduled_at: c.when } : {}) };
 }
 
-const canAdd = (c: Card) => !!c.title.trim() && (c.kind === "task" || !!c.when);
+const canAdd = (c: Draft) => !!c.title.trim() && (c.kind === "task" || !!c.when);
+
+// The tasks and events proposed for the lines under one lead-in, accepted
+// together.
+interface BatchRow extends Draft { item: AiShown }
+interface Batch { summary: string; rows: BatchRow[] }
+
+const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// "Create 3 tasks and 1 event for next week".
+function batchSummary(rows: Pick<Draft, "kind">[], day: string | null, lead: string) {
+  const tasks = rows.filter((r) => r.kind === "task").length;
+  const events = rows.length - tasks;
+  const what = [tasks ? counted(tasks, "task") : "", events ? counted(events, "event") : ""].filter(Boolean).join(" and ");
+  if (day) return `Create ${what} for ${day.replace(/^(?:on|by|due|for)\s+/i, "")}`;
+  return lead ? `Create ${what} from ${lead}` : `Create ${what}`;
+}
 
 // Matches `.suggest-menu` in app.css.
 const MENU_WIDTH = 260;
@@ -383,7 +401,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const [question, setQuestion] = createSignal("");
   const [card, setCard] = createSignal<Card | null>(null);
   const patchCard = (patch: Partial<Card>) => setCard((c) => (c ? { ...c, ...patch } : c));
-  createEffect(on(open, (o) => { if (!o) setCard(null); }));
+  const [batch, setBatch] = createSignal<Batch | null>(null);
+  const [skipped, setSkipped] = createSignal(new Set<BatchRow>());
+  // The AI's new tasks and events shown in this frame, by the lead-in or
+  // heading their lines sit under.
+  const batches = new Map<number, AiShown[]>();
+  createEffect(on(open, (o) => { if (!o) { setCard(null); setBatch(null); } }));
 
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
@@ -443,6 +466,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // the others are underlined with its key.
     const grouped = new Map<string, string>();
     const also: Extra[] = [];
+    batches.clear();
     for (const item of s.ai().on ? ai.items(frame.blocks) : []) {
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
@@ -489,6 +513,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         continue;
       }
       shownAi.push(item);
+      const lead = (kind === "task" || kind === "event") && !viaLink ? leadOf(frame.blocks.indexOf(item.block)) : null;
+      if (lead != null) batches.set(lead, [...(batches.get(lead) ?? []), item]);
     }
     // A day or time under an AI task or event is underlined once, as the AI's.
     visible = visible.filter((v) => v.kind !== "date" || !shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to));
@@ -535,6 +561,54 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function dayAbove(block: Block): ContextDay | null {
     const place = places[blocks.indexOf(block)];
     return place?.chain.length ? contextDay(blocks, place, source()?.anchor() ?? isoDate(new Date())) : null;
+  }
+
+  // The lead-in line, else the nearest heading, that block `i` sits under.
+  function leadOf(i: number): number | null {
+    const chain = places[i]?.chain ?? [];
+    for (const j of [...chain].reverse()) if (blocks[j].level == null) return j;
+    return null;
+  }
+
+  // What would be made for each suggestion under the same lead as `item`,
+  // when that is more than one record.
+  function batchFor(item: AiShown): Batch | null {
+    const lead = leadOf(blocks.indexOf(item.block));
+    if (lead == null) return null;
+    const rows: BatchRow[] = (batches.get(lead) ?? []).flatMap((it) => {
+      const sug = it.suggestion;
+      const blank = (field: string) => sug.blanks.includes(field);
+      const tf = taskFields(it);
+      const kind = sug.kind as CardKind;
+      const draft = {
+        kind,
+        title: blank("title") ? "" : sug.fields.title,
+        when: kind === "event" ? (blank("starts_at") ? "" : sug.fields.starts_at || "") : tf.scheduled_at || tf.due_on || "",
+        end: kind === "event" && !blank("ends_at") ? sug.fields.ends_at || "" : ""
+      };
+      return canAdd(draft) ? [{ ...draft, item: it }] : [];
+    });
+    if (rows.length < 2 || !rows.some((r) => r.item === item)) return null;
+    const day = contextDay(blocks, { chain: [lead], leadIn: true }, source()?.anchor() ?? isoDate(new Date()));
+    return { summary: batchSummary(rows, day?.text ?? null, plainLine(blocks[lead].text).replace(/:\s*$/, "")), rows };
+  }
+
+  // Makes every checked row, one at a time so each is remembered as
+  // accepted like a single Add.
+  async function addBatch(b: Batch) {
+    const src = source();
+    const rows = b.rows.filter((r) => !skipped().has(r));
+    if (!src || !rows.length) return;
+    close();
+    for (const row of rows) {
+      const made = await src.make(row.kind, cardFields(row), whoNear(row.item.from).map((w) => w.ref)).catch(() => null);
+      if (!made) continue;
+      applied.add(row.item.key);
+      src.count(row.kind, true);
+      const written = src.current(made);
+      if (written) src.accepted.save([...src.accepted.load(), { quote: row.item.text, made, written }]);
+    }
+    edit.refresh();
   }
 
   // A task's fields, due on the day the lines above name when its own
@@ -764,6 +838,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const blank = (field: string) => sug.blanks.includes(field);
       const linked = () => accepted("link");
       if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (linkOver(item, recordLink(same.record))) linked(); }) });
+      const all = batchFor(item);
+      if (all) actions.push({ label: `${all.summary}…`, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
       actions.push({ label: kind === "task" ? "Create task…" : "Create event…", run: () => showCard({
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),
@@ -834,7 +910,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function key(e: KeyboardEvent) {
-    if (card()) {
+    if (card() || batch()) {
       if (e.key !== "Escape") { setOpen(null); return false; }
       close();
       e.preventDefault();
@@ -882,6 +958,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     else addCard(c);
   }
 
+  function batchKey(e: KeyboardEvent) {
+    e.stopPropagation();
+    const b = batch();
+    if (!b) return;
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key !== "Enter" || e.isComposing || (e.target as HTMLElement).tagName === "BUTTON") return;
+    e.preventDefault();
+    void addBatch(b);
+  }
+
   // Below the underline, or above it when the window has no room below.
   function place(el: HTMLElement, o: Open) {
     queueMicrotask(() => {
@@ -895,7 +981,32 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     <Show when={open() && (card() || menu().length) ? open() : null}>
       {(o) => (
         <Portal>
-          <div class="suggest-menu" role={card() ? "dialog" : "menu"} aria-label={card() ? (card()!.kind === "event" ? "New event" : "New task") : "Suggestion"} style={{ top: `${o().below}px`, left: `${o().left}px` }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }} ref={(el) => { menuEl = el; place(el, o()); }}>
+          <div class="suggest-menu" role={card() || batch() ? "dialog" : "menu"} aria-label={batch() ? batch()!.summary : card() ? (card()!.kind === "event" ? "New event" : "New task") : "Suggestion"} style={{ top: `${o().below}px`, left: `${o().left}px` }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }} ref={(el) => { menuEl = el; place(el, o()); }}>
+            <Show when={!batch()} fallback={(() => {
+              const fmt = () => source()?.timeFormat() ?? "24h";
+              const leaving = (e: FocusEvent) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); };
+              const checked = () => (batch()?.rows.length ?? 0) - skipped().size;
+              const toggle = (row: BatchRow) => setSkipped((s) => { const next = new Set(s); if (!next.delete(row)) next.add(row); return next; });
+              return (
+                <div class="suggest-card" onKeyDown={batchKey}>
+                  <div class="suggest-batch-summary">{batch()!.summary}</div>
+                  <ul class="suggest-batch">
+                    <For each={batch()!.rows}>{(row, i) => (
+                      <li>
+                        <label>
+                          <input type="checkbox" checked={!skipped().has(row)} onChange={() => toggle(row)} onBlur={leaving} ref={(el) => { if (i() === 0) queueMicrotask(() => el.focus()); }} />
+                          <span class="suggest-batch-title" title={row.title}>{row.title}</span>
+                          <Show when={row.when}><span class="suggest-batch-when">{whenText(row.when, fmt())}</span></Show>
+                        </label>
+                      </li>
+                    )}</For>
+                  </ul>
+                  <div class="suggest-card-actions">
+                    <button type="button" class="primary" disabled={!checked()} onClick={() => void addBatch(batch()!)} onBlur={leaving}>Add {checked()}</button>
+                  </div>
+                </div>
+              );
+            })()}>
             <Show when={card()} fallback={<>
             <For each={menu()}>{(g) => (
               <div class="suggest-group">
@@ -958,6 +1069,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
                   </div>
                 );
               }}
+            </Show>
             </Show>
           </div>
         </Portal>
