@@ -287,12 +287,13 @@ class RawView implements NodeView {
   ignoreMutation() { return true; }
 }
 
-export function createState(doc: Node, options: Pick<RichOptions, "placeholder">) {
+export function createState(doc: Node, options: Pick<RichOptions, "placeholder"> & { plugins?: Plugin[] }) {
   const keys: Record<string, Command> = {};
   for (const [key, format] of Object.entries(KEYS)) keys[key] = command(format);
   return EditorState.create({
     doc,
     plugins: [
+      ...(options.plugins ?? []),
       rules(),
       history(),
       keymap({

@@ -1,0 +1,326 @@
+import { addDays } from "./calendar";
+import { datePhrases, type DatePhrase } from "./date_phrases";
+import { fmtDayMonth, isoDate } from "./format";
+
+// Suggestions while writing: names of notes, people and tags, and day and
+// time phrases, found in the text of a note as it is typed. Everything here
+// runs on the device from records it already has.
+
+export type SuggestionRef =
+  | { kind: "note"; id: string; title: string }
+  // `prefix` and `saved` are the claim's prefix and the name a reference
+  // link saves, as the reference picker writes them.
+  | { kind: "person"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string }
+  | { kind: "tag"; name: string }
+  | { kind: "date"; date: string | null; time: string | null };
+
+export type SuggestionKind = SuggestionRef["kind"];
+
+// One match: offsets into the text it was found in, the records it may
+// stand for (several when a name is shared), and how sure the match is,
+// from 0 to 1.
+export interface Suggestion {
+  from: number;
+  to: number;
+  text: string;
+  kind: SuggestionKind;
+  refs: SuggestionRef[];
+  confidence: number;
+}
+
+export interface Known {
+  notes: { id: string; title: string; aliases: string[] }[];
+  people: { extensionId: string; recordId: string; name: string; prefix: string; saved?: string; aliases?: string[] }[];
+  tags: string[];
+}
+
+// Matches below this are kept but not shown.
+export const SHOW_AT = 0.6;
+// A match shows once it has held across this many edits after a word
+// boundary, or at once when its line or sentence is finished.
+export const HOLD = 3;
+// Underlines shown at once, nearest the caret first.
+export const MAX_VISIBLE = 5;
+// Shorter names are left out: they match inside ordinary sentences.
+const MIN_NAME = 3;
+
+// Stands in for text that is never matched: code, links, addresses and
+// non-text nodes. One character for one, so offsets keep their place.
+export const MASK = "￼";
+
+const WORD = /[\p{L}\p{N}]+/gu;
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+interface Entry { name: string; refs: SuggestionRef[] }
+
+// Known names by their first word, longest first.
+export class Vocabulary {
+  private byFirst = new Map<string, Entry[]>();
+
+  constructor(known: Known, self: string[] = []) {
+    const skip = new Set(self.map((s) => s.trim().toLowerCase()));
+    const add = (name: string, ref: SuggestionRef) => {
+      const lower = name.trim().replace(/\s+/g, " ").toLowerCase();
+      if (lower.length < MIN_NAME || skip.has(lower)) return;
+      const first = lower.match(WORD)?.[0];
+      if (!first || !lower.startsWith(first)) return;
+      const list = this.byFirst.get(first) ?? [];
+      const entry = list.find((e) => e.name === lower);
+      if (entry) {
+        if (!entry.refs.some((r) => refKey(r) === refKey(ref))) entry.refs.push(ref);
+      } else {
+        list.push({ name: lower, refs: [ref] });
+      }
+      this.byFirst.set(first, list);
+    };
+    for (const n of known.notes) {
+      const ref: SuggestionRef = { kind: "note", id: n.id, title: n.title };
+      add(n.title, ref);
+      for (const alias of n.aliases) add(alias, ref);
+    }
+    for (const p of known.people) {
+      const ref: SuggestionRef = { kind: "person", extensionId: p.extensionId, recordId: p.recordId, name: p.name, prefix: p.prefix, saved: p.saved };
+      add(p.name, ref);
+      for (const alias of p.aliases ?? []) add(alias, ref);
+    }
+    for (const t of known.tags) add(t, { kind: "tag", name: t });
+    for (const list of this.byFirst.values()) list.sort((a, b) => b.name.length - a.name.length);
+  }
+
+  candidates(firstWord: string) { return this.byFirst.get(firstWord) ?? []; }
+
+  // Whether a known name is longer than `typed` and starts with it, so the
+  // person may still be typing it.
+  extends(typed: string) {
+    const lower = typed.replace(/\s+/g, " ").toLowerCase();
+    const first = lower.match(WORD)?.[0];
+    return !!first && lower.startsWith(first) && this.candidates(first).some((e) => e.name.length > lower.length && e.name.startsWith(lower));
+  }
+}
+
+export function refKey(ref: SuggestionRef) {
+  switch (ref.kind) {
+    case "note": return `note:${ref.id}`;
+    case "person": return `person:${ref.extensionId}/${ref.recordId}`;
+    case "tag": return `tag:${ref.name.toLowerCase()}`;
+    case "date": return "date";
+  }
+}
+
+// Text a suggestion is never made in, masked: links and addresses, wikilinks
+// (a [[ not yet closed runs to the end), tags and reference prefixes already
+// written, and Markdown code and links in source text.
+const NEVER = [
+  /`+[^`]*`+/g,
+  /!?\[\[[^\]\n]*(?:\]\]|$)/g,
+  /!?\[[^\]\n]*\]\([^)\n]*\)/g,
+  /<[a-z][a-z0-9+.-]*:[^>\s]*>/gi,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>]*/gi,
+  /\bwww\.[^\s<>]*/gi,
+  /\b(?:mailto|aquamarine):[^\s<>)]*/gi,
+  /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g,
+  /(?<![\p{L}\p{N}&])#[\p{L}\p{N}_/-]+/gu,
+  /(?<=^|[\s(])[@%&^~$!][^\s]*/gu
+];
+
+export function maskText(text: string) {
+  let out = text;
+  for (const pattern of NEVER) out = out.replace(pattern, (m) => MASK.repeat(m.length));
+  return out;
+}
+
+function dateConfidence(p: DatePhrase) {
+  if (p.date && p.time) return 0.9;
+  // "today" alone is mostly a word in a sentence, not a plan.
+  if (p.day === "today") return 0.4;
+  return 0.7;
+}
+
+// The matches in one line or block of text, in order. `text` may already
+// hold MASK characters where the editor knows not to look.
+export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date())): Suggestion[] {
+  const masked = maskText(text);
+  const found: Suggestion[] = [];
+  WORD.lastIndex = 0;
+  for (let w = WORD.exec(masked); w; w = WORD.exec(masked)) {
+    const start = w.index;
+    for (const entry of vocab.candidates(w[0].toLowerCase())) {
+      const end = start + entry.name.length;
+      const seen = masked.slice(start, end);
+      if (seen.replace(/\s+/g, " ").toLowerCase() !== entry.name || (end < masked.length && WORD_CHAR.test(masked[end]))) continue;
+      const kind = entry.refs[0].kind;
+      // A lower-case single word that names a note ("ideas") is usually
+      // just the word.
+      const sure = kind === "tag" ? 0.6 : /\s/.test(entry.name) || seen[0] !== seen[0].toLowerCase() ? 0.9 : 0.5;
+      found.push({ from: start, to: end, text: text.slice(start, end), kind, refs: entry.refs, confidence: sure });
+      WORD.lastIndex = end;
+      break;
+    }
+  }
+  for (const p of datePhrases(masked, today)) {
+    if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
+    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: p.date, time: p.time }], confidence: dateConfidence(p) });
+  }
+  return found.sort((a, b) => a.from - b.from);
+}
+
+// A line or text block of the note: `from` is where its text starts in the
+// editor, `task` that it is an open task list item.
+export interface Block { from: number; text: string; task?: boolean }
+
+// The blocks of Markdown source text, one per line, without the frontmatter
+// and fenced code, which are never matched.
+export function sourceBlocks(doc: string): Block[] {
+  const blocks: Block[] = [];
+  let at = 0;
+  let fence: string | null = null;
+  let front = doc.startsWith("---\n") || doc.startsWith("---\r\n");
+  doc.split("\n").forEach((line, i) => {
+    const from = at;
+    at += line.length + 1;
+    if (front) {
+      if (i > 0 && /^(---|\.\.\.)\s*$/.test(line)) front = false;
+      return;
+    }
+    const open = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !line.slice(open[0].length).trim()) fence = null;
+      return;
+    }
+    if (open) { fence = open[1]; return; }
+    const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
+    blocks.push({ from, text: line, task: !!task });
+  });
+  return blocks;
+}
+
+export interface Shown extends Suggestion { key: string }
+
+// A plan's parts: text, and null where a value is not known yet.
+export type PlanItem = (string | null)[];
+export interface Plan { at: number; items: PlanItem[] }
+
+export const BLANK = "___";
+
+export function planText(plan: Plan) {
+  return plan.items.map((item) => item.map((part) => part ?? BLANK).join("")).join(" · ");
+}
+
+export interface Frame {
+  blocks: Block[];
+  // Where the caret is, or null when the editor does not have focus.
+  caret: number | null;
+  // The text changed since the last frame; selection moves do not count.
+  changed: boolean;
+}
+
+export interface Result { visible: Shown[]; plan: Plan | null }
+
+// Text after a day that may still become its time: " at 3", " 10:3", " 3p".
+const TIME_COMING = /^[\t ]*(?:,[\t ]*)?(?:at?[\t ]*)?(?:\d{1,2}(?::\d{0,2})?[\t ]?[ap]?)?$/i;
+const SENTENCE_END = /[.!?;:](?:\s|$)/;
+
+// Decides which matches show. A match shows once it has held for HOLD edits
+// with a word boundary after it, or at once when its line or sentence is
+// finished; never while the caret touches it or while a longer name or a
+// time may still follow. Once shown it stays while the text still matches.
+export class SuggestionTracker {
+  private tracked = new Map<string, { seen: number; shown: boolean }>();
+
+  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; timeFormat?: () => string } = {}) {}
+
+  reset() { this.tracked.clear(); }
+
+  update(frame: Frame): Result {
+    const today = this.clock.today?.() ?? isoDate(new Date());
+    const vocab = this.vocab();
+    const { caret } = frame;
+    const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
+    const next = new Map<string, { seen: number; shown: boolean }>();
+    const occurrences = new Map<string, number>();
+    const shown: (Shown & { block: Block })[] = [];
+    for (const block of frame.blocks) {
+      const here = block === caretBlock;
+      const offset = here ? caret! - block.from : -1;
+      for (const s of findSuggestions(block.text, vocab, today)) {
+        const base = `${s.kind}|${refKey(s.refs[0])}|${s.text.toLowerCase()}`;
+        const n = occurrences.get(base) ?? 0;
+        occurrences.set(base, n + 1);
+        const key = `${base}|${n}`;
+        const t = { ...(this.tracked.get(key) ?? { seen: 0, shown: false }) };
+        if (!t.shown) {
+          const touching = here && offset >= s.from && offset <= s.to;
+          const after = here && offset > s.to ? block.text.slice(s.to, offset) : "";
+          const held = here && offset > s.to && (s.kind === "date" ? TIME_COMING.test(after) : vocab.extends(block.text.slice(s.from, offset)));
+          const finished = !here || offset < s.from || SENTENCE_END.test(after);
+          if (touching || held) t.seen = 0;
+          else if (finished) t.shown = true;
+          else if (frame.changed && ++t.seen >= HOLD) t.shown = true;
+        }
+        next.set(key, t);
+        if (t.shown) shown.push({ ...s, from: block.from + s.from, to: block.from + s.to, key, block });
+      }
+    }
+    this.tracked = next;
+
+    const distance = (s: Shown) => (caret == null ? s.from : s.to < caret ? caret - s.to : s.from > caret ? s.from - caret : 0);
+    const byTarget = new Set<string>();
+    const visible = shown
+      .filter((s) => s.confidence >= SHOW_AT)
+      .sort((a, b) => distance(a) - distance(b))
+      .filter((s) => s.kind === "date" || (!byTarget.has(refKey(s.refs[0])) && !!byTarget.add(refKey(s.refs[0]))))
+      .slice(0, MAX_VISIBLE)
+      .sort((a, b) => a.from - b.from);
+
+    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null };
+  }
+
+  private plan(block: Block, here: Shown[], today: string): Plan | null {
+    if (!block.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/, "").trim()) return null;
+    const items: PlanItem[] = [];
+    let dated = false;
+    for (const s of here) {
+      const ref = s.refs[0];
+      if (ref.kind === "note") items.push([`link ${ref.title}`]);
+      else if (ref.kind === "person") items.push([`link ${ref.name}`]);
+      else if (ref.kind === "tag") items.push([`tag #${ref.name}`]);
+      else {
+        dated = true;
+        const day = ref.date ? dayLabel(ref.date, today) : null;
+        const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
+        if (block.task) items.push(time ? ["task · ", day ?? null, ` ${time}`] : ["task · due ", day]);
+        else items.push(["event ", day, " ", time]);
+      }
+    }
+    if (block.task && !dated) items.push(["task · due ", null]);
+    return items.length ? { at: block.from + block.text.length, items: items.map(joinParts) } : null;
+  }
+}
+
+// Adjacent text parts as one, so a plan reads "event Fri 15:00".
+function joinParts(item: PlanItem): PlanItem {
+  const out: PlanItem = [];
+  for (const part of item) {
+    const last = out.length - 1;
+    if (part != null && last >= 0 && out[last] != null) out[last] = out[last] + part;
+    else out.push(part);
+  }
+  return out;
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+// "today", "tomorrow", a weekday within the week ahead, else the date.
+export function dayLabel(ymd: string, today: string) {
+  if (ymd === today) return "today";
+  if (ymd === addDays(today, 1)) return "tomorrow";
+  const [y, m, d] = ymd.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  return ymd > today && ymd <= addDays(today, 6) ? DAYS[date.getDay()] : fmtDayMonth(date);
+}
+
+export function timeLabel(hhmm: string, format: string) {
+  if (format !== "12h") return hhmm;
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
+}

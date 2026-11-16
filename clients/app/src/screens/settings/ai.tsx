@@ -7,6 +7,7 @@ import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
+import { notesSealed, saveSuggestions, suggestionsOn } from "../../suggest_setting";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
   ready: "Ready",
@@ -39,6 +40,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           <Row label="Use AI" hint="Ctrl+J opens the AI bar. Ctrl+Shift+J sends the selected text and items with the question. Changes are proposed for you to accept.">
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
           </Row>
+          <WritingSuggestions store={props.store} />
           <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
             <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
@@ -49,6 +51,26 @@ export function AiSettingsPanel(props: { store: Store }) {
         <AiHistory store={props.store} />
       </>
     )}</Show>
+  );
+}
+
+// Underlines in notes from this device's records; no model is called, so it
+// does not follow "Use AI".
+function WritingSuggestions(props: { store: Store }) {
+  const [on, setOn] = createSignal(false);
+  const [sealed, setSealed] = createSignal(false);
+  void notesSealed(props.store).then(setSealed);
+  let chosen = false;
+  void suggestionsOn(props.store).then((value) => { if (!chosen) setOn(value); });
+  function toggle(next: boolean) {
+    chosen = true;
+    saveSuggestions(props.store, next);
+    setOn(next);
+  }
+  return (
+    <Row label="Suggestions while writing" hint={`Underlines names and dates as you write, to link them or make an event or task. Set per device.${sealed() ? " Off by default for encrypted notes." : ""}`}>
+      <input type="checkbox" role="switch" aria-label="Suggestions while writing" checked={on()} onChange={(e) => toggle(e.currentTarget.checked)} />
+    </Row>
   );
 }
 

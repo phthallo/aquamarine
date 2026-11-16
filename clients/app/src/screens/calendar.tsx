@@ -546,6 +546,12 @@ export interface EventEditorOptions {
   event?: CalendarEvent;
   start?: Date;
   end?: Date;
+  // A new event's title and linked records.
+  title?: string;
+  recordRefs?: string[];
+  // False when `title`'s day and time were already read on the device: it
+  // is not sent to the server to be parsed unless it is retyped.
+  parseTitle?: boolean;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
 }
@@ -559,9 +565,9 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
         queueMicrotask(dispose);
         resolve(result);
       };
-      const asTask = (patch: Partial<Task>) => {
+      const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
         queueMicrotask(dispose);
-        taskEditor(store, { patch }).then((saved) => resolve(saved === true));
+        taskEditor(store, { patch, parseTitle }).then((saved) => resolve(saved === true));
       };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
@@ -574,15 +580,15 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
   });
 }
 
-function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>) => void }) {
+function EventEditor(props: { store: Store; options: EventEditorOptions; onClose: (result: boolean) => void; onTask: (patch: Partial<Task>, parseTitle: boolean) => void }) {
   const existing = props.options.event;
-  const [title, setTitle] = createSignal(existing?.title || "");
+  const [title, setTitle] = createSignal(existing?.title || props.options.title || "");
   const [starts, setStarts] = createSignal(toLocalInput(existing ? parseTime(existing.starts_at) : props.options.start));
   const [ends, setEnds] = createSignal(toLocalInput(existing ? parseTime(existing.ends_at) : props.options.end));
   const [allDay, setAllDay] = createSignal(existing?.all_day === true);
   const [location, setLocation] = createSignal(existing?.location || "");
   const [meetingUrl, setMeetingUrl] = createSignal(existing?.meeting_url || "");
-  const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || []);
+  const [refs, setRefs] = createSignal<string[]>(existing?.record_refs || props.options.recordRefs || []);
   const [tags, setTags] = createSignal((existing?.tags || []).join(", "));
   const [status, setStatus] = createSignal("");
   const [parsed, setParsed] = createSignal<(Parsed & { raw: string }) | null>(null);
@@ -596,9 +602,11 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   let parseTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(parseTimer));
 
+  const unparsed = (raw: string) => props.options.parseTitle === false && raw === props.options.title?.trim();
+
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw) return;
+    if (!raw || parsed()?.raw === raw || unparsed(raw)) return;
     let p: Parsed;
     try { p = await props.store.api.parse(raw); } catch { return; }
     if (title().trim() !== raw) return;
@@ -675,7 +683,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       const minutes = ends() ? Math.round((new Date(ends()).getTime() - start.getTime()) / 60000) : 0;
       if (minutes > 0) patch.duration_minutes = minutes;
     }
-    props.onTask(patch);
+    props.onTask(patch, !unparsed(patch.title!));
   }
 
   return (

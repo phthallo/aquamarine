@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -11,7 +11,8 @@ import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
 import { fmtRelative } from "../format";
 import { PageTree } from "./page_tree";
-import { render, properties, setProperties, outline, wordCount } from "../markdown";
+import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
+import { suggestSource } from "./note_suggestions";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -121,6 +122,7 @@ function PageEditor(props: PageViewProps) {
   const [state, setState] = createSignal("");
   const [loading, setLoading] = createSignal(!!props.id && page()?.body == null);
   let focusEditor: (() => void) | undefined;
+  let openSuggestion: (() => void) | null = null;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let saving: Promise<void> | null = null;
@@ -269,6 +271,7 @@ function PageEditor(props: PageViewProps) {
       { label: "Edit mode", glyph: Pencil, aliases: ["write"], run: () => switchTo("edit") },
       { label: "Markdown source", glyph: FileCode, aliases: ["source mode", "raw"], run: () => switchTo("source") }
     ].filter((_, i) => MODES[i] !== mode());
+    if (mode() !== "read") modes.push({ label: "Open suggestion at cursor", glyph: Underline, keys: "Alt+Enter", aliases: ["suggestion", "underline"], run: () => openSuggestion?.() });
     const p = serverId() ? page() : undefined;
     if (!p) return modes;
     const live = !p.archived_at && p.publication?.live;
@@ -371,12 +374,15 @@ function PageEditor(props: PageViewProps) {
       >
         <Editor
           store={props.store}
+          nav={props.nav}
+          title={title()}
           pageId={serverId()}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
           onOpen={openLink}
           ref={(focus) => { focusEditor = focus; focusWhenReady(); }}
+          suggestRef={(open) => { openSuggestion = open; }}
         />
       </Show></Show>
       <Show when={page()}>{(p) => <LinkedRecords store={props.store} nav={props.nav} pageId={p().id} />}</Show>
@@ -392,10 +398,15 @@ function PageEditor(props: PageViewProps) {
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);
+  const suggest = suggestSource(props.store, props.nav, {
+    pageId: () => props.pageId,
+    self: () => [props.title, ...derivedFields(props.body).aliases],
+    open: props.onOpen
+  });
   const references: ReferenceSource = {
     claims: () => [...CORE_CLAIMS, ...(host?.references() ?? [])],
     find: async (claim, query) => {
@@ -433,9 +444,9 @@ function Editor(props: { store: Store; pageId: string | null; source: boolean; b
       <Suspense>
         <Show
           when={props.source}
-          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} ref={props.ref} />}
+          fallback={<RichEditor body={props.body} onBody={typed} exists={(t) => linkTarget()(t) != null} onOpen={props.onOpen} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />}
         >
-          <SourceEditor body={props.body} onBody={typed} references={references} ref={props.ref} />
+          <SourceEditor body={props.body} onBody={typed} references={references} suggest={suggest} suggestRef={props.suggestRef} ref={props.ref} />
         </Show>
       </Suspense>
     </>

@@ -5,6 +5,8 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
+import { encryptPages } from "./account_key_fixture";
+import { saveSuggestions } from "../src/suggest_setting";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends HTMLElement = HTMLInputElement>(root: Element, selector: string) => root.querySelector<T>(selector)!;
@@ -121,6 +123,82 @@ describe("page", () => {
     screen.dispose!();
     await vi.waitFor(() => expect(store.pending).toBe(0));
     expect(server.state.pages.map((p: { title: string; body: string }) => [p.title, p.body])).toEqual([["Home", "Hi from here"], ["Home (conflict copy)", "Hi from there"]]);
+  });
+
+  it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
+    const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n";
+    const { screen, el } = await open([
+      { id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ], "p1");
+    // jsdom does no layout; Link scrolls the rich editor to its selection.
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const marks = (host: string) => [...el.querySelectorAll(`${host} .suggest`)].map((s) => s.textContent);
+    const pick = (host: string) => {
+      q<HTMLElement>(el, `${host} .suggest`).click();
+      q<HTMLButtonElement>(document.body, ".suggest-menu .suggest-item").click();
+    };
+
+    await cycleMode(screen);
+    await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
+    q<HTMLElement>(el, ".rich-host .suggest").click();
+    const menu = q<HTMLElement>(document.body, ".suggest-menu");
+    expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open"]);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    q<HTMLElement>(el, ".rich-host .ProseMirror").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    pick(".rich-host");
+
+    await cycleMode(screen);
+    expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n");
+    typeSource(el, "See Ada Lovelace again.\n");
+    await vi.waitFor(() => expect(marks(".source-host")).toEqual(["Ada Lovelace"]));
+    const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
+    source(el).dispatch({ selection: { anchor: 6 } });
+    press("Enter", true);
+    expect(document.querySelectorAll(".suggest-menu .suggest-item")).toHaveLength(2);
+    press("Enter");
+    expect(source(el).state.doc.toString()).toBe("See [[Ada Lovelace]] again.\n");
+    screen.dispose!();
+  });
+
+  it("underlines nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {
+    const server = fakeServer();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    const { id } = await encryptPages(server, store, "Ask Bob about it on Friday 3pm.\n");
+    await store.loadPage(id);
+    const screen = pageScreen(store, nav, id);
+    document.body.append(screen.el);
+    await cycleMode(screen);
+    await wait(100);
+    expect(screen.el.querySelector(".suggest")).toBeNull();
+    saveSuggestions(store, true);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent)).toEqual(["Bob", "on Friday 3pm"]));
+
+    const create = async (label: string, dialog: string) => {
+      [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].at(-1)!.click();
+      [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === label)!.click();
+      const form = await vi.waitFor(() => {
+        const f = document.querySelector<HTMLFormElement>(`${dialog} form`);
+        expect(f).not.toBeNull();
+        return f!;
+      }, { timeout: 5000 });
+      expect(q(form, "input").value).toBe("Ask Bob about it");
+      form.requestSubmit();
+    };
+    await create("Create event…", ".event-editor");
+    await create("Create task…", ".task-editor");
+    const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
+    await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));
+    expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toEqual([]);
+
+    saveSuggestions(store, false);
+    await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
+    screen.dispose!();
+    localStorage.clear();
   });
 
   it("shows a note's newest conflict copy and opens it", async () => {

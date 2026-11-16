@@ -637,10 +637,10 @@ export class ExtensionHost extends EventTarget {
 
   // Records whose text matches `query`, for the picker. The host reads them
   // as the extension, so an encrypted collection is searched on the device.
-  async findReferences(entry: ReferenceEntry, query: string): Promise<ReferenceMatch[]> {
+  async findReferences(entry: ReferenceEntry, query: string, limit = REFERENCE_LIMIT): Promise<ReferenceMatch[]> {
     const ext = this.running.get(entry.extensionId);
     if (!ext) return [];
-    const rows = await HANDLERS["records.list"].call(this, ext, [entry.collection, { query: query.trim() || undefined, limit: REFERENCE_LIMIT }]) as StoredRecord[];
+    const rows = await HANDLERS["records.list"].call(this, ext, [entry.collection, { query: query.trim() || undefined, limit }]) as StoredRecord[];
     const text = (data: Record<string, unknown> | undefined, key: string | null) => (key && typeof data?.[key] === "string" ? (data[key] as string).trim() : "");
     return (Array.isArray(rows) ? rows : []).flatMap((row) => {
       const title = text(row.data, entry.title);

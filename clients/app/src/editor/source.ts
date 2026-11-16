@@ -1,4 +1,4 @@
-import { EditorState, EditorSelection, Prec } from "@codemirror/state";
+import { EditorState, EditorSelection, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder, type KeyBinding } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
@@ -36,12 +36,13 @@ const formatKeymap: KeyBinding[] = [
   bind("Mod-Shift-.", (t, a, b) => toggleBlock(t, a, b, "quote"))
 ];
 
-export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void }) {
+export function createSource(parent: HTMLElement, doc: string, options: { placeholder: string; onChange: (doc: string) => void; onKey?: (event: KeyboardEvent) => boolean; onCursor?: (view: EditorView) => void; extensions?: Extension[] }) {
   return new EditorView({
     parent,
     state: EditorState.create({
       doc,
       extensions: [
+        ...(options.extensions ?? []),
         Prec.highest(EditorView.domEventHandlers({ keydown: (event) => options.onKey?.(event) ?? false })),
         history(),
         keymap.of([...formatKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),

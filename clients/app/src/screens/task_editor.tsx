@@ -31,12 +31,15 @@ function fmtMinutes(m: number): string {
 export interface TaskEditorOptions {
   id?: string | null;
   patch?: Partial<Task>;
+  // False when the patch's title had its day and time read on the device:
+  // it is not sent to the server to be parsed unless it is retyped.
+  parseTitle?: boolean;
 }
 
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
-export function taskEditor(store: Store, { id = null, patch = {} }: TaskEditorOptions = {}): Promise<true | null> {
+export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true }: TaskEditorOptions = {}): Promise<true | null> {
   return new Promise((resolve) => {
     const dispose = render(() => {
       const close = (result: true | null) => {
@@ -47,7 +50,7 @@ export function taskEditor(store: Store, { id = null, patch = {} }: TaskEditorOp
         <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
           <DialogContent class="task-editor sheet overflow-visible">
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-              <TaskEditor store={store} id={id} patch={patch} onClose={close} />
+              <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onClose={close} />
             </Show>
           </DialogContent>
         </Dialog>
@@ -59,7 +62,7 @@ export function taskEditor(store: Store, { id = null, patch = {} }: TaskEditorOp
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onClose: (result: true | null) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -101,7 +104,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   async function parseNow() {
     const raw = title().trim();
-    if (!raw || parsed()?.raw === raw || existing?.title === raw) return;
+    if (!raw || parsed()?.raw === raw || existing?.title === raw || (!props.parseTitle && raw === props.patch.title?.trim())) return;
     let result: Parsed;
     try {
       result = await props.store.api.parse(raw);
