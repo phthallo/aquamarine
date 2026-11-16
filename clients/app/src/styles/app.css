@@ -854,6 +854,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .suggest-outdated { text-decoration: underline dashed var(--warn); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
 .doc .suggest-outdated::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 3px; vertical-align: super; border-radius: 50%; background: var(--warn); }
 .doc .suggest-line { margin-left: 12px; color: var(--ink-3); font-size: 12px; font-style: normal; font-weight: 400; user-select: none; }
+.doc .suggest-line-fades { animation: suggest-line-fade 0.4s ease-out 2s forwards; }
+.doc :hover > .suggest-line-fades { animation: none; }
+@keyframes suggest-line-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .doc .suggest-line-fades { animation-duration: 0s; } }
 .doc .suggest-line-action { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .doc .suggest-line-action:hover { text-decoration: underline; }
 .suggest-menu { width: 260px; }

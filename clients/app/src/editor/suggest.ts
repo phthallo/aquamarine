@@ -48,7 +48,7 @@ function planElement(plan: Plan) {
 
 function lineElement(line: Line, hooks: SuggestHooks) {
   const el = document.createElement("span");
-  el.className = "suggest-line";
+  el.className = line.fades ? "suggest-line suggest-line-fades" : "suggest-line";
   el.contentEditable = "false";
   el.dataset.line = line.key;
   el.append(line.text);

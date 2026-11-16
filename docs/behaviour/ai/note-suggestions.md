@@ -82,7 +82,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 - A paragraph the server has already read today with the same context, note day, provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
-- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
+- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". "nothing found" fades out 2 seconds after it appears (it disappears at once when the system asks for reduced motion) and shows again while the pointer is over its paragraph. Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
 - Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
 
 ### Ending at once

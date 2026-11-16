@@ -640,7 +640,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}) });
+    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}) });
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {

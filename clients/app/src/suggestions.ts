@@ -356,7 +356,8 @@ export interface Frame {
 export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" }
 // A quiet line at the end of a paragraph, such as "checking…" or
 // "Added automatically · Undo"; `action` is a button after the text.
-export interface Line { at: number; key: string; text: string; action?: string; title?: string }
+// `fades`: hidden shortly after it shows, until its paragraph is hovered.
+export interface Line { at: number; key: string; text: string; action?: string; title?: string; fades?: boolean }
 
 export interface Result {
   visible: Shown[];
