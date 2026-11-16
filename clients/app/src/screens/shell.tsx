@@ -36,6 +36,10 @@ import { activePane, listKey } from "../keys";
 import { clickOpener, doubleClickMs, doubleClickOpensTab } from "../click_open";
 import { SidebarNav, SidebarResizer, sidebarWidth, type NavItem } from "./sidebar";
 
+// The web page has <base href="/client/">, which a bare "#/route" would
+// resolve against, leaving an address the server does not serve.
+const hashUrl = (route: string) => `${location.pathname}${location.search}#/${route}`;
+
 // What the shell builds into the active tab. Screens still ported from the
 // old DOM code keep this contract; Solid screens mount under it.
 export interface Screen {
@@ -122,7 +126,7 @@ export function Shell(props: { store: Store }) {
     go: (path) => opener.open({ path }, () => goNow(path)),
     // Changes the URL for the current screen without rebuilding it.
     replace: (path) => {
-      history.replaceState(null, "", `#/${path}`);
+      history.replaceState(null, "", hashUrl(path));
       setRoute(path);
     },
     task: (id) => taskSheet(s, id),
@@ -288,7 +292,7 @@ export function Shell(props: { store: Store }) {
   document.addEventListener("keydown", keydown);
   document.addEventListener("click", tagClick, true);
   document.addEventListener("contextmenu", tagContextMenu, true);
-  if (!location.hash) history.replaceState(null, "", `#/${routeFromHash()}`);
+  if (!location.hash) history.replaceState(null, "", hashUrl(routeFromHash()));
   navigate();
 
   createEffect(on(store, () => {

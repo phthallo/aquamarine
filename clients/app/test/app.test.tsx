@@ -352,6 +352,26 @@ describe("app", () => {
     store.stop();
   });
 
+  it("keeps the server's page address when it sets the route, so a reload finds the page", async () => {
+    // routes/web_app.rs serves /<workspace>/app with <base href="/client/">.
+    const base = document.createElement("base");
+    base.href = "/client/";
+    document.head.append(base);
+    history.replaceState(null, "", "/a1/app");
+    try {
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: fakeServer({}).fetch });
+      render(() => <App store={store} />);
+      await store.refresh();
+      await wait();
+      expect(location.pathname).toBe("/a1/app");
+      expect(location.hash).toBe("#/today");
+      store.stop();
+    } finally {
+      base.remove();
+      history.replaceState(null, "", "/");
+    }
+  });
+
   it("opens in the current tab on a click and in a new tab on a double click, unless turned off", async () => {
     const server = fakeServer({ preferences: { double_click_ms: 150 } });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
