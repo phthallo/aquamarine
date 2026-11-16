@@ -333,14 +333,19 @@ export function sourceBlocks(doc: string): Block[] {
 
 export interface Shown extends Suggestion { key: string }
 
-// A plan's parts: text, and null where a value is not known yet.
-export type PlanItem = (string | null)[];
+// A plan item's parts: text, and `{ add }` where a value is not known yet,
+// shown as "add <add>". `key` is the underline the item is about and
+// `kind` what its card makes; an item without a key opens nothing.
+export type PlanPart = string | { add: string };
+export interface PlanItem { parts: PlanPart[]; key?: string; kind?: string }
 export interface Plan { at: number; items: PlanItem[] }
 
 export const BLANK = "___";
 
+export const partText = (part: PlanPart) => (typeof part === "string" ? part : `add ${part.add}`);
+
 export function planText(plan: Plan) {
-  return plan.items.map((item) => item.map((part) => part ?? BLANK).join("")).join(" · ");
+  return plan.items.map((item) => item.parts.map(partText).join("")).join(" · ");
 }
 
 export interface Frame {
@@ -443,31 +448,32 @@ export class SuggestionTracker {
     let dated = false;
     for (const s of here) {
       const ref = s.refs[0];
-      if (ref.kind === "note") items.push([`link ${ref.title}`]);
-      else if (ref.kind === "record") items.push([`link ${ref.name}`]);
-      else if (ref.kind === "tag") items.push([`tag #${ref.name}`]);
+      const key = s.key;
+      if (ref.kind === "note") items.push({ parts: [`link ${ref.title}`], key });
+      else if (ref.kind === "record") items.push({ parts: [`link ${ref.name}`], key });
+      else if (ref.kind === "tag") items.push({ parts: [`tag #${ref.name}`], key });
       else {
         dated = true;
-        const day = ref.date ? dayLabel(ref.date, today) : null;
+        const day = ref.date ? dayLabel(ref.date, today) : { add: "day" };
         const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
-        if (block.task) items.push(time ? ["task · ", day ?? null, ` ${time}`] : ["task · due ", day]);
-        else items.push(["event ", day, " ", time]);
+        if (block.task) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
+        else items.push({ parts: ["event · ", day, " · ", time ?? { add: "time" }], key, kind: "event" });
       }
     }
-    if (block.task && !dated) items.push(["task · due ", null]);
+    if (block.task && !dated) items.push({ parts: ["task · ", { add: "due date" }] });
     return items.length ? { at: block.from + block.text.length, items: items.map(joinParts) } : null;
   }
 }
 
-// Adjacent text parts as one, so a plan reads "event Fri 15:00".
+// Adjacent text parts as one, so a plan reads "event · Fri · 15:00".
 function joinParts(item: PlanItem): PlanItem {
-  const out: PlanItem = [];
-  for (const part of item) {
-    const last = out.length - 1;
-    if (part != null && last >= 0 && out[last] != null) out[last] = out[last] + part;
+  const out: PlanPart[] = [];
+  for (const part of item.parts) {
+    const last = out.at(-1);
+    if (typeof part === "string" && typeof last === "string") out[out.length - 1] = last + part;
     else out.push(part);
   }
-  return out;
+  return { ...item, parts: out };
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

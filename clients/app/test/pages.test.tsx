@@ -341,6 +341,26 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("opens a day's card from its plan label with the missing time ready to fill", async () => {
+    const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
+    await cycleMode(screen);
+    await cycleMode(screen);
+    const view = source(el);
+    view.focus();
+    const text = "Call the landlord on friday. ";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+    const item = await vi.waitFor(() => {
+      const i = el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
+      expect(i?.textContent).toMatch(/^event · \S+ · add time$/);
+      return i!;
+    });
+    item.click();
+    const card = q<HTMLElement>(document.body, ".suggest-card");
+    expect(q<HTMLInputElement>(card, ".suggest-card-title").value).toBe("Call the landlord");
+    expect(card.querySelector("input[type=datetime-local]")).not.toBeNull();
+    screen.dispose!();
+  });
+
   // Auto only applies away from the paragraph being written, so the caret
   // ends on the empty line after it.
   const write = (el: Element, text: string) => {

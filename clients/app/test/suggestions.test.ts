@@ -156,11 +156,11 @@ describe("the plan label", () => {
     return r.plan && planText(r.plan);
   };
 
-  it("names what would be done on the caret's line, with blanks for what is not known", () => {
-    expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event Fri 15:00");
-    expect(plan("Dinner tomorrow. ")).toBe("event tomorrow ___");
-    expect(plan("Call at 9:30. ")).toBe("event ___ 09:30");
-    expect(plan("- [ ] buy milk", true)).toBe("task · due ___");
+  it("names what would be done on the caret's line, and what is not known as a field to add", () => {
+    expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event · Fri · 15:00");
+    expect(plan("Dinner tomorrow. ")).toBe("event · tomorrow · add time");
+    expect(plan("Call at 9:30. ")).toBe("event · add day · 09:30");
+    expect(plan("- [ ] buy milk", true)).toBe("task · add due date");
     expect(plan("- [ ] buy milk Friday. ", true)).toBe("task · due Fri");
     expect(plan("nothing here")).toBeNull();
   });

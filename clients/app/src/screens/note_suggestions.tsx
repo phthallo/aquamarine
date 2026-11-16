@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { useStore } from "../solid";
@@ -291,7 +291,8 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   };
 }
 
-interface Action { label: string; run: () => void }
+// `card`: the kind of record the action opens the card for.
+interface Action { label: string; run: () => void; card?: CardKind }
 interface Group { head: string; notes?: string[]; actions: Action[] }
 interface Open { key: string; below: number; above: number; left: number }
 
@@ -407,12 +408,19 @@ function localKind(s: Shown, block: Block | undefined): PolicyKind {
   return "link";
 }
 
-// The server's plan label, with ___ as a blank.
-function labelParts(label: string): PlanItem {
-  const parts: PlanItem = [];
-  label.split(BLANK).forEach((text, i) => {
-    if (i > 0) parts.push(null);
-    if (text) parts.push(text);
+// What the server's label calls a blank field ("due ___"), as the device's
+// plan says it.
+const ADD: Record<string, string> = { due: "due date", at: "date", name: "name", url: "link", title: "title" };
+
+// The server's plan label, "task · due ___", as "task · add due date".
+function labelParts(label: string): PlanPart[] {
+  const parts: PlanPart[] = [];
+  label.split(BLANK).forEach((text, i, all) => {
+    if (i === all.length - 1) { if (text) parts.push(text); return; }
+    const word = text.match(/(\p{L}+)\s*$/u);
+    const before = word ? text.slice(0, word.index) : text;
+    if (before) parts.push(before);
+    parts.push({ add: word ? ADD[word[1].toLowerCase()] ?? word[1] : "value" });
   });
   return parts;
 }
@@ -634,8 +642,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     extra.push(...also.filter((x) => placed.has(x.key)));
 
-    let plan = s.on() ? input.plan : null;
-    const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => labelParts(a.suggestion.label)) : [];
+    let plan = s.on() && input.plan ? { ...input.plan, items: input.plan.items.map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) } : null;
+    const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => ({ parts: labelParts(a.suggestion.label), key: a.key, kind: a.suggestion.kind })) : [];
     if (labels.length) plan = { at: plan?.at ?? caretBlock!.from + caretBlock!.text.length, items: [...(plan?.items ?? []), ...labels] };
 
     const lines: Line[] = [];
@@ -868,7 +876,17 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setCard(null);
       setOpen({ key, below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)) });
     },
-    onLine: (key) => void undo(key)
+    onLine: (key) => void undo(key),
+    // The plan item of a task or event opens its card, with the day or
+    // time ready to fill when the item lacks one.
+    onPlan(key, anchor) {
+      const item = latest.plan?.items.find((i) => i.key === key);
+      hooks.onPick(key, anchor);
+      const make = item?.kind ? actions().find((a) => a.card === item.kind) : undefined;
+      if (!item || !make) return;
+      make.run();
+      if (item.parts.some((p) => typeof p !== "string" && p.add !== "title")) patchCard({ editing: true });
+    }
   };
 
   const shown = (): Shown | null => latest.visible.find((s) => s.key === open()?.key) ?? null;
@@ -968,7 +986,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }, s.confidence);
       const actions: Action[] = [];
       if (same && linkWins(localKind(s, block), s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (linkRecord(from, to, words, same.record)) src.count("link", true); }) });
-      actions.push({ label: "Create event…", run: open("event") }, { label: "Create task…", run: open("task") });
+      actions.push({ label: "Create event…", run: open("event"), card: "event" }, { label: "Create task…", run: open("task"), card: "task" });
       return [{ head, actions }];
     }
     // One group for the words. A lone note or tag keeps its short menu;
@@ -1018,7 +1036,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (linkRecord(item.from, item.to, item.text, same.record)) linked(); }) });
       const all = batchFor(item);
       if (all) actions.push({ label: `${all.summary}…`, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
-      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", run: () => showCard({
+      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),
         when: kind === "event" ? (blank("starts_at") ? "" : f.starts_at || "") : tf.scheduled_at || tf.due_on || "",

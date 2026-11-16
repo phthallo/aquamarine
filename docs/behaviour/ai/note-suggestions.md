@@ -6,7 +6,9 @@ While the user writes a note, the app sends the paragraphs that changed to the s
 
 ## The simple case
 
-The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. Underlined words are left out of the browser's spell check, so a name has one underline, not two. The plan label after the paragraph reads "task · due ___". Clicking the underline opens a menu with "Create task…" and "Add to People".
+The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. Underlined words are left out of the browser's spell check, so a name has one underline, not two. The plan label after the paragraph reads "task · add due date": the app shows each ___ in the server's label as "add" and the missing field. Clicking the underline opens a menu with "Create task…" and "Add to People".
+
+The plan label is shown while the caret is in the paragraph. Each part names one underline, for example "event · Fri · add time" for "on friday", or "link Ada Lovelace". Clicking a task or event part opens the same card as "Create task…" or "Create event…" on its underline, with When or Due already open for input when the part says "add" a day, time or date. Clicking any other part opens the underline's menu. The label is hidden from screen readers; Alt+Enter on the underline opens the same menu.
 
 ## The interaction, event by event
 

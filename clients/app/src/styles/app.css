@@ -842,7 +842,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .suggest { text-decoration: underline dotted var(--ink-3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
 .doc .suggest:hover { text-decoration-color: var(--accent); }
 .doc .suggest-plan { margin-left: 12px; color: var(--ink-3); font-size: 12px; font-style: normal; font-weight: 400; opacity: 0.8; user-select: none; pointer-events: none; }
-.doc .suggest-plan .blank { display: inline-block; width: 2em; height: 1px; margin: 0 1px; vertical-align: baseline; border-bottom: 1px solid currentColor; }
+.doc .suggest-plan > span { white-space: nowrap; }
+.doc .suggest-plan [data-plan] { pointer-events: auto; cursor: pointer; }
+.doc .suggest-plan [data-plan]:hover, .doc .suggest-plan [data-plan] .suggest-add { color: var(--accent); }
 .suggest-menu { position: fixed; z-index: 60; width: 240px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14); color: var(--ink); font-family: var(--font); font-size: 13px; }
 .suggest-menu .suggest-group + .suggest-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
 .suggest-menu .suggest-head { padding: 4px 8px; color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
