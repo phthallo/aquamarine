@@ -271,6 +271,13 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
     }
     return out;
   };
+  // A hunk's buttons go before its closing line break, so they sit at the
+  // end of the changed line rather than at the start of the next one.
+  const split = (parts: Part[]) => {
+    const last = parts[parts.length - 1];
+    if (!last.text.endsWith("\n")) return { parts, br: "" };
+    return { parts: [...parts.slice(0, -1), { ...last, text: last.text.slice(0, -1) }], br: "\n" };
+  };
   return (
     <>
       <Show when={latest()}>{(action) => (
@@ -286,13 +293,14 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
           <div class="ai-diff" aria-label="Proposed text">
             <For each={segments()}>{(s) => s.hunk === undefined ? s.parts[0].text : (
               <span class="ai-hunk" data-choice={choices().has(s.hunk) ? (choices().get(s.hunk) ? "kept" : "skipped") : undefined}>
-                <For each={s.parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
+                <For each={split(s.parts).parts}>{(p) => p.op === "eq" ? p.text : p.op === "del" ? <del>{p.text}</del> : <ins>{p.text}</ins>}</For>
                 <Show when={total() > 1 && !choices().has(s.hunk)}>
                   <span class="ai-decide">
                     <button type="button" class="ai-act accept" disabled={busy()} title="Keep this change" aria-label="Keep this change" onClick={() => choose(s.hunk!, true)}>✓</button>
                     <button type="button" class="ai-act" disabled={busy()} title="Skip this change" aria-label="Skip this change" onClick={() => choose(s.hunk!, false)}>✕</button>
                   </span>
                 </Show>
+                {split(s.parts).br}
               </span>
             )}</For>
           </div>

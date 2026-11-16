@@ -1041,6 +1041,11 @@ button.page-row:hover { background: var(--surface-2); }
 @media (hover: none), (max-width: 640px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
 .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; }
+.col .block.ai-pending .ai-decide { opacity: 0; }
+.col .block.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
+@media (hover: none) { .col .block.ai-pending .ai-decide { opacity: 1; } }
+/* On touch a narrow block keeps its title; the AI bar still decides it. */
+@media (hover: none) { @container (max-width: 110px) { .col .block.ai-pending .ai-decide { display: none; } } }
 .allday .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
 .allday .block.ai-pending .ai-decide { position: static; margin-left: auto; }
 .ai-hot { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
