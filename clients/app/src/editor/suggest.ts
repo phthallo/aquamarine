@@ -125,8 +125,8 @@ function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean
   const sel = state.selection;
   const result = resultFor(hooks, { blocks: richBlocks(state.doc), caret: hooks.focused() ? sel.head : null, changed });
   hooks.onResult(result);
-  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key }));
-  for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key }));
+  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }));
+  for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key, spellcheck: "false" }));
   const plan = result.plan;
   if (plan) decos.push(RichDecoration.widget(plan.at, () => planElement(plan), { side: 1, key: `plan ${planText(plan)}`, ignoreSelection: true }));
   for (const line of result.lines ?? []) decos.push(RichDecoration.widget(line.at, () => lineElement(line, hooks), { side: 2, key: `line ${lineId(line)}`, ignoreSelection: true, stopEvent: () => true }));
@@ -187,8 +187,8 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.none; }
     const result = resultFor(hooks, { blocks: sourceBlocks(doc), caret: hooks.focused() ? head : null, changed });
     hooks.onResult(result);
-    const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key } }).range(s.from, s.to));
-    for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key } }).range(x.from, x.to));
+    const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to));
+    for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key, spellcheck: "false" } }).range(x.from, x.to));
     if (result.plan) ranges.push(Decoration.widget({ widget: new PlanWidget(result.plan), side: 1 }).range(result.plan.at));
     for (const line of result.lines ?? []) ranges.push(Decoration.widget({ widget: new LineWidget(line, hooks), side: 2 }).range(line.at));
     return Decoration.set(ranges, true);

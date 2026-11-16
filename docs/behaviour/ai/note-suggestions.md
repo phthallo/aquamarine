@@ -6,7 +6,7 @@ While the user writes a note, the app sends the paragraphs that changed to the s
 
 ## The simple case
 
-The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. The plan label after the paragraph reads "task · due ___". Clicking the underline opens a menu with "Create task…" and "Add to People".
+The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. Underlined words are left out of the browser's spell check, so a name has one underline, not two. The plan label after the paragraph reads "task · due ___". Clicking the underline opens a menu with "Create task…" and "Add to People".
 
 ## The interaction, event by event
 

@@ -143,6 +143,8 @@ describe("page", () => {
 
     await cycleMode(screen);
     await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
+    // The underline is the only mark on the words, not the spell checker's too.
+    expect(q<HTMLElement>(el, ".rich-host .suggest").getAttribute("spellcheck")).toBe("false");
     q<HTMLElement>(el, ".rich-host .suggest").click();
     const menu = q<HTMLElement>(document.body, ".suggest-menu");
     expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open", "Find related"]);
@@ -156,6 +158,7 @@ describe("page", () => {
     expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n");
     typeSource(el, "See Ada Lovelace again.\n");
     await vi.waitFor(() => expect(marks(".source-host")).toEqual(["Ada Lovelace"]));
+    expect(q<HTMLElement>(el, ".source-host .suggest").getAttribute("spellcheck")).toBe("false");
     const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
     source(el).dispatch({ selection: { anchor: 6 } });
     press("Enter", true);
@@ -244,6 +247,7 @@ describe("page", () => {
       return m!;
     });
     expect(mark.textContent).toBe("weekly review");
+    expect(mark.getAttribute("spellcheck")).toBe("false");
     expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Prep slides for the weekly review."]]);
     expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
 
