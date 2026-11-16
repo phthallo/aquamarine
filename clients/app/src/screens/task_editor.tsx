@@ -34,12 +34,14 @@ export interface TaskEditorOptions {
   // False when the patch's title had its day and time read on the device:
   // it is not sent to the server to be parsed unless it is retyped.
   parseTitle?: boolean;
+  // Called with the new task's id once one is made.
+  onCreated?: (kind: "task" | "event", id: string) => void;
 }
 
 // Edits one task, or makes one from `patch` (the fields a view gave it from
 // where the click was). Resolves true once the task was saved, completed or
 // deleted, null when the sheet was dismissed.
-export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true }: TaskEditorOptions = {}): Promise<true | null> {
+export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = true, onCreated }: TaskEditorOptions = {}): Promise<true | null> {
   return new Promise((resolve) => {
     const dispose = render(() => {
       const close = (result: true | null) => {
@@ -50,7 +52,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
         <Dialog open onOpenChange={(next) => { if (!next) close(null); }}>
           <DialogContent class="task-editor sheet overflow-visible">
             <Show when={!id || store.tasks.has(id)} fallback={<p class="muted">This task was deleted.</p>}>
-              <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onClose={close} />
+              <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} onClose={close} />
             </Show>
           </DialogContent>
         </Dialog>
@@ -62,7 +64,7 @@ export function taskEditor(store: Store, { id = null, patch = {}, parseTitle = t
 // While the title is typed the server parses it with the capture rules and
 // fills the fields the person has not set by hand; the title is saved
 // without the parsed fragments.
-function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onClose: (result: true | null) => void }) {
+function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Task>; parseTitle: boolean; onCreated?: (kind: "task", id: string) => void; onClose: (result: true | null) => void }) {
   const store = useStore(props.store);
   const id = props.id;
   const existing = id ? props.store.tasks.get(id) : undefined;
@@ -193,7 +195,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       // A view's placement (board column, matrix cell) has no control here.
       const changes = attrs();
       let parentId = id;
-      if (!id) parentId = (await props.store.createTask({ ...props.patch, ...changes })).id;
+      if (!id) {
+        parentId = (await props.store.createTask({ ...props.patch, ...changes })).id;
+        props.onCreated?.("task", parentId);
+      }
       else if (Object.keys(changes).length) await props.store.updateTask(id, changes);
       for (const line of pending()) await props.store.createTask({ title: line, parent_id: parentId });
     });

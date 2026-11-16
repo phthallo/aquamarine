@@ -1,0 +1,157 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { decide, linkWins } from "../src/suggest_policy";
+import { localSameAs, pickCandidates, sentenceTitle } from "../src/suggest_card";
+import { updateProposal } from "../src/screens/suggest_records";
+import { AiSuggester, PAUSE_MS } from "../src/ai_suggest";
+import { ApiError } from "../src/api";
+import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
+import type { Block } from "../src/suggestions";
+
+describe("suggestion policy", () => {
+  it("shows at a settle point what it holds back mid-sentence, and the setting always wins", () => {
+    const at = (moment: "settle" | "typing", autonomy: "off" | "suggest" | "auto" = "suggest", p = 0.4) => decide({ kind: "task", p, autonomy, moment });
+    expect(at("settle")).toBe("show");
+    expect(at("typing")).toBe("hide");
+    expect(at("settle", "off", 1)).toBe("hide");
+    expect(at("settle", "suggest", 1)).toBe("show");
+  });
+
+  it("applies Auto only when the gain outweighs undoing, which costs more for an event than a link", () => {
+    const auto = (kind: "link" | "event", p: number) => decide({ kind, p, autonomy: "auto", moment: "settle" });
+    expect(auto("link", 0.3)).toBe("auto");
+    expect(auto("event", 0.3)).toBe("show");
+    expect(auto("event", 0.7)).toBe("auto");
+  });
+
+  it("moves p toward what was accepted and skipped on this device", () => {
+    const p = 0.3;
+    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle" })).toBe("show");
+    expect(decide({ kind: "link", p, autonomy: "suggest", moment: "settle", counts: { accepted: 0, skipped: 20 } })).toBe("hide");
+  });
+
+  it("prefers linking to an existing record once it is likely the same thing", () => {
+    expect(linkWins("event", 0.8, 0.7)).toBe(true);
+    expect(linkWins("event", 0.8, 0.2)).toBe(false);
+  });
+});
+
+describe("titles from a sentence", () => {
+  it.each([
+    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "They rescheduled"],
+    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist"],
+    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it"],
+    ["Lunch with Ada, Bob and Carol at 1pm", "at 1pm", "Lunch with Ada, Bob and Carol"],
+    ["Tomorrow.", "Tomorrow", ""]
+  ])("%s", (text, phrase, title) => {
+    const from = text.indexOf(phrase);
+    expect(sentenceTitle(text, from, from + phrase.length)).toBe(title);
+  });
+
+  it("is cut at a word near 60 characters", () => {
+    const text = "Write up the long quarterly planning notes for the whole team and send them round on Monday";
+    const from = text.indexOf("on Monday");
+    const title = sentenceTitle(text, from, from + 9);
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(text.startsWith(title)).toBe(true);
+    expect(text[title.length]).toBe(" ");
+  });
+});
+
+describe("same as", () => {
+  const review: AiCandidate = { id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00", end: "2026-11-09T11:00" };
+  const far: AiCandidate = { id: "e2", kind: "event", title: "Dentist", start: "2026-12-20T10:00" };
+  const shared: AiCandidate = { id: "t1", kind: "task", title: "Send the review notes" };
+
+  it("sends records near a day the paragraph names or sharing its words, at most 20", () => {
+    expect(pickCandidates([far, review, shared], ["2026-11-15"], "We talked about the meeting").map((c) => c.id)).toEqual(["e1"]);
+    expect(pickCandidates([far, review, shared], [], "the review went well").map((c) => c.id)).toEqual(["e1", "t1"]);
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...review, id: `x${i}` }));
+    expect(pickCandidates(many, ["2026-11-09"], "")).toHaveLength(20);
+  });
+
+  it("guesses on the device only with two shared words on the same day, or every word of the title", () => {
+    expect(localSameAs([review], "2026-11-09", "the weekly review went long")?.p).toBe(0.7);
+    expect(localSameAs([review], "2026-11-09", "the review last week")).toBeNull();
+    expect(localSameAs([review], "2026-11-10", "the review last week")).toBeNull();
+    expect(localSameAs([review], null, "our weekly review")?.record.id).toBe("e1");
+    expect(localSameAs([review], "2026-11-09", "the meeting")).toBeNull();
+  });
+});
+
+describe("updating an accepted record", () => {
+  it("proposes the fields that changed in the note, never one changed by hand", () => {
+    const written = { title: "Call Ada", due_on: "2026-11-20" };
+    expect(updateProposal(written, written, { title: "Call Ada", due_on: "2026-11-21" })).toEqual({ due_on: "2026-11-21" });
+    expect(updateProposal(written, { title: "Call Ada", due_on: "2026-11-25" }, { title: "Call Ada", due_on: "2026-11-21" })).toBeNull();
+  });
+});
+
+describe("AiSuggester", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const block = (text: string, from = 0): Block => ({ from, text });
+  const answer = (s: Partial<AiSuggestion>): AiSuggestion => ({ paragraph_id: "0", span: [0, 4], kind: "task", fields: { title: "Call" }, blanks: [], confidence: 0.9, label: "Task · Call", ...s });
+
+  function setup(reply: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>, candidates?: AiCandidate[]) {
+    const request = vi.fn(reply);
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, ...(candidates ? { candidates: () => candidates } : {}) });
+    return { ai, request };
+  }
+
+  it("sends only paragraphs changed since the note opened, once a sentence ends", async () => {
+    const { ai, request } = setup(async () => ({ suggestions: [answer({})] }));
+    const old = block("An old paragraph that is long enough.");
+    ai.observe({ blocks: [old], caret: null, changed: false }, [], false);
+    const typed = block("Call Ada tomorrow about the plan.", old.text.length + 1);
+    ai.observe({ blocks: [old, typed], caret: typed.from + typed.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0][0].paragraphs.map((p) => p.text)).toEqual([typed.text]);
+    await vi.waitFor(() => expect(ai.items([old, typed]).map((i) => i.text)).toEqual(["Call"]));
+  });
+
+  it("waits out a pause only while no match is being typed", async () => {
+    vi.useFakeTimers();
+    const { ai, request } = setup(async () => ({ suggestions: [] }));
+    const b = block("Call Ada about the plan");
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], true);
+    vi.advanceTimersByTime(PAUSE_MS + 10);
+    expect(request).not.toHaveBeenCalled();
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
+    vi.advanceTimersByTime(PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [403, null],
+    [409, null],
+    [422, null],
+    [429, "paused"],
+    [502, "paused"]
+  ])("after %i the status is %s", async (status, shown) => {
+    const { ai } = setup(() => Promise.reject(new ApiError(status, "no")));
+    const b = block("Call Ada tomorrow about the plan.");
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(ai.status([b])?.status ?? null).toBe(shown));
+  });
+
+  it("sends candidates and keeps one answer's groups apart from the next", async () => {
+    const candidates: AiCandidate[] = [{ id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00" }];
+    const { ai, request } = setup(async () => ({ suggestions: [answer({ group: "g1" })] }), candidates);
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    const one = block("Call about the weekly review.");
+    ai.observe({ blocks: [one], caret: one.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(ai.items([one])).toHaveLength(1));
+    const two = block("Call them again about the review.");
+    ai.observe({ blocks: [one, two], caret: one.text.length + two.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[0][0].candidates).toEqual(candidates);
+    const both = await vi.waitFor(() => {
+      const items = ai.items([one, { ...two, from: one.text.length + 1 }]);
+      expect(items).toHaveLength(2);
+      return items;
+    });
+    expect(both[0].suggestion.group).not.toBe(both[1].suggestion.group);
+  });
+});

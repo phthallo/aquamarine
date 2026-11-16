@@ -548,7 +548,12 @@ export interface AiSuggestionRequest {
   known?: { paragraph_id?: string; span: [number, number]; kind: string; ref?: string }[];
   // Sends text from an encrypted workspace to the model; otherwise 409.
   allow_sealed?: boolean;
+  // Records the text may be about, for `same_as`. Times are local
+  // "YYYY-MM-DDTHH:MM", `due` a day.
+  candidates?: AiCandidate[];
 }
+
+export interface AiCandidate { id: string; kind: "task" | "event"; title: string; start?: string; end?: string; due?: string }
 
 export interface AiSuggestion {
   paragraph_id: string;
@@ -561,6 +566,10 @@ export interface AiSuggestion {
   blanks: string[];
   confidence: number;
   label: string;
+  // A candidate this is the same thing as, and how likely.
+  same_as?: { id: string; p: number } | null;
+  // Shared by suggestions about the same thing.
+  group?: string | null;
 }
 
 export interface AiRun {

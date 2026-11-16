@@ -1,0 +1,218 @@
+import { ApiError } from "./api";
+import { MASK, type Block } from "./suggestions";
+import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "./types";
+
+// The AI layer of suggestions while writing: at settle points the
+// paragraphs that changed since the note was opened go to
+// POST /ai/suggestions, and the answers are kept on this device by the
+// paragraph's text, so an unchanged paragraph is never sent twice.
+
+// The server's limits; past them it answers 422, which here means only
+// that no provider is set.
+export const MAX_PARAGRAPHS = 8;
+export const MAX_CHARS = 2000;
+// A pause this long is a settle point when no match is still being typed.
+export const PAUSE_MS = 4000;
+// Shorter paragraphs say too little to propose a record from.
+const MIN_TEXT = 12;
+const CACHE_LIMIT = 300;
+const RATE_PAUSE = 60_000;
+const ERROR_PAUSE = 30_000;
+const SENTENCE_DONE = /[.!?]["')\]]?\s?$/;
+
+export type AiStatus = "checking" | "nothing" | "paused";
+export const AI_STATUS_TEXT: Record<AiStatus, string> = { checking: "checking…", nothing: "nothing found", paused: "checking paused" };
+
+// FNV-1a over the UTF-16 code units, as hex.
+export function paragraphHash(text: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+// A suggestion placed in the editor: offsets are the editor's.
+export interface AiShown {
+  from: number;
+  to: number;
+  text: string;
+  key: string;
+  block: Block;
+  suggestion: AiSuggestion;
+}
+
+// A match the editor already shows, in editor offsets, sent so the server
+// leaves it out.
+export interface KnownSpan { from: number; to: number; kind: string; ref?: string }
+
+export interface AiDeps {
+  request: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>;
+  // Null when nothing may be sent; otherwise whether the opt-in for
+  // encrypted notes goes along.
+  allowed: () => { allowSealed: boolean } | null;
+  pageId: () => string | null;
+  // Existing records the paragraphs may be about, sent so the server can
+  // say a suggestion is the same thing as one of them.
+  candidates?: (blocks: Block[]) => AiCandidate[];
+  // An answer or a status changed; the editor draws again.
+  changed: () => void;
+  now?: () => number;
+}
+
+interface FrameIn { blocks: Block[]; caret: number | null; changed: boolean }
+
+export class AiSuggester {
+  private baseline: Set<string> | null = null;
+  private cache = new Map<string, AiSuggestion[]>();
+  private inflight = new Set<string>();
+  private off = false;
+  private pausedUntil = 0;
+  private state: { hash: string; status: AiStatus } | null = null;
+  // The last answered text per block index, so a paragraph keeps its
+  // underlines while its new text is checked, where the words still match.
+  private previous = new Map<number, { text: string; items: AiSuggestion[] }>();
+  private blocks: Block[] = [];
+  private caret: number | null = null;
+  private known: KnownSpan[] = [];
+  private pending = false;
+  private count = 0;
+  private sent = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private deps: AiDeps) {}
+
+  private now() { return this.deps.now?.() ?? Date.now(); }
+
+  // Called with each frame the editor draws. `pending` is true while a
+  // match at the caret is still being typed (the stability rule).
+  observe(frame: FrameIn, known: KnownSpan[], pending: boolean) {
+    this.blocks = frame.blocks;
+    this.caret = frame.caret;
+    this.known = known;
+    this.pending = pending;
+    if (!this.baseline) {
+      this.baseline = new Set(frame.blocks.map((b) => paragraphHash(b.text)));
+      this.count = frame.blocks.length;
+      return;
+    }
+    const grew = frame.blocks.length > this.count;
+    this.count = frame.blocks.length;
+    if (!frame.changed) return;
+    if (this.state?.status === "nothing") this.state = null;
+    clearTimeout(this.timer);
+    const block = this.caretBlock();
+    const before = block && this.caret != null ? block.text.slice(0, this.caret - block.from) : "";
+    if (grew || SENTENCE_DONE.test(before)) { void this.send(); return; }
+    this.timer = setTimeout(() => { if (!this.pending) void this.send(); }, PAUSE_MS);
+  }
+
+  dispose() { clearTimeout(this.timer); }
+
+  // Forgets the answers, as when the layer is turned off and on again.
+  reset() {
+    clearTimeout(this.timer);
+    this.cache.clear();
+    this.previous.clear();
+    this.state = null;
+    this.off = false;
+    this.pausedUntil = 0;
+  }
+
+  private caretBlock() {
+    const caret = this.caret;
+    return caret == null ? null : this.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
+  }
+
+  async send() {
+    const blocks = this.blocks;
+    const caret = this.caret ?? 0;
+    if (this.off) return;
+    if (this.now() < this.pausedUntil) {
+      const block = this.caretBlock();
+      if (block) { this.state = { hash: paragraphHash(block.text), status: "paused" }; this.deps.changed(); }
+      return;
+    }
+    const allowed = this.deps.allowed();
+    if (!allowed) return;
+    const baseline = this.baseline ?? new Set<string>();
+    const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
+    const wanted = blocks
+      .map((block) => ({ block, hash: paragraphHash(block.text) }))
+      .filter(({ block, hash }) => block.text.replaceAll(MASK, "").trim().length >= MIN_TEXT && block.text.length <= MAX_CHARS && !baseline.has(hash) && !this.cache.has(hash) && !this.inflight.has(hash))
+      .sort((a, b) => distance(a.block) - distance(b.block))
+      .slice(0, MAX_PARAGRAPHS);
+    if (!wanted.length) return;
+    const paragraphs = wanted.map(({ block, hash }, i) => ({ id: String(i), text: block.text, hash }));
+    const known = wanted.flatMap(({ block }, i) => this.known
+      .filter((k) => k.from >= block.from && k.to <= block.from + block.text.length)
+      .map((k) => ({ paragraph_id: String(i), span: [k.from - block.from, k.to - block.from] as [number, number], kind: k.kind, ...(k.ref ? { ref: k.ref } : {}) })));
+    const candidates = this.deps.candidates?.(wanted.map((w) => w.block)) ?? [];
+    for (const w of wanted) this.inflight.add(w.hash);
+    this.state = { hash: wanted[0].hash, status: "checking" };
+    this.deps.changed();
+    const sent = ++this.sent;
+    let answer: { suggestions: AiSuggestion[] };
+    try {
+      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
+    } catch (e) {
+      for (const w of wanted) this.inflight.delete(w.hash);
+      const status = e instanceof ApiError ? e.status : 0;
+      // AI off, no provider, or encrypted notes without the opt-in: the
+      // layer stays quiet until the note is opened again.
+      if (status === 403 || status === 409 || status === 422) {
+        this.off = true;
+        this.state = null;
+      } else {
+        this.pausedUntil = this.now() + (status === 429 ? RATE_PAUSE : ERROR_PAUSE);
+        this.state = { hash: wanted[0].hash, status: "paused" };
+      }
+      this.deps.changed();
+      return;
+    }
+    let found = 0;
+    wanted.forEach(({ hash }, i) => {
+      this.inflight.delete(hash);
+      // A group names the same thing only within one answer.
+      const mine = (answer.suggestions ?? []).filter((s) => s.paragraph_id === String(i)).map((s) => (s.group ? { ...s, group: `${sent}:${s.group}` } : s));
+      found += mine.length;
+      this.cache.set(hash, mine);
+    });
+    while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
+    this.state = found ? null : { hash: wanted[0].hash, status: "nothing" };
+    this.deps.changed();
+  }
+
+  // The answers placed in `blocks`, in document order.
+  items(blocks: Block[]): AiShown[] {
+    const out: AiShown[] = [];
+    const seen = new Map<string, number>();
+    blocks.forEach((block, i) => {
+      let list = this.cache.get(paragraphHash(block.text));
+      if (list) {
+        this.previous.set(i, { text: block.text, items: list });
+      } else {
+        const prev = this.previous.get(i);
+        list = prev ? prev.items.filter((s) => s.span[1] <= block.text.length && prev.text.slice(s.span[0], s.span[1]) === block.text.slice(s.span[0], s.span[1])) : [];
+      }
+      for (const s of list) {
+        const text = block.text.slice(s.span[0], s.span[1]);
+        const base = `ai|${s.kind}|${text.toLowerCase()}`;
+        const n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s });
+      }
+    });
+    return out;
+  }
+
+  // The quiet status line and the end of the paragraph it belongs to.
+  status(blocks: Block[]): { at: number; status: AiStatus } | null {
+    if (!this.state) return null;
+    const { hash, status } = this.state;
+    if (status === "paused" && this.now() >= this.pausedUntil) return null;
+    const block = blocks.find((b) => paragraphHash(b.text) === hash);
+    return block ? { at: block.from + block.text.length, status } : null;
+  }
+}

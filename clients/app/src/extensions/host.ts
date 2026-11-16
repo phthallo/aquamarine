@@ -648,6 +648,25 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // A record named `title` in the claim's collection, made as the
+  // extension, so an encrypted collection is sealed on the device.
+  async createReference(entry: ReferenceEntry, title: string): Promise<ReferenceMatch | null> {
+    const ext = this.running.get(entry.extensionId);
+    if (!ext) return null;
+    const row = await HANDLERS["records.create"].call(this, ext, [entry.collection, { [entry.title]: title }, undefined]) as StoredRecord;
+    this.store.extensionRecordsVersion++;
+    this.changed();
+    return { id: row.id, title, subtitle: null };
+  }
+
+  async deleteReference(entry: ReferenceEntry, recordId: string) {
+    const ext = this.running.get(entry.extensionId);
+    if (!ext) return;
+    await HANDLERS["records.delete"].call(this, ext, [entry.collection, recordId]);
+    this.store.extensionRecordsVersion++;
+    this.changed();
+  }
+
   // Records notes can refer to that carry tag `name`, grouped by the
   // collection's claim, for the tag's page.
   async tagged(name: string): Promise<{ entry: ReferenceEntry; records: ReferenceMatch[] }[]> {

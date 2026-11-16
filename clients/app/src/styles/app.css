@@ -848,6 +848,37 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .suggest-menu .suggest-head { padding: 4px 8px; color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggest-menu .suggest-item { display: block; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .suggest-menu .suggest-item[data-active] { background: var(--surface-2); }
+/* The AI's proposals: dashed and lighter than the device's dotted matches. */
+.doc .suggest-ai { text-decoration: underline dashed color-mix(in srgb, var(--accent) 45%, transparent); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
+.doc .suggest-ai:hover { text-decoration-color: var(--accent); }
+.doc .suggest-outdated { text-decoration: underline dashed var(--warn); text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; }
+.doc .suggest-outdated::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 3px; vertical-align: super; border-radius: 50%; background: var(--warn); }
+.doc .suggest-line { margin-left: 12px; color: var(--ink-3); font-size: 12px; font-style: normal; font-weight: 400; user-select: none; }
+.doc .suggest-line-action { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.doc .suggest-line-action:hover { text-decoration: underline; }
+.suggest-menu { width: 260px; }
+.suggest-menu .suggest-note { padding: 2px 8px 4px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.suggest-menu .suggest-ask { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; font: inherit; }
+.suggest-menu .suggest-ask:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.suggest-card { display: grid; gap: 6px; padding: 4px; }
+.suggest-card .suggest-same { padding: 0 6px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.suggest-card .suggest-card-title { width: 100%; padding: 4px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: inherit; font: inherit; font-weight: 600; }
+.suggest-card .suggest-card-title:hover, .suggest-card .suggest-card-title:focus { border-color: var(--line); outline: none; }
+.suggest-card .suggest-card-title::placeholder { color: var(--ink-3); font-weight: 400; }
+.suggest-card-fields { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding: 0 6px; font-size: 12px; }
+.suggest-card-fields dt { color: var(--ink-3); }
+.suggest-card-fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.suggest-card-fields input { width: 100%; font: inherit; }
+.suggest-card .suggest-card-value, .suggest-card .suggest-blank { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.suggest-card .suggest-blank { color: var(--ink-3); letter-spacing: 1px; }
+.suggest-card .suggest-card-value:hover, .suggest-card .suggest-blank:hover { color: var(--accent); }
+.suggest-card-actions { display: flex; gap: 6px; justify-content: flex-end; padding-top: 2px; }
+.suggest-card-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.suggest-card-actions button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.suggest-card-actions button:disabled { opacity: 0.5; cursor: default; }
+.suggest-kinds { display: grid; grid-template-columns: max-content minmax(0, 12rem); align-items: center; gap: 8px 16px; }
+.suggest-kind { display: contents; }
+.suggest-kind select { width: 100%; min-width: 0; }
 .doc .prose mark { background: var(--warn-bg); color: inherit; padding: 0 2px; border-radius: 2px; }
 .doc .prose .callout { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; margin: 12px 0; background: var(--surface-2); }
 .doc .prose .callout-title { font-weight: 600; margin: 0 0 4px; }

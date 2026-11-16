@@ -692,6 +692,7 @@ export class Store extends EventTarget {
     const id = localId();
     this.placeOnToday(id, { source: "aquamarine", ...attrs, id } as CalendarEvent);
     this.enqueue({ kind: "event.create", id, attrs });
+    return id;
   }
 
   updateEvent(id: string, attrs: Partial<CalendarEvent>) {

@@ -214,7 +214,21 @@ export interface Frame {
   changed: boolean;
 }
 
-export interface Result { visible: Shown[]; plan: Plan | null }
+// Underlines from outside the tracker: the AI's proposals ("ai") and
+// accepted proposals whose words changed since ("outdated").
+export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" }
+// A quiet line at the end of a paragraph, such as "checking…" or
+// "Added automatically · Undo"; `action` is a button after the text.
+export interface Line { at: number; key: string; text: string; action?: string }
+
+export interface Result {
+  visible: Shown[];
+  plan: Plan | null;
+  // A match at the caret is still being typed.
+  pending?: boolean;
+  extra?: Extra[];
+  lines?: Line[];
+}
 
 // Text after a day that may still become its time: " at 3", " 10:3", " 3p".
 const TIME_COMING = /^[\t ]*(?:,[\t ]*)?(?:at?[\t ]*)?(?:\d{1,2}(?::\d{0,2})?[\t ]?[ap]?)?$/i;
@@ -239,6 +253,7 @@ export class SuggestionTracker {
     const next = new Map<string, { seen: number; shown: boolean }>();
     const occurrences = new Map<string, number>();
     const shown: (Shown & { block: Block })[] = [];
+    let pending = false;
     for (const block of frame.blocks) {
       const here = block === caretBlock;
       const offset = here ? caret! - block.from : -1;
@@ -253,7 +268,7 @@ export class SuggestionTracker {
           const after = here && offset > s.to ? block.text.slice(s.to, offset) : "";
           const held = here && offset > s.to && (s.kind === "date" ? TIME_COMING.test(after) : vocab.extends(block.text.slice(s.from, offset)));
           const finished = !here || offset < s.from || SENTENCE_END.test(after);
-          if (touching || held) t.seen = 0;
+          if (touching || held) { t.seen = 0; pending = true; }
           else if (finished) t.shown = true;
           else if (frame.changed && ++t.seen >= HOLD) t.shown = true;
         }
@@ -272,7 +287,7 @@ export class SuggestionTracker {
       .slice(0, MAX_VISIBLE)
       .sort((a, b) => a.from - b.from);
 
-    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null };
+    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
   }
 
   private plan(block: Block, here: Shown[], today: string): Plan | null {

@@ -552,6 +552,8 @@ export interface EventEditorOptions {
   // False when `title`'s day and time were already read on the device: it
   // is not sent to the server to be parsed unless it is retyped.
   parseTitle?: boolean;
+  // Called with the new event's id, or the task's when it was made a task.
+  onCreated?: (kind: "task" | "event", id: string) => void;
   // Locations of the events on screen, offered as suggestions.
   locations?: string[];
 }
@@ -567,7 +569,7 @@ export function eventEditor(store: Store, options: EventEditorOptions): Promise<
       };
       const asTask = (patch: Partial<Task>, parseTitle: boolean) => {
         queueMicrotask(dispose);
-        taskEditor(store, { patch, parseTitle }).then((saved) => resolve(saved === true));
+        taskEditor(store, { patch, parseTitle, onCreated: options.onCreated }).then((saved) => resolve(saved === true));
       };
       return (
         <Dialog open onOpenChange={(next) => { if (!next) close(false); }}>
@@ -662,7 +664,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
     await parseNow();
     const a = attrs();
     if (existing) props.store.updateEvent(existing.id, a);
-    else props.store.createEvent(a);
+    else props.options.onCreated?.("event", props.store.createEvent(a));
     props.onClose(true);
     return true;
   }
