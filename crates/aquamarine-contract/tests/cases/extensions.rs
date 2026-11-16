@@ -17,6 +17,8 @@ pub const CASES: &[Case] = &[
     case("extensions/records-tokens", records_tokens),
     case("extensions/records-search", records_search),
     case("extensions/records-sealed", records_sealed),
+    case("extensions/records-tags", records_tags),
+    case("extensions/records-sealed-tags", records_sealed_tags),
     case("extensions/files", files),
     case("extensions/community-index", community_index),
 ];
@@ -204,6 +206,15 @@ fn refused(env: &Env) -> Outcome {
         "Declaration tool 5 must be lowercase letters, digits and underscores, Declaration tool 5 \
          needs a description, Declaration tool 5 names an unknown collection, and Declaration tool \
          5 action must be one of list, get, create, update, delete",
+    )?;
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0",
+                "collections": { "items": { "schema": { "type": "object", "properties": { "tags": { "type": "array" } } } } } }),
+    )?
+    .refused(
+        422,
+        "Declaration collection items's schema must not declare tags, which every record has",
     )?;
 
     let account = ws.account();
@@ -434,6 +445,144 @@ fn records_sealed(env: &Env) -> Outcome {
     .same("/ciphertext", json!(other))?;
     ws.get(&format!("{PEOPLE}/{plain}"))?
         .same("/data", json!({ "name": "Lee" }))
+}
+
+/// A tag's id and use count in Settings → Tags.
+fn tag_use(ws: &Workspace, name: &str) -> Result<(String, Value), String> {
+    let index = ws.get("/settings/tags")?;
+    index.status(200)?;
+    let tag = index
+        .at("")
+        .as_array()
+        .and_then(|tags| tags.iter().find(|t| t["name"] == name))
+        .cloned()
+        .ok_or(format!("no {name} tag"))?;
+    Ok((
+        tag["id"].as_str().unwrap_or_default().to_string(),
+        tag["uses"].clone(),
+    ))
+}
+
+/// Records carry the workspace's tags: counted with a task's, renamed with
+/// them, filtered by `tag`, and cleared when the record goes.
+fn records_tags(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Call Lee", "tags": ["friends"] }),
+    )?;
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "data": { "name": "Lee" }, "tags": ["Friends", "#Climbing", "friends"] }),
+    )?;
+    resp.status(201)?;
+    resp.same("/tags", json!(["friends", "climbing"]))?;
+    let lee = resp.at("/id").as_str().unwrap_or_default().to_string();
+    let mo = ws.create(PEOPLE, json!({ "data": { "name": "Mo" } }))?;
+    let path = format!("{PEOPLE}/{lee}");
+
+    let (friends, uses) = tag_use(&ws, "friends")?;
+    if uses != json!(2) {
+        return Err(format!("friends uses: {uses}"));
+    }
+    let listed = ws.get(&format!("{PEOPLE}?tag=Friends"))?;
+    if listed.pluck("", "id") != vec![json!(lee)] {
+        return Err(format!("tag= listed {:?}", listed.pluck("", "id")));
+    }
+    let found = ws.get(&format!("{PEOPLE}?query=climb"))?;
+    if found.pluck("", "id") != vec![json!(lee)] {
+        return Err(format!("query= listed {:?}", found.pluck("", "id")));
+    }
+
+    let before = ws.get(&path)?.at("/updated_at").clone();
+    let retagged = ws.patch(&path, json!({ "tags": ["friends"] }))?;
+    retagged.same("/tags", json!(["friends"]))?;
+    retagged.same("/data", json!({ "name": "Lee" }))?;
+    if retagged.at("/updated_at") == &before {
+        return Err("a tag change left updated_at alone".into());
+    }
+    ws.patch(&path, json!({ "data": { "nickname": "L" } }))?
+        .same("/tags", json!(["friends"]))?;
+    ws.patch(
+        &format!("{PEOPLE}/{mo}"),
+        json!({ "tag_names": "friends, family" }),
+    )?
+    .same("/tags", json!(["friends", "family"]))?;
+
+    ws.put(
+        &format!("/settings/tags/{friends}"),
+        json!({ "name": "Close Friends" }),
+    )?
+    .same("/uses", json!(3))?;
+    ws.get(&path)?.same("/tags", json!(["close-friends"]))?;
+    let (family, _) = tag_use(&ws, "family")?;
+    ws.delete(&format!("/settings/tags/{family}"))?
+        .status(204)?;
+    ws.get(&format!("{PEOPLE}/{mo}"))?
+        .same("/tags", json!(["close-friends"]))?;
+
+    ws.delete(&path)?.status(204)?;
+    let left: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM taggings WHERE taggable_type = 'ExtensionRecord' AND taggable_id = $1",
+        )
+        .bind(uuid::Uuid::parse_str(&lee).map_err(|e| e.to_string())?),
+    )?;
+    if left != 0 {
+        return Err(format!("{left} taggings outlived the record"));
+    }
+    let (_, uses) = tag_use(&ws, "close-friends")?;
+    if uses != json!(2) {
+        return Err(format!("close-friends uses after delete: {uses}"));
+    }
+    ws.post(
+        PEOPLE,
+        json!({ "data": { "name": "Ro" }, "tags": ["x".repeat(41)] }),
+    )?
+    .refused(422, "Name is too long (maximum is 40 characters)")
+}
+
+/// A sealed record's tags stay in the clear: sent beside the ciphertext,
+/// answered to a client without the key and filtered on the server.
+fn records_sealed_tags(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "people")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE extension_installs SET encrypted_collections = '{\"people\": 1}' \
+             WHERE account_id = $1 AND extension_id = 'people'",
+        )
+        .bind(ws.account_id),
+    )?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let resp = ws.post(
+        PEOPLE,
+        json!({ "id": id, "ciphertext": CIPHERTEXT, "key_version": 1, "tags": ["family"] }),
+    )?;
+    resp.status(201)?;
+    resp.same("/tags", json!(["family"]))?;
+    resp.same("/ciphertext", json!(CIPHERTEXT))?;
+    ws.get(&format!("{PEOPLE}/{id}"))?
+        .same("/tags", json!(["family"]))?;
+    let listed = ws.get(&format!("{PEOPLE}?tag=family"))?;
+    if listed.pluck("", "id") != vec![json!(id)] {
+        return Err(format!("tag= listed {:?}", listed.pluck("", "id")));
+    }
+    let other = "v1.BBBBBBBBBBBBBBBB.BBBBBBBBBBBBBBBBBBBBBBBB";
+    let updated = ws.patch(
+        &format!("{PEOPLE}/{id}"),
+        json!({ "ciphertext": other, "key_version": 1, "tags": ["family", "work"] }),
+    )?;
+    updated.same("/tags", json!(["family", "work"]))?;
+    updated.same("/ciphertext", json!(other))?;
+    ws.patch(&format!("{PEOPLE}/{id}"), json!({ "tags": [] }))?
+        .same("/tags", json!([]))?;
+    let (_, uses) = tag_use(&ws, "family")?;
+    if uses != json!(0) {
+        return Err(format!("family uses: {uses}"));
+    }
+    Ok(())
 }
 
 const FILES: &str = "/extensions/recipes/files";

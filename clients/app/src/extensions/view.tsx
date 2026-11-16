@@ -17,6 +17,8 @@ import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
+import { tagRoute } from "../screens/tag";
+import { tagName } from "../collection_keys";
 
 const PURIFY = {
   FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "svg", "math", "link", "style", "meta", "base"],
@@ -24,7 +26,7 @@ const PURIFY = {
   ADD_ATTR: [
     "data-command", "data-action", "data-value", "data-go", "data-url", "data-note", "data-key",
     "data-confirm", "data-confirm-body", "data-confirm-label", "data-picker", "data-reorder", "data-chart", "data-points",
-    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref"
+    "data-icon", "data-icon-only", "data-collapse", "data-mentions", "data-empty", "data-image", "data-image-size", "data-alt", "data-image-input", "data-ref", "data-tag"
   ],
   ALLOW_DATA_ATTR: false
 };
@@ -107,6 +109,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         },
         suggest: (kind, text, exclude) => suggestions(props.store, kind, text, exclude),
         ref: (extensionId, recordId) => openRecord(props.store, props.nav, extensionId, recordId),
+        tag: (name) => props.nav.go(tagRoute(tagName(name))),
         height: (px) => { if (frame) frame.el.style.height = `${px}px`; }
       });
     }

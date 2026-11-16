@@ -21,6 +21,16 @@ pub fn split(text: &str) -> Vec<String> {
     names
 }
 
+/// The names a request's `tags` list or `tag_names` text gives, or `None`
+/// when it gives neither.
+pub fn requested(params: &params::Params) -> Option<Vec<String>> {
+    let text = match params.list("tags") {
+        Some(items) => items.iter().map(params::to_s).collect::<Vec<_>>().join(","),
+        None => params::to_s(params.scalar("tag_names")?),
+    };
+    Some(split(&text))
+}
+
 /// `Tag`'s `normalizes :name`.
 pub fn normalize(name: &str) -> String {
     params::strip(name).to_lowercase().replace(' ', "-")
@@ -84,6 +94,29 @@ pub async fn find_or_create(
 
 pub fn repeats(ids: &[Uuid]) -> bool {
     ids.iter().enumerate().any(|(i, id)| ids[..i].contains(id))
+}
+
+/// Sets a record's tags to the workspace's tags named `names`, made when
+/// missing, and answers its tag names after.
+pub async fn set_names(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    account_id: Uuid,
+    taggable_type: &str,
+    taggable_id: Uuid,
+    names: &[String],
+) -> Result<Vec<String>, ApiError> {
+    let mut ids: Vec<Uuid> = Vec::with_capacity(names.len());
+    for id in find_or_create(conn, changes, account_id, names).await? {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    replace(conn, account_id, taggable_type, taggable_id, &ids).await?;
+    Ok(self::names(conn, taggable_type, &[taggable_id])
+        .await?
+        .remove(&taggable_id)
+        .unwrap_or_default())
 }
 
 /// Sets a record's tags to `tag_ids`, keeping the taggings it already has

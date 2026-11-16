@@ -18,7 +18,7 @@ import { sandboxedFrame, type FrameFactory } from "./frame_host";
 import { Api, ApiError } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
-import type { CalendarEvent, Page, Task } from "../types";
+import type { CalendarEvent, Page, TagUse, Task } from "../types";
 import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
@@ -648,6 +648,22 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // Records notes can refer to that carry tag `name`, grouped by the
+  // collection's claim, for the tag's page.
+  async tagged(name: string): Promise<{ entry: ReferenceEntry; records: ReferenceMatch[] }[]> {
+    const groups = await Promise.all(this.references().map(async (entry) => {
+      const ext = this.running.get(entry.extensionId);
+      if (!ext) return null;
+      const rows = await (HANDLERS["records.list"].call(this, ext, [entry.collection, { tag: name, limit: REFERENCE_LIMIT }]) as Promise<StoredRecord[]>).catch(() => []);
+      const records = (Array.isArray(rows) ? rows : []).map((row) => {
+        const title = entry.title && typeof row.data?.[entry.title] === "string" ? (row.data[entry.title] as string).trim() : "";
+        return { id: row.id, title: title || "Untitled", subtitle: null };
+      });
+      return records.length ? { entry, records } : null;
+    }));
+    return groups.filter((g) => g != null);
+  }
+
   // One of an extension's images as a data: URL, for the app to draw where
   // the view placed `ui.image`.
   // With `size`, a thumbnail that small is kept instead of the whole image,
@@ -859,11 +875,9 @@ const HANDLERS: Record<string, Handler> = {
     this.store.changed();
     return run;
   },
-  "tags.list"() {
-    const counts = new Map<string, number>();
-    for (const page of this.store.pageList) for (const tag of page.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
-    for (const task of this.store.tasks.values()) for (const tag of task.tags || []) counts.set(tag, (counts.get(tag) || 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, count]) => ({ name, count }));
+  async "tags.list"() {
+    const uses: TagUse[] = await this.store.api.tagUses();
+    return uses.filter((t) => t.uses > 0).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name)).map((t) => ({ name: t.name, count: t.uses }));
   },
   "workspace.info"() { return { name: this.store.workspaceName, user: this.store.userName, timezone: this.store.pref("timezone") }; },
   "workspace.layout"() { return this.store.preferences.layout ?? null; },
@@ -889,8 +903,9 @@ const HANDLERS: Record<string, Handler> = {
   async "records.list"(ext, [name, options]) {
     const o = options == null ? {} : obj(options, "options");
     const path = recordsPath(ext, name);
+    const tag = typeof o.tag === "string" && o.tag.trim() ? o.tag : undefined;
     const onDevice = async (keys: CollectionKeys) => search(await keys.openAll(await keys.readAll(ext.api, ext.manifest.id, String(name))), {
-      query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"),
+      query: typeof o.query === "string" ? o.query : undefined, filter: o.filter == null ? undefined : obj(o.filter, "filter"), tag,
       limit: typeof o.limit === "number" ? o.limit : undefined, offset: typeof o.offset === "number" ? o.offset : undefined
     });
     const keys = await this.collectionKeys(ext, name);
@@ -898,6 +913,7 @@ const HANDLERS: Record<string, Handler> = {
     const query: Record<string, string> = {};
     if (typeof o.query === "string" && o.query) query.query = o.query;
     if (o.filter != null) query.filter = JSON.stringify(obj(o.filter, "filter"));
+    if (tag) query.tag = tag;
     if (typeof o.limit === "number") query.limit = String(o.limit);
     if (typeof o.offset === "number") query.offset = String(o.offset);
     const rows = await ext.api.get<StoredRecord[]>(path, query);
@@ -911,22 +927,24 @@ const HANDLERS: Record<string, Handler> = {
     const keys = await this.collectionKeys(ext, name) ?? (row?.ciphertext != null ? await this.sealedKeys(ext, name) : null);
     return keys ? keys.open(row) : row;
   },
-  async "records.create"(ext, [name, data]) {
+  async "records.create"(ext, [name, data, options]) {
     const path = recordsPath(ext, name);
+    const tags = tagOption(options);
     const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.post(path, { data: obj(data, "data") });
+    if (!keys) return ext.api.post(path, { data: obj(data, "data"), ...tags });
     const values = obj(data, "data");
-    const row = await ext.api.post<StoredRecord>(path, await keys.seal(ext.manifest.id, String(name), crypto.randomUUID(), values));
+    const row = await ext.api.post<StoredRecord>(path, { ...await keys.seal(ext.manifest.id, String(name), crypto.randomUUID(), values), ...tags });
     return withData(row, values);
   },
-  async "records.update"(ext, [name, recordId, data]) {
+  async "records.update"(ext, [name, recordId, data, options]) {
     const path = `${recordsPath(ext, name)}/${id(recordId)}`;
+    const tags = tagOption(options);
     const keys = await this.collectionKeys(ext, name);
-    if (!keys) return ext.api.patch(path, { data: obj(data, "data") });
+    if (!keys) return ext.api.patch(path, { data: obj(data, "data"), ...tags });
     const current = await keys.open(await ext.api.get<StoredRecord>(path));
     const merged = Object.fromEntries(Object.entries({ ...current.data, ...obj(data, "data") }).filter(([, v]) => v != null));
     const { ciphertext, key_version } = await keys.seal(ext.manifest.id, String(name), current.id, merged);
-    const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version });
+    const row = await ext.api.patch<StoredRecord>(path, { ciphertext, key_version, ...tags });
     return withData(row, merged);
   },
   async "records.delete"(ext, [name, recordId]) { await ext.api.delete(`${recordsPath(ext, name)}/${id(recordId)}`); },
@@ -962,6 +980,15 @@ function viewToast(toast: ViewResult["toast"]): ViewToast | null {
 
 function withData({ ciphertext: _c, key_version: _k, ...row }: StoredRecord, data: Record<string, unknown>) {
   return { ...row, data };
+}
+
+// `{ tags }` from a records.create or records.update options argument.
+function tagOption(options: unknown): { tags?: string[] } {
+  if (options == null) return {};
+  const tags = obj(options, "options").tags;
+  if (tags === undefined) return {};
+  if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) throw new Error("tags must be a list of strings");
+  return { tags };
 }
 
 const EVENT_FIELDS = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "recurrence", "record_id", "tags"];

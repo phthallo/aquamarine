@@ -89,6 +89,7 @@ impl<S: Storage, T: Transport, K: Keys, C: Clock> Store<S, T, K, C> {
             ("query", query.query.as_deref()),
             ("filter", filter.as_deref()),
             ("ids", ids.as_deref()),
+            ("tag", query.tag.as_deref()),
             ("limit", limit.as_deref()),
             ("offset", offset.as_deref()),
         ]);
@@ -188,6 +189,8 @@ pub struct RecordQuery {
     /// Field name to value.
     pub filter: Option<Map<String, Value>>,
     pub ids: Option<Vec<String>>,
+    /// Only records with the tag of this name; sealed collections take it.
+    pub tag: Option<String>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
 }
@@ -229,6 +232,9 @@ pub struct ExtensionRecord {
     pub collection: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The workspace tags it carries, shared with pages and tasks and never
+    /// sealed.
+    pub tags: Vec<String>,
     #[serde(flatten)]
     pub content: RecordContent,
 }
@@ -247,6 +253,7 @@ pub enum RecordContent {
 
 /// `POST .../records` and `PATCH .../records/:id`. A sealed record is
 /// encrypted with its id in the associated data, so a new one sends the id.
+/// `tags`, when given, replaces the record's tags.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(untagged)]
 pub enum RecordInput {
@@ -255,9 +262,13 @@ pub enum RecordInput {
         id: Option<String>,
         ciphertext: String,
         key_version: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tags: Option<Vec<String>>,
     },
     Plain {
         data: Map<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tags: Option<Vec<String>>,
     },
 }
 

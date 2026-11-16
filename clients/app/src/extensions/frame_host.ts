@@ -190,6 +190,7 @@ export interface FrameHandlers {
   act?(action: string, data: Record<string, unknown>, confirm: FrameConfirm | null): void;
   suggest(kind: string, text: string, exclude: string[]): unknown[] | Promise<unknown[]>;
   ref?(extensionId: string, recordId: string): void;
+  tag?(name: string): void;
   height?(px: number): void;
 }
 
@@ -255,6 +256,7 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
         break;
       }
       case "ref": { const ref = REF.exec(str(m.ref, 200) ?? ""); if (ref && activated()) handlers.ref?.(ref[1], ref[2]); break; }
+      case "tag": { const name = str(m.name, 40)?.trim(); if (name && activated()) handlers.tag?.(name); break; }
       case "keys": keys = strings(m.keys, 200, 20); break;
       // Never 0: browsers skip rendering for a cross-origin frame with no
       // visible area, which holds back the resize observer that grows it.

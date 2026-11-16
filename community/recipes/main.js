@@ -32,7 +32,7 @@ const SORTS = [["recent", "Recently edited"], ["name", "Name"], ["quickest", "Qu
 const servingsFor = new Map();
 const drafts = new Map();
 let search = "";
-let keyword = "";
+let tag = "";
 let maxMinutes = 0;
 let sort = "recent";
 // The filter bar stays collapsed until asked for, as on the Tasks tab.
@@ -166,14 +166,14 @@ function stepsView(recipe, scale) {
 }
 
 function filterCount() {
-  return [search, keyword, maxMinutes].filter(Boolean).length;
+  return [search, tag, maxMinutes].filter(Boolean).length;
 }
 
 // Recipes with no times set are left out by a time limit and sort last by
 // time, since how long they take is unknown.
 function arrange(recipes) {
   const shown = recipes.filter((r) => {
-    if (keyword && !(r.data.keywords || []).includes(keyword)) return false;
+    if (tag && !(r.tags || []).includes(tag)) return false;
     if (maxMinutes) { const t = totalMinutes(r.data); if (!t || t > maxMinutes) return false; }
     return true;
   });
@@ -190,11 +190,11 @@ function options(list, selected) {
 }
 
 function filterBar(everyone) {
-  const keywords = [...new Set(everyone.flatMap((r) => r.data.keywords || []))].sort((a, b) => a.localeCompare(b));
-  if (keyword && !keywords.includes(keyword)) keywords.unshift(keyword);
+  const tags = [...new Set(everyone.flatMap((r) => r.tags || []))].sort((a, b) => a.localeCompare(b));
+  if (tag && !tags.includes(tag)) tags.unshift(tag);
   return `<div class="vfilter recipe-filter${filterCount() ? " active" : ""}">` +
     `<form data-action="search" role="search"><input type="search" name="query" value="${escape(search)}" placeholder="Search" aria-label="Search recipes"></form>` +
-    (keywords.length ? `<select data-action="keyword" aria-label="Keyword">${options([["", "Any keyword"], ...keywords.map((k) => [k, k])], keyword)}</select>` : "") +
+    (tags.length ? `<select data-action="tag" aria-label="Tag">${options([["", "Any tag"], ...tags.map((t) => [t, t])], tag)}</select>` : "") +
     `<select data-action="time" aria-label="Time">${options(TIMES, maxMinutes || "")}</select>` +
     `<select data-action="sort" aria-label="Sort">${options(SORTS.map(([v, l]) => [v, `Sort: ${l}`]), sort)}</select>` +
     (filterCount() ? `<button type="button" class="btn-quiet small" data-action="clear">Clear</button>` : "") +
@@ -205,11 +205,11 @@ function listPage(recipes, everyone) {
   const items = arrange(recipes).map((r) => {
     const d = r.data;
     const time = minutesText(totalMinutes(d));
-    const keywords = (d.keywords || []).slice(0, 3);
+    const tags = (r.tags || []).slice(0, 3);
     return `<li><button type="button" class="ext-item" data-go="${escape(r.id)}">` +
       (d.photo ? `<span class="recipe-thumb" aria-hidden="true">${aquamarine.ui.image(d.photo)}</span>` : "") +
       `<span class="ext-item-text"><strong>${escape(d.name)}</strong>${d.description ? `<span class="muted ext-clamp">${escape(d.description)}</span>` : ""}</span>` +
-      `${keywords.length ? `<span class="ext-tags">${keywords.map((k) => `<span>${escape(k)}</span>`).join("")}</span>` : ""}` +
+      `${tags.length ? `<span class="ext-tags">${tags.map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : ""}` +
       `<span class="ext-aside">${escape(time)}</span></button></li>`;
   }).join("");
   const empty = everyone.length
@@ -252,7 +252,7 @@ function recipePage(record) {
     `<header><h1>${escape(d.name)}</h1><div class="actions"><button class="btn small" data-go="${escape(record.id)}/edit">Edit</button></div></header>` +
     (d.photo ? `<div class="recipe-photo">${aquamarine.ui.image(d.photo, { alt: d.name })}</div>` : "") +
     (d.description ? `<p class="ext-lede">${escape(d.description)}</p>` : "") +
-    ((d.keywords || []).length ? `<ul class="ext-chips">${d.keywords.map((k) => `<li>${escape(k)}</li>`).join("")}</ul>` : "") +
+    ((record.tags || []).length ? `<p class="ext-tag-chips">${record.tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     `<div class="recipe-bar">${facts || scaler ? `<dl class="recipe-facts">${facts}${scaler}</dl>` : ""}` +
       `<div class="ext-toggle" role="group" aria-label="Layout">` +
         `<button data-action="view" data-value="steps" aria-pressed="${view === "steps"}">Steps</button>` +
@@ -340,7 +340,7 @@ function stepFieldset(step, i, steps, inputs) {
 }
 
 function editPage(record, draft) {
-  const d = draft || (record ? record.data : {});
+  const d = draft || (record ? { ...record.data, tags: record.tags } : {});
   const photo = record?.data.photo;
   const steps = d.steps && d.steps.length ? d.steps : [{ instruction: "" }];
   const { inputs } = inputsOf(steps);
@@ -368,8 +368,8 @@ function editPage(record, draft) {
       `</div>` +
       `<div class="ext-row">` +
         field("source_url", "Source", d.source_url, "url", " placeholder=\"https://\"") +
-        field("keywords", "Keywords", (d.keywords || []).join(", "), "text", " placeholder=\"baking\"") +
       `</div>` +
+      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", d.tags || [], { placeholder: "baking" })}</label>` +
       `<div class="ext-field"><span>Credit</span>${aquamarine.ui.recordPicker("credits", d.credits, { placeholder: "Who this recipe is from" })}</div>` +
     `</section>` +
     `<section class="ext-form-section"><h2>Steps</h2>` +
@@ -444,7 +444,7 @@ function formToDraft(f) {
     prep_minutes: int(f.prep_minutes),
     cook_minutes: int(f.cook_minutes),
     source_url: String(f.source_url || "").trim() || null,
-    keywords: String(f.keywords || "").split(",").map((k) => k.trim()).filter(Boolean),
+    tags: [f.tags].flat().map((t) => String(t ?? "").trim()).filter(Boolean),
     credits: [...new Set([f.credits].flat().map((v) => String(v ?? "")).filter((r) => RECORD_REF.test(r)))].slice(0, 20),
     steps: formSteps(f),
     photo_pending: [f.photo, f.photo_pending].flat().map((v) => String(v || "")).find((v) => v.startsWith("data:image/")) || null,
@@ -487,10 +487,10 @@ aquamarine.views.register({
     const [id] = path.split("/");
     if (name === "search") { search = String(data.query ?? data.value ?? "").trim(); return; }
     if (name === "filters") { showFilters = !showFilters; return; }
-    if (name === "keyword") { keyword = String(data.value || ""); return; }
+    if (name === "tag") { tag = String(data.value || ""); return; }
     if (name === "time") { maxMinutes = Number(data.value) || 0; return; }
     if (name === "sort") { sort = SORTS.some(([v]) => v === data.value) ? data.value : "recent"; return; }
-    if (name === "clear") { search = ""; keyword = ""; maxMinutes = 0; return; }
+    if (name === "clear") { search = ""; tag = ""; maxMinutes = 0; return; }
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
     if (name === "delete") {
@@ -513,8 +513,9 @@ aquamarine.views.register({
       else if (steps.some((s) => !s.instruction)) problem = "Every step needs an instruction.";
       else if (!steps.length) problem = "Add at least one step.";
       if (problem) { drafts.set(path, draft); return; }
-      const { photo_pending, remove_photo, ...fields } = draft;
-      const recipe = { ...fields, steps: compactUses(moveEmpty(draft.steps)) };
+      const { photo_pending, remove_photo, tags, ...fields } = draft;
+      // Tags live on the record, not in data; null removes keywords saved before 1.7.
+      const recipe = { ...fields, keywords: null, steps: compactUses(moveEmpty(draft.steps)) };
       const before = id === "new" ? null : (await aquamarine.records.get(COLLECTION, id)).data;
       try {
         if (photo_pending) recipe.photo = await aquamarine.files.put(photo_pending);
@@ -525,8 +526,8 @@ aquamarine.views.register({
         return;
       }
       drafts.delete(path);
-      if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe))).id };
-      await aquamarine.records.update(COLLECTION, id, recipe);
+      if (id === "new") return { go: (await aquamarine.records.create(COLLECTION, withoutNulls(recipe), { tags })).id };
+      await aquamarine.records.update(COLLECTION, id, recipe, { tags });
       // Only once the recipe no longer points at it.
       if (before?.photo && recipe.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       servingsFor.delete(id);

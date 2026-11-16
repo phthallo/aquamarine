@@ -214,7 +214,7 @@ function row(p, detail, aside = "") {
 }
 
 function tagsOf(p) {
-  return (p.data.tags || []).length ? `<span class="ext-tags">${p.data.tags.slice(0, 3).map((t) => `<span>${escape(t)}</span>`).join("")}</span>` : "";
+  return (p.tags || []).length ? `<span class="ext-tags">${p.tags.slice(0, 3).map((t) => aquamarine.ui.tag(t, { link: false })).join("")}</span>` : "";
 }
 
 // When each person was last logged, kept from the latest list render for the
@@ -233,7 +233,7 @@ const list = aquamarine.ui.list({
   placeholder: "Search people",
   text: (p) => {
     const d = p.data;
-    return [d.name, d.nickname, d.company, d.job, d.how_met, d.notes, d.food, ...(d.tags || []),
+    return [d.name, d.nickname, d.company, d.job, d.how_met, d.notes, d.food, ...(p.tags || []),
       ...(d.pets || []).map((x) => x.name), ...contactsOf(d).map((x) => x.value), ...socialsOf(d).map((x) => x.handle)];
   },
   sorts: [
@@ -253,8 +253,8 @@ const list = aquamarine.ui.list({
     {
       id: "tag",
       label: "Tag",
-      options: (all) => [...new Set(all.flatMap((p) => p.data.tags || []))].sort((a, b) => a.localeCompare(b)),
-      match: (p, value) => (p.data.tags || []).includes(value)
+      options: (all) => [...new Set(all.flatMap((p) => p.tags || []))].sort((a, b) => a.localeCompare(b)),
+      match: (p, value) => (p.tags || []).includes(value)
     }
   ]
 });
@@ -358,8 +358,9 @@ function overviewTab(record, everyone, interactions) {
         (next ? `<button type="button" class="btn small" data-action="remind" data-value="${i}">Add a task</button>` : "") + `</li>`;
     }).join("")}</ul></section>`
     : "";
-  const empty = !about.length && !reach.length && !rels && !dates.length && !(p.tags || []).length;
-  return ((p.tags || []).length ? `<ul class="ext-chips">${p.tags.map((t) => `<li>${escape(t)}</li>`).join("")}</ul>` : "") +
+  const tags = record.tags || [];
+  const empty = !about.length && !reach.length && !rels && !dates.length && !tags.length;
+  return (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "") +
     facts(about) +
     (reach.length ? `<section class="section"><h2>Reach them</h2>${facts(reach)}</section>` : "") +
     (rels ? `<section class="section"><h2>People they know</h2><ul class="ext-rows">${rels}</ul></section>` : "") +
@@ -532,7 +533,7 @@ function dateFrom(value, noYear) {
 }
 
 function editPage(record, everyone, draft) {
-  const p = draft || (record ? { ...record.data, contacts: contactsOf(record.data), socials: socialsOf(record.data) } : {});
+  const p = draft || (record ? { ...record.data, tags: record.tags, contacts: contactsOf(record.data), socials: socialsOf(record.data) } : {});
   const photo = record?.data.photo;
   const field = (name, label, value, type = "text", extra = "") =>
     `<label class="ext-field"><span>${label}</span><input type="${type}" name="${name}" value="${escape(value ?? "")}"${extra}></label>`;
@@ -587,7 +588,7 @@ function editPage(record, everyone, draft) {
         field("job", "Job", p.job, "text", " maxlength=\"120\"") +
         field("company", "Company", p.company, "text", " maxlength=\"120\"") +
       `</div>` +
-      field("tags", "Tags", (p.tags || []).join(", "), "text", " placeholder=\"family\"") +
+      `<label class="ext-field"><span>Tags</span>${aquamarine.ui.tagPicker("tags", p.tags || [], { placeholder: "family" })}</label>` +
       `<label class="ext-field"><span>Food</span><textarea name="food" rows="2" maxlength="1000" placeholder="Vegetarian, allergic to peanuts, loves dumplings">${escape(p.food || "")}</textarea></label>` +
       `<label class="ext-field ext-inline-field"><span>Get in touch every</span><input type="number" name="stay_in_touch_days" value="${escape(p.stay_in_touch_days ?? "")}" min="1" max="365" step="1" aria-label="Days between getting in touch"><span>days</span></label>` +
     `</section>` +
@@ -647,7 +648,7 @@ function formToDraft(f) {
     birthday: dateFrom(list(f.birthday)[0], !!list(f.birthday_no_year).length) || null,
     job: text(f.job), company: text(f.company),
     how_met: text(f.how_met), notes: text(f.notes), food: text(f.food), introduced_by: text(f.introduced_by),
-    tags: String(f.tags || "").split(",").map((t) => t.trim()).filter(Boolean),
+    tags: list(f.tags).map((t) => String(t).trim()).filter(Boolean),
     stay_in_touch_days: every >= 1 ? Math.min(every, 365) : null,
     contacts: list(f.contact_type).map((type, i) => ({ type: CONTACT_TYPES[type] ? type : "email", label: at(f.contact_label, i), value: at(f.contact_value, i) })),
     socials: list(f.social_network).map((network, i) => ({ network: NETWORKS[network] ? network : "other", handle: at(f.social_handle, i), label: at(f.social_label, i) })),
@@ -662,11 +663,12 @@ function formToDraft(f) {
 // The record to save. The fields contacts and socials replaced are cleared,
 // since the form showed them as contacts and socials.
 function draftToPerson(d) {
-  const { photo_pending, remove_photo, ...person } = d;
+  const { photo_pending, remove_photo, tags, ...person } = d;
   const label = (s) => (s ? { label: s } : {});
   return {
     ...person,
-    email: null, phone: null, address: null, links: null,
+    // Tags live on the record, not in data; null removes tags saved in data before 2.3.
+    email: null, phone: null, address: null, links: null, tags: null,
     contacts: d.contacts.filter((c) => c.value).map((c) => ({ type: c.type, value: c.value, ...label(c.label) })),
     socials: d.socials.filter((s) => s.handle).map((s) => ({ network: s.network, handle: s.handle, ...label(s.label) })),
     relationships: d.relationships.filter((r) => r.person_id).map((r) => ({ person_id: r.person_id, kind: r.kind || "friend" })),
@@ -829,8 +831,9 @@ aquamarine.views.register({
         return;
       }
       drafts.delete(path);
-      const saved = id === "new" ? (await aquamarine.records.create(PEOPLE, withoutNulls(person))).id : id;
-      if (id !== "new") await aquamarine.records.update(PEOPLE, id, person);
+      const tags = { tags: draft.tags };
+      const saved = id === "new" ? (await aquamarine.records.create(PEOPLE, withoutNulls(person), tags)).id : id;
+      if (id !== "new") await aquamarine.records.update(PEOPLE, id, person, tags);
       // Only once the person no longer points at it.
       if (before?.photo && person.photo !== undefined) await aquamarine.files.delete(before.photo).catch(() => {});
       await syncBirthday(saved, { ...before, ...person });
