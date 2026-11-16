@@ -857,11 +857,28 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .suggest-outdated::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 3px; vertical-align: super; border-radius: 50%; background: var(--warn); }
 .doc .suggest-line { margin-left: 12px; color: var(--ink-3); font-size: 12px; font-style: normal; font-weight: 400; user-select: none; }
 .doc .suggest-line-fades { animation: suggest-line-fade 0.4s ease-out 2s forwards; }
-.doc :hover > .suggest-line-fades { animation: none; }
+.doc :hover > .suggest-pills > .suggest-line-fades { animation: none; }
 @keyframes suggest-line-fade { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .doc .suggest-line-fades { animation-duration: 0s; } }
 .doc .suggest-line-action { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .doc .suggest-line-action:hover { text-decoration: underline; }
+/* With 180px free beside the text column (from a 1000px pane; measured, as
+   the page's padding and scrollbar take some), a paragraph's plan label and
+   lines stand in the margin to its left, top-aligned with it. Each starts a
+   new line box in the paragraph's own font, so its baseline matches the
+   text's. */
+@container (min-width: 1000px) {
+  .doc :has(> .suggest-pills) { position: relative; }
+  .doc .suggest-pills { position: absolute; top: 0; right: calc(100% + 16px); width: 164px; text-align: right; }
+  /* A list item's text is indented 22px per level. */
+  .doc .rich li .suggest-pills { right: calc(100% + 38px); }
+  .doc .rich li li .suggest-pills { right: calc(100% + 60px); }
+  .doc .rich li li li .suggest-pills { right: calc(100% + 82px); }
+  .doc .suggest-pills > * { margin-left: 0; }
+  .doc .suggest-pills > * + *::before { content: "\A"; white-space: pre; }
+  .doc .suggest-pills .suggest-plan > span { white-space: normal; }
+  .doc .source-host .cm-scroller { overflow: visible; }
+}
 .suggest-menu { width: 260px; }
 .suggest-menu .suggest-note { padding: 2px 8px 4px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
 .suggest-menu .suggest-ask { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; font: inherit; }

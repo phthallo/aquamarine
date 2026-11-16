@@ -10,6 +10,12 @@ The user types "Call Sam about the lease". The server answers with a task over t
 
 The plan label is shown while the caret is in the paragraph. Each part names one underline, for example "event · Fri · add time" for "on friday", or "link Ada Lovelace". Clicking a task or event part opens the same card as "Create task…" or "Create event…" on its underline, with When or Due already open for input when the part says "add" a day, time or date. Clicking any other part opens the underline's menu. The label is hidden from screen readers; Alt+Enter on the underline opens the same menu.
 
+Where the plan label and the lines after a paragraph ("checking…", "Added automatically · Undo", "Added 3 tasks · Undo") appear depends on the width of the editor's pane, not the window:
+- 1,000 pixels or wider, which leaves at least 180 pixels beside the 720-pixel page: in the empty margin to the left of the text, right-aligned against it and level with the paragraph's first line, one under another when a paragraph has several. They move with the paragraph when it scrolls or reflows, and the text column keeps its width.
+- Narrower, including phones: inline after the paragraph's text.
+
+They work the same in both places, in the rich and the source editor.
+
 ## The interaction, event by event
 
 ### Starting
