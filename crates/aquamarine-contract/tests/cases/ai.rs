@@ -1925,7 +1925,7 @@ fn suggestions_by_decision_model(env: &Env) -> Outcome {
         found.same("/suggestions/1/same_as", Value::Null)?;
         found.same(
             "/trace",
-            json!({ "labelled_by": "decision", "flagged": 1, "proposed": 2, "kept": 2 }),
+            json!({ "labelled_by": "decision", "flagged": 1, "proposed": 3, "kept": 2 }),
         )?;
         let jev = taken(&jev);
         let [labels, references] = jev.as_slice() else {
@@ -2140,7 +2140,9 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
             json!({ "paragraphs": [{ "id": "p1", "text": "Pay the rent and call Sam", "hash": "c" }] }),
         )?;
         low.status(200)?;
-        low.same("/suggestions/0/kind", json!("task"))?;
+        // PROPOSALS quotes "Call Sam about the lease", which is not in this
+        // text, so only its person is kept.
+        low.same("/suggestions/0/kind", json!("person"))?;
         low.same(
             "/trace/labelled_by",
             json!("default after the decision model flagged nothing"),
