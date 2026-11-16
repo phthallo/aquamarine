@@ -2066,9 +2066,13 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
         if (taken(&jev).len(), taken(&model).len()) != (1, 2) {
             return Err("sealed without the opt-in reached a model".into());
         }
+        // New text: the first answer is cached for the same words.
         let sealed = ws.post(
             "/ai/suggestions",
-            json!({ "paragraphs": paragraphs, "allow_sealed": true }),
+            json!({
+                "paragraphs": [{ "id": "p3", "text": "Call Sam about the lease today", "hash": "c" }],
+                "allow_sealed": true,
+            }),
         )?;
         sealed.status(200)?;
         sealed.same("/suggestions/0/kind", json!("task"))?;
