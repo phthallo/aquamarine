@@ -366,6 +366,8 @@ fn web_app(env: &Env) -> Outcome {
         "/accounts",
     )?;
     redirect_to(&kim.get("/not-a-workspace/app")?, "/accounts")?;
+    redirect_to(&kim.get("/client/")?, "/accounts")?;
+    redirect_to(&kim.get("/client")?, "/accounts")?;
 
     let (_, _, _, token) = env.identity("site", None)?;
     let mut new = Browser::new(env);

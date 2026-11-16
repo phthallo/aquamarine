@@ -30,6 +30,9 @@ pub fn router() -> Router<AppState> {
         .route("/{account_id}/app", get(show))
         .route("/{account_id}/app/", get(show))
         .route("/{account_id}/app/{*rest}", get(show_route))
+        // Older builds left tabs on /client/#/route, which reloads here.
+        .route("/client", get(to_accounts))
+        .route("/client/", get(to_accounts))
         .route("/client/{*path}", get(asset))
         .method_not_allowed_fallback(super::not_found)
 }
@@ -48,6 +51,10 @@ pub(crate) fn dist() -> PathBuf {
     std::env::var("AQUAMARINE_WEB_DIST")
         .unwrap_or_else(|_| "clients/app/dist".into())
         .into()
+}
+
+async fn to_accounts(mut b: Browser) -> Response {
+    b.finish(Ok(redirect("/accounts")))
 }
 
 /// `GET /:account_id/app`.
