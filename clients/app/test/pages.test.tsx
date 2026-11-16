@@ -213,7 +213,18 @@ describe("page", () => {
     // words its title came from; More… leaves the words.
     const event = server.state.events[0] as { id: string };
     await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".rich-host a.ref").dataset.ref).toBe(`aquamarine/event-${event.id}`));
-    expect(q<HTMLElement>(screen.el, ".rich-host p").textContent).toBe("Ask Bob about it.");
+    const words = () => {
+      const p = q<HTMLElement>(screen.el, ".rich-host p").cloneNode(true) as HTMLElement;
+      p.querySelectorAll(".suggest-line, .suggest-plan").forEach((e) => e.remove());
+      return p.textContent;
+    };
+    expect(words()).toBe("Ask Bob about it.");
+    // "Added · Undo" removes the event and puts the words back.
+    const added = [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest-line")].find((l) => l.textContent?.startsWith("Added"))!;
+    q<HTMLButtonElement>(added, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.events).toHaveLength(0));
+    expect(screen.el.querySelector(".rich-host a.ref")).toBeNull();
+    expect(words()).toBe("Ask Bob about it on Friday 3pm.");
 
     saveSuggestions(store, false);
     await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
@@ -266,6 +277,14 @@ describe("page", () => {
     expect(link.classList.contains("primary")).toBe(true);
     link.click();
     expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [Weekly review](aquamarine:aquamarine/task-t9).\n");
+    // Undo after the paragraph puts the words back.
+    const undo = await vi.waitFor(() => {
+      const line = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")].find((l) => l.textContent?.startsWith("Linked"));
+      expect(line).toBeDefined();
+      return q<HTMLButtonElement>(line!, ".suggest-line-action");
+    });
+    undo.click();
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the weekly review.\n"));
     screen.dispose!();
     localStorage.clear();
   });
