@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { CORE, keysFor } from "./collection_keys";
 import type { Store } from "./store";
+import type { AiSettings } from "./types";
 import { POLICY_KINDS, type Autonomy, type Counts, type PolicyKind } from "./suggest_policy";
 
 // Bumped on each save, so open editors pick up a change made in Settings.
@@ -57,26 +58,77 @@ function writeJson(name: string, store: Store, value: unknown) {
 
 // "Check with AI": changed paragraphs are sent to the person's model. Unset,
 // it is on unless the notes are encrypted; there it needs its own opt-in,
-// apart from the suggestions made on the device.
+// apart from the suggestions made on the device, given for the hosts it
+// named.
 const AI_KEY = "aquamarine.ai-note-suggestions";
+
+export type AiEndpoint = { name: string; host: string };
+
+const DECISION_URL: Record<AiSettings["decision_format"], string | null> = { system_one: "https://api.typesafe.ai", cloudflare: null };
+
+function hostOf(url: string | null | undefined) {
+  try { return url ? new URL(url).host : null; } catch { return null; }
+}
+
+// Every endpoint that receives paragraph text: the provider the server
+// picks, then the decision model when one is set.
+export function aiEndpoints(s: AiSettings): AiEndpoint[] {
+  const list: AiEndpoint[] = [];
+  const provider = s.providers.find((p) => p.selected) ?? s.providers[0];
+  const model = hostOf(provider?.endpoint);
+  if (provider && model) list.push({ name: provider.name, host: model });
+  if (s.decision_key_set || s.decision_base_url) {
+    const decision = hostOf(s.decision_base_url ?? DECISION_URL[s.decision_format]);
+    if (decision) list.push({ name: "your decision model", host: decision });
+  }
+  return list;
+}
+
+export function endpointsSentence(list: AiEndpoint[], lead = "Paragraphs are sent to") {
+  if (!list.length) return "";
+  return `${lead} ${list.map((e, i) => `${i ? "to " : ""}${e.name} (${e.host})`).join(" and ")}.`;
+}
 
 export function savedAiSuggestions(store: Store): "on" | "off" | null {
   const value = readJson<{ value?: string }>(AI_KEY, store, {}).value;
   return value === "on" || value === "off" ? value : null;
 }
 
-export function saveAiSuggestions(store: Store, on: boolean) {
-  writeJson(AI_KEY, store, { value: on ? "on" : "off" });
+// The hosts named when the encrypted-workspace opt-in was given.
+export function savedAiHosts(store: Store): string[] {
+  const hosts = readJson<{ hosts?: unknown }>(AI_KEY, store, {}).hosts;
+  return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
+}
+
+export function saveAiSuggestions(store: Store, on: boolean, hosts: string[] = []) {
+  writeJson(AI_KEY, store, { value: on ? "on" : "off", hosts });
   setSaves((n) => n + 1);
 }
 
+// Open editors check the opt-in again after an endpoint changes.
+export function aiEndpointsChanged() {
+  setSaves((n) => n + 1);
+}
+
+// Whether the opt-in covers every host that would now receive text.
+export function hostsAgreed(store: Store, endpoints: AiEndpoint[]) {
+  const agreed = savedAiHosts(store);
+  return endpoints.every((e) => agreed.includes(e.host));
+}
+
 // Whether paragraphs may go to the model, and whether that needs the
-// encrypted-workspace opt-in sent along.
+// encrypted-workspace opt-in sent along. An opt-in given before a host was
+// added no longer counts, so Settings asks again.
 export async function aiSuggestionsOn(store: Store): Promise<{ on: boolean; sealed: boolean }> {
   if (!store.aiEnabled) return { on: false, sealed: false };
   const sealed = await notesSealed(store);
   const saved = savedAiSuggestions(store);
-  return { on: saved ? saved === "on" : !sealed, sealed };
+  if (!sealed || saved !== "on") return { on: saved ? saved === "on" : !sealed, sealed };
+  try {
+    return { on: hostsAgreed(store, aiEndpoints(await store.api.aiSettings())), sealed };
+  } catch {
+    return { on: false, sealed };
+  }
 }
 
 const AUTONOMY_KEY = "aquamarine.suggest-autonomy";

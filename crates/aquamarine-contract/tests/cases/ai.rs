@@ -2020,8 +2020,8 @@ fn decision_model_refusals(env: &Env) -> Outcome {
 }
 
 /// When the decision model fails the default model labels the paragraphs
-/// instead, and an encrypted workspace never sends the decision model any
-/// text, even with the opt-in that lets it reach the user's own model.
+/// instead. An encrypted workspace sends the decision model text only with
+/// the opt-in that lets it reach the user's own model.
 fn suggestions_without_decision_model(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -2058,6 +2058,14 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
             ));
         }
         super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+        ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?
+            .refused(
+                409,
+                "Notes in this workspace are encrypted, so they are not sent to a model.",
+            )?;
+        if (taken(&jev).len(), taken(&model).len()) != (1, 2) {
+            return Err("sealed without the opt-in reached a model".into());
+        }
         let sealed = ws.post(
             "/ai/suggestions",
             json!({ "paragraphs": paragraphs, "allow_sealed": true }),
@@ -2065,7 +2073,7 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
         sealed.status(200)?;
         sealed.same("/suggestions/0/kind", json!("task"))?;
         let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
-        if (jev_count, model_count) != (1, 4) {
+        if (jev_count, model_count) != (2, 4) {
             return Err(format!(
                 "sealed: the decision model took {jev_count} requests and the model {model_count}"
             ));

@@ -4,9 +4,9 @@
 //! model first labels each paragraph, and only labelled ones go on to the
 //! user's model. Results are kept in memory by paragraph text, so an
 //! unchanged paragraph never reaches a model twice. With a decision model
-//! set up and notes that are not encrypted, the decision model labels the
-//! paragraphs and decides which suggestions are records the app sent as
-//! candidates.
+//! set up, the decision model labels the paragraphs and decides which
+//! suggestions are records the app sent as candidates. Encrypted notes reach
+//! any model only with `allow_sealed`.
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -342,13 +342,9 @@ async fn create(
     let provider = providers::load(&mut conn, chosen)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    // The decision model is not the model the user chose for their notes,
-    // so the opt-in for encrypted notes does not reach it.
-    let decision = if sealed {
-        None
-    } else {
-        Saved::load(&mut conn, ctx.user.id).await?.model_to_ask()
-    };
+    // For encrypted notes, `allow_sealed` covers the decision model too: the
+    // app names its host in the opt-in.
+    let decision = Saved::load(&mut conn, ctx.user.id).await?.model_to_ask();
     drop(conn);
 
     let today = time::today(ctx.zone);

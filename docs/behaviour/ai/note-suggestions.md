@@ -25,7 +25,7 @@ The app sends at most 8 paragraphs of at most 2,000 characters, closest to the c
 
 The app also sends up to 20 candidate records: open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
 
-In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
+In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. Turning it on asks first and names every host that receives text, for example "Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai)." The device keeps the hosts the user agreed to; when a host is added later, such as a decision model set up after the opt-in, the switch turns off and nothing is sent until the user agrees again. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
 
 ### Becoming extended
 
@@ -33,14 +33,14 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 - When the user set a decision model in Settings > AI, it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
   - TypeSafe System One (default base URL `https://api.typesafe.ai`, model `jev-1.14.0`). Gateways that serve it unchanged work by base URL: OpenRouter `https://openrouter.ai/api`, Vercel AI Gateway `https://ai-gateway.vercel.sh/typesafe`, Pydantic AI Gateway `https://gateway-us.pydantic.dev/proxy/typesafe`.
   - Cloudflare Clef on Workers AI (base URL `https://api.cloudflare.com/client/v4/accounts/<account id>`, model `clef`, a Cloudflare API token as the key).
-- The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. In a workspace whose notes are encrypted, the decision model is never sent any text, even when the user agreed to send it to their own model.
+- The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. In a workspace whose notes are encrypted, the decision model gets text only under the same opt-in as the user's model.
 - The user's model is told to leave out anything the text does not say. The server checks its answer as well: a proposal must quote words from the paragraph, a date is kept only when words in the paragraph state that day, and a link only when its address is in the text. A field it drops becomes a blank.
 - Every proposal has a short `title` in `fields`, at most 60 characters, named by the model rather than copied from the sentence; a person's title is their name. A longer title is dropped and "title" is listed in `blanks`.
 - Proposals with a confidence under 0.35 are dropped, as are proposals over words the app already shows as a match.
 
 ### Matching records the app has
 
-- For each proposal with candidates of its kind (or, for a link, a note), the server decides whether it is one of them or a new record. Without a decision model the user's model answers this in the same request that proposes the records. With one, and notes that are not encrypted, the decision model decides in one more request for all of them.
+- For each proposal with candidates of its kind (or, for a link, a note), the server decides whether it is one of them or a new record. Without a decision model the user's model answers this in the same request that proposes the records. With one, the decision model decides in one more request for all of them.
 - A proposal that is a candidate with a probability of at least 0.5 has `same_as: {id, p}`. An id the app did not send is dropped.
 - Proposals in one answer about the same thing share a `group` ("g1", "g2"): the same `same_as` id, or the same kind, no two different days, and more than half the words of the shorter title in common. A proposal about nothing else has no `group`.
 

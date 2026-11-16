@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on as whenChanged, Show, type JSX } from "solid-js";
 import type { Store } from "../../store";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";
 import { Button } from "~/ui/button";
@@ -7,7 +7,7 @@ import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
-import { notesSealed, saveAiSuggestions, saveAutonomy, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn } from "../../suggest_setting";
+import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
@@ -42,7 +42,7 @@ export function AiSettingsPanel(props: { store: Store }) {
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
           </Row>
           <WritingSuggestions store={props.store} />
-          <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} />
+          <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
           <SuggestionKinds store={props.store} />
           <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
             <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
@@ -80,22 +80,40 @@ function WritingSuggestions(props: { store: Store }) {
 
 // Changed paragraphs sent to the model for tasks, events, notes, people and
 // links. Encrypted notes need this turned on apart from the switch above.
-function AiWritingSuggestions(props: { store: Store; enabled: boolean }) {
+// In an encrypted workspace turning it on names every host that receives
+// text, and a host added later turns it off until the person agrees again.
+function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings: AiSettings }) {
   const [on, setOn] = createSignal(false);
   const [sealed, setSealed] = createSignal(false);
+  const [agreed, setAgreed] = createSignal(savedAiHosts(props.store));
+  const endpoints = () => aiEndpoints(props.settings);
+  const changed = () => sealed() && on() && !endpoints().every((e) => agreed().includes(e.host));
+  createEffect(whenChanged(() => endpoints().map((e) => e.host).join(" "), aiEndpointsChanged, { defer: true }));
   let chosen = false;
   void notesSealed(props.store).then((value) => {
     setSealed(value);
     if (!chosen) setOn(savedAiSuggestions(props.store) ? savedAiSuggestions(props.store) === "on" : !value);
   });
-  function toggle(next: boolean) {
+  async function toggle(input: HTMLInputElement, turnOn: boolean) {
+    if (turnOn && sealed()) {
+      input.checked = false;
+      if (!(await confirm("Send encrypted notes to AI?", { body: `${endpointsSentence(endpoints())} Only paragraphs you change are sent, without your other records.`, action: "Turn on" }))) return;
+    }
     chosen = true;
-    saveAiSuggestions(props.store, next);
-    setOn(next);
+    const hosts = turnOn ? endpoints().map((e) => e.host) : [];
+    saveAiSuggestions(props.store, turnOn, hosts);
+    setAgreed(hosts);
+    setOn(turnOn);
   }
+  const hint = () => {
+    if (!sealed()) return "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links. Set per device.";
+    const sent = endpointsSentence(endpoints(), "When on, paragraphs you change are sent to");
+    if (changed()) return `Notes here are encrypted. Off since a new endpoint was added. ${sent}`;
+    return `Notes here are encrypted. ${sent}`;
+  };
   return (
-    <Row label="Check with AI" hint={sealed() ? "Notes here are encrypted. When on, paragraphs you change are sent to your model to suggest records." : "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links. Set per device."}>
-      <input type="checkbox" role="switch" aria-label="Check with AI" disabled={!props.enabled} checked={props.enabled && on()} onChange={(e) => toggle(e.currentTarget.checked)} />
+    <Row label="Check with AI" hint={hint()}>
+      <input type="checkbox" role="switch" aria-label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} onChange={(e) => toggle(e.currentTarget, e.currentTarget.checked)} />
     </Row>
   );
 }
@@ -260,7 +278,7 @@ function DecisionModel(props: { store: Store; settings: AiSettings; onChange: (s
   const [model, setModel] = createSignal(s().decision_model ?? "");
   const [key, setKey] = createSignal("");
   const set = () => s().decision_key_set || !!s().decision_base_url;
-  const hint = "Classifies paragraphs before your main model runs. Off for encrypted workspaces.";
+  const hint = "Classifies paragraphs before your main model runs. Used in encrypted workspaces only when you allow AI there.";
   const info = () => DECISION_FORMATS[format()];
   // The default endpoint needs a key; the user's own may not.
   const keyRequired = () => !s().decision_key_set && format() === "system_one" && !baseUrl().trim();
