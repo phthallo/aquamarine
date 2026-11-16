@@ -1505,7 +1505,23 @@
           ],
           "path": "/ai/actions",
           "scope": "full",
-          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. Works with AI turned off."
+          "description": "The 100 latest changes MCP clients made for the signed-in user in this workspace, applied or undone, newest first. With status=proposed, the 100 latest changes the assistant proposed that are still waiting. Works with AI turned off."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
+          "path": "/ai/actions/batch",
+          "scope": "full",
+          "description": "Decides up to 100 actions in order: ids, decision (accept, skip or undo) and, for accepted events in an encrypted calendar, sealed keyed by action id. Each action is decided in its own transaction, so one failure leaves the others decided. Answers each id's status with its action or error."
+        },
+        {
+          "verbs": [
+            "PATCH"
+          ],
+          "path": "/ai/actions/:id",
+          "scope": "full",
+          "description": "Replaces a proposed action's arguments, checked against the tool's input schema. Answers 409 once it was decided and 422 for invalid arguments."
         }
       ]
     },

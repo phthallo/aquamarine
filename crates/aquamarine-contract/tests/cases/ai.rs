@@ -29,6 +29,9 @@ pub const CASES: &[Case] = &[
     case("ai/orphan-action-refused", orphan_action_refused),
     case("ai/ask-refusals", ask_refusals),
     // Rails' test adapter never runs the job that calls the model.
+    rust_only("ai/proposed-actions-listed", proposed_listed),
+    rust_only("ai/action-batch", action_batch),
+    rust_only("ai/action-edit", action_edit),
     rust_only("ai/run-against-a-local-model", run_against_local_model),
     rust_only("ai/instructions-and-memory", instructions_and_memory),
     rust_only(
@@ -1036,6 +1039,114 @@ fn extension_record_undo(env: &Env) -> Outcome {
         .same("/status", json!("undone"))?;
     ws.get(&path)?
         .same("/data", json!({ "name": "Mo", "nickname": "M" }))
+}
+
+/// `status=proposed` lists this workspace's waiting proposals, newest first,
+/// and leaves out decided ones and those of other workspaces.
+fn proposed_listed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let other = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let (_, theirs) = conversation(&other)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let mulch = proposal(&ws, Some(second), "Mulch")?;
+    proposal(&other, Some(theirs), "Not mine")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
+    let listed = ws.get("/ai/actions?status=proposed")?;
+    listed.status(200)?;
+    if listed.pluck("", "id") != vec![json!(mulch.to_string()), json!(water.to_string())] {
+        return Err(format!("proposed: {:?}", listed.pluck("", "summary")));
+    }
+    listed.same("/0/status", json!("proposed"))?;
+    // Without the filter it still lists only what MCP clients changed.
+    ws.get("/ai/actions")?.same("", json!([]))
+}
+
+/// A batch decides each change on its own: a refused or unknown id is
+/// answered beside the others, which stay decided.
+fn action_batch(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let weed = proposal(&ws, Some(second), "Weed")?;
+    let mulch = proposal(&ws, Some(second), "Mulch")?;
+    ws.post(&format!("/ai/actions/{weed}/reject"), json!({}))?
+        .ok()?;
+    let missing = Uuid::new_v4();
+    let ids = [water, weed, missing, mulch].map(|id| id.to_string());
+    let accepted = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": ids, "decision": "accept" }),
+    )?;
+    accepted.status(200)?;
+    if accepted.pluck("/results", "status") != vec![json!(200), json!(409), json!(404), json!(200)]
+    {
+        return Err(format!("batch: {}", accepted.at("/results")));
+    }
+    accepted.same("/results/0/action/status", json!("applied"))?;
+    accepted.same("/results/1/error", json!("This change was already rejected."))?;
+    accepted.same("/results/1/action/status", json!("rejected"))?;
+    accepted.same("/results/2/error", json!("not found"))?;
+    let mut titles = ws.get("/tasks")?.pluck("", "title");
+    titles.sort_by_key(Value::to_string);
+    if titles != vec![json!("Mulch"), json!("Water beds")] {
+        return Err(format!("tasks after the batch: {titles:?}"));
+    }
+    let undone = ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [water.to_string(), mulch.to_string()], "decision": "undo" }),
+    )?;
+    if undone.pluck("/results", "status") != vec![json!(200), json!(200)] {
+        return Err(format!("undo batch: {}", undone.at("/results")));
+    }
+    ws.get("/tasks")?.same("", json!([]))?;
+    ws.post(
+        "/ai/actions/batch",
+        json!({ "ids": [water.to_string()], "decision": "maybe" }),
+    )?
+    .refused(422, "Decision must be accept, skip or undo.")?;
+    ws.post("/ai/actions/batch", json!({ "ids": [], "decision": "skip" }))?
+        .refused(422, "Decide 1 to 100 changes at a time.")
+}
+
+/// A proposal's arguments can change until it is decided, and only to
+/// arguments its tool accepts.
+fn action_edit(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let (_, second) = conversation(&ws)?;
+    let water = proposal(&ws, Some(second), "Water beds")?;
+    let path = format!("/ai/actions/{water}");
+    let edited = ws.patch(
+        &path,
+        json!({ "arguments": { "title": "Water the beds", "unknown": 1 } }),
+    )?;
+    edited.status(200)?;
+    edited.same("/arguments", json!({ "title": "Water the beds" }))?;
+    edited.same("/status", json!("proposed"))?;
+    if !edited.at("/summary").as_str().is_some_and(|s| s.contains("Water the beds")) {
+        return Err(format!("summary: {}", edited.at("/summary")));
+    }
+    ws.patch(&path, json!({ "arguments": {} }))?
+        .refused(422, "Missing required arguments: title")?;
+    let wrong = ws.patch(&path, json!({ "arguments": { "title": 5 } }))?;
+    wrong.status(422)?;
+    if !wrong.at("/error").as_str().is_some_and(|e| e.starts_with("Invalid arguments: ")) {
+        return Err(format!("invalid arguments: {}", wrong.at("/error")));
+    }
+    ws.patch(&path, json!({ "arguments": "Water" }))?
+        .refused(422, "Arguments must be an object.")?;
+    ws.post(&format!("{path}/apply"), json!({}))?.ok()?;
+    ws.get("/tasks")?.same("/0/title", json!("Water the beds"))?;
+    let late = ws.patch(&path, json!({ "arguments": { "title": "Too late" } }))?;
+    late.refused(409, "This change was already applied.")?;
+    late.same("/action/arguments", json!({ "title": "Water the beds" }))?;
+    ws.patch(
+        &format!("/ai/actions/{}", Uuid::new_v4()),
+        json!({ "arguments": { "title": "x" } }),
+    )?
+    .refused(404, "not found")
 }
 
 /// An action needs a run unless an MCP client made it, so deciding one with

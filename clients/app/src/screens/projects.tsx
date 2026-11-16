@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { TaskRow, byCompleted, byDue } from "./tasks";
+import { PendingTasks } from "./ai_inline";
 import { ColorSwatches, Field, PageLinkField, Picker, knownTags, linkedPage } from "./shared_fields";
 import { attempt } from "../notify";
 import { confirm } from "./confirm";
@@ -297,6 +298,7 @@ export function ProjectPage(props: { store: Store; nav: Pick<Nav, "go" | "page" 
           </div>
         </Show>
         <Progress name={p().name} open={tasks().open.length} done={tasks().done.length} />
+        <PendingTasks store={props.store} bulkKey={`project:${p().id}`} where={(t) => t.project_id === p().id && !t.parent_id} />
         <For each={tasks().open} fallback={
           <div class="empty">No open tasks <Button size="sm" variant="outline" onClick={newTask}>New task</Button></div>
         }>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>

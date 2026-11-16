@@ -4,8 +4,8 @@ import { hostFor } from "../extensions/host";
 import { viewRoute, VIEW_ICONS } from "../extensions/view";
 import { useStore } from "../solid";
 import type { Store } from "../store";
-import type { AiContext, Page, Project, Routine, Task } from "../types";
-import { AiBar, collectContext } from "./ai_bar";
+import type { Page, Project, Routine, Task } from "../types";
+import { AiBar } from "./ai_bar";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { Logo } from "~/ui/logo";
@@ -97,7 +97,9 @@ export function Shell(props: { store: Store }) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = createSignal(false);
   const [paletteOpen, setPaletteOpen] = createSignal(false);
-  const [aiContext, setAiContext] = createSignal<AiContext | null>(null);
+  const [aiOpen, setAiOpen] = createSignal(false);
+  let focusAi: (() => void) | undefined;
+  const openAi = () => { if (aiOpen()) focusAi?.(); else setAiOpen(true); };
   const [notifOpen, setNotifOpen] = createSignal(false);
   // The sidebar as a drawer over the content, on narrow screens.
   const [drawer, setDrawer] = createSignal(false);
@@ -204,17 +206,22 @@ export function Shell(props: { store: Store }) {
     if (e.defaultPrevented) return;
     if (e.key === "Escape" && drawer()) { setDrawer(false); return; }
     if (document.querySelector("dialog[open], [role=dialog]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
+      e.preventDefault();
+      // From inside the bar it folds away; from the screen it opens or takes focus.
+      if (aiOpen() && (e.target as Element | null)?.closest?.(".ai-bar")) setAiOpen(false);
+      else openAi();
+      return;
+    }
+    // Typing in the bar is not a screen shortcut.
+    if ((e.target as Element | null)?.closest?.(".ai-bar")) return;
     if (screen?.shortcut?.(e)) return;
     if (ws.shortcut(e)) return;
     if (listKey(e, activePane(ws.main), { focusTask: (id) => attempt(async () => { await s.startFocus(id); nav.go("focus"); }) })) return;
-    const mod = e.ctrlKey || e.metaKey;
     if (isPaletteKey(e)) {
       e.preventDefault();
       setPaletteOpen(true);
-    } else if (mod && e.key.toLowerCase() === "j" && s.aiEnabled) {
-      // Read before the dialog takes focus and clears the selection.
-      e.preventDefault();
-      setAiContext(collectContext(route(), e.shiftKey));
     } else if (mod && !e.altKey && (e.key === "k" || e.key === "p" || (e.shiftKey && e.key.toLowerCase() === "f"))) {
       // The palette's earlier shortcuts, kept.
       e.preventDefault();
@@ -357,7 +364,7 @@ export function Shell(props: { store: Store }) {
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: "Mod+T", run: () => ws.openTab(s.pref("start_page") || "today") },
-      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: () => setAiContext(collectContext(route(), false)) }] : []),
+      ...(s.aiEnabled ? [{ label: "Ask AI", kind: "Do", glyph: Sparkles, keys: "Mod+J", aliases: ["assistant"], run: openAi }] : []),
       focus
         ? { label: "Stop focus session", kind: "Do", glyph: CircleStop, aliases: ["timer"], run: () => attempt(() => s.finishFocus(focus.id, "stopped")) }
         : { label: "Start focus session", kind: "Do", glyph: Timer, aliases: ["timer", "pomodoro"], run: () => attempt(async () => { await s.startFocus(s.currentBlockTask?.id || null); nav.go("focus"); }) },
@@ -433,6 +440,9 @@ export function Shell(props: { store: Store }) {
         </div>
       </aside>
       <main class="content">{ws.el}</main>
+      <Show when={aiOpen() && store().aiEnabled}>
+        <AiBar store={s} nav={nav} route={route} onClose={() => setAiOpen(false)} register={(focus) => (focusAi = focus)} />
+      </Show>
       <footer class="status">
         <button class={store().offline ? "sync offline" : store().error ? "sync error" : "sync"} onClick={() => s.refresh()} title={`${store().error || "Sync now"}\n${versionsTitle()}`}>
           <Show when={store().offline} fallback={<RefreshCw size={12} class={store().syncing ? "spin" : ""} />}><CloudOff size={12} /></Show>
@@ -442,6 +452,12 @@ export function Shell(props: { store: Store }) {
           <a href="#/settings/about" class="update" title={versionsTitle()}><span class="dot" aria-hidden="true" />Update available</a>
         </Show>
         <span class="spacer" />
+        <Show when={!aiOpen() && store().aiEnabled && (store().ai.busy || store().ai.proposals.length)}>
+          <button type="button" class="ai-pill" title="Show the AI bar (Ctrl J)" onClick={() => setAiOpen(true)}>
+            <Sparkles size={12} />
+            {store().ai.busy ? "Working…" : `${store().ai.proposals.length} pending`}
+          </button>
+        </Show>
         <Show when={store().runningFocus}>{(f) => (
           <a href="#/focus" aria-current={current("focus")} class="running" {...draggable({ type: "route", route: "focus" }, "Focus")}><Timer size={12} />{f().task_title || "Focus"}</a>
         )}</Show>
@@ -477,9 +493,6 @@ export function Shell(props: { store: Store }) {
       </Show>
       <Show when={tagMenu()} keyed>{(m) => (
         <TagMenu store={s} name={m.name} x={m.x} y={m.y} within={m.within} onClose={() => setTagMenu(null)} onOpen={() => { setTagMenu(null); nav.go(tagRoute(m.name)); }} />
-      )}</Show>
-      <Show when={aiContext()}>{(context) => (
-        <AiBar store={s} context={context()} onClose={() => setAiContext(null)} />
       )}</Show>
     </div>
   );

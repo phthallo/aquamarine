@@ -17,6 +17,7 @@ import { PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
 import { openRecord } from "../screens/open_reference";
+import { ExtensionProposals } from "../screens/ai_inline";
 import { tagRoute } from "../screens/tag";
 import { tagName } from "../collection_keys";
 
@@ -165,6 +166,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     <div ref={body} class="ext-view-body" aria-busy={busy() ? "true" : undefined}>
       <Show when={error()}><div class="ext-error" role="alert">{error()}</div></Show>
       <Show when={entry()} fallback={<p class="empty">This tab's extension is not running. Turn it on in Settings → Extensions.</p>}>
+        <ExtensionProposals store={props.store} extensionId={props.extensionId} />
         <Show when={html() === null}><p class="empty">Loading</p></Show>
         <div ref={(el) => { slot = el; if (frame && frame.el.parentElement !== el) el.append(frame.el); }} class="ext-frame-slot" />
       </Show>

@@ -9,6 +9,7 @@ import { fmtTime, fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
 import { attempt } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { PRIORITIES, REPEATS, taskEditor } from "./task_editor";
+import { TaskChanges } from "./ai_inline";
 
 // Makes `list`, which renders `.task` rows in position order, reorder its
 // tasks by drag: the insertion index comes from the pointer against each
@@ -83,6 +84,7 @@ export function TaskRow(props: { store: Store; task: Task; showTime?: boolean; s
             )}</For>
           </div>
         </Show>
+        <TaskChanges store={props.store} task={live()} />
       </div>
       <Show when={(live().priority || 0) >= 2}><span class="flag">!</span></Show>
     </div>

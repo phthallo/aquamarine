@@ -436,6 +436,22 @@ export class Api {
     const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
     return this.post<AiAction>(`/ai/actions/${action.id}/apply`, { sealed: { id, ciphertext, key_version } });
   }
+  // Decides each action in order on the server; one failing leaves the rest decided.
+  async decideAiActions(actions: AiAction[], decision: "accept" | "skip" | "undo") {
+    const sealed: Record<string, { id: string; ciphertext: string; key_version: number }> = {};
+    if (decision === "accept" && actions.some((a) => a.tool === "events_create") && (await this.sealing?.encrypts("calendar_events"))) {
+      for (const action of actions.filter((a) => a.tool === "events_create")) {
+        const id = crypto.randomUUID();
+        const { ciphertext, key_version } = await this.sealing!.event(id, { title: "", ...action.arguments });
+        sealed[action.id] = { id, ciphertext, key_version };
+      }
+    }
+    return this.post<{ results: { id: string; status: number; action?: AiAction; error?: string }[] }>("/ai/actions/batch", {
+      ids: actions.map((a) => a.id), decision, ...(Object.keys(sealed).length ? { sealed } : {})
+    });
+  }
+  editAiAction(id: string, args: Record<string, unknown>) { return this.patch<AiAction>(`/ai/actions/${id}`, { arguments: args }); }
+  aiProposals() { return this.get<AiAction[]>("/ai/actions?status=proposed"); }
   rejectAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/reject`); }
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }

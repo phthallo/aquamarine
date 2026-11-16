@@ -10,6 +10,7 @@ import { derivedFields, linkTargets } from "./markdown";
 import { readVault, type ImportPlanItem } from "./vault_import";
 import { inTauri } from "./platform";
 import type { PublishedText } from "./api";
+import { AiSession } from "./ai_session";
 
 const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
@@ -134,8 +135,10 @@ export class Store extends EventTarget {
   setAiEnabled(on: boolean) {
     if (!this._me) return;
     this._me = { ...this._me, user: { ...this._me.user, ai_enabled: on } };
+    if (on) void this.ai.loadProposals();
     this.changed();
   }
+  ai = new AiSession(this);
   today: Today | null = null;
   tasks = new Map<string, Task>();
   projects = new Map<string, Project>();
@@ -604,6 +607,7 @@ export class Store extends EventTarget {
   private takeMe(me: Me) {
     const pending = this.outbox.flatMap((e) => (e.kind === "prefs" ? [e.prefs] : []));
     this.me = pending.length ? { ...me, account: { ...me.account, preferences: Object.assign({}, me.account.preferences, ...pending) } } : me;
+    if (this.aiEnabled) void this.ai.loadProposals();
   }
 
   apply(change: Change): boolean {
@@ -2101,6 +2105,7 @@ export class Store extends EventTarget {
   }
 
   clearRecords() {
+    this.ai.clear();
     this.today = null;
     this.outbox = [];
     this.adopted.clear();

@@ -3,7 +3,9 @@ import { render } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
-import type { Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import type { AiAction, Autoplan, AutoplanPlacement, Calendar, CalendarDay, CalendarEvent, Parsed, Task } from "../types";
+import { pendingEvent } from "../ai_session";
+import { Decide, ProposalBar, marks } from "./ai_inline";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { draggable, dropTarget, type Payload } from "../dnd";
@@ -28,8 +30,9 @@ type Mode = "day" | "three" | "week";
 const DAYS: Record<Mode, number> = { day: 1, three: 3, week: 7 };
 const MODE_LABEL: Record<Mode, string> = { day: "Day", three: "3 days", week: "Week" };
 const STEP_LABEL: Record<Mode, string> = { day: "day", three: "3 days", week: "week" };
-// "proposed" is a block an Autoplan preview would add.
-type Item = { kind: "event"; event: CalendarEvent } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
+// "proposed" is a block an Autoplan preview would add; an event with an
+// `action` is one the AI proposes.
+type Item = { kind: "event"; event: CalendarEvent; action?: AiAction } | { kind: "task"; task: Task } | { kind: "proposed"; placement: AutoplanPlacement };
 
 // A block takes the colour of its first coloured tag, and right-clicking it
 // opens that tag's menu (or the first tag's, when none is coloured).
@@ -156,13 +159,24 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
   onCleanup(() => window.removeEventListener("keydown", onPlanKey));
   const switchMode = (next: Mode) => { lastMode = next; setPicked(next); };
 
+  // Events the AI proposes, drawn dashed where they would go. Compared by
+  // id, so other store changes keep the blocks.
+  const proposed = createMemo(
+    () => store().ai.proposals.filter((a) => a.tool === "events_create"),
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) }
+  );
+  const proposedOn = (ymd: string) => proposed()
+    .map((action) => ({ action, event: pendingEvent(action) }))
+    .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && isoDate(at) === ymd; });
   const timed = (day: CalendarDay): Timed<Item>[] => {
     const out: Timed<Item>[] = [];
-    for (const event of day.events) {
+    const all = [...day.events.map((event) => ({ event, action: undefined as AiAction | undefined })), ...proposedOn(day.date)];
+    for (const { event, action } of all) {
       if (event.all_day) continue;
       const start = parseTime(event.starts_at);
       const end = parseTime(event.ends_at);
-      if (start && end) out.push({ item: { kind: "event", event }, start, end });
+      if (start && end) out.push({ item: { kind: "event", event, action }, start, end });
     }
     for (const task of day.scheduled) {
       const start = parseTime(task.scheduled_at);
@@ -218,7 +232,7 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
     return c ? lanes(c.timed, hourHeight()) : [];
   };
   const firstHour = () => hours()[0] ?? 8;
-  const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day)));
+  const hasAllDay = createMemo(() => items().some(({ day }) => day.due.length > 0 || day.events.some((e) => e.all_day) || proposedOn(day.date).some((p) => p.event.all_day)));
 
   const [now, setNow] = createSignal(new Date());
   const clock = setInterval(() => setNow(new Date()), 30000);
@@ -407,6 +421,9 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
         </section>
       )}</Show>
       <Show when={data()} fallback={<div class="empty">{error() || "Loading"}</div>}>
+        <Show when={proposed().length > 1 || store().ai.bulks.get("calendar")}>
+          <ProposalBar store={props.store} bulkKey="calendar" actions={proposed()} label={`${proposed().length} proposed events`} />
+        </Show>
         <div class="week-wrap">
           <div
             class="week"
@@ -430,6 +447,12 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
               <div class="allday">
                 <For each={dayOf(date)?.events.filter((e) => e.all_day)}>{(event) => (
                   <button type="button" class={`block event${tagClass(event.tags, store().tagColors)}`} data-tag-menu={menuTag(event.tags, store().tagColors)} title={event.title} onClick={() => open({ kind: "event", event })}>{event.title}</button>
+                )}</For>
+                <For each={proposedOn(date).filter((p) => p.event.all_day)}>{(p) => (
+                  <div class="block proposed ai-pending" title={`Proposed: ${p.event.title}`} {...marks(p.action)}>
+                    <span class="n">{p.event.title}</span>
+                    <Decide store={props.store} action={p.action} icons />
+                  </div>
                 )}</For>
                 <For each={dayOf(date)?.due}>{(task) => (
                   <button type="button" class={`block${tagClass(task.tags, store().tagColors)}`} data-tag-menu={menuTag(task.tags, store().tagColors)} title={`Due: ${task.title}`} onClick={() => props.nav.task(task.id)} {...draggable({ type: "task", task_id: task.id }, task.title)}>{task.title}</button>
@@ -462,7 +485,13 @@ export function CalendarView(props: { store: Store; nav: Nav }) {
                 <Show when={nowOffset(date) !== null}>
                   <div class="now" style={{ top: `${nowOffset(date)}px` }} aria-hidden="true" />
                 </Show>
-                <For each={blocksOf(date)}>{(block) => block.item.kind === "proposed" ? (() => {
+                <For each={blocksOf(date)}>{(block) => block.item.kind === "event" && block.item.action ? (
+                  <div class={`block proposed ai-pending${isShort(block, hourHeight()) ? " short" : ""}`} style={blockStyle(block, firstHour(), hourHeight())} title={`Proposed: ${block.item.event.title}`} {...marks(block.item.action)}>
+                    <span class="n">{block.item.event.title}</span>
+                    <span class="t">{fmtTime(block.start.toISOString(), store().timeFormat)}</span>
+                    <Decide store={props.store} action={block.item.action} icons />
+                  </div>
+                ) : block.item.kind === "proposed" ? (() => {
                   const p = block.item.placement;
                   const off = () => dropped().has(p.id);
                   return (

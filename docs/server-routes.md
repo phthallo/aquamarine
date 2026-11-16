@@ -628,7 +628,9 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/runs (enqueues `Ai::RunJob`)
 - [x] DELETE /api/v1/ai/runs/:id
 - [x] GET /api/v1/ai/runs/:id/conversation
-- [x] GET /api/v1/ai/actions
+- [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals)
+- [x] POST /api/v1/ai/actions/batch (Rust only)
+- [x] PATCH /api/v1/ai/actions/:id (Rust only)
 - [x] POST /api/v1/ai/actions/:id/apply
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo

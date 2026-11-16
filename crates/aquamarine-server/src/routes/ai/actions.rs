@@ -5,7 +5,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
@@ -15,7 +15,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::require_ai_enabled;
+use super::{require_ai_enabled, toolbox};
 use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
@@ -34,6 +34,8 @@ impl Controller for ActionsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/ai/actions", get(index))
+        .route("/ai/actions/batch", post(batch))
+        .route("/ai/actions/{id}", patch(edit))
         .route("/ai/actions/{id}/apply", post(apply))
         .route("/ai/actions/{id}/reject", post(reject))
         .route("/ai/actions/{id}/undo", post(undo))
@@ -154,15 +156,22 @@ pub(super) async fn reload(conn: &mut PgConnection, id: Uuid) -> Result<Action, 
     Ok(Action::from(&row)?)
 }
 
-/// `GET /ai/actions`: what MCP clients changed, newest first.
+/// `GET /ai/actions`: what MCP clients changed, newest first. With
+/// `status=proposed`, the changes the assistant proposed in this workspace
+/// that are still waiting, so the app can show them again after a reload.
 async fn index(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
+    params: Params,
 ) -> Result<Json<Vec<Value>>, ApiError> {
+    let filter = if params.get("status").and_then(Value::as_str) == Some("proposed") {
+        "a.ai_run_id IS NOT NULL AND a.status = 'proposed'"
+    } else {
+        "a.client IS NOT NULL AND a.status IN ('applied', 'undone')"
+    };
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM {FROM} WHERE a.user_id = $1 AND a.account_id = $2 \
-         AND a.client IS NOT NULL AND a.status IN ('applied', 'undone') \
-         ORDER BY a.created_at DESC LIMIT 100"
+         AND {filter} ORDER BY a.created_at DESC, a.id DESC LIMIT 100"
     ))
     .bind(ctx.user.id)
     .bind(ctx.account.id)
@@ -178,8 +187,8 @@ async fn index(
 /// `sealed_event`: an event the app encrypted when accepting it. Answers
 /// it, if one was sent. Rails raises `ActionController::BadRequest`, whose
 /// own message is not rendered.
-fn sealed_event(params: &Params) -> Result<Option<SealedEvent>, ApiError> {
-    let Some(sealed) = params.get("sealed").filter(|s| !s.is_null()) else {
+fn sealed_event(sealed: Option<&Value>) -> Result<Option<SealedEvent>, ApiError> {
+    let Some(sealed) = sealed.filter(|s| !s.is_null()) else {
         return Ok(None);
     };
     let field = |key: &str| sealed.get(key).map(params::to_s).unwrap_or_default();
@@ -221,7 +230,7 @@ async fn apply(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    decide(ctx, state, id, Step::Apply(sealed_event(&params))).await
+    decide(ctx, state, id, Step::Apply(sealed_event(params.get("sealed")))).await
 }
 
 async fn reject(
@@ -241,17 +250,39 @@ async fn undo(
     decide(ctx, state, id, Step::Undo).await
 }
 
-/// One decision under the action's row lock. A refusal rolls back and
-/// answers 409 with the action as it stands.
 async fn decide(
     ctx: Ctx<ActionsController>,
     State(state): State<AppState>,
     id: String,
     step: Step,
 ) -> Result<Response, ApiError> {
-    let ws = Ws::of(&ctx);
+    Ok(match decide_one(&ctx, &state, &id, step).await? {
+        Decided::Done(body) => Json(body).into_response(),
+        Decided::Refused(message, body) => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": message, "action": body })),
+        )
+            .into_response(),
+    })
+}
+
+enum Decided {
+    Done(Value),
+    /// The refusal and the action as it stands.
+    Refused(String, Value),
+}
+
+/// One decision in its own transaction, under the action's row lock. A
+/// refusal rolls back.
+async fn decide_one(
+    ctx: &Ctx<ActionsController>,
+    state: &AppState,
+    id: &str,
+    step: Step,
+) -> Result<Decided, ApiError> {
+    let ws = Ws::of(ctx);
     let mut tx = state.pool.begin().await?;
-    let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    let action = locked(&mut tx, ctx.user.id, ctx.account.id, id).await?;
     let outcome = match step {
         Step::Apply(sealed) => executor::apply(&mut tx, &action, &ws, sealed?).await,
         Step::Undo => executor::undo(&mut tx, &action, &ws).await,
@@ -264,20 +295,133 @@ async fn decide(
             let body = reload(&mut tx, action.id).await?.json(ctx.zone);
             tx.commit().await?;
             events.send(&state.pool);
-            Ok(Json(body).into_response())
+            Ok(Decided::Done(body))
         }
         Err(Failure::Api(error)) => Err(error),
         Err(Failure::Refused(message)) => {
             tx.rollback().await?;
             let mut conn = state.pool.acquire().await?;
             let body = reload(&mut conn, action.id).await?.json(ctx.zone);
-            Ok((
-                StatusCode::CONFLICT,
-                Json(json!({ "error": message, "action": body })),
-            )
-                .into_response())
+            Ok(Decided::Refused(message, body))
         }
     }
+}
+
+const BATCH_LIMIT: usize = 100;
+
+/// `POST /ai/actions/batch {ids, decision, sealed?}`: decides each change in
+/// order, each in its own transaction, so one refusal leaves the others
+/// decided. `sealed` maps an event's action id to its encrypted event.
+/// Answers each id's status with the action or the error.
+async fn batch(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let decision = params.get("decision").and_then(Value::as_str).unwrap_or("");
+    if decision != "undo" {
+        require_ai_enabled(&ctx.user)?;
+    }
+    let unprocessable = |message: &str| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    if !["accept", "skip", "undo"].contains(&decision) {
+        return Err(unprocessable("Decision must be accept, skip or undo."));
+    }
+    let ids: Vec<String> = match params.get("ids") {
+        Some(Value::Array(ids)) => ids.iter().map(params::to_s).collect(),
+        _ => return Err(unprocessable("Name the changes to decide.")),
+    };
+    if ids.is_empty() || ids.len() > BATCH_LIMIT {
+        return Err(unprocessable(&format!(
+            "Decide 1 to {BATCH_LIMIT} changes at a time."
+        )));
+    }
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let step = match decision {
+            "accept" => Step::Apply(sealed_event(
+                params.get("sealed").and_then(|s| s.get(&id)),
+            )),
+            "skip" => Step::Reject,
+            _ => Step::Undo,
+        };
+        results.push(match decide_one(&ctx, &state, &id, step).await {
+            Ok(Decided::Done(action)) => json!({ "id": id, "status": 200, "action": action }),
+            Ok(Decided::Refused(error, action)) => {
+                json!({ "id": id, "status": 409, "error": error, "action": action })
+            }
+            Err(error) => {
+                let mut result = json!({ "id": id, "status": error.status().as_u16() });
+                result["error"] = error.body().get("error").cloned().unwrap_or(Value::Null);
+                result
+            }
+        });
+    }
+    Ok(Json(json!({ "results": results })).into_response())
+}
+
+/// `PATCH /ai/actions/:id {arguments}`: changes what a proposal will do
+/// before it is decided, checked against the tool's input schema the way a
+/// proposal is.
+async fn edit(
+    ctx: Ctx<ActionsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    require_ai_enabled(&ctx.user)?;
+    let unprocessable = |message: String| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message);
+    let Some(Value::Object(arguments)) = params.get("arguments") else {
+        return Err(unprocessable("Arguments must be an object.".into()));
+    };
+    let mut tx = state.pool.begin().await?;
+    let action = locked(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    if action.status != "proposed" {
+        let body = action.json(ctx.zone);
+        return Ok((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!("This change was already {}.", action.status),
+                "action": body,
+            })),
+        )
+            .into_response());
+    }
+    let key_ring = ctx.session.token_secret().is_some();
+    let tool = if action.remote() {
+        None
+    } else {
+        toolbox::workspace_tool(&mut tx, ctx.account.id, &action.tool, key_ring).await?
+    };
+    let Some(tool) = tool else {
+        return Err(unprocessable("This change cannot be edited.".into()));
+    };
+    if let Some(problem) = toolbox::argument_problem(&tool.input_schema, arguments) {
+        return Err(unprocessable(problem));
+    }
+    let args = tool.sent_args(&Value::Object(arguments.clone()));
+    let summary = toolbox::summary(
+        &mut tx,
+        &tool,
+        &args,
+        ctx.account.id,
+        ctx.zone,
+        Some(&ctx.session),
+    )
+    .await?;
+    let done = sqlx::query(&format!(
+        "UPDATE ai_actions SET arguments = $2, summary = $3, updated_at = $4 \
+         WHERE id = $1 AND {VALID}"
+    ))
+    .bind(action.id)
+    .bind(Value::Object(args))
+    .bind(&summary)
+    .bind(time::now())
+    .execute(&mut *tx)
+    .await?;
+    saved(&done)?;
+    let body = reload(&mut tx, action.id).await?.json(ctx.zone);
+    tx.commit().await?;
+    Ok(Json(body).into_response())
 }
 
 /// `reject`: an undecided change is skipped. A skipped event for an end-to-

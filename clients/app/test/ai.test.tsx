@@ -7,7 +7,7 @@ import { App } from "../src/app";
 import { settingsScreen } from "../src/screens/settings";
 import { openExternal } from "../src/platform.js";
 
-vi.mock("../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null }));
+vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, providers: any[] = []) {
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
-  const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", status: "proposed", error: null, remote: false, server: null, undoable: false };
+  const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
   const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief" };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
@@ -51,7 +51,7 @@ afterEach(() => {
 describe("AI", () => {
   it("opens only for a user who turned it on, and sends the selected text and records with the question", async () => {
     location.hash = "#/tasks/list";
-    const { ai, fetch } = aiServer();
+    const { ai, fetch, server } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
     await store.refresh();
@@ -62,16 +62,17 @@ describe("AI", () => {
     expect(document.querySelector(".ai-bar")).toBeNull();
     expect(ai).toEqual([]);
 
+    server.me.user.ai_enabled = true;
     store.setAiEnabled(true);
     const row = document.querySelector<HTMLElement>('[data-ref="task:t1"]')!;
     const range = document.createRange();
     range.selectNodeContents(row);
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
-    fireEvent.keyDown(document, { key: "J", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document, { key: "j", ctrlKey: true });
     await wait();
     const bar = document.querySelector<HTMLElement>(".ai-bar")!;
-    expect(bar.querySelector(".ai-context")!.textContent).toBe("With selected text, 1 task");
+    expect(bar.querySelector(".ai-context .with")!.textContent).toBe("With selected text, 1 task");
 
     const input = bar.querySelector("textarea")!;
     fireEvent.input(input, { target: { value: "rename this to oat milk" } });
@@ -83,16 +84,17 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
-    fireEvent.click([...bar.querySelectorAll("button")].find((b) => b.textContent === "Accept")!);
+    fireEvent.click(bar.querySelector('.ai-item [aria-label="Accept"]')!);
     await wait();
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
-    expect(bar.querySelector(".ai-actions li")!.textContent).toContain("Done");
+    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Done");
     store.stop();
   });
 
   it("answers the model's question with one click, in the same conversation, from an extension's screen", async () => {
     location.hash = "#/ext/people/main";
-    const { ai, fetch } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    const { ai, fetch, server } = aiServer([], { reply: "Where should Ben go?", question: { text: "Where should Ben go?", options: ["People", "Tasks"] }, actions: [] });
+    server.me.user.ai_enabled = true;
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch });
     render(() => <App store={store} />);
     await store.refresh();

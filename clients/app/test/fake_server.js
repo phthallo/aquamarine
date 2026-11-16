@@ -38,7 +38,7 @@ export function fakeServer(options = {}) {
     onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null })
   };
   const me = {
-    user: { id: "u1", name: "Ada" },
+    user: { id: "u1", name: "Ada", ai_enabled: false },
     account: { id: options.accountId || "a1", name: "Personal", onboarded: options.onboarded ?? true, preferences: { theme: "system", time_format: "24h", ...(options.preferences || {}) } },
     accounts: [{ id: "a1", name: "Personal" }],
     tag_colors: options.tagColors || {},
@@ -608,6 +608,97 @@ export function fakeServer(options = {}) {
   }
 
   return { fetch, state, change, me };
+}
+
+// The /ai routes over a fake server: one run that proposes `actions`, and
+// apply, reject and undo that change the server's records the way the
+// tools do. Actions whose id is in `fail` are refused on apply.
+// `saved`: the proposals were made before the app started.
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false } = {}) {
+  const { state, change } = server;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));
+  const undo = new Map();
+  const requests = [];
+  let prompt = "";
+  function apply(a) {
+    const args = a.arguments;
+    if (a.tool === "tasks_create") {
+      const task = { id: `t-${a.id}`, status: args.scheduled_at ? "planned" : "inbox", position: state.tasks.length + 1, tags: [], ...args };
+      state.tasks.push(task);
+      change("Task", task, "created");
+      undo.set(a.id, () => { state.tasks = state.tasks.filter((t) => t !== task); change("Task", task, "deleted"); });
+      return task;
+    }
+    if (a.tool === "tasks_update" || a.tool === "notes_update") {
+      const [list, type] = a.tool === "tasks_update" ? [state.tasks, "Task"] : [state.pages, "Page"];
+      const record = list.find((r) => r.id === args.id);
+      const before = { ...record };
+      Object.assign(record, args);
+      change(type, record);
+      undo.set(a.id, () => { Object.assign(record, before); change(type, record); });
+      return record;
+    }
+    if (a.tool === "events_create") {
+      const event = { id: `e-${a.id}`, tags: [], all_day: false, ...args };
+      state.events.push(event);
+      change("CalendarEvent", event, "created");
+      undo.set(a.id, () => { state.events = state.events.filter((e) => e !== event); change("CalendarEvent", event, "deleted"); });
+      return event;
+    }
+    return { id: a.id };
+  }
+  const fetch = async (input, init = {}) => {
+    const url = String(input);
+    const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+    if (!path.startsWith("/ai/")) return server.fetch(url, init);
+    const method = init.method || "GET";
+    requests.push({ method, path });
+    if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
+    if (path === "/ai/runs") prompt = JSON.parse(init.body).prompt;
+    const run = (status) => ({ id: "r1", conversation_id: "r1", prompt, reply, status, error: null, question: null, actions: status === "done" ? [...stored.values()] : [] });
+    if (path === "/ai/runs") return json(run("running"), 202);
+    if (path === "/ai/runs/r1") { listed = true; return json(run("done")); }
+    if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
+      return json([...stored.values()].filter((a) => a.status === "proposed" && listed).reverse());
+    }
+    if (path === "/ai/actions/batch") {
+      const { ids, decision } = JSON.parse(init.body);
+      const verb = { accept: "apply", skip: "reject", undo: "undo" }[decision];
+      return json({ results: ids.map((id) => {
+        const [status, body] = decide(id, verb);
+        return status === 200 ? { id, status, action: body } : { id, status, error: body.error };
+      }) });
+    }
+    const edit = path.match(/^\/ai\/actions\/([^/]+)$/);
+    if (edit && method === "PATCH") {
+      const a = stored.get(edit[1]);
+      if (!a) return json({ error: "not found" }, 404);
+      if (a.status !== "proposed") return json({ error: `This change was already ${a.status}.`, action: a }, 409);
+      stored.set(a.id, { ...a, arguments: JSON.parse(init.body).arguments });
+      return json(stored.get(a.id));
+    }
+    const m = path.match(/^\/ai\/actions\/([^/]+)\/(apply|reject|undo)$/);
+    const [status, body] = m ? decide(m[1], m[2]) : [404, { error: "not found" }];
+    return json(body, status);
+  };
+  function decide(id, verb) {
+    const a = stored.get(id);
+    if (!a) return [404, { error: "not found" }];
+    if (verb === "apply") {
+      if (fail[a.id]) return [422, { error: fail[a.id] }];
+      stored.set(a.id, { ...a, status: "applied", result: apply(a) });
+    } else if (verb === "reject") {
+      stored.set(a.id, { ...a, status: "rejected" });
+    } else {
+      undo.get(a.id)();
+      stored.set(a.id, { ...a, status: "undone" });
+    }
+    return [200, stored.get(a.id)];
+  }
+  // Proposals list once a run made them, as the server lists them after a reload.
+  let listed = saved;
+  return { fetch, requests };
 }
 
 export function memoryStorage(initial = {}) {

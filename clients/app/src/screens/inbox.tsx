@@ -7,6 +7,10 @@ import { Button } from "~/ui/button";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { isoDate, parseTime } from "../format";
 import { TaskRow, byCompleted, byDue, todayDate } from "./tasks";
+import { PendingTasks, pendingTasks } from "./ai_inline";
+import type { Task } from "../types";
+
+const inInbox = (t: Task) => t.status === "inbox" && !t.parent_id;
 
 // Captured tasks not yet planned, and the unscheduled ones completed today,
 // whose check reopens them.
@@ -27,8 +31,11 @@ export function Inbox(props: { store: Store; nav: Pick<Nav, "capture"> }) {
         <h1>Inbox</h1>
         <OverflowMenu actions={[{ label: "Capture", icon: Plus, collapse: "never", run: () => props.nav.capture() }]} />
       </header>
+      <PendingTasks store={props.store} bulkKey="inbox" where={inInbox} />
       <For each={open()} fallback={
-        <div class="empty">Nothing in the inbox <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button></div>
+        <Show when={!pendingTasks(store(), inInbox).length}>
+          <div class="empty">Nothing in the inbox <Button size="sm" variant="outline" onClick={() => props.nav.capture()}>Capture</Button></div>
+        </Show>
       }>{(t) => <TaskRow store={props.store} task={t} showDue />}</For>
       <Show when={doneToday().length}>
         <section class="section">
