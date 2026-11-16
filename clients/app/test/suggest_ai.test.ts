@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { decide, linkWins } from "../src/suggest_policy";
-import { localSameAs, pickCandidates, sentenceTitle } from "../src/suggest_card";
+import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
@@ -45,6 +45,18 @@ describe("titles from a sentence", () => {
   ])("%s", (text, phrase, title) => {
     const from = text.indexOf(phrase);
     expect(sentenceTitle(text, from, from + phrase.length)).toBe(title);
+  });
+
+  it.each([
+    ["go ahead, so they rescheduled for tomorrow. The meeting moved", "tomorrow", "they rescheduled for tomorrow"],
+    ["- [ ] Call the dentist on Friday", "on Friday", "Call the dentist on Friday"],
+    ["call the landlord on friday", "on friday", "call the landlord on friday"],
+    ["Ask Bob about it on Friday 3pm.", "on Friday 3pm", "Ask Bob about it on Friday 3pm"],
+    ["Tomorrow.", "Tomorrow", "Tomorrow"]
+  ])("links replace the words of the title: %s", (text, phrase, words) => {
+    const from = text.indexOf(phrase);
+    const [start, end] = titleBounds(text, from, from + phrase.length);
+    expect(text.slice(start, end)).toBe(words);
   });
 
   it("is cut at a word near 60 characters", () => {

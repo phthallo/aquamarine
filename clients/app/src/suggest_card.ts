@@ -25,6 +25,20 @@ export function sentenceBounds(text: string, from: number, to: number): [number,
   return [start, end];
 }
 
+// [start, end) of the words a title from the phrase at [from, to) is made
+// of, phrase included: what a link to that record replaces.
+export function titleBounds(text: string, from: number, to: number): [number, number] {
+  let [start, end] = sentenceBounds(text, from, to);
+  const sentence = start;
+  for (const m of text.slice(sentence, from).matchAll(CLAUSE_BREAK)) start = sentence + m.index! + m[0].length;
+  const head = text.slice(start, from);
+  const marker = head.match(MARKERS)?.[0].length ?? 0;
+  const filler = head.slice(marker).match(/^\s*/)![0].length;
+  start = Math.min(from, start + marker + filler + (head.slice(marker + filler).match(LEADING_FILLER)?.[0].length ?? 0));
+  while (end > to && /[\s,;:.!?-]/.test(text[end - 1])) end--;
+  return [start, end];
+}
+
 // The sentence around the phrase at [from, to) without the phrase, the
 // word that tied it in ("for", "on", "at"), list markers and leading
 // fillers, cut to about 60 characters at a word. "" when nothing worth a

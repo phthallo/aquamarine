@@ -7,7 +7,7 @@ import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
-import { localSameAs, pickCandidates, sentenceBounds, sentenceTitle } from "../suggest_card";
+import { localSameAs, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
 import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { decide, linkWins, POLICY_KINDS, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
@@ -674,20 +674,24 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const block = blockAt(s.from);
       frameRecords = null;
       const same = block ? sameFor(src, block, s.from, s.to, day, null) : null;
+      // A link to the same record replaces the words its title came from,
+      // not only the day.
+      const [from, to] = block ? titleBounds(block.text, s.from - block.from, s.to - block.from).map((at) => at + block.from) : [s.from, s.to];
+      const words = edit.text(from, to);
       const open = (kind: CardKind) => () => showCard({
         kind,
         title: localTitle(s.from, s.to),
         when: day ? (when.time ? `${day}T${when.time}` : day) : "",
         end: "",
         same,
-        from: s.from,
-        to: s.to,
-        text: s.text,
+        from,
+        to,
+        text: words,
         done: () => src.count(kind, true),
         linked: () => src.count("link", true)
       }, s.confidence);
       const actions: Action[] = [];
-      if (same && linkWins(localKind(s, block), s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (edit.text(s.from, s.to) === s.text) { src.count("link", true); edit.link(s.from, s.to, recordLink(same.record)); } }) });
+      if (same && linkWins(localKind(s, block), s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (edit.text(from, to) === words) { src.count("link", true); edit.link(from, to, recordLink(same.record)); } }) });
       actions.push({ label: "Create event…", run: open("event") }, { label: "Create task…", run: open("task") });
       return [{ head, actions }];
     }
