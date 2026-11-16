@@ -6,6 +6,8 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { settingsScreen } from "../src/screens/settings";
 import { openExternal } from "../src/platform.js";
+import { keysFor } from "../src/collection_keys";
+import { aiSuggestionsOn } from "../src/suggest_setting";
 
 vi.mock("../src/platform.js", async (original) => ({ ...(await original<object>()), openExternal: vi.fn(), localFs: () => null }));
 
@@ -46,7 +48,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     if (path === "/ai/actions/x1/apply") return json({ ...action, status: "applied" });
     return json({ error: "not found" }, 404);
   };
-  return { server, ai, fetch };
+  return { server, ai, fetch, settings };
 }
 
 afterEach(() => {
@@ -195,6 +197,53 @@ describe("AI", () => {
     await wait();
     expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { clear_decision_key: true, decision_format: "", decision_base_url: "", decision_model: "" } });
     expect(el.querySelector('[aria-label="Decision API key"]')).not.toBeNull();
+    el.remove();
+    store.stop();
+  });
+
+  it("names each host before sending encrypted notes to AI, and asks again once a decision model adds one", async () => {
+    localStorage.clear();
+    const provider = { id: "p1", name: "Claude", kind: "anthropic", base_url: null, endpoint: "https://api.anthropic.com", model: "claude-sonnet-5", selected: true, key_set: true, key_hint: "…abcd" };
+    const { server, fetch, settings } = aiServer([], {}, [provider]);
+    server.me.user.ai_enabled = true;
+    settings.ai_enabled = true;
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const keys = keysFor(store);
+    keys.ready = async () => {};
+    keys.encrypted = () => true;
+    const el = settingsScreen(store, "ai").el;
+    document.body.append(el);
+    await wait();
+    const toggle = () => el.querySelector<HTMLInputElement>('[aria-label="Check with AI"]')!;
+    const agree = async () => {
+      const ask = document.querySelector<HTMLElement>(".confirm")!;
+      const text = ask.textContent;
+      [...ask.querySelectorAll("button")].find((b) => b.textContent === "Turn on")!.click();
+      await wait();
+      return text;
+    };
+
+    fireEvent.click(toggle());
+    await wait();
+    const first = await agree();
+    expect(first).toContain("Paragraphs are sent to Claude (api.anthropic.com).");
+    expect(first).not.toContain("decision model");
+    expect(toggle().checked).toBe(true);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
+
+    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
+    fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: "jev-secret" } });
+    fireEvent.submit(form);
+    await wait();
+    expect(toggle().checked).toBe(false);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: false, sealed: true });
+
+    fireEvent.click(toggle());
+    await wait();
+    expect(await agree()).toContain("Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai).");
+    expect(toggle().checked).toBe(true);
+    expect(await aiSuggestionsOn(store)).toEqual({ on: true, sealed: true });
     el.remove();
     store.stop();
   });
