@@ -103,6 +103,14 @@ impl Stored {
         self.model.as_deref().unwrap_or("")
     }
 
+    /// The same endpoint and key with another model.
+    pub(super) fn with_model(&self, model: &str) -> Self {
+        Self {
+            model: Some(model.into()),
+            ..self.clone()
+        }
+    }
+
     /// `params.permit(:name, :kind, :base_url, :model, :api_key, :selected)`,
     /// assigned, then `before_validation`. The caller decides about the key.
     fn assign(&mut self, params: &Params) {

@@ -48,6 +48,7 @@ pub struct AppState {
     pub pool: PgPool,
     pub throttle: Arc<auth::Throttle>,
     pub rate_limits: Arc<auth::RateLimits>,
+    pub suggestions: Arc<routes::ai::suggestions::Cache>,
     /// Opens and seals the columns Rails encrypts at rest.
     pub at_rest: at_rest::Key,
 }
@@ -89,6 +90,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         pool,
         throttle: Arc::default(),
         rate_limits: Arc::default(),
+        suggestions: Arc::default(),
         at_rest,
     };
     let site = Router::new()

@@ -635,6 +635,12 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ai/actions/:id/reject
 - [x] POST /api/v1/ai/actions/:id/undo
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
+- [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
+
+`ai/suggestions-from-a-local-model` points an Anthropic kind provider at a
+listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
+`ai/suggestion-refusals` covers AI off, no provider, the limits, scoped
+tokens and an encrypted workspace.
 
 The run job is `routes/ai/agent.rs`, started with `tokio::spawn` after the
 run commits. `toolbox.rs` lists the tools and writes each change's summary,

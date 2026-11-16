@@ -536,6 +536,33 @@ export interface AiAction {
   created_at: string;
 }
 
+export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
+
+// Spans are [start, end) in UTF-16 code units of the paragraph text.
+export interface AiSuggestionRequest {
+  page_id?: string | null;
+  // At most 8, each at most 2,000 characters.
+  paragraphs: { id: string; text: string; hash: string }[];
+  // Matches the editor already shows; suggestions overlapping one are left out.
+  // Without paragraph_id an item applies only when one paragraph is sent.
+  known?: { paragraph_id?: string; span: [number, number]; kind: string; ref?: string }[];
+  // Sends text from an encrypted workspace to the model; otherwise 409.
+  allow_sealed?: boolean;
+}
+
+export interface AiSuggestion {
+  paragraph_id: string;
+  span: [number, number];
+  kind: AiSuggestionKind;
+  // task: title, due_on, scheduled_at; event: title, starts_at, ends_at;
+  // note: title; person: name; link: title, url. Dates are YYYY-MM-DD or YYYY-MM-DDTHH:MM.
+  fields: Record<string, string>;
+  // Fields the text does not state, left out of fields for the user to fill.
+  blanks: string[];
+  confidence: number;
+  label: string;
+}
+
 export interface AiRun {
   id: string;
   conversation_id: string;

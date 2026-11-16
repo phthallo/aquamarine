@@ -23,6 +23,7 @@ pub mod providers;
 pub mod runs;
 pub mod servers;
 pub mod settings;
+pub mod suggestions;
 mod toolbox;
 pub mod web_search;
 mod workspace;
@@ -36,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .merge(runs::router())
         .merge(actions::router())
         .merge(ask::router())
+        .merge(suggestions::router())
 }
 
 /// `Api::V1::Ai::BaseController#require_ai_enabled`.

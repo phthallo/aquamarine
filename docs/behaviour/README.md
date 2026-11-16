@@ -228,6 +228,7 @@ Documents are grouped by how the user meets them. Each line is one planned docum
 - ai/proposed-actions.md: actions the AI proposes, applying and undoing them.
 - ai/models-and-servers.md: choosing a provider and model, adding MCP servers for the AI.
 - ai/ai-history.md: past conversations and their records.
+- ai/note-suggestions.md: records the AI proposes from note paragraphs, with blanks for what the text does not say.
 
 ### Settings
 
