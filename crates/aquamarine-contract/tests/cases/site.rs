@@ -341,6 +341,7 @@ fn web_app(env: &Env) -> Outcome {
     // Deep links and reloads get the same page and the same device.
     let upper = account.to_string().to_uppercase();
     for path in [
+        format!("{app}/"),
         format!("{app}/today"),
         format!("/{upper}/app/settings/integrations"),
     ] {

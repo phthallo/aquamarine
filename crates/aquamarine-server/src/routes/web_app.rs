@@ -28,6 +28,7 @@ use crate::{ApiError, AppState, auth, site, time, token};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/{account_id}/app", get(show))
+        .route("/{account_id}/app/", get(show))
         .route("/{account_id}/app/{*rest}", get(show_route))
         .route("/client/{*path}", get(asset))
         .method_not_allowed_fallback(super::not_found)
