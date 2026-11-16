@@ -997,7 +997,9 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-bar .ai-context .ai-link { padding: 0; text-decoration: none; }
 .ai-group { margin: 2px 0; min-width: 0; }
 .ai-group-head, .ai-applied { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; }
-.ai-group-head .toggle { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
+/* One clipped line: when the label and "· shown in" don't both fit, the
+   "shown in" part wraps out of view before the label is ellipsized. */
+.ai-group-head .toggle { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 4px; height: 1.5em; line-height: 1.5em; overflow: hidden; flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; text-align: left; }
 .ai-group-head .toggle .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-group-head .toggle .where { flex: none; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform 120ms var(--ease-out); }
