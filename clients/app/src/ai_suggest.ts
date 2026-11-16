@@ -1,5 +1,5 @@
 import { ApiError } from "./api";
-import { MASK, type Block } from "./suggestions";
+import { contextText, MASK, noteStructure, type Block } from "./suggestions";
 import type { AiCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
@@ -13,8 +13,10 @@ export const MAX_PARAGRAPHS = 8;
 export const MAX_CHARS = 2000;
 // A pause this long is a settle point when no match is still being typed.
 export const PAUSE_MS = 4000;
-// Shorter paragraphs say too little to propose a record from.
+// Shorter paragraphs say too little to propose a record from, unless the
+// lines they sit under say the rest ("pay rent" under "next week:").
 const MIN_TEXT = 12;
+const MIN_WITH_CONTEXT = 3;
 const CACHE_LIMIT = 300;
 const RATE_PAUSE = 60_000;
 const ERROR_PAUSE = 30_000;
@@ -31,6 +33,20 @@ export function paragraphHash(text: string) {
     h = Math.imul(h, 0x01000193);
   }
   return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+// A paragraph as it is sent: its text, the lines it sits under and the
+// note's date, any of which changes the answer. `leadIn` lines are only
+// read as context for the lines under them.
+interface Sent { block: Block; context: string; hash: string; leadIn: boolean }
+
+function sendable(blocks: Block[], anchor: string | null): Sent[] {
+  const places = noteStructure(blocks);
+  return blocks.map((block, i) => {
+    const context = places[i].chain.length ? contextText(blocks, places[i]) : "";
+    const hash = context || anchor ? paragraphHash(`${anchor ?? ""}\n${context}\n${block.text}`) : paragraphHash(block.text);
+    return { block, context, hash, leadIn: places[i].leadIn };
+  });
 }
 
 // The hover text of "nothing found": which model sorted the paragraphs and
@@ -60,6 +76,8 @@ export interface AiDeps {
   // encrypted notes goes along.
   allowed: () => { allowSealed: boolean } | null;
   pageId: () => string | null;
+  // The note's own day (YYYY-MM-DD), which relative dates are read from.
+  anchor?: () => string | null;
   // Existing records the paragraphs may be about, sent so the server can
   // say a suggestion is the same thing as one of them.
   candidates?: (blocks: Block[]) => AiCandidate[];
@@ -79,7 +97,7 @@ export class AiSuggester {
   private state: { hash: string; status: AiStatus; detail?: string } | null = null;
   // The last answered text per block index, so a paragraph keeps its
   // underlines while its new text is checked, where the words still match.
-  private previous = new Map<number, { text: string; items: AiSuggestion[] }>();
+  private previous = new Map<number, { text: string; context: string; items: AiSuggestion[] }>();
   private blocks: Block[] = [];
   private caret: number | null = null;
   private known: KnownSpan[] = [];
@@ -92,6 +110,8 @@ export class AiSuggester {
 
   private now() { return this.deps.now?.() ?? Date.now(); }
 
+  private sendable(blocks: Block[]) { return sendable(blocks, this.deps.anchor?.() ?? null); }
+
   // Called with each frame the editor draws. `pending` is true while a
   // match at the caret is still being typed (the stability rule).
   observe(frame: FrameIn, known: KnownSpan[], pending: boolean) {
@@ -100,7 +120,7 @@ export class AiSuggester {
     this.known = known;
     this.pending = pending;
     if (!this.baseline) {
-      this.baseline = new Set(frame.blocks.map((b) => paragraphHash(b.text)));
+      this.baseline = new Set(this.sendable(frame.blocks).map((s) => s.hash));
       this.count = frame.blocks.length;
       return;
     }
@@ -138,20 +158,22 @@ export class AiSuggester {
     if (this.off) return;
     if (this.now() < this.pausedUntil) {
       const block = this.caretBlock();
-      if (block) { this.state = { hash: paragraphHash(block.text), status: "paused" }; this.deps.changed(); }
+      const at = block ? this.sendable(blocks).find((s) => s.block === block) : null;
+      if (at) { this.state = { hash: at.hash, status: "paused" }; this.deps.changed(); }
       return;
     }
     const allowed = this.deps.allowed();
     if (!allowed) return;
     const baseline = this.baseline ?? new Set<string>();
+    const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
-    const wanted = blocks
-      .map((block) => ({ block, hash: paragraphHash(block.text) }))
-      .filter(({ block, hash }) => block.text.replaceAll(MASK, "").trim().length >= MIN_TEXT && block.text.length <= MAX_CHARS && !baseline.has(hash) && !this.cache.has(hash) && !this.inflight.has(hash))
+    const long = ({ block, context }: Sent) => block.text.replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
+    const wanted = this.sendable(blocks)
+      .filter((s) => !s.leadIn && long(s) && s.block.text.length <= MAX_CHARS && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
-    const paragraphs = wanted.map(({ block, hash }, i) => ({ id: String(i), text: block.text, hash }));
+    const paragraphs = wanted.map(({ block, hash, context }, i) => ({ id: String(i), text: block.text, hash, ...(context ? { context } : {}) }));
     const known = wanted.flatMap(({ block }, i) => this.known
       .filter((k) => k.from >= block.from && k.to <= block.from + block.text.length)
       .map((k) => ({ paragraph_id: String(i), span: [k.from - block.from, k.to - block.from] as [number, number], kind: k.kind, ...(k.ref ? { ref: k.ref } : {}) })));
@@ -162,7 +184,7 @@ export class AiSuggester {
     const sent = ++this.sent;
     let answer: AiSuggestionAnswer;
     try {
-      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
+      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(anchor ? { anchor_date: anchor } : {}), ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
     } catch (e) {
       for (const w of wanted) this.inflight.delete(w.hash);
       const status = e instanceof ApiError ? e.status : 0;
@@ -195,13 +217,13 @@ export class AiSuggester {
   items(blocks: Block[]): AiShown[] {
     const out: AiShown[] = [];
     const seen = new Map<string, number>();
-    blocks.forEach((block, i) => {
-      let list = this.cache.get(paragraphHash(block.text));
+    this.sendable(blocks).forEach(({ block, hash, context }, i) => {
+      let list = this.cache.get(hash);
       if (list) {
-        this.previous.set(i, { text: block.text, items: list });
+        this.previous.set(i, { text: block.text, context, items: list });
       } else {
         const prev = this.previous.get(i);
-        list = prev ? prev.items.filter((s) => s.span[1] <= block.text.length && prev.text.slice(s.span[0], s.span[1]) === block.text.slice(s.span[0], s.span[1])) : [];
+        list = prev && prev.context === context ? prev.items.filter((s) => s.span[1] <= block.text.length && prev.text.slice(s.span[0], s.span[1]) === block.text.slice(s.span[0], s.span[1])) : [];
       }
       for (const s of list) {
         const text = block.text.slice(s.span[0], s.span[1]);
@@ -219,7 +241,7 @@ export class AiSuggester {
     if (!this.state) return null;
     const { hash, status, detail } = this.state;
     if (status === "paused" && this.now() >= this.pausedUntil) return null;
-    const block = blocks.find((b) => paragraphHash(b.text) === hash);
+    const block = this.sendable(blocks).find((s) => s.hash === hash)?.block;
     return block ? { at: block.from + block.text.length, status, ...(detail ? { detail } : {}) } : null;
   }
 }

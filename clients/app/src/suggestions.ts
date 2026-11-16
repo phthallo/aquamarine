@@ -138,7 +138,7 @@ function dateConfidence(p: DatePhrase) {
 
 // The matches in one line or block of text, in order. `text` may already
 // hold MASK characters where the editor knows not to look.
-export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date())): Suggestion[] {
+export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null): Suggestion[] {
   const masked = maskText(text);
   const found: Suggestion[] = [];
   WORD.lastIndex = 0;
@@ -159,14 +159,110 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
   }
   for (const p of datePhrases(masked, today)) {
     if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
-    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: p.date, time: p.time }], confidence: dateConfidence(p) });
+    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time }], confidence: dateConfidence(p) });
   }
   return found.sort((a, b) => a.from - b.from);
 }
 
 // A line or text block of the note: `from` is where its text starts in the
-// editor, `task` that it is an open task list item.
-export interface Block { from: number; text: string; task?: boolean }
+// editor, `task` that it is an open task list item. `level` is set on list
+// items, larger when nested deeper; `heading` is a heading's level.
+export interface Block { from: number; text: string; task?: boolean; level?: number; heading?: number }
+
+// The lines a block sits under, outermost first: its headings, the line
+// ending in ":" that its list or lines follow, and the bullets it is nested
+// in. `leadIn` is a line ending in ":" with lines under it.
+export interface Place { chain: number[]; leadIn: boolean }
+
+// At most this much of the lines above a paragraph goes with it to the AI.
+export const MAX_CONTEXT = 300;
+const LEAD_IN = /:\s*$/;
+const LINE_MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
+
+export function plainLine(text: string) {
+  return text.replace(LINE_MARKERS, "").replaceAll(MASK, "").trim();
+}
+
+export function noteStructure(blocks: Block[]): Place[] {
+  const places: Place[] = blocks.map(() => ({ chain: [], leadIn: false }));
+  let headings: { level: number; i: number }[] = [];
+  let items: { level: number; i: number }[] = [];
+  let lead: number | null = null;
+  // The last line with text was the lead-in or a plain line under it.
+  let underLead = false;
+  let blank = false;
+  blocks.forEach((b, i) => {
+    if (!plainLine(b.text)) { blank = true; return; }
+    if (b.heading != null) {
+      headings = headings.filter((h) => h.level < b.heading!);
+      places[i].chain = headings.map((h) => h.i);
+      headings.push({ level: b.heading, i });
+      lead = null;
+      items = [];
+      underLead = false;
+    } else if (b.level != null) {
+      items = items.filter((x) => x.level < b.level!);
+      places[i].chain = [...headings.map((h) => h.i), ...(lead != null ? [lead] : []), ...items.map((x) => x.i)];
+      items.push({ level: b.level, i });
+      underLead = false;
+    } else {
+      items = [];
+      if (lead != null && !(underLead && !blank)) lead = null;
+      places[i].chain = [...headings.map((h) => h.i), ...(lead != null ? [lead] : [])];
+      underLead = lead != null;
+      if (LEAD_IN.test(b.text) && plainLine(b.text).length <= MAX_CONTEXT) { lead = i; underLead = true; }
+    }
+    blank = false;
+  });
+  for (const place of places) {
+    for (const j of place.chain) if (blocks[j].heading == null && blocks[j].level == null) places[j].leadIn = true;
+  }
+  return places;
+}
+
+// The lines a block sits under as one text, the nearest kept first when
+// they are too long together.
+export function contextText(blocks: Block[], place: Place) {
+  const lines: string[] = [];
+  let length = 0;
+  for (const j of [...place.chain].reverse()) {
+    const line = plainLine(blocks[j].text);
+    if (!lines.length) { lines.unshift(line.slice(0, MAX_CONTEXT)); length = lines[0].length; continue; }
+    if (length + line.length + 1 > MAX_CONTEXT) break;
+    lines.unshift(line);
+    length += line.length + 1;
+  }
+  return lines.join("\n");
+}
+
+// The day the lines a block sits under name, nearest first; `week` when it
+// is "next week", whose weekdays the lines under it then fall in.
+export interface ContextDay { date: string; week: boolean; text: string }
+
+export function contextDay(blocks: Block[], place: Place, anchor: string): ContextDay | null {
+  for (const j of [...place.chain].reverse()) {
+    const phrase = datePhrases(maskText(blocks[j].text), anchor).find((p) => p.date);
+    if (phrase) return { date: phrase.date!, week: phrase.day === "week", text: blocks[j].text.slice(phrase.from, phrase.to) };
+  }
+  return null;
+}
+
+// The day a note is about: its title when that is a date, as a daily
+// note's is, else the date in its frontmatter.
+export function noteDay(title: string, date: string | null) {
+  for (const value of [title.trim(), date?.trim().slice(0, 10) ?? ""]) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && isoDate(new Date(`${value}T12:00`)) === value) return value;
+  }
+  return null;
+}
+
+// A weekday under "next week" is that day of next week; any other day is
+// read on its own.
+export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: ContextDay | null) {
+  if (!phrase.date || !context?.week || phrase.day !== "weekday") return phrase.date;
+  const [y, m, d] = phrase.date.split("-").map(Number);
+  return addDays(context.date, (new Date(y, m - 1, d).getDay() + 6) % 7);
+}
 
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
@@ -189,7 +285,9 @@ export function sourceBlocks(doc: string): Block[] {
     }
     if (open) { fence = open[1]; return; }
     const task = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+\[ \]\s)/);
-    blocks.push({ from, text: line, task: !!task });
+    const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
+    const heading = line.match(/^ {0,3}(#{1,6})\s/);
+    blocks.push({ from, text: line, task: !!task, ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}) });
   });
   return blocks;
 }
@@ -241,23 +339,31 @@ const SENTENCE_END = /[.!?;:](?:\s|$)/;
 export class SuggestionTracker {
   private tracked = new Map<string, { seen: number; shown: boolean }>();
 
-  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; timeFormat?: () => string } = {}) {}
+  // `anchor` is the day relative dates are read from: the note's own date
+  // when it has one.
+  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; anchor?: () => string | null; timeFormat?: () => string } = {}) {}
 
   reset() { this.tracked.clear(); }
 
   update(frame: Frame): Result {
     const today = this.clock.today?.() ?? isoDate(new Date());
+    const anchor = this.clock.anchor?.() ?? today;
     const vocab = this.vocab();
     const { caret } = frame;
     const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
     const next = new Map<string, { seen: number; shown: boolean }>();
     const occurrences = new Map<string, number>();
     const shown: (Shown & { block: Block })[] = [];
+    const places = noteStructure(frame.blocks);
     let pending = false;
-    for (const block of frame.blocks) {
+    for (const [i, block] of frame.blocks.entries()) {
       const here = block === caretBlock;
       const offset = here ? caret! - block.from : -1;
-      for (const s of findSuggestions(block.text, vocab, today)) {
+      const place = places[i];
+      for (const s of findSuggestions(block.text, vocab, anchor, place.chain.length ? contextDay(frame.blocks, place, anchor) : null)) {
+        // A line with a list under it names the day for the list; it is
+        // not a plan of its own.
+        if (place.leadIn && s.kind === "date") continue;
         const base = `${s.kind}|${refKey(s.refs[0])}|${s.text.toLowerCase()}`;
         const n = occurrences.get(base) ?? 0;
         occurrences.set(base, n + 1);

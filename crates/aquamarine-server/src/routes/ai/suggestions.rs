@@ -16,7 +16,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -196,15 +196,15 @@ impl Cache {
 }
 
 /// What a paragraph's suggestions depend on besides its text: whose they
-/// are, the models that read it, the day relative dates resolved from, and
-/// the candidates it was matched against.
+/// are, the models that read it, the days relative dates resolved from, the
+/// candidates it was matched against and the lines it sits under.
 fn cache_key(
     user: Uuid,
     account: Uuid,
     provider: &Provider,
-    context: &str,
-    today: NaiveDate,
-    text: &str,
+    request: &str,
+    days: (NaiveDate, NaiveDate),
+    paragraph: &Paragraph,
 ) -> [u8; 32] {
     let mut hash = Sha256::new();
     for part in [
@@ -213,9 +213,11 @@ fn cache_key(
         &provider.id.to_string(),
         provider.kind(),
         provider.model(),
-        context,
-        &today.to_string(),
-        text,
+        request,
+        &days.0.to_string(),
+        &days.1.to_string(),
+        &paragraph.context,
+        &paragraph.text,
     ] {
         hash.update(part.len().to_le_bytes());
         hash.update(part.as_bytes());
@@ -223,10 +225,16 @@ fn cache_key(
     hash.finalize().into()
 }
 
+/// A paragraph, and the headings, lead-in line and parent bullets it sits
+/// under, which are read with it but never quoted.
+#[derive(Clone)]
 struct Paragraph {
     id: String,
     text: String,
+    context: String,
 }
+
+const MAX_CONTEXT: usize = 300;
 
 /// A match the app already underlines, in UTF-16 code units.
 struct Known {
@@ -263,6 +271,11 @@ fn paragraphs(params: &Params) -> Result<Vec<Paragraph>, ApiError> {
         .map(|p| {
             let id = p.get("id").map(params::to_s).unwrap_or_default();
             let text = p.get("text").map(params::to_s).unwrap_or_default();
+            let context = p
+                .get("context")
+                .filter(|c| !c.is_null())
+                .map(params::to_s)
+                .unwrap_or_default();
             if params::blank(&id) {
                 return Err(params::invalid(&["Paragraph id can't be blank".into()]));
             }
@@ -271,7 +284,16 @@ fn paragraphs(params: &Params) -> Result<Vec<Paragraph>, ApiError> {
                     "Paragraph is too long (maximum is {MAX_CHARS} characters)"
                 )]));
             }
-            Ok(Paragraph { id, text })
+            if context.chars().count() > MAX_CONTEXT {
+                return Err(params::invalid(&[format!(
+                    "Paragraph context is too long (maximum is {MAX_CONTEXT} characters)"
+                )]));
+            }
+            Ok(Paragraph {
+                id,
+                text,
+                context: params::strip(&context).to_string(),
+            })
         })
         .collect()
 }
@@ -312,6 +334,16 @@ fn refused(status: StatusCode, message: &str) -> ApiError {
     ApiError::new(status, message)
 }
 
+/// `anchor_date`: the note's own day, which relative dates are read from.
+fn anchor_date(params: &Params) -> Result<Option<NaiveDate>, ApiError> {
+    match params.get("anchor_date").filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(value) => NaiveDate::parse_from_str(&params::to_s(value), "%Y-%m-%d")
+            .map(Some)
+            .map_err(|_| params::invalid(&["Anchor date must be a date (YYYY-MM-DD)".into()])),
+    }
+}
+
 /// `POST /ai/suggestions`.
 async fn create(
     ctx: Ctx<SuggestionsController>,
@@ -320,6 +352,7 @@ async fn create(
 ) -> Result<Json<Value>, ApiError> {
     require_ai_enabled(&ctx.user)?;
     let paragraphs = paragraphs(&params)?;
+    let anchor = anchor_date(&params)?;
     let candidates = references::candidates(&params, &KINDS)?;
     let known = known(&params);
     let mut conn = state.pool.acquire().await?;
@@ -348,7 +381,11 @@ async fn create(
     drop(conn);
 
     let today = time::today(ctx.zone);
-    let context = format!(
+    let days = Days {
+        today,
+        anchor: anchor.unwrap_or(today),
+    };
+    let request = format!(
         "{}\n{}",
         decision
             .as_ref()
@@ -363,9 +400,9 @@ async fn create(
                 ctx.user.id,
                 ctx.account.id,
                 &provider,
-                &context,
-                today,
-                &p.text,
+                &request,
+                (days.today, days.anchor),
+                p,
             )
         })
         .collect();
@@ -399,18 +436,15 @@ async fn create(
         }
         // Known matches stay out of the prompt: the cache key does not cover
         // them, so they are filtered below instead.
-        let texts: Vec<String> = missing
-            .iter()
-            .map(|&i| paragraphs[i].text.clone())
-            .collect();
+        let asked: Vec<Paragraph> = missing.iter().map(|&i| paragraphs[i].clone()).collect();
         let zone = ctx.zone;
         let read = tokio::task::spawn_blocking(move || {
             suggest(
                 &provider,
                 decision.as_ref(),
-                &texts,
+                &asked,
                 &candidates,
-                today,
+                days,
                 zone,
             )
         })
@@ -458,6 +492,9 @@ for or clearly mentions a new record of that kind:
 - note: a topic worth a note of its own
 - person: a named person
 - link: a web address
+A paragraph may start with \"(under: ...)\": the headings and lines it sits under. \
+Score the paragraph itself, read in that context, so \"pay rent\" under \"next week i \
+need to:\" is a task.
 Most paragraphs mention none, so most probabilities are low.";
 
 const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
@@ -472,6 +509,11 @@ or address.
 - Dates: due_on is YYYY-MM-DD. scheduled_at, starts_at and ends_at are local times as \
 YYYY-MM-DDTHH:MM. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
 date_words is the exact words that state the date or time, or an empty string.
+- A paragraph may have a <context>: the headings, the line ending in \":\" and the \
+bullets it sits under. Read the paragraph in that context, but quote only the \
+paragraph, never the context. When the paragraph names no date, a date the context \
+names applies to it, and date_words are then those words from the context. When the \
+context says \"next week\", a weekday in the paragraph is that day of next week.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
 ends_at. A note uses title. A person uses title and name. A link uses title and url.
 - title is a short name for the record in your own words, at most 60 characters, \
@@ -556,8 +598,25 @@ fn extract_schema(candidates: &[Candidate]) -> Value {
     })
 }
 
-fn tagged(id: usize, text: &str) -> String {
-    format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
+fn tagged(id: usize, paragraph: &Paragraph) -> String {
+    let text = &paragraph.text;
+    if paragraph.context.is_empty() {
+        format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
+    } else {
+        format!(
+            "<paragraph id=\"{}\">\n<context>\n{}\n</context>\n{text}\n</paragraph>",
+            id + 1,
+            paragraph.context
+        )
+    }
+}
+
+/// Today, and the day the note is about, which relative dates are read
+/// from: today unless the app sent the note's own date.
+#[derive(Clone, Copy, Debug)]
+struct Days {
+    today: NaiveDate,
+    anchor: NaiveDate,
 }
 
 /// The decision model's answer, or else the default's. Its failure is
@@ -582,11 +641,23 @@ fn decision_or<T>(
 fn suggest(
     provider: &Provider,
     decision: Option<&Decision>,
-    texts: &[String],
+    paragraphs: &[Paragraph],
     candidates: &[Candidate],
-    today: NaiveDate,
+    days: Days,
     zone: Tz,
 ) -> Result<(Vec<Vec<Found>>, Trace), String> {
+    // The classifiers read a paragraph with the lines it sits under.
+    let texts: Vec<String> = paragraphs
+        .iter()
+        .map(|p| {
+            if p.context.is_empty() {
+                p.text.clone()
+            } else {
+                format!("(under: {})\n{}", p.context.replace('\n', " / "), p.text)
+            }
+        })
+        .collect();
+    let texts = texts.as_slice();
     let default = || ModelClassifier { provider }.classify(texts, &KINDS);
     let mut trace = Trace {
         labelled_by: if decision.is_some() {
@@ -619,10 +690,17 @@ fn suggest(
         return Ok((out, trace));
     }
     let mut prompt = format!(
-        "Today is {} in the time zone {}.\n\n",
-        today.format("%A %-d %B %Y (%Y-%m-%d)"),
+        "Today is {} in the time zone {}.\n",
+        days.today.format("%A %-d %B %Y (%Y-%m-%d)"),
         zone.name()
     );
+    if days.anchor != days.today {
+        prompt.push_str(&format!(
+            "The note is dated {}. Read words like \"tomorrow\" or \"Friday\" from that day, not from today.\n",
+            days.anchor.format("%A %-d %B %Y (%Y-%m-%d)")
+        ));
+    }
+    prompt.push('\n');
     if candidates.is_empty() {
         prompt.push_str("Existing records: none.\n\n");
     } else {
@@ -633,7 +711,7 @@ fn suggest(
         prompt.push('\n');
     }
     for (i, kinds) in &flagged {
-        prompt.push_str(&tagged(*i, &texts[*i]));
+        prompt.push_str(&tagged(*i, &paragraphs[*i]));
         prompt.push_str(&format!("\nKinds seen: {}.\n\n", kinds.join(", ")));
     }
     let extracted = structured(
@@ -663,7 +741,7 @@ fn suggest(
         else {
             continue;
         };
-        if let Some(found) = validate(raw, &texts[i], today, zone) {
+        if let Some(found) = validate(raw, &paragraphs[i], days.anchor, zone) {
             let quote = raw.get("quote").map(params::to_s).unwrap_or_default();
             let same_as = (
                 raw.get("same_as")
@@ -685,7 +763,7 @@ fn suggest(
                     kind: found.kind,
                     title: found.fields.get("title").and_then(Value::as_str),
                     quote,
-                    paragraph: &texts[*i],
+                    paragraph: &paragraphs[*i].text,
                     choices,
                 };
                 (reference, same_as.clone())
@@ -784,7 +862,7 @@ impl SuggestionClassifier for ModelClassifier<'_> {
         let all: String = paragraphs
             .iter()
             .enumerate()
-            .map(|(i, t)| tagged(i, t))
+            .map(|(i, t)| format!("<paragraph id=\"{}\">\n{t}\n</paragraph>", i + 1))
             .collect::<Vec<_>>()
             .join("\n\n");
         let ask = |p: &Provider, cheap: bool| {
@@ -928,7 +1006,8 @@ fn structured(
 /// `None` when its quote is not in the text, its kind is unknown or its
 /// confidence is too low. A field it listed as blank, and a date the text
 /// does not state, are left blank.
-fn validate(raw: &Value, text: &str, today: NaiveDate, zone: Tz) -> Option<Found> {
+fn validate(raw: &Value, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> Option<Found> {
+    let text = paragraph.text.as_str();
     let kind = *KINDS
         .iter()
         .find(|k| raw.get("kind").and_then(Value::as_str) == Some(**k))?;
@@ -952,7 +1031,7 @@ fn validate(raw: &Value, text: &str, today: NaiveDate, zone: Tz) -> Option<Found
         .map(params::to_s)
         .collect();
     let date_words = raw.get("date_words").map(params::to_s).unwrap_or_default();
-    let stated = date_stated(&date_words, text, today, zone);
+    let stated = date_stated(&date_words, paragraph, anchor, zone);
     let mut kept = Map::new();
     for &field in fields {
         if listed.iter().any(|b| b == field) {
@@ -1013,17 +1092,28 @@ enum Stated {
     Unparsed,
 }
 
-/// Date words count only when they are in the paragraph and hold a date or
-/// time: a day the quick-add parser reads, a digit or a month name.
-fn date_stated(words: &str, text: &str, today: NaiveDate, zone: Tz) -> Stated {
+/// Date words count only when they are in the paragraph or the lines it
+/// sits under and hold a date or time: a day the quick-add parser reads, a
+/// digit or a month name. A weekday in the paragraph under "next week" is
+/// that day of next week, as the app reads it.
+fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> Stated {
     let words = params::strip(words);
-    if words.is_empty() || !text.to_lowercase().contains(&words.to_lowercase()) {
+    let lower = words.to_lowercase();
+    let own = paragraph.text.to_lowercase().contains(&lower);
+    if words.is_empty() || !(own || paragraph.context.to_lowercase().contains(&lower)) {
         return Stated::None;
     }
-    if let Some(day) = captures::named_day(words, today, zone) {
+    if let Some(day) = captures::named_day(words, anchor, zone) {
+        if own
+            && names_weekday(&lower)
+            && let Some((monday, true)) = context_day(&paragraph.context, anchor, zone)
+        {
+            return Stated::Day(
+                monday + chrono::Days::new(u64::from(day.weekday().num_days_from_monday())),
+            );
+        }
         return Stated::Day(day);
     }
-    let lower = words.to_lowercase();
     let month = lower
         .split(|c: char| !c.is_ascii_alphabetic())
         .any(|w| w.len() >= 3 && MONTHS.iter().any(|m| w.starts_with(m)));
@@ -1032,6 +1122,44 @@ fn date_stated(words: &str, text: &str, today: NaiveDate, zone: Tz) -> Stated {
     } else {
         Stated::None
     }
+}
+
+const WEEKDAYS: [&str; 7] = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+];
+
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+fn names_weekday(lower: &str) -> bool {
+    words_of(lower).any(|w| WEEKDAYS.contains(&w))
+}
+
+fn names_next_week(lower: &str) -> bool {
+    let words: Vec<&str> = words_of(lower).collect();
+    words.windows(2).any(|w| w == ["next", "week"])
+}
+
+/// The day the nearest of the lines above names, and whether it is "next
+/// week" (then the day is its Monday).
+fn context_day(context: &str, anchor: NaiveDate, zone: Tz) -> Option<(NaiveDate, bool)> {
+    let monday = captures::named_day("next week", anchor, zone);
+    context.lines().rev().find_map(|line| {
+        captures::named_day(line, anchor, zone).map(|day| {
+            (
+                day,
+                Some(day) == monday && names_next_week(&line.to_lowercase()),
+            )
+        })
+    })
 }
 
 /// A date field in its form, kept only when the paragraph states a date
@@ -1084,9 +1212,20 @@ mod tests {
         assert_eq!(locate("Call Sam", "email Sam"), None);
     }
 
+    fn under(context: &str, text: &str) -> Paragraph {
+        Paragraph {
+            id: "p1".into(),
+            text: text.into(),
+            context: context.into(),
+        }
+    }
+
     #[test]
     fn dates_need_words_in_the_text_that_state_them() {
-        let text = "Send the report to Ana tomorrow, and the deck by Nov 21. Book a room soon.";
+        let text = &under(
+            "",
+            "Send the report to Ana tomorrow, and the deck by Nov 21. Book a room soon.",
+        );
         let tz = Tz::UTC;
         // The parser's day wins over the model's.
         assert_eq!(
@@ -1137,9 +1276,91 @@ mod tests {
         assert_eq!(date_value("due_on", "Friday", Stated::Unparsed), None);
     }
 
+    /// The model's task for `paragraph`, with `quote`, `date_words` and
+    /// `due_on`, as validation keeps it.
+    fn due(
+        paragraph: &Paragraph,
+        quote: &str,
+        words: &str,
+        day: &str,
+        anchor: NaiveDate,
+    ) -> Option<Option<String>> {
+        let raw = json!({
+            "paragraph": "1", "quote": quote, "kind": "task", "title": "Thing",
+            "due_on": day, "scheduled_at": "", "starts_at": "", "ends_at": "", "name": "",
+            "url": "", "date_words": words, "blanks": [], "confidence": 0.8,
+        });
+        validate(&raw, paragraph, anchor, Tz::UTC).map(|f| {
+            f.fields
+                .get("due_on")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+    }
+
+    #[test]
+    fn the_lines_above_and_the_notes_own_day_set_dates_but_are_never_quoted() {
+        let lead = "# Plans\nnext week i need to:";
+        let friday = under(lead, "call the landlord on friday");
+        let some = |d: &str| Some(Some(d.to_string()));
+        // Monday 16 Nov: friday under next week is the 27th, not the 20th.
+        assert_eq!(
+            due(
+                &friday,
+                "call the landlord on friday",
+                "friday",
+                "2026-11-27",
+                today()
+            ),
+            some("2026-11-27")
+        );
+        assert_eq!(
+            due(
+                &friday,
+                "call the landlord on friday",
+                "friday",
+                "2026-11-20",
+                today()
+            ),
+            Some(None)
+        );
+        let rent = under(lead, "pay rent");
+        assert_eq!(
+            due(&rent, "pay rent", "next week", "2026-11-23", today()),
+            some("2026-11-23")
+        );
+        assert_eq!(
+            due(&rent, "next week", "next week", "2026-11-23", today()),
+            None
+        );
+        // Without "next week" above, a weekday is the coming one.
+        let plain = under("errands:", "call the landlord on friday");
+        assert_eq!(
+            due(
+                &plain,
+                "call the landlord on friday",
+                "friday",
+                "2026-11-20",
+                today()
+            ),
+            some("2026-11-20")
+        );
+        // A daily note of Tuesday 10 Nov reads "tomorrow" as the 11th.
+        let dated = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
+        let mum = under("", "call mum tomorrow");
+        assert_eq!(
+            due(&mum, "call mum tomorrow", "tomorrow", "2026-11-11", dated),
+            some("2026-11-11")
+        );
+        assert_eq!(
+            due(&mum, "call mum tomorrow", "tomorrow", "2026-11-17", dated),
+            Some(None)
+        );
+    }
+
     #[test]
     fn blanks_replace_guesses_and_fields_stay_within_the_kind() {
-        let text = "Call Sam about the lease";
+        let text = &under("", "Call Sam about the lease");
         let raw = json!({
             "paragraph": "1", "quote": "Call Sam about the lease", "kind": "task",
             "title": "Call Sam about the lease", "due_on": "2026-11-20", "scheduled_at": "",

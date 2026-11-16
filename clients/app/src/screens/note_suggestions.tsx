@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, dayLabel, MAX_VISIBLE, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type Extra, type Frame, type Known, type Line, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayLabel, MAX_VISIBLE, noteStructure, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { useStore } from "../solid";
 import type { Store } from "../store";
@@ -27,6 +27,8 @@ export interface SuggestSource {
   // The note's own title and aliases, never suggested inside it.
   self: Accessor<string[]>;
   pageId: () => string | null;
+  // The note's own day, which relative dates in it are read from.
+  anchor: () => string | null;
   timeFormat: () => string;
   autonomy: Accessor<Record<PolicyKind, Autonomy>>;
   counts: () => Partial<Record<PolicyKind, Counts>>;
@@ -101,7 +103,7 @@ const sameList = (a: string[], b: string[]) => a.join("\n") === b.join("\n");
 
 // The source of a note's suggestions from the store: its notes, tags and
 // People records, the settings, and the create flows.
-export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
+export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
   const watched = useStore(store);
   const [enabled, setEnabled] = createSignal(false);
   const [ai, setAi] = createSignal({ on: false, sealed: true });
@@ -164,6 +166,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     known,
     self,
     pageId: page.pageId,
+    anchor: () => page.anchor?.() ?? null,
     timeFormat: () => store.timeFormat,
     autonomy,
     counts: () => suggestionCounts(store),
@@ -330,7 +333,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const s = source();
     return new Vocabulary(s?.on() ? s.known() : { notes: [], people: [], tags: [] }, s?.self() ?? []);
   });
-  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), timeFormat: () => source()?.timeFormat() ?? "24h" });
+  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, timeFormat: () => source()?.timeFormat() ?? "24h" });
   const ai = new AiSuggester({
     request: (body) => source()!.request(body),
     allowed: () => {
@@ -340,6 +343,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       return { allowSealed: model.sealed };
     },
     pageId: () => source()?.pageId() ?? null,
+    anchor: () => source()?.anchor() ?? null,
     // Titles of an encrypted workspace's records stay on the device; there
     // "same as" is the device's guess alone.
     candidates: (blocks) => {
@@ -358,6 +362,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // they are in.
   let base: Result = { visible: [], plan: null };
   let blocks: Block[] = [];
+  let places: Place[] = [];
   // Read once per frame; null until a frame needs them.
   let frameRecords: AiCandidate[] | null = null;
   // A day or time named again in its sentence's words opens the first
@@ -424,6 +429,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     ai.observe(frame, known, !!base.pending);
 
     placed.clear();
+    places = noteStructure(frame.blocks);
     const accepted = s.ai().on ? s.accepted.load() : [];
     const present = (quote: string) => frame.blocks.some((b) => b.text.includes(quote));
     let shownAi: AiShown[] = [];
@@ -434,6 +440,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const also: Extra[] = [];
     for (const item of s.ai().on ? ai.items(frame.blocks) : []) {
       const sug = item.suggestion;
+      // An answer from before the line had a list under it.
+      if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
       // A group holds within one answer; the same existing record holds
       // across answers.
       const ids = [sug.group, sug.same_as ? `same:${sug.same_as.id}` : null].filter((x): x is string => !!x);
@@ -516,6 +524,21 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return blocks.find((b) => pos >= b.from && pos <= b.from + b.text.length);
   }
 
+  // The day named by the lines `block` sits under.
+  function dayAbove(block: Block): ContextDay | null {
+    const place = places[blocks.indexOf(block)];
+    return place?.chain.length ? contextDay(blocks, place, source()?.anchor() ?? isoDate(new Date())) : null;
+  }
+
+  // A task's fields, due on the day the lines above name when its own
+  // words name none ("pay rent" under "next week:").
+  function taskFields(item: AiShown): Fields {
+    const f = item.suggestion.fields;
+    if (item.suggestion.kind !== "task" || f.due_on || f.scheduled_at) return f;
+    const day = dayAbove(item.block);
+    return day ? { ...f, due_on: day.date } : f;
+  }
+
   // The existing record the sentence around [from, to) is about: the
   // server's answer when there is one, else the device's guess.
   function sameFor(s: SuggestSource, block: Block, from: number, to: number, day: string | null, server: { id: string; p: number } | null): Same | null {
@@ -554,7 +577,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       made = { type: "person", id: ref.recordId, extensionId: ref.extensionId };
       link = linkOver(item, linkFor(ref, item.text));
     } else {
-      made = await s.make(sug.kind, sug.fields).catch(() => null);
+      made = await s.make(sug.kind, taskFields(item)).catch(() => null);
       if (!made) return;
       const written = made.type === "task" || made.type === "event" ? s.current(made) : null;
       if (written) s.accepted.save([...s.accepted.load(), { quote: item.text, made, written }]);
@@ -727,7 +750,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const accepted = (kind: PolicyKind) => { applied.add(item.key); src.count(kind, true); edit.refresh(); };
     if (sug.kind === "task" || sug.kind === "event") {
       const kind = sug.kind;
-      const day = (f.starts_at || f.due_on || f.scheduled_at || "").slice(0, 10) || null;
+      const tf = taskFields(item);
+      const day = (f.starts_at || tf.due_on || tf.scheduled_at || "").slice(0, 10) || null;
       frameRecords = null;
       const same = sameFor(src, item.block, item.from, item.to, day, sug.same_as ?? null);
       const blank = (field: string) => sug.blanks.includes(field);
@@ -736,7 +760,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       actions.push({ label: kind === "task" ? "Create task…" : "Create event…", run: () => showCard({
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),
-        when: kind === "event" ? (blank("starts_at") ? "" : f.starts_at || "") : blank("due_on") ? "" : f.scheduled_at || f.due_on || "",
+        when: kind === "event" ? (blank("starts_at") ? "" : f.starts_at || "") : tf.scheduled_at || tf.due_on || "",
         end: kind === "event" && !blank("ends_at") ? f.ends_at || "" : "",
         same,
         from: item.from,

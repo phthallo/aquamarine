@@ -101,7 +101,11 @@ export function richBlocks(doc: Node): Block[] {
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
     const task = parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node;
-    blocks.push({ from: pos + 1, text, task });
+    const at = doc.resolve(pos);
+    let level = 0;
+    for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
+    const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
+    blocks.push({ from: pos + 1, text, task, ...shape });
     return false;
   });
   return blocks;

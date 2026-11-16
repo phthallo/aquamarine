@@ -19,11 +19,25 @@ The app sends changed paragraphs at settle points: Enter, the end of a sentence,
 A paragraph is not sent when:
 - it was already there when the note opened;
 - its text was already answered (answers are kept on the device by the paragraph's text);
-- it is under 12 characters.
+- it is under 12 characters, or under 3 when it sits under other lines (see below);
+- it is a line ending in ":" with lines under it, which is read only as context for them.
 
 The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows.
 
 The app also sends up to 20 candidate records: open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
+
+### The lines above and the note's day
+
+A paragraph is read with the lines it sits under:
+- the headings above it, nearest last;
+- a line ending in ":" right above it, or above the list or lines it starts. A blank line ends it;
+- for a nested bullet, the bullets it is nested in.
+
+These go with the paragraph as its context, at most 300 characters, keeping the nearest lines when there are more. The model reads them but quotes only the paragraph. The same text under other lines is a different paragraph, so it is asked again.
+
+Under "next week i need to:", "pay rent" is a task due next week (its Monday), and "call the landlord friday" is due Friday of next week. The device's own date underlines follow the same rule. The line ending in ":" gets no task or event of its own while lines sit under it.
+
+Relative dates are read from the note's own day when it has one: a daily note's date title, else a `date:` in its properties. In the daily note for Tuesday 10 November, "tomorrow" is 11 November whatever day it is now. The app sends that day as `anchor_date`.
 
 In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. Turning it on asks first and names every host that receives text, for example "Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai)." The device keeps the hosts the user agreed to; when a host is added later, such as a decision model set up after the opt-in, the switch turns off and nothing is sent until the user agrees again. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
 
@@ -46,7 +60,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 ### While extended
 
-- A paragraph the server has already read today with the same provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
+- A paragraph the server has already read today with the same context, note day, provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
 - A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
 - Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
@@ -82,7 +96,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 |---|---|---|
 | AI is off | 403 "Turn on AI in Settings > AI first." | AI layer off until the note is opened again, no message |
 | No provider | 422 "Add an AI provider in Settings > AI first." | Same as 403 |
-| More than 8 paragraphs, or one over 2,000 characters | 422 | Same as 403 |
+| More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, or an `anchor_date` that is not a date | 422 | Same as 403 |
 | More than 20 candidates, or one without an id, a known kind or a title | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
 | Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |

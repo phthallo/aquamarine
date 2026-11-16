@@ -148,6 +148,29 @@ describe("AiSuggester", () => {
     await vi.waitFor(() => expect(ai.status([b])?.status ?? null).toBe(shown));
   });
 
+  it("sends the lines a paragraph sits under and the note's day, and asks again when they change", async () => {
+    const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [] as AiSuggestion[] }));
+    let anchor = "2026-11-10";
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, anchor: () => anchor });
+    const lead = block("next week i need to:");
+    const item = (text: string): Block => ({ from: lead.text.length + 1, text, level: 0 });
+    ai.observe({ blocks: [lead], caret: null, changed: false }, [], false);
+    const rent = item("- pay rent");
+    ai.observe({ blocks: [lead, rent], caret: null, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0][0]).toMatchObject({ anchor_date: "2026-11-10", paragraphs: [{ text: "- pay rent", context: "next week i need to:" }] });
+    const other = block("this week i need to:");
+    ai.observe({ blocks: [other, rent], caret: null, changed: true }, [], false);
+    void ai.send();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect(request.mock.calls[1][0].paragraphs).toEqual([expect.objectContaining({ text: "- pay rent", context: "this week i need to:" })]);
+    anchor = "2026-11-11";
+    ai.observe({ blocks: [other, rent], caret: null, changed: true }, [], false);
+    void ai.send();
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+    ai.dispose();
+  });
+
   it("sends candidates and keeps one answer's groups apart from the next", async () => {
     const candidates: AiCandidate[] = [{ id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00" }];
     const { ai, request } = setup(async () => ({ suggestions: [answer({ group: "g1" })] }), candidates);

@@ -1690,6 +1690,39 @@ fn suggestions(env: &Env) -> Outcome {
                 "the cached paragraphs reached the model: {count} requests"
             ));
         }
+        // The same text under other lines, in a dated note, is asked again,
+        // with the lines and the date in the prompt but never quoted.
+        let under = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [{ "id": "p1", "text": "Call Sam about the lease", "context": "# Flat\nnext week i need to:" }],
+                "anchor_date": "2026-11-10",
+            }),
+        )?;
+        under.status(200)?;
+        under.same("/suggestions", json!([task, person]))?;
+        let requests = requests.lock().unwrap();
+        let [_, _, labels, proposals] = requests.as_slice() else {
+            return Err(format!(
+                "a paragraph under new lines took {} requests in all",
+                requests.len()
+            ));
+        };
+        if !labels
+            .body
+            .contains("(under: # Flat / next week i need to:)")
+            || !proposals.body.contains(
+                "<context>\\n# Flat\\nnext week i need to:\\n</context>\\nCall Sam about the lease",
+            )
+            || !proposals
+                .body
+                .contains("The note is dated Tuesday 10 November 2026 (2026-11-10)")
+        {
+            return Err(format!(
+                "context prompts: {} {}",
+                labels.body, proposals.body
+            ));
+        }
         Ok(())
     })();
     stop.store(true, Ordering::Relaxed);
@@ -1727,6 +1760,18 @@ fn suggestion_refusals(env: &Env) -> Outcome {
         json!({ "paragraphs": [{ "id": "p1", "text": "x".repeat(2_001) }] }),
     )?
     .refused(422, "Paragraph is too long (maximum is 2000 characters)")?;
+    ws.post(
+        "/ai/suggestions",
+        json!({ "paragraphs": [{ "id": "p1", "text": "x", "context": "y".repeat(301) }] }),
+    )?
+    .refused(
+        422,
+        "Paragraph context is too long (maximum is 300 characters)",
+    )?;
+    let mut undated = one.clone();
+    undated["anchor_date"] = json!("next tuesday");
+    ws.post("/ai/suggestions", undated)?
+        .refused(422, "Anchor date must be a date (YYYY-MM-DD)")?;
     let many: Vec<Value> = (0..21)
         .map(|i| json!({ "id": format!("c{i}"), "kind": "task", "title": "Call Sam" }))
         .collect();

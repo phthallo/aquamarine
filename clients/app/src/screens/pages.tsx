@@ -13,6 +13,7 @@ import { fmtRelative } from "../format";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
 import { suggestSource } from "./note_suggestions";
+import { noteDay } from "../suggestions";
 import { noteOverride, saveNoteOverride, suggestionSaves } from "../suggest_setting";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
@@ -429,6 +430,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   const suggest = suggestSource(props.store, props.nav, {
     pageId: () => props.pageId,
     self: () => [props.title, ...derivedFields(props.body).aliases],
+    anchor: () => noteDay(props.title, derivedFields(props.body).date),
     open: props.onOpen
   });
   const references: ReferenceSource = {

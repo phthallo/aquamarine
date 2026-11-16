@@ -552,8 +552,13 @@ export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSug
 // Spans are [start, end) in UTF-16 code units of the paragraph text.
 export interface AiSuggestionRequest {
   page_id?: string | null;
-  // At most 8, each at most 2,000 characters.
-  paragraphs: { id: string; text: string; hash: string }[];
+  // At most 8, each at most 2,000 characters. `context` is the lines the
+  // paragraph sits under (headings, a line ending in ":", parent bullets),
+  // at most 300 characters; it is read but never quoted.
+  paragraphs: { id: string; text: string; hash: string; context?: string }[];
+  // The note's own day, YYYY-MM-DD; relative dates are read from it instead
+  // of today.
+  anchor_date?: string;
   // Matches the editor already shows; suggestions overlapping one are left out.
   // Without paragraph_id an item applies only when one paragraph is sent.
   known?: { paragraph_id?: string; span: [number, number]; kind: string; ref?: string }[];

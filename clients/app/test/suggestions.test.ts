@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { findSuggestions, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
+import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
 
 const TUESDAY = "2026-11-03";
 const KNOWN: Known = {
@@ -70,6 +70,55 @@ describe("when an underline shows", () => {
 
   it("hides a lower-case single word that names a note, and \"today\" alone", () => {
     expect(texts(tracked().update({ blocks: [{ from: 0, text: "the ada of today" }], caret: null, changed: false }))).toEqual([]);
+  });
+});
+
+describe("the lines above a paragraph", () => {
+  const source = "# Flat\nnext week i need to:\n- call the landlord friday\n  - ask about the boiler\n- pay rent\n\nfriday lunch with Ada";
+  const blocks = sourceBlocks(source);
+  const lines = (i: number) => contextText(blocks, noteStructure(blocks)[i]);
+  const days = (anchor?: string, text = source) => {
+    const tracker = new SuggestionTracker(() => vocab, { today: () => TUESDAY, ...(anchor ? { anchor: () => anchor } : {}) });
+    return tracker.update({ blocks: sourceBlocks(text), caret: null, changed: false }).visible
+      .flatMap((s) => s.refs.map((r) => (r.kind === "date" ? [s.text, r.date] : null)).filter(Boolean));
+  };
+
+  it("are its headings, the line ending in \":\" its list follows, and its parent bullets, until a blank line", () => {
+    expect(blocks.map((_, i) => lines(i))).toEqual([
+      "",
+      "Flat",
+      "Flat\nnext week i need to:",
+      "Flat\nnext week i need to:\ncall the landlord friday",
+      "Flat\nnext week i need to:",
+      "",
+      "Flat"
+    ]);
+    expect(noteStructure(blocks).map((p) => p.leadIn)).toEqual([false, true, false, false, false, false, false]);
+  });
+
+  it("keep the nearest lines when they are too long together", () => {
+    const long = sourceBlocks(`# ${"a".repeat(200)}\n${"b".repeat(150)}:\n- c`);
+    expect(contextText(long, noteStructure(long)[2])).toBe(`${"b".repeat(150)}:`);
+  });
+
+  it("put a weekday under \"next week\" in next week, and leave the lead-in line without a date of its own", () => {
+    // Tuesday 3 Nov: friday is the 6th, under "next week" the 13th.
+    expect(days()).toEqual([["friday", "2026-11-13"], ["friday", "2026-11-06"]]);
+  });
+
+  it("read relative dates from the note's own day", () => {
+    expect(days("2026-11-10", "dinner tomorrow")).toEqual([["tomorrow", "2026-11-11"]]);
+    expect(days(undefined, "dinner tomorrow")).toEqual([["tomorrow", "2026-11-04"]]);
+  });
+
+  it.each([
+    ["2026-11-10", null, "2026-11-10"],
+    ["Trip notes", "2026-12-01", "2026-12-01"],
+    ["Trip notes", "2026-12-01T09:00", "2026-12-01"],
+    ["2026-02-30", null, null],
+    ["Trip notes", "soon", null]
+  ])("a note titled %s with date %s is about %s", (title, date, day) => {
+    expect(noteDay(title, date)).toBe(day);
   });
 });
 
