@@ -63,6 +63,29 @@ export function sentenceTitle(text: string, from: number, to: number) {
   return title[0].toUpperCase() + title.slice(1);
 }
 
+const TASK_LEAD = /^(?:(?:i|we)\s+)?(?:(?:need|have|got)\s+to|must|should|remember\s+to|don'?t\s+forget\s+to|todo:?)\s+/i;
+const QUESTION = /^(?:who|what|when|where|why|how|did|do|does|is|are|was|were|can|could|will|would|shall)\b/i;
+const VERBS = new Set(("call ring phone text email mail message reply answer ask tell remind invite thank pay buy order get pick grab collect return send post ship book " +
+  "reserve schedule cancel renew sign submit file print scan fill write draft finish start prep prepare review read check fix clean tidy wash water feed walk pack " +
+  "bring take drop move sort plan update follow chase confirm visit test make cook bake install").split(" "));
+
+// How likely the sentence holding a day or time at [from, to) is a to-do:
+// an open checkbox, or an instruction ("call the landlord on friday"), more
+// so in a list or under a line ending in ":" (`leadIn`). Questions and
+// past tense ("called the landlord") stay low.
+export function taskLikelihood(text: string, from: number, to: number, { checkbox = false, list = false, leadIn = false } = {}) {
+  if (checkbox) return 0.85;
+  const [start, end] = sentenceBounds(text, from, to);
+  const sentence = text.slice(start, end).replace(MARKERS, "").trim().replace(LEADING_FILLER, "");
+  if (/\?\s*$/.test(sentence) || QUESTION.test(sentence)) return 0.1;
+  const lead = sentence.match(TASK_LEAD);
+  const first = (lead ? sentence.slice(lead[0].length) : sentence).match(/^\p{L}+/u)?.[0].toLowerCase() ?? "";
+  const imperative = !!lead || VERBS.has(first);
+  if (!imperative && /ed$/.test(first)) return 0.1;
+  if (imperative) return list || leadIn ? 0.85 : 0.75;
+  return list || leadIn ? 0.45 : 0.3;
+}
+
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);
 
 // The words of a title worth comparing.

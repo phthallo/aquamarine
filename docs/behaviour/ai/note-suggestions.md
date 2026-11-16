@@ -106,13 +106,25 @@ Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates
 
 ## Autonomy
 
-Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Suggest. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
 
 A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind on this device move the likelihood.
 
 Auto links words to a collection entry only when the server named that entry. Auto adds a new person to People only when the server's confidence is at least 0.85, and never while someone in People may be them.
 
 Auto applies only away from the paragraph being typed, and only with the fields it needs. While an edited paragraph waits for its new answer it keeps the earlier underlines that still fit its words, but Auto makes no record from them. A task or event made on Auto replaces its words with a link to it, under the same rule as Add. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record. Undo removes the record and puts the original words back in place of its link.
+
+Tasks are also made on Auto from the device's own underlines, so this works with AI off and in an encrypted workspace. A day the device finds is a task's due date, not an event, when its sentence reads as a to-do:
+- an open checkbox;
+- a sentence that starts with an instruction ("call the landlord on friday", "I need to renew the lease on friday"), more so in a list item or under a line ending in ":".
+
+A question, a sentence in the past tense ("called the landlord on friday") or other prose stays an event suggestion. The task is made only with a title and a day, in a paragraph written since the note opened, once the caret has left it, and not while text is being composed. Its title is the sentence without the day phrase; the day is the due date and a time, when given, is the scheduled time. It gets the people underlined or linked in its paragraph, as a task the AI proposes does. When the AI has a task or event over the same words, the AI's decides. When an existing task or event is more likely what the words mean, the underline offers Link instead. After Undo the same title and day are not made again in that note, and Auto makes nothing more from that paragraph while it reads the same, from the device or the AI; the underline stays.
+
+In the plan label the day of such a sentence reads "task · due Fri" rather than "event · Fri · add time".
+
+Under a line ending in ":" (or a heading) with several to-dos, such as "next week i need to:" and three list items, the kind's setting decides:
+- Auto: each item Auto would make on its own is made, due on the day the line names when the item names none. Instead of a line after each item, one line after the last of them reads "Added 3 tasks · Undo" ("Added 2 tasks and 1 event"), and its Undo removes them all and puts their words back. The grouped card is offered only for the items left over.
+- Suggest: nothing is made; each item's menu offers the grouped card ("Create 3 tasks for next week…").
 
 ## Changed after accepting
 

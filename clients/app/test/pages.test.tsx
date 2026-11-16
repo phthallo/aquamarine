@@ -7,6 +7,7 @@ import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
 import { encryptPages } from "./account_key_fixture";
 import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
+import type { Autonomy } from "../src/suggest_policy";
 import type { AiSuggestionRequest } from "../src/types";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -301,6 +302,7 @@ describe("page", () => {
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
+    saveAutonomy(store, "task", "suggest");
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
@@ -320,7 +322,9 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
-  it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
+  const LEAD_IN_LIST = "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n";
+
+  async function writeLeadInList(tasks: Autonomy) {
     const server = fakeServer({ pages: [{ id: "p1", title: "2026-11-16", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
     server.me.user.ai_enabled = true;
     const titles: Record<string, [string, string]> = { "- pay rent": ["Pay rent", ""], "- call the landlord friday": ["Call the landlord", "2026-11-27"], "- book flights": ["Book flights", ""] };
@@ -335,12 +339,36 @@ describe("page", () => {
     };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
+    saveAutonomy(store, "task", tasks);
     const screen = pageScreen(store, nav, "p1");
     document.body.append(screen.el);
     await wait(20);
     await cycleMode(screen);
     await cycleMode(screen);
-    typeSource(screen.el, "Written before today.\nnext week i need to:\n- pay rent\n- call the landlord friday\n- book flights\n");
+    typeSource(screen.el, LEAD_IN_LIST);
+    return { server, screen };
+  }
+
+  it("adds each task under one lead-in on Auto, with one Undo line for them all", async () => {
+    const { server, screen } = await writeLeadInList("auto");
+    await vi.waitFor(() => expect(server.state.tasks.map((t: { title: string; due_on: string }) => [t.title, t.due_on]).sort()).toEqual([["Book flights", "2026-11-23"], ["Call the landlord", "2026-11-27"], ["Pay rent", "2026-11-23"]]), { timeout: 6000 });
+    const line = await vi.waitFor(() => {
+      const l = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-line")];
+      expect(l.map((x) => x.textContent)).toEqual(["Added 3 tasks · Undo"]);
+      return l[0];
+    });
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).not.toContain("- pay rent\n"));
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe(LEAD_IN_LIST);
+    await wait(100);
+    expect(server.state.tasks).toHaveLength(0);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("offers the tasks under one lead-in as one card, and adds only the rows left checked", async () => {
+    const { server, screen } = await writeLeadInList("suggest");
 
     const marks = await vi.waitFor(() => {
       const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")];
@@ -371,7 +399,7 @@ describe("page", () => {
     await cycleMode(screen);
     const view = source(el);
     view.focus();
-    const text = "Call the landlord on friday. ";
+    const text = "Dinner with the landlord on friday. ";
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
     const item = await vi.waitFor(() => {
       const i = el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
@@ -380,7 +408,7 @@ describe("page", () => {
     });
     item.click();
     const card = q<HTMLElement>(document.body, ".suggest-card");
-    expect(q<HTMLInputElement>(card, ".suggest-card-title").value).toBe("Call the landlord");
+    expect(q<HTMLInputElement>(card, ".suggest-card-title").value).toBe("Dinner with the landlord");
     expect(card.querySelector("input[type=datetime-local]")).not.toBeNull();
     screen.dispose!();
   });
@@ -444,6 +472,49 @@ describe("page", () => {
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
     expect(source(screen.el).state.doc.toString()).toBe("Call Sam about the lease.\n");
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  async function writeTodo(tasks?: Autonomy) {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+    await store.refresh();
+    if (tasks) saveAutonomy(store, "task", tasks);
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    write(screen.el, "call the landlord on friday\n");
+    return { server, screen };
+  }
+
+  it("adds a task for an instruction with a day without AI, and Undo removes it and puts the words back", async () => {
+    const { server, screen } = await writeTodo();
+    const line = await vi.waitFor(() => {
+      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
+      expect(l?.textContent).toBe("Added automatically · Undo");
+      return l!;
+    });
+    const task = server.state.tasks[0] as { id: string; title: string; due_on: string };
+    expect(task.title).toBe("Call the landlord");
+    expect(new Date(`${task.due_on}T12:00`).getDay()).toBe(5);
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call the landlord](aquamarine:aquamarine/task-${task.id})\n`));
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe("call the landlord on friday\n");
+    await wait(50);
+    expect(server.state.tasks).toHaveLength(0);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("only underlines that day when tasks are set to Suggest", async () => {
+    const { server, screen } = await writeTodo("suggest");
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".source-host .suggest")].map((m) => m.textContent)).toEqual(["on friday"]));
+    expect(screen.el.querySelector(".source-host .suggest-line")).toBeNull();
+    expect(server.state.tasks).toEqual([]);
     screen.dispose!();
     localStorage.clear();
   });

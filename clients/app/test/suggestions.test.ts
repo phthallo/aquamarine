@@ -159,9 +159,25 @@ describe("the plan label", () => {
   it("names what would be done on the caret's line, and what is not known as a field to add", () => {
     expect(plan("Grace Hopper on Friday 3pm. ")).toBe("link Grace Hopper · event · Fri · 15:00");
     expect(plan("Dinner tomorrow. ")).toBe("event · tomorrow · add time");
-    expect(plan("Call at 9:30. ")).toBe("event · add day · 09:30");
+    expect(plan("Lunch at 9:30. ")).toBe("event · add day · 09:30");
     expect(plan("- [ ] buy milk", true)).toBe("task · add due date");
     expect(plan("- [ ] buy milk Friday. ", true)).toBe("task · due Fri");
     expect(plan("nothing here")).toBeNull();
+  });
+
+  it("calls a day a task's due date when the sentence reads as a to-do, and an event otherwise", () => {
+    const last = (lines: string[], list = false) => {
+      let at = 0;
+      const blocks = lines.map((text, i) => { const b = { from: at, text, ...(list && i > 0 ? { level: 0 } : {}) }; at += text.length + 1; return b; });
+      const r = tracked().update({ blocks, caret: at - 1, changed: false });
+      return r.plan && planText(r.plan);
+    };
+    expect(plan("call the landlord on friday. ")).toBe("task · due Fri");
+    expect(plan("I need to renew the lease on friday. ")).toBe("task · due Fri");
+    expect(plan("Called the landlord on friday. ")).toBe("event · Fri · add time");
+    expect(plan("Can we call the landlord on friday? ")).toBe("event · Fri · add time");
+    expect(plan("The landlord comes on friday. ")).toBe("event · Fri · add time");
+    expect(last(["before the move i need to:", "landlord on friday. "], true)).toBe("event · Fri · add time");
+    expect(last(["before the move i need to:", "pay the landlord on friday. "], true)).toBe("task · due Fri");
   });
 });

@@ -1,6 +1,7 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { fmtDayMonth, isoDate } from "./format";
+import { taskLikelihood } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
 // time phrases, found in the text of a note as it is typed. Everything here
@@ -299,6 +300,17 @@ export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: 
   return addDays(context.date, (new Date(y, m - 1, d).getDay() + 6) % 7);
 }
 
+// At or above this, a day or time is taken as a task's due date rather
+// than an event.
+export const TASK_AT = 0.5;
+
+// How likely the day or time at [from, to) in `block`, at `place`, is a
+// task's.
+export function taskAt(blocks: Block[], place: Place | undefined, block: Block, from: number, to: number) {
+  const leadIn = !!place?.chain.some((j) => blocks[j].heading == null && blocks[j].level == null);
+  return taskLikelihood(block.text, from - block.from, to - block.from, { checkbox: block.task, list: block.level != null, leadIn });
+}
+
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
 // "TODO call the bank" or "- todo: call the bank" reads as a task.
@@ -439,10 +451,10 @@ export class SuggestionTracker {
       .slice(0, MAX_VISIBLE)
       .sort((a, b) => a.from - b.from);
 
-    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
+    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(frame.blocks, places[frame.blocks.indexOf(caretBlock)], caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
   }
 
-  private plan(block: Block, here: Shown[], today: string): Plan | null {
+  private plan(blocks: Block[], place: Place | undefined, block: Block, here: Shown[], today: string): Plan | null {
     if (!block.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/, "").trim()) return null;
     const items: PlanItem[] = [];
     let dated = false;
@@ -456,7 +468,7 @@ export class SuggestionTracker {
         dated = true;
         const day = ref.date ? dayLabel(ref.date, today) : { add: "day" };
         const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
-        if (block.task) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
+        if (taskAt(blocks, place, block, s.from, s.to) >= TASK_AT) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
         else items.push({ parts: ["event · ", day, " · ", time ?? { add: "time" }], key, kind: "event" });
       }
     }
