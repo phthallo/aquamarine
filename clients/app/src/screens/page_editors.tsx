@@ -3,7 +3,7 @@ import { Portal } from "solid-js/web";
 import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
-import { schema, fromMarkdown, toMarkdown, wikiLabel, type Parsed } from "../editor/markdown_doc";
+import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
 import { active, createState, createView, markRange, runFormat, setLink, KEYS, type Format } from "../editor/rich";
 import { createSource, syncSource } from "../editor/source";
 import { refreshRichSuggestions, refreshSourceSuggestions, richSuggestions, sourceSuggestions } from "../editor/suggest";
@@ -62,9 +62,20 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       else tr.insertText(link.markdown, from, to);
       view.dispatch(tr.scrollIntoView());
     },
-    lineAt: (pos) => {
-      const parent = view!.state.doc.resolve(pos).parent;
-      return parent.textBetween(0, parent.content.size, undefined, (leaf) => (leaf.type === schema.nodes.wikilink ? wikiLabel(leaf.attrs.raw) : leaf.type === schema.nodes.reference ? leaf.attrs.label : " "));
+    unlink(markdown, text) {
+      if (!view) return;
+      let at: number | null = null;
+      let size = 0;
+      view.state.doc.descendants((node, pos) => {
+        if (at != null) return false;
+        if ((node.type === schema.nodes.wikilink || node.type === schema.nodes.reference) && node.attrs.raw === markdown) { at = pos; size = node.nodeSize; return false; }
+        if (node.isText && node.text!.includes(markdown)) { at = pos + node.text!.indexOf(markdown); size = markdown.length; }
+        return true;
+      });
+      if (at != null) view.dispatch(view.state.tr.insertText(text, at, at + size));
+    },
+    text: (from, to) => {
+      try { return view!.state.doc.textBetween(from, to, undefined, "￼"); } catch { return ""; }
     },
     caret: () => view?.state.selection.head ?? null,
     anchor: (pos) => {
@@ -165,7 +176,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     });
     view.dom.addEventListener("blur", (e) => {
       picker.close();
-      suggestions.close();
+      if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close();
       if (menuEl?.contains(e.relatedTarget as globalThis.Node)) return;
       setMenu(null);
       setLinking(null);
@@ -259,7 +270,11 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     link(from, to, link) {
       view?.dispatch({ changes: { from, to, insert: link.markdown }, scrollIntoView: true, userEvent: "input.complete" });
     },
-    lineAt: (pos) => view!.state.doc.lineAt(pos).text,
+    unlink(markdown, text) {
+      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
+      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: text } });
+    },
+    text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
     caret: () => view?.state.selection.main.head ?? null,
     anchor: (pos) => {
       const c = view!.coordsAtPos(pos);
@@ -296,7 +311,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       onCursor: (v) => picker.update(typed(v)),
       extensions: [sourceSuggestions(suggestions.hooks)]
     });
-    view.contentDOM.addEventListener("blur", () => suggestions.close());
+    view.contentDOM.addEventListener("blur", (e) => { if (!suggestions.holdsFocus(e.relatedTarget)) suggestions.close(); });
     const close = () => suggestions.close();
     document.addEventListener("scroll", close, true);
     onCleanup(() => document.removeEventListener("scroll", close, true));

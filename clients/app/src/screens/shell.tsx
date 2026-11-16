@@ -66,6 +66,8 @@ export interface Nav {
   // Opens a tab's route the way the click in progress asks: in the current
   // tab, or a new tab on a double click. Outside a click, in a new tab.
   open(path: string, extra?: Record<string, unknown>): void;
+  // Shows the AI bar.
+  ai?(): void;
 }
 
 const NAV: [string, string, Icon][] = [
@@ -136,7 +138,8 @@ export function Shell(props: { store: Store }) {
     daily: () => attempt(async () => nav.page((await s.dailyPage()).id)),
     capture: () => captureDialog(s),
     openTab: (path, extra) => ws.openTab(path, extra),
-    open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra))
+    open: (path, extra) => opener.open({ path, extra }, () => ws.openTab(path, extra)),
+    ai: () => openAi()
   };
   // Launched without a route: the saved active tab decides what opens.
   const ws = workspace(s, nav, { onTabChange, restoreTab: !location.hash });

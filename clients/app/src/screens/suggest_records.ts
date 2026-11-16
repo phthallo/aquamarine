@@ -1,0 +1,159 @@
+import type { Store } from "../store";
+import type { AiSuggestion } from "../types";
+import { hostFor, type ReferenceEntry } from "../extensions/host";
+import { coreRef } from "../links";
+
+// The records an accepted note suggestion made, read back and changed in
+// the suggestion's own field names: title, due_on, scheduled_at, starts_at,
+// ends_at, name. Dates and times are local, "YYYY-MM-DD" or
+// "YYYY-MM-DDTHH:MM", as the server sends them.
+
+export type MadeKind = "task" | "event" | "note" | "person";
+export interface Made { type: MadeKind; id: string; extensionId?: string }
+export type Fields = Record<string, string>;
+
+const PEOPLE = "people";
+
+export function peopleClaim(store: Store): ReferenceEntry | null {
+  return hostFor(store)?.references().find((c) => c.extensionId === PEOPLE) ?? null;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function localStamp(iso: string | null | undefined) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// A "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" value as a local time; a day alone
+// is at `dayStart` ("HH:MM").
+export function fromStamp(value: string, dayStart = "09:00") {
+  const [day, time = dayStart] = value.split("T");
+  const [y, m, d] = day.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  return new Date(y, m - 1, d, hh || 0, mm || 0);
+}
+
+// What `made` holds now, or null when this device does not have it.
+export function currentFields(store: Store, made: Made): Fields | null {
+  const id = store.serverId(made.id);
+  if (made.type === "task") {
+    const t = store.tasks.get(id);
+    return t ? { title: t.title, due_on: t.due_on ?? "", scheduled_at: localStamp(t.scheduled_at) } : null;
+  }
+  if (made.type === "event") {
+    const e = store.cachedEvents().find((x) => x.id === id);
+    return e && !e.locked ? { title: e.title, starts_at: localStamp(e.starts_at), ends_at: localStamp(e.ends_at) } : null;
+  }
+  return null;
+}
+
+// The fields of `next` worth changing: those that differ from what was
+// written, on a record whose field still holds what was written. A field
+// the person changed by hand is left alone.
+export function updateProposal(written: Fields, current: Fields, next: Fields): Fields | null {
+  const patch: Fields = {};
+  for (const [field, value] of Object.entries(next)) {
+    if (!(field in written) || !value || current[field] !== written[field] || value === written[field]) continue;
+    patch[field] = value;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
+export async function updateMade(store: Store, made: Made, patch: Fields) {
+  const id = store.serverId(made.id);
+  if (made.type === "task") {
+    await store.updateTask(id, {
+      ...(patch.title ? { title: patch.title } : {}),
+      ...(patch.due_on ? { due_on: patch.due_on } : {}),
+      ...(patch.scheduled_at ? { scheduled_at: fromStamp(patch.scheduled_at).toISOString() } : {})
+    });
+  } else if (made.type === "event") {
+    const e = store.cachedEvents().find((x) => x.id === id);
+    if (!e) return;
+    const attrs: { title?: string; starts_at?: string; ends_at?: string } = patch.title ? { title: patch.title } : {};
+    if (patch.starts_at) {
+      const start = fromStamp(patch.starts_at, store.pref("work_start"));
+      const length = new Date(e.ends_at).getTime() - new Date(e.starts_at).getTime();
+      attrs.starts_at = start.toISOString();
+      attrs.ends_at = new Date(start.getTime() + Math.max(length, 0)).toISOString();
+    }
+    store.updateEvent(id, attrs);
+  }
+}
+
+// Makes the record without asking, for Add and Auto, linked to the note
+// and to `refs`. Null when a field it needs is missing.
+export async function makeRecord(store: Store, kind: AiSuggestion["kind"], f: Fields, pageId: string | null, refs: string[] = []): Promise<Made | null> {
+  if (kind === "task" && f.title) {
+    const task = await store.createTask({ title: f.title, page_id: pageId, due_on: f.due_on || null, scheduled_at: f.scheduled_at ? fromStamp(f.scheduled_at).toISOString() : null, ...(refs.length ? { record_refs: refs } : {}) });
+    return { type: "task", id: task.id };
+  }
+  if (kind === "event" && f.title && f.starts_at) {
+    const start = fromStamp(f.starts_at, store.pref("work_start"));
+    const end = f.ends_at ? fromStamp(f.ends_at, store.pref("work_start")) : new Date(start.getTime() + 3600000);
+    const id = store.createEvent({ title: f.title, starts_at: start.toISOString(), ends_at: (end > start ? end : new Date(start.getTime() + 3600000)).toISOString(), record_refs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs] });
+    return { type: "event", id };
+  }
+  if (kind === "note" && f.title) return { type: "note", id: store.createPage(f.title, "").id };
+  return null;
+}
+
+// Takes back a record made by Auto.
+export async function removeMade(store: Store, made: Made) {
+  const id = store.serverId(made.id);
+  if (made.type === "task") await store.deleteTask(id);
+  else if (made.type === "event") store.deleteEvent(id);
+  else if (made.type === "note") await store.archivePage(id);
+  else {
+    const claim = peopleClaim(store);
+    if (claim) await hostFor(store)!.deleteReference(claim, made.id);
+  }
+}
+
+// A task or event made from a suggestion, kept so a later edit of its
+// words can offer to update it. `written` is what the record held when it
+// was made.
+export interface Accepted { quote: string; made: Made; written: Fields }
+
+const ACCEPTED_KEY = "aquamarine.suggest-accepted";
+// Encrypted notes' words stay out of storage; these last until reload.
+const inMemory = new Map<string, Accepted[]>();
+
+function acceptedKey(store: Store) { return `${ACCEPTED_KEY}.${store.accountId ?? ""}`; }
+
+export function loadAccepted(store: Store, pageId: string, sealed: boolean): Accepted[] {
+  if (sealed) return inMemory.get(`${store.accountId}/${pageId}`) ?? [];
+  try {
+    const all = JSON.parse(localStorage.getItem(acceptedKey(store)) ?? "{}");
+    return Array.isArray(all?.[pageId]) ? all[pageId] : [];
+  } catch {
+    return [];
+  }
+}
+
+const ACCEPTED_PER_NOTE = 50;
+
+export function saveAccepted(store: Store, pageId: string, sealed: boolean, list: Accepted[]) {
+  const kept = list.slice(-ACCEPTED_PER_NOTE);
+  if (sealed) { inMemory.set(`${store.accountId}/${pageId}`, kept); return; }
+  try {
+    const all = JSON.parse(localStorage.getItem(acceptedKey(store)) ?? "{}") ?? {};
+    if (kept.length) all[pageId] = kept;
+    else delete all[pageId];
+    localStorage.setItem(acceptedKey(store), JSON.stringify(all));
+  } catch { /* storage unavailable */ }
+}
+
+// Whether two quotes are the same sentence edited: at least half the
+// words of the longer one are in both.
+export function sameSentence(a: string, b: string) {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return false;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both / Math.max(x.size, y.size) >= 0.5;
+}

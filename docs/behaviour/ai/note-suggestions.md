@@ -2,17 +2,30 @@
 
 ## Summary
 
-While the user writes a note, the app sends the paragraphs that changed to the server, which proposes records the text describes: a task, an event, a note, a person or a link. Each proposal names the words it came from, the fields it would fill, and the fields the text does not state, which stay blank for the user to fill. Nothing is created until the user accepts a proposal, and accepting creates the record through the normal routes. The server keeps no proposals ([proposed actions](proposed-actions.md) are a separate feature of the AI bar).
+While the user writes a note, the app sends the paragraphs that changed to the server, which proposes records the text describes: a task, an event, a note, a person or a link. Each proposal names the words it came from, the fields it would fill, and the fields the text does not state, which stay blank for the user to fill. Nothing is created until the user accepts a proposal, unless the user set that kind to Auto. Accepting creates the record through the normal routes. The server keeps no proposals ([proposed actions](proposed-actions.md) are a separate feature of the AI bar).
 
 ## The simple case
 
-The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. How the editor shows and accepts these is not built yet; this document covers what the server answers.
+The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. The plan label after the paragraph reads "task · due ___". Clicking the underline opens a menu with "Create task…" and "Add to People".
 
 ## The interaction, event by event
 
 ### Starting
 
-The app sends up to 8 paragraphs, each at most 2,000 characters, with the matches it already shows. AI must be on and a provider chosen ([models and servers](models-and-servers.md)). In a workspace whose notes are encrypted, the server refuses unless the app says the user agreed to send the text to the model.
+AI must be on and a provider chosen ([models and servers](models-and-servers.md)). "Check with AI" in Settings > AI must also be on. It is per device and separate from "Suggestions while writing". It is disabled when Use AI is off.
+
+The app sends changed paragraphs at settle points: Enter, the end of a sentence, or a 4-second pause. The pause counts only when no match is still being typed at the caret. Dictation is not built, so it has no settle point.
+
+A paragraph is not sent when:
+- it was already there when the note opened;
+- its text was already answered (answers are kept on the device by the paragraph's text);
+- it is under 12 characters.
+
+The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows.
+
+The app also sends up to 20 candidate records: open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
+
+In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
 
 ### Becoming extended
 
@@ -24,18 +37,41 @@ The app sends up to 8 paragraphs, each at most 2,000 characters, with the matche
 
 - A paragraph the server has already read today with the same provider and model is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
+- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused".
+- Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
 
 ### Ending at once
 
-Ignoring a proposal changes nothing. A proposal never creates a record by itself.
+Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates a record by itself, except for a kind set to Auto (see Autonomy).
+
+## The menu on an underline
+
+- Task or event: "Create task…" or "Create event…" opens a small card under the underline, not the full sheet. It has an editable title, When (event) or Due (task), With (people matched in that paragraph, linked to the record) and Note (this note, linked). A field that is not known shows ___, which can be clicked to fill. Add creates the record directly. More… opens the full task or event sheet prefilled. Esc closes the card.
+- Title: the AI's short title when it has one. Otherwise the sentence around the day or time phrase, with the phrase and the word tying it in ("for", "on", "at") removed, list markers and a leading "so", "and" or "then" dropped, cut near 60 characters at a word. If nothing sensible is left, the title is blank, not a guess.
+- Same as an existing record: the card and menu say "Same as: <title> · <day and time>". Link writes a link to that task or event in place of the words, and is the primary action when linking is worth more than creating. "Link to <title>" also appears at the top of the menu.
+- Person: "Add to People" creates a People record and links the words. Person suggestions are hidden without the People extension.
+- Link or note: "Link to <note>" writes a [[wikilink]] to an existing note. "Create note" makes the note first and links it.
+- Every menu has "Find related", which searches notes and tasks on the device, up to 5, and says "Nothing related on this device" when none match. When AI may be used for this note, it also has an "Ask about this…" box that sends the words and the question to the AI bar.
+
+## Autonomy
+
+Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Suggest. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+
+A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind on this device move the likelihood.
+
+Auto applies only away from the paragraph being typed, and only with the fields it needs. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record.
+
+## Changed after accepting
+
+For a task or event made from an AI suggestion, the device remembers the words and what the record held. If the words are edited later and the AI proposes different fields, the underline gets a dot ("outdated"). Its menu shows "Update task" or "Update event" with each change as "field: old → new", or "Keep as is". A field the user changed by hand on the record is never overwritten. In an encrypted workspace this memory is kept only until the app reloads.
 
 ## Refusals
 
-| Situation | Answer |
-|---|---|
-| AI is off | 403 "Turn on AI in Settings > AI first." |
-| No provider | 422 "Add an AI provider in Settings > AI first." |
-| More than 8 paragraphs, or one over 2,000 characters | 422 |
-| Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." |
-| Over 30 model requests a minute | 429 |
-| The provider fails | 502 with the provider's error |
+| Situation | Answer | Editor |
+|---|---|---|
+| AI is off | 403 "Turn on AI in Settings > AI first." | AI layer off until the note is opened again, no message |
+| No provider | 422 "Add an AI provider in Settings > AI first." | Same as 403 |
+| More than 8 paragraphs, or one over 2,000 characters | 422 | Same as 403 |
+| Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
+| Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
+| The provider fails | 502 with the provider's error | Checking pauses for 30 seconds, "checking paused" |

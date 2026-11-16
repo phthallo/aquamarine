@@ -6,7 +6,8 @@ import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
 import { encryptPages } from "./account_key_fixture";
-import { saveSuggestions } from "../src/suggest_setting";
+import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
+import type { AiSuggestionRequest } from "../src/types";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends HTMLElement = HTMLInputElement>(root: Element, selector: string) => root.querySelector<T>(selector)!;
@@ -144,7 +145,7 @@ describe("page", () => {
     await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
     q<HTMLElement>(el, ".rich-host .suggest").click();
     const menu = q<HTMLElement>(document.body, ".suggest-menu");
-    expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open"]);
+    expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open", "Find related"]);
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     q<HTMLElement>(el, ".rich-host .ProseMirror").dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
@@ -158,7 +159,7 @@ describe("page", () => {
     const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
     source(el).dispatch({ selection: { anchor: 6 } });
     press("Enter", true);
-    expect(document.querySelectorAll(".suggest-menu .suggest-item")).toHaveLength(2);
+    expect(document.querySelectorAll(".suggest-menu .suggest-item")).toHaveLength(3);
     press("Enter");
     expect(source(el).state.doc.toString()).toBe("See [[Ada Lovelace]] again.\n");
     screen.dispose!();
@@ -178,25 +179,144 @@ describe("page", () => {
     saveSuggestions(store, true);
     await vi.waitFor(() => expect([...screen.el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent)).toEqual(["Bob", "on Friday 3pm"]));
 
-    const create = async (label: string, dialog: string) => {
+    const card = (label: string) => {
       [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].at(-1)!.click();
       [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === label)!.click();
-      const form = await vi.waitFor(() => {
-        const f = document.querySelector<HTMLFormElement>(`${dialog} form`);
-        expect(f).not.toBeNull();
-        return f!;
-      }, { timeout: 5000 });
-      expect(q(form, "input").value).toBe("Ask Bob about it");
-      form.requestSubmit();
+      const el = q<HTMLElement>(document.body, ".suggest-card");
+      expect(q<HTMLInputElement>(el, ".suggest-card-title").value).toBe("Ask Bob about it");
+      return el;
     };
-    await create("Create event…", ".event-editor");
-    await create("Create task…", ".task-editor");
+    const button = (el: HTMLElement, label: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    q(card("Create event…"), ".suggest-card-title").dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.querySelector(".suggest-menu")).toBeNull();
+    expect(document.querySelector(".event-editor")).toBeNull();
+
+    button(card("Create event…"), "Add").click();
+    button(card("Create task…"), "More…").click();
+    const form = await vi.waitFor(() => {
+      const f = document.querySelector<HTMLFormElement>(".task-editor form");
+      expect(f).not.toBeNull();
+      return f!;
+    }, { timeout: 5000 });
+    expect(q(form, "input").value).toBe("Ask Bob about it");
+    form.requestSubmit();
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
     await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));
     expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toEqual([]);
 
     saveSuggestions(store, false);
     await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("asks the AI about changed paragraphs only, and links words it says are the same as an existing task", async () => {
+    const server = fakeServer({
+      pages: [{ id: "p1", title: "Trip", body: "Written before today.\n", updated_at: "2026-11-01T10:00:00Z" }],
+      tasks: [{ id: "t9", title: "Weekly review", status: "inbox", position: 1, tags: [] }]
+    });
+    server.me.user.ai_enabled = true;
+    const asked: AiSuggestionRequest[] = [];
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      asked.push(body);
+      const p = body.paragraphs[0];
+      const at = p.text.indexOf("weekly review");
+      const suggestion = { paragraph_id: p.id, span: [at, at + 13], kind: "task", fields: { title: "Weekly review" }, blanks: [], confidence: 0.8, label: "Task · Weekly review", same_as: { id: "t9", p: 0.85 } };
+      return new Response(JSON.stringify({ suggestions: at < 0 ? [] : [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, "Written before today.\nPrep slides for the weekly review.\n");
+
+    const mark = await vi.waitFor(() => {
+      const m = screen.el.querySelector<HTMLElement>(".source-host .suggest-ai");
+      expect(m).not.toBeNull();
+      return m!;
+    });
+    expect(mark.textContent).toBe("weekly review");
+    expect(asked.map((r) => r.paragraphs.map((p) => p.text))).toEqual([["Prep slides for the weekly review."]]);
+    expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
+
+    mark.click();
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")];
+    expect(items().map((b) => b.textContent).slice(0, 2)).toEqual(["Link to Weekly review", "Create task…"]);
+    items()[1].click();
+    const card = q<HTMLElement>(document.body, ".suggest-card");
+    expect(q<HTMLElement>(card, ".suggest-same").textContent).toBe("Same as: Weekly review");
+    const link = [...card.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Link")!;
+    expect(link.classList.contains("primary")).toBe(true);
+    link.click();
+    expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [Weekly review](aquamarine:aquamarine/task-t9).\n");
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  // Auto only applies away from the paragraph being written, so the caret
+  // ends on the empty line after it.
+  const write = (el: Element, text: string) => {
+    const view = source(el);
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+  };
+
+  async function autoTask() {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const asked: string[] = [];
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      asked.push(...body.paragraphs.map((p) => p.text));
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.length - 1], kind: "task", fields: { title: p.text.slice(0, -1) }, blanks: [], confidence: 0.97, label: "Task" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    write(screen.el, "Call Sam about the lease.\n");
+    const line = await vi.waitFor(() => {
+      const l = screen.el.querySelector<HTMLElement>(".source-host .suggest-line");
+      expect(l?.textContent).toContain("Added automatically");
+      return l!;
+    });
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call Sam about the lease"]);
+    return { server, screen, line, asked };
+  }
+
+  it("adds a task on Auto once, and an edited sentence offers to update it instead of adding a second", async () => {
+    const { server, screen, asked } = await autoTask();
+    write(screen.el, "Call Sam about the new lease.\n");
+    await vi.waitFor(() => expect(asked).toContain("Call Sam about the new lease."), { timeout: 6000 });
+    const mark = await vi.waitFor(() => {
+      const m = screen.el.querySelector<HTMLElement>(".source-host .suggest-outdated");
+      expect(m).not.toBeNull();
+      return m!;
+    });
+    mark.click();
+    expect([...document.querySelectorAll(".suggest-menu .suggest-item")].map((b) => b.textContent)[0]).toBe("Update task");
+    expect(server.state.tasks).toHaveLength(1);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("removes a task added on Auto when Undo is pressed", async () => {
+    const { server, screen, line } = await autoTask();
+    q<HTMLButtonElement>(line, ".suggest-line-action").click();
+    await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
     screen.dispose!();
     localStorage.clear();
   });

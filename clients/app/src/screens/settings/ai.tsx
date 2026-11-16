@@ -7,7 +7,8 @@ import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
-import { notesSealed, saveSuggestions, suggestionsOn } from "../../suggest_setting";
+import { notesSealed, saveAiSuggestions, saveAutonomy, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn } from "../../suggest_setting";
+import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
   ready: "Ready",
@@ -41,6 +42,8 @@ export function AiSettingsPanel(props: { store: Store }) {
             <input type="checkbox" role="switch" aria-label="Use AI" checked={s().ai_enabled} onChange={(e) => toggle(e.currentTarget.checked)} />
           </Row>
           <WritingSuggestions store={props.store} />
+          <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} />
+          <SuggestionKinds store={props.store} />
           <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
             <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
           </Row>
@@ -70,6 +73,54 @@ function WritingSuggestions(props: { store: Store }) {
   return (
     <Row label="Suggestions while writing" hint={`Underlines names and dates as you write, to link them or make an event or task. Set per device.${sealed() ? " Off by default for encrypted notes." : ""}`}>
       <input type="checkbox" role="switch" aria-label="Suggestions while writing" checked={on()} onChange={(e) => toggle(e.currentTarget.checked)} />
+    </Row>
+  );
+}
+
+// Changed paragraphs sent to the model for tasks, events, notes, people and
+// links. Encrypted notes need this turned on apart from the switch above.
+function AiWritingSuggestions(props: { store: Store; enabled: boolean }) {
+  const [on, setOn] = createSignal(false);
+  const [sealed, setSealed] = createSignal(false);
+  let chosen = false;
+  void notesSealed(props.store).then((value) => {
+    setSealed(value);
+    if (!chosen) setOn(savedAiSuggestions(props.store) ? savedAiSuggestions(props.store) === "on" : !value);
+  });
+  function toggle(next: boolean) {
+    chosen = true;
+    saveAiSuggestions(props.store, next);
+    setOn(next);
+  }
+  return (
+    <Row label="Check with AI" hint={sealed() ? "Notes here are encrypted. When on, paragraphs you change are sent to your model to suggest records." : "Sends paragraphs you change to your model to suggest tasks, events, notes, people and links. Set per device."}>
+      <input type="checkbox" role="switch" aria-label="Check with AI" disabled={!props.enabled} checked={props.enabled && on()} onChange={(e) => toggle(e.currentTarget.checked)} />
+    </Row>
+  );
+}
+
+const KIND_LABEL: Record<PolicyKind, string> = { link: "Links", task: "Tasks", event: "Events", note: "Notes", person: "People" };
+
+function SuggestionKinds(props: { store: Store }) {
+  const [autonomy, setAutonomy] = createSignal(savedAutonomy(props.store));
+  function choose(kind: PolicyKind, value: Autonomy) {
+    saveAutonomy(props.store, kind, value);
+    setAutonomy(savedAutonomy(props.store));
+  }
+  return (
+    <Row label="Suggestions" hint="Shown when how likely you are to want one outweighs the interruption; Auto applies it when that also outweighs undoing it. Learns from what you accept and skip on this device." block>
+      <div class="suggest-kinds">
+        <For each={POLICY_KINDS}>{(kind) => (
+          <label class="suggest-kind">
+            <span>{KIND_LABEL[kind]}</span>
+            <select aria-label={`${KIND_LABEL[kind]} suggestions`} value={autonomy()[kind]} onChange={(e) => choose(kind, e.currentTarget.value as Autonomy)}>
+              <option value="off">Off</option>
+              <option value="suggest">Suggest</option>
+              <option value="auto">Auto</option>
+            </select>
+          </label>
+        )}</For>
+      </div>
     </Row>
   );
 }

@@ -1,5 +1,5 @@
 import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Underline } from "lucide-solid";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -13,6 +13,8 @@ import { fmtRelative } from "../format";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
 import { suggestSource } from "./note_suggestions";
+import { noteOverride, saveNoteOverride, suggestionSaves } from "../suggest_setting";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -72,7 +74,7 @@ export function pagesScreen(store: Store, nav: Nav): Screen {
   return mountScreen(() => <Pages store={store} nav={nav} />);
 }
 
-type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine">;
+type PageNav = Pick<Nav, "page" | "newPage" | "replace" | "go" | "newTask" | "routine" | "task" | "ai">;
 
 const MODES = ["read", "edit", "source"] as const;
 type Mode = (typeof MODES)[number];
@@ -345,6 +347,7 @@ function PageEditor(props: PageViewProps) {
               <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} /></Show>
             </span>
           )}
         </Show>
@@ -395,10 +398,31 @@ function PageEditor(props: PageViewProps) {
   );
 }
 
+// The note's … menu: how suggestions while writing behave in this note,
+// over the per-kind choices in Settings.
+function NoteMenu(props: { store: Store; pageId: string }) {
+  const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuGroup>
+          <DropdownMenuGroupLabel>Suggestions in this note</DropdownMenuGroupLabel>
+          <DropdownMenuRadioGroup value={value()} onChange={(v: string) => saveNoteOverride(props.store, props.pageId, v === "suggest" || v === "off" ? v : null)}>
+            <DropdownMenuRadioItem value="default">As in Settings</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="suggest">Suggest only, never automatic</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place
 // shows in the other.
-function Editor(props: { store: Store; nav: Pick<Nav, "go">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
+function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; title: string; pageId: string | null; source: boolean; body: string; onBody: (body: string) => void; onOpen: (link: { wiki?: string; href?: string; text?: string }) => void; ref: (focus: () => void) => void; suggestRef: (openAtCaret: () => void) => void }) {
   const store = useStore(props.store);
   const linkTarget = createMemo(() => store().linkResolver());
   const host = hostFor(props.store);

@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
-import { MASK, planText, sourceBlocks, type Block, type Plan, type Result, type SuggestionTracker } from "../suggestions";
+import { MASK, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -15,10 +15,15 @@ export interface SuggestHooks {
   on: () => boolean;
   focused: () => boolean;
   composing: () => boolean;
+  // Adds what the tracker does not find (the AI's proposals, status lines)
+  // to its result.
+  layer?: (frame: Frame, result: Result) => Result;
   // The suggestions now shown, for the menu to find the one clicked.
   onResult: (result: Result) => void;
   // An underline was clicked; `key` is the suggestion's.
   onPick: (key: string, anchor: DOMRect) => void;
+  // A line's button was clicked.
+  onLine?: (key: string) => void;
 }
 
 const EMPTY: Result = { visible: [], plan: null };
@@ -41,12 +46,46 @@ function planElement(plan: Plan) {
   return el;
 }
 
+function lineElement(line: Line, hooks: SuggestHooks) {
+  const el = document.createElement("span");
+  el.className = "suggest-line";
+  el.contentEditable = "false";
+  el.dataset.line = line.key;
+  el.append(line.text);
+  if (line.action) {
+    el.append(" · ");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "suggest-line-action";
+    button.textContent = line.action;
+    button.addEventListener("mousedown", (e) => e.preventDefault());
+    button.addEventListener("click", (e) => { e.preventDefault(); hooks.onLine?.(line.key); });
+    el.append(button);
+  } else {
+    el.setAttribute("role", "status");
+  }
+  return el;
+}
+
+const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""}`;
+
 function picked(event: Event, hooks: SuggestHooks) {
   const e = event as MouseEvent;
   if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  const el = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".suggest[data-suggest]");
-  if (el) hooks.onPick(el.dataset.suggest!, el.getBoundingClientRect());
+  const target = e.target as HTMLElement | null;
+  const local = target?.closest?.<HTMLElement>(".suggest[data-suggest]");
+  if (local) { hooks.onPick(local.dataset.suggest!, local.getBoundingClientRect()); return; }
+  const extra = target?.closest?.<HTMLElement>("[data-suggest-extra]");
+  if (extra) hooks.onPick(extra.dataset.suggestExtra!, extra.getBoundingClientRect());
 }
+
+// The tracker's frame, with the layer's additions.
+function resultFor(hooks: SuggestHooks, frame: Frame) {
+  const result = hooks.tracker.update(frame);
+  return hooks.layer ? hooks.layer(frame, result) : result;
+}
+
+const extraClass = (x: Extra) => (x.style === "ai" ? "suggest-ai" : "suggest-outdated");
 
 // The text blocks of a rich document, without code blocks. Linked and code
 // text and inline nodes (wikilinks, references, breaks) are masked.
@@ -72,10 +111,13 @@ export const richSuggestKey = new PluginKey<RichDecorations>("suggest");
 function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean) {
   if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.empty; }
   const sel = state.selection;
-  const result = hooks.tracker.update({ blocks: richBlocks(state.doc), caret: hooks.focused() ? sel.head : null, changed });
-  hooks.onResult(result);  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key }));
+  const result = resultFor(hooks, { blocks: richBlocks(state.doc), caret: hooks.focused() ? sel.head : null, changed });
+  hooks.onResult(result);
+  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key }));
+  for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key }));
   const plan = result.plan;
   if (plan) decos.push(RichDecoration.widget(plan.at, () => planElement(plan), { side: 1, key: `plan ${planText(plan)}`, ignoreSelection: true }));
+  for (const line of result.lines ?? []) decos.push(RichDecoration.widget(line.at, () => lineElement(line, hooks), { side: 2, key: `line ${lineId(line)}`, ignoreSelection: true, stopEvent: () => true }));
   return RichDecorations.create(state.doc, decos);
 }
 
@@ -114,6 +156,13 @@ class PlanWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+class LineWidget extends WidgetType {
+  constructor(readonly line: Line, readonly hooks: SuggestHooks) { super(); }
+  eq(other: LineWidget) { return lineId(other.line) === lineId(this.line); }
+  toDOM() { return lineElement(this.line, this.hooks); }
+  ignoreEvent() { return true; }
+}
+
 const refreshSource = StateEffect.define<null>();
 
 export function refreshSourceSuggestions(view: EditorView) {
@@ -124,10 +173,12 @@ export function refreshSourceSuggestions(view: EditorView) {
 export function sourceSuggestions(hooks: SuggestHooks) {
   const compute = (doc: string, head: number, changed: boolean): DecorationSet => {
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.none; }
-    const result = hooks.tracker.update({ blocks: sourceBlocks(doc), caret: hooks.focused() ? head : null, changed });
+    const result = resultFor(hooks, { blocks: sourceBlocks(doc), caret: hooks.focused() ? head : null, changed });
     hooks.onResult(result);
     const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key } }).range(s.from, s.to));
+    for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key } }).range(x.from, x.to));
     if (result.plan) ranges.push(Decoration.widget({ widget: new PlanWidget(result.plan), side: 1 }).range(result.plan.at));
+    for (const line of result.lines ?? []) ranges.push(Decoration.widget({ widget: new LineWidget(line, hooks), side: 2 }).range(line.at));
     return Decoration.set(ranges, true);
   };
   const field = StateField.define<DecorationSet>({
