@@ -3,8 +3,9 @@ import { isoDate } from "./format";
 
 // Day and time phrases in a line of text, read with the date and time rules
 // of the server's capture parser (crates/aquamarine-server/src/routes/captures.rs)
-// so a note and quick capture agree on what "Friday" means. Parsed on the
-// device: note text is never sent to find them.
+// so a note and quick capture agree on what "Friday" means, plus the
+// shorthand people write in notes ("fri", "tmrw", "3p", "2-4pm", "11/20").
+// Parsed on the device: note text is never sent to find them.
 
 export interface DatePhrase {
   from: number;
@@ -13,26 +14,77 @@ export interface DatePhrase {
   date: string | null;
   // HH:MM in 24 hours, or null when the phrase names only a day.
   time: string | null;
+  // The end of a time range ("2-4pm"), HH:MM.
+  end?: string | null;
   // The rule that named the day, which decides how sure a match is.
   day: "relative" | "today" | "weekday" | "week" | "iso" | "month_day" | null;
 }
 
-const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const DAY_NAMES = WEEKDAYS.join("|");
+// How a numeric date like 11/20 is read: the user's date format when it
+// names an order, else only when one part is over 12.
+export type DateOrder = "mdy" | "dmy" | null;
 
-// The capture parser's order; an earlier rule claims its text first.
-const RULES: { pattern: RegExp; read: (m: RegExpExecArray, today: string) => Omit<DatePhrase, "from" | "to"> | null }[] = [
+export function dateOrder(format: string | null | undefined): DateOrder {
+  if (format === "mdy" || format === "month_day") return "mdy";
+  if (format === "dmy" || format === "day_month") return "dmy";
+  return null;
+}
+
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+// Short forms of each day. "mon", "wed", "sat" and "sun" are also words, so
+// they count only after "on", "next", "this", "by" or "due".
+const SHORT: Record<string, string> = { tue: "tuesday", tues: "tuesday", weds: "wednesday", thu: "thursday", thur: "thursday", thurs: "thursday", fri: "friday" };
+const WORDLIKE: Record<string, string> = { mon: "monday", wed: "wednesday", sat: "saturday", sun: "sunday" };
+const DAY_NAMES = [...WEEKDAYS, ...Object.keys(SHORT)].join("|");
+const PART_OF_DAY = "(?:[\\t ]+(?:am|pm|morning|afternoon|evening|night))?";
+
+type Read = Omit<DatePhrase, "from" | "to"> | null;
+type Rule = { pattern: RegExp; read: (m: RegExpExecArray, today: string, order: DateOrder) => Read };
+
+const hourOf = (h: string, meridiem: string | undefined) => {
+  const hour = Number(h);
+  if (!meridiem) return hour;
+  if (hour < 1 || hour > 12) return NaN;
+  return (hour % 12) + (meridiem[0].toLowerCase() === "p" ? 12 : 0);
+};
+
+// An earlier rule claims its text first; the capture parser's rules keep
+// their order.
+const RULES: Rule[] = [
   {
-    pattern: /\b(?:at[\t ]+)?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm)\b/gi,
+    pattern: /\b(\d{4})-(\d{2})-(\d{2})\b/g,
     read: (m) => {
-      const hour = Number(m[1]);
-      const minute = m[2] ? Number(m[2]) : 0;
-      if (hour < 1 || hour > 12 || minute > 59) return null;
-      return { date: null, time: clock((hour % 12) + (m[3].toLowerCase() === "pm" ? 12 : 0), minute), day: null };
+      const date = realDate(Number(m[1]), Number(m[2]), Number(m[3]));
+      return date ? { date, time: null, day: "iso" } : null;
     }
   },
   {
-    pattern: /\bat[\t ]+(\d{1,2}):(\d{2})\b/gi,
+    // "2-4pm", "9–10:30", "11am-1pm". Without am/pm or minutes it may be
+    // anything ("pages 2-4"), so one of them must be there.
+    pattern: /\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?[-–][\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b/gi,
+    read: (m) => {
+      if (!m[3] && !m[6] && !m[2] && !m[5]) return null;
+      const endHour = hourOf(m[4], m[6]);
+      // "2-4pm": the start takes the end's am or pm, unless that puts it after the end ("11-1pm").
+      let startHour = hourOf(m[1], m[3] ?? m[6]);
+      if (!m[3] && m[6] && startHour > endHour) startHour = hourOf(m[1], m[6].toLowerCase().startsWith("p") ? "am" : "pm");
+      const [sm, em] = [Number(m[2] ?? 0), Number(m[5] ?? 0)];
+      if (!(startHour <= 23 && endHour <= 23 && sm <= 59 && em <= 59)) return null;
+      return { date: null, time: clock(startHour, sm), end: clock(endHour, em), day: null };
+    }
+  },
+  {
+    // "5pm", "3p", "9:30a", "at 5pm", "@ 5pm". A bare "a" needs minutes ("flat 3a").
+    pattern: /(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|p|a)\b/gi,
+    read: (m) => {
+      if (m[3].toLowerCase() === "a" && !m[2]) return null;
+      const hour = hourOf(m[1], m[3]);
+      const minute = m[2] ? Number(m[2]) : 0;
+      return hour >= 0 && hour <= 23 && minute <= 59 ? { date: null, time: clock(hour, minute), day: null } : null;
+    }
+  },
+  {
+    pattern: /(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2}):(\d{2})\b/gi,
     read: (m) => {
       const hour = Number(m[1]);
       const minute = Number(m[2]);
@@ -40,23 +92,43 @@ const RULES: { pattern: RegExp; read: (m: RegExpExecArray, today: string) => Omi
     }
   },
   {
-    pattern: /\b(\d{4})-(\d{2})-(\d{2})\b/g,
+    // "@ 5": 1 to 7 is afternoon or evening, 8 to 11 morning, as people
+    // mean it in a plan.
+    pattern: /@[\t ]*(\d{1,2})\b(?![:.]\d)/g,
     read: (m) => {
-      const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-      const date = new Date(y, mo - 1, d);
-      return date.getFullYear() === y && date.getMonth() === mo - 1 && date.getDate() === d ? { date: isoDate(date), time: null, day: "iso" } : null;
+      const hour = Number(m[1]);
+      if (hour < 1 || hour > 23) return null;
+      return { date: null, time: clock(hour <= 7 ? hour + 12 : hour, 0), day: null };
     }
   },
   {
-    pattern: /\b(today|tomorrow|tmr|tmrw)\b/gi,
-    read: (m, today) => (m[1].toLowerCase() === "today" ? { date: today, time: null, day: "today" } : { date: addDays(today, 1), time: null, day: "relative" })
+    pattern: /\b(?:at[\t ]+)?(noon|midday|midnight)\b/gi,
+    read: (m) => ({ date: null, time: m[1].toLowerCase() === "midnight" ? "00:00" : "12:00", day: null })
   },
   {
-    pattern: new RegExp(`\\b(?:on[\\t ]+|next[\\t ]+)?(${DAY_NAMES})\\b`, "gi"),
-    read: (m, today) => ({ date: nextWeekday(today, m[1].toLowerCase()), time: null, day: "weekday" })
+    pattern: /\b(today|tdy|tomorrow|tmr|tmrw)\b/gi,
+    read: (m, today) => (/^t(oday|dy)$/i.test(m[1]) ? { date: today, time: null, day: "today" } : { date: addDays(today, 1), time: null, day: "relative" })
   },
   {
-    pattern: /\bnext week\b/gi,
+    pattern: /\b(?:by[\t ]+)?(eod|eow|eom|end of (?:the )?(?:day|week|month))\b/gi,
+    read: (m, today) => {
+      const what = m[1].toLowerCase();
+      if (what === "eod" || what.endsWith("day")) return { date: today, time: null, day: "today" };
+      if (what === "eow" || what.endsWith("week")) return { date: weekdayFrom(today, "friday", true), time: null, day: "relative" };
+      const [y, mo] = today.split("-").map(Number);
+      return { date: isoDate(new Date(y, mo, 0)), time: null, day: "relative" };
+    }
+  },
+  {
+    pattern: new RegExp(`\\b(?:on[\\t ]+|next[\\t ]+)?(${DAY_NAMES})\\b${PART_OF_DAY}`, "gi"),
+    read: (m, today) => ({ date: weekdayFrom(today, dayName(m[1])), time: null, day: "weekday" })
+  },
+  {
+    pattern: new RegExp(`\\b(?:on|next|this|by|due)[\\t ]+(${Object.keys(WORDLIKE).join("|")})\\b${PART_OF_DAY}`, "gi"),
+    read: (m, today) => ({ date: weekdayFrom(today, dayName(m[1])), time: null, day: "weekday" })
+  },
+  {
+    pattern: /\bnext[\t ]+(?:week|wk)\b/gi,
     read: (_m, today) => {
       const [y, mo, d] = today.split("-").map(Number);
       const fromMonday = (new Date(y, mo - 1, d).getDay() + 6) % 7;
@@ -64,7 +136,35 @@ const RULES: { pattern: RegExp; read: (m: RegExpExecArray, today: string) => Omi
     }
   },
   {
-    pattern: /\b(?:by|due)[\t ]+(\d{1,2})(?:st|nd|rd|th)?\b/gi,
+    pattern: /\bin[\t ]+(\d{1,2}|a|an|one|two|three|four|five|six|seven)[\t ]+(days?|wks?|weeks?)\b/gi,
+    read: (m, today) => {
+      const words = ["a", "one", "two", "three", "four", "five", "six", "seven"];
+      const n = /\d/.test(m[1]) ? Number(m[1]) : m[1].toLowerCase() === "an" ? 1 : Math.max(1, words.indexOf(m[1].toLowerCase()));
+      return { date: addDays(today, m[2].toLowerCase().startsWith("d") ? n : n * 7), time: null, day: "relative" };
+    }
+  },
+  {
+    // 11/20, 20/11/2026. The year, when left out, is the next time that day comes.
+    pattern: /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b(?!\/)/g,
+    read: (m, today, order) => {
+      const [a, b] = [Number(m[1]), Number(m[2])];
+      // "1/2 cup", "3/4 done".
+      if (!m[3] && a < b && a <= 3 && b <= 8) return null;
+      const mdy = order ? order === "mdy" : a <= 12 && b > 12 ? true : b <= 12 && a > 12 ? false : null;
+      if (mdy == null) return null;
+      const [month, day] = mdy ? [a, b] : [b, a];
+      const [ty] = today.split("-").map(Number);
+      if (m[3]) {
+        const date = realDate(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), month, day);
+        return date ? { date, time: null, day: "iso" } : null;
+      }
+      const date = realDate(ty, month, day);
+      if (!date) return null;
+      return { date: date < today ? realDate(ty + 1, month, day) : date, time: null, day: "iso" };
+    }
+  },
+  {
+    pattern: /\b(?:by|due)[\t ]+(\d{1,2})(?:st|nd|rd|th)?\b(?!\/)/gi,
     read: (m, today) => {
       const day = Number(m[1]);
       return day >= 1 && day <= 31 ? { date: dayOfMonth(today, day), time: null, day: "month_day" } : null;
@@ -76,11 +176,23 @@ function clock(hour: number, minute: number) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-// The next such weekday after today, a week on when it is today.
-function nextWeekday(today: string, name: string) {
+function realDate(y: number, m: number, d: number) {
+  const date = new Date(y, m - 1, d);
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? isoDate(date) : null;
+}
+
+function dayName(word: string) {
+  const w = word.toLowerCase();
+  return SHORT[w] ?? WORDLIKE[w] ?? w;
+}
+
+// The next such weekday after today, a week on when it is today, or today
+// itself when `orToday`.
+function weekdayFrom(today: string, name: string, orToday = false) {
   const [y, m, d] = today.split("-").map(Number);
   const fromMonday = (new Date(y, m - 1, d).getDay() + 6) % 7;
-  return addDays(today, (WEEKDAYS.indexOf(name) - fromMonday + 7) % 7 || 7);
+  const ahead = (WEEKDAYS.indexOf(name) - fromMonday + 7) % 7;
+  return addDays(today, ahead || (orToday ? 0 : 7));
 }
 
 // That day of this month (at most the 28th), or of next month once it has passed.
@@ -92,11 +204,11 @@ function dayOfMonth(today: string, day: number) {
 
 // Text that may sit between a day and a time of one phrase: "Friday 3pm",
 // "tomorrow at 15:00", "3pm on Friday", "Friday, 3pm".
-const JOIN = /^[\t ]*(?:,[\t ]*)?(?:at[\t ]+|on[\t ]+)?$/i;
+const JOIN = /^[\t ]*(?:,[\t ]*)?(?:at[\t ]+|on[\t ]+|@[\t ]*)?$/i;
 
 // The phrases in `text`, in order, a day and a time next to each other
 // read as one. `today` is YYYY-MM-DD.
-export function datePhrases(text: string, today = isoDate(new Date())): DatePhrase[] {
+export function datePhrases(text: string, today = isoDate(new Date()), order: DateOrder = null): DatePhrase[] {
   const found: DatePhrase[] = [];
   for (const rule of RULES) {
     rule.pattern.lastIndex = 0;
@@ -104,7 +216,7 @@ export function datePhrases(text: string, today = isoDate(new Date())): DatePhra
       const from = m.index;
       const to = from + m[0].length;
       if (found.some((f) => from < f.to && to > f.from)) continue;
-      const read = rule.read(m, today);
+      const read = rule.read(m, today, order);
       if (read) found.push({ from, to, ...read });
     }
   }
@@ -113,7 +225,7 @@ export function datePhrases(text: string, today = isoDate(new Date())): DatePhra
   for (const phrase of found) {
     const last = joined[joined.length - 1];
     if (last && JOIN.test(text.slice(last.to, phrase.from)) && (last.date == null) !== (phrase.date == null) && (last.time == null) !== (phrase.time == null)) {
-      joined[joined.length - 1] = { from: last.from, to: phrase.to, date: last.date ?? phrase.date, time: last.time ?? phrase.time, day: last.day ?? phrase.day };
+      joined[joined.length - 1] = { from: last.from, to: phrase.to, date: last.date ?? phrase.date, time: last.time ?? phrase.time, end: last.end ?? phrase.end ?? null, day: last.day ?? phrase.day };
     } else {
       joined.push(phrase);
     }

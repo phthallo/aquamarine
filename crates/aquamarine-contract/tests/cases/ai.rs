@@ -1691,7 +1691,10 @@ fn suggestions(env: &Env) -> Outcome {
             ));
         }
         // The same text under other lines, in a dated note, is asked again,
-        // with the lines and the date in the prompt but never quoted.
+        // with the lines, the date and the user's date order in the prompt
+        // but never quoted.
+        ws.patch("/me", json!({ "preferences": { "date_format": "mdy" } }))?
+            .status(200)?;
         let under = ws.post(
             "/ai/suggestions",
             json!({
@@ -1717,6 +1720,9 @@ fn suggestions(env: &Env) -> Outcome {
             || !proposals
                 .body
                 .contains("The note is dated Tuesday 10 November 2026 (2026-11-10)")
+            || !proposals
+                .body
+                .contains("The user writes numeric dates as month/day")
         {
             return Err(format!(
                 "context prompts: {} {}",

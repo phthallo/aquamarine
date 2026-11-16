@@ -1,5 +1,5 @@
 import { addDays } from "./calendar";
-import { datePhrases, type DatePhrase } from "./date_phrases";
+import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { fmtDayMonth, isoDate } from "./format";
 
 // Suggestions while writing: names of notes, people and tags, and day and
@@ -12,7 +12,7 @@ export type SuggestionRef =
   // link saves, as the reference picker writes them.
   | { kind: "person"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string }
   | { kind: "tag"; name: string }
-  | { kind: "date"; date: string | null; time: string | null };
+  | { kind: "date"; date: string | null; time: string | null; end?: string };
 
 export type SuggestionKind = SuggestionRef["kind"];
 
@@ -138,7 +138,7 @@ function dateConfidence(p: DatePhrase) {
 
 // The matches in one line or block of text, in order. `text` may already
 // hold MASK characters where the editor knows not to look.
-export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null): Suggestion[] {
+export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null, order: DateOrder = null): Suggestion[] {
   const masked = maskText(text);
   const found: Suggestion[] = [];
   WORD.lastIndex = 0;
@@ -157,9 +157,9 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
       break;
     }
   }
-  for (const p of datePhrases(masked, today)) {
+  for (const p of datePhrases(masked, today, order)) {
     if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
-    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time }], confidence: dateConfidence(p) });
+    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}) }], confidence: dateConfidence(p) });
   }
   return found.sort((a, b) => a.from - b.from);
 }
@@ -340,8 +340,8 @@ export class SuggestionTracker {
   private tracked = new Map<string, { seen: number; shown: boolean }>();
 
   // `anchor` is the day relative dates are read from: the note's own date
-  // when it has one.
-  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; anchor?: () => string | null; timeFormat?: () => string } = {}) {}
+  // when it has one. `dateOrder` reads numeric dates like 11/20.
+  constructor(private vocab: () => Vocabulary, private clock: { today?: () => string; anchor?: () => string | null; timeFormat?: () => string; dateOrder?: () => DateOrder } = {}) {}
 
   reset() { this.tracked.clear(); }
 
@@ -360,7 +360,7 @@ export class SuggestionTracker {
       const here = block === caretBlock;
       const offset = here ? caret! - block.from : -1;
       const place = places[i];
-      for (const s of findSuggestions(block.text, vocab, anchor, place.chain.length ? contextDay(frame.blocks, place, anchor) : null)) {
+      for (const s of findSuggestions(block.text, vocab, anchor, place.chain.length ? contextDay(frame.blocks, place, anchor) : null, this.clock.dateOrder?.() ?? null)) {
         // A line with a list under it names the day for the list; it is
         // not a plan of its own.
         if (place.leadIn && s.kind === "date") continue;

@@ -39,6 +39,14 @@ Under "next week i need to:", "pay rent" is a task due next week (its Monday), a
 
 Relative dates are read from the note's own day when it has one: a daily note's date title, else a `date:` in its properties. In the daily note for Tuesday 10 November, "tomorrow" is 11 November whatever day it is now. The app sends that day as `anchor_date`.
 
+### Shorthand dates and times
+
+The device's underlines and the server both read the shorthand of notes:
+- days: "tmrw", "tmr", "tdy", "fri", "tue", "tues", "weds", "thu", "thurs", "next wk", "eod" (today), "eow" (Friday this week), "eom" and "end of month" (the month's last day), "in 2 days", "in 3 wks". "mon", "wed", "sat" and "sun" are also words, so the device reads them only after "on", "next", "this", "by" or "due". "tom" is often a name, so only the server reads it, when the model names it as the date;
+- times: "3p", "3pm", "3:30p", "15:00", "@ 5" (1 to 7 is afternoon or evening: "@ 5" is 17:00), "noon", "midnight". "fri am" and "fri pm" name the day only;
+- ranges: "2-4pm" and "9–10:30" give an event its start and end. Without am, pm or minutes ("pages 2-4") it is not a time;
+- numeric dates: "11/20" is read in the order of the date format chosen in Settings. Without a chosen format only a date that can be read one way counts ("20/11" but not "4/5"). "1/2" and other small fractions are left alone.
+
 In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. Turning it on asks first and names every host that receives text, for example "Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai)." The device keeps the hosts the user agreed to; when a host is added later, such as a decision model set up after the opt-in, the switch turns off and nothing is sent until the user agrees again. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
 
 ### Becoming extended

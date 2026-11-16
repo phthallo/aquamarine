@@ -381,12 +381,25 @@ async fn create(
     drop(conn);
 
     let today = time::today(ctx.zone);
+    // Only a date format the user chose says how they write 11/12.
+    let order = match ctx
+        .account
+        .preferences
+        .get("date_format")
+        .and_then(Value::as_str)
+    {
+        Some("mdy" | "month_day") => Some("month/day (11/20 is 20 November)"),
+        Some("dmy" | "day_month") => Some("day/month (20/11 is 20 November)"),
+        _ => None,
+    };
     let days = Days {
         today,
         anchor: anchor.unwrap_or(today),
+        order,
     };
     let request = format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
+        order.unwrap_or_default(),
         decision
             .as_ref()
             .map(Decision::cache_tag)
@@ -509,6 +522,13 @@ or address.
 - Dates: due_on is YYYY-MM-DD. scheduled_at, starts_at and ends_at are local times as \
 YYYY-MM-DDTHH:MM. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
 date_words is the exact words that state the date or time, or an empty string.
+- Notes use shorthand for dates and times: tmrw, tmr or tom (tomorrow), tdy (today), \
+mon, tue, weds, thu, thurs, fri, sat, sun, next wk, eod (end of today), eow (Friday this \
+week), eom (last day of the month), \"in 2 days\", \"in 3 wks\", \"fri am\", noon, \
+midnight, 3p or 3pm, 3:30p, 15:00, \"@ 5\" (5pm), ranges like 2-4pm or 9-10:30 (start and \
+end). Read a numeric date like 11/20 in the order the user writes them when that is \
+given, else in the only order that makes a real date; when both numbers are 12 or less \
+and no order is given, leave the date blank.
 - A paragraph may have a <context>: the headings, the line ending in \":\" and the \
 bullets it sits under. Read the paragraph in that context, but quote only the \
 paragraph, never the context. When the paragraph names no date, a date the context \
@@ -617,6 +637,8 @@ fn tagged(id: usize, paragraph: &Paragraph) -> String {
 struct Days {
     today: NaiveDate,
     anchor: NaiveDate,
+    // How the user writes numeric dates, when they chose a date format.
+    order: Option<&'static str>,
 }
 
 /// The decision model's answer, or else the default's. Its failure is
@@ -699,6 +721,9 @@ fn suggest(
             "The note is dated {}. Read words like \"tomorrow\" or \"Friday\" from that day, not from today.\n",
             days.anchor.format("%A %-d %B %Y (%Y-%m-%d)")
         ));
+    }
+    if let Some(order) = days.order {
+        prompt.push_str(&format!("The user writes numeric dates as {order}.\n"));
     }
     prompt.push('\n');
     if candidates.is_empty() {
@@ -1103,7 +1128,10 @@ fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) 
     if words.is_empty() || !(own || paragraph.context.to_lowercase().contains(&lower)) {
         return Stated::None;
     }
-    if let Some(day) = captures::named_day(words, anchor, zone) {
+    let lower = longhand(&lower);
+    if let Some(day) =
+        captures::named_day(&lower, anchor, zone).or_else(|| shorthand_day(&lower, anchor))
+    {
         if own
             && names_weekday(&lower)
             && let Some((monday, true)) = context_day(&paragraph.context, anchor, zone)
@@ -1117,7 +1145,8 @@ fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) 
     let month = lower
         .split(|c: char| !c.is_ascii_alphabetic())
         .any(|w| w.len() >= 3 && MONTHS.iter().any(|m| w.starts_with(m)));
-    if month || lower.chars().any(|c| c.is_ascii_digit()) {
+    let clock = words_of(&lower).any(|w| matches!(w, "noon" | "midday" | "midnight"));
+    if month || clock || lower.chars().any(|c| c.is_ascii_digit()) {
         Stated::Unparsed
     } else {
         Stated::None
@@ -1139,6 +1168,65 @@ fn words_of(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+/// Date words with the shorthand of notes written out, so the quick-add
+/// parser reads them: "fri" is "friday", "tmrw" "tomorrow", "wk" "week".
+fn longhand(lower: &str) -> String {
+    words_of(lower)
+        .map(|w| match w {
+            "tom" | "tmr" | "tmrw" => "tomorrow",
+            "tdy" => "today",
+            "mon" => "monday",
+            "tue" | "tues" => "tuesday",
+            "wed" | "weds" => "wednesday",
+            "thu" | "thur" | "thurs" => "thursday",
+            "fri" => "friday",
+            "sat" => "saturday",
+            "sun" => "sunday",
+            "wk" | "wks" => "week",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The day of "eod", "eow" (Friday), "eom", "end of the month" or "in 3
+/// days", which the quick-add parser does not read.
+fn shorthand_day(lower: &str, anchor: NaiveDate) -> Option<NaiveDate> {
+    let words: Vec<&str> = words_of(lower).collect();
+    let has = |w: &str| words.contains(&w);
+    let end_of = |w: &str| {
+        words
+            .windows(3)
+            .any(|x| x[0] == "end" && x[1] == "of" && x[2] == w)
+            || words
+                .windows(4)
+                .any(|x| x[..3] == ["end", "of", "the"] && x[3] == w)
+    };
+    if has("eod") || end_of("day") {
+        return Some(anchor);
+    }
+    if has("eow") || end_of("week") {
+        let ahead = (4 - i64::from(anchor.weekday().num_days_from_monday())).rem_euclid(7);
+        return Some(anchor + chrono::Days::new(ahead as u64));
+    }
+    if has("eom") || end_of("month") {
+        let first = NaiveDate::from_ymd_opt(anchor.year(), anchor.month(), 1)?;
+        return Some(first + chrono::Months::new(1) - chrono::Days::new(1));
+    }
+    let at = words.iter().position(|w| *w == "in")?;
+    let n: u64 = match *words.get(at + 1)? {
+        "a" | "an" | "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        n => n.parse().ok().filter(|n| (1..=60).contains(n))?,
+    };
+    match words.get(at + 2)?.trim_end_matches('s') {
+        "day" => Some(anchor + chrono::Days::new(n)),
+        "week" => Some(anchor + chrono::Days::new(n * 7)),
+        _ => None,
+    }
+}
+
 fn names_weekday(lower: &str) -> bool {
     words_of(lower).any(|w| WEEKDAYS.contains(&w))
 }
@@ -1153,12 +1241,10 @@ fn names_next_week(lower: &str) -> bool {
 fn context_day(context: &str, anchor: NaiveDate, zone: Tz) -> Option<(NaiveDate, bool)> {
     let monday = captures::named_day("next week", anchor, zone);
     context.lines().rev().find_map(|line| {
-        captures::named_day(line, anchor, zone).map(|day| {
-            (
-                day,
-                Some(day) == monday && names_next_week(&line.to_lowercase()),
-            )
-        })
+        let line = longhand(&line.to_lowercase());
+        captures::named_day(&line, anchor, zone)
+            .or_else(|| shorthand_day(&line, anchor))
+            .map(|day| (day, Some(day) == monday && names_next_week(&line)))
     })
 }
 
@@ -1296,6 +1382,52 @@ mod tests {
                 .and_then(Value::as_str)
                 .map(String::from)
         })
+    }
+
+    #[test]
+    fn shorthand_date_words_keep_the_day_they_name() {
+        // Monday 16 Nov.
+        for (text, words, day) in [
+            ("call mum tmrw", "tmrw", "2026-11-17"),
+            ("call mum tom", "tom", "2026-11-17"),
+            ("gym tdy", "tdy", "2026-11-16"),
+            ("review fri", "fri", "2026-11-20"),
+            ("dentist thurs 3p", "thurs", "2026-11-19"),
+            ("brunch on sat", "on sat", "2026-11-21"),
+            ("ship it next wk", "next wk", "2026-11-23"),
+            ("send it by eod", "eod", "2026-11-16"),
+            ("report eow", "eow", "2026-11-20"),
+            ("invoice end of the month", "end of the month", "2026-11-30"),
+            ("follow up in 2 days", "in 2 days", "2026-11-18"),
+            ("check back in 3 wks", "in 3 wks", "2026-12-07"),
+        ] {
+            let p = under("", text);
+            assert_eq!(
+                due(&p, text, words, day, today()),
+                Some(Some(day.into())),
+                "{text}"
+            );
+            assert_eq!(
+                due(&p, text, words, "2026-11-30", today())
+                    .flatten()
+                    .as_deref()
+                    == Some("2026-11-30"),
+                day == "2026-11-30",
+                "{text} with another day"
+            );
+        }
+        // A time alone keeps the model's day, as a digit does.
+        let noon = under("", "lunch at noon");
+        assert_eq!(
+            due(&noon, "lunch at noon", "noon", "2026-11-16", today()),
+            Some(Some("2026-11-16".into()))
+        );
+        // Under "next wk", fri is next week's.
+        let fri = under("next wk:", "call the landlord fri");
+        assert_eq!(
+            due(&fri, "call the landlord fri", "fri", "2026-11-27", today()),
+            Some(Some("2026-11-27".into()))
+        );
     }
 
     #[test]

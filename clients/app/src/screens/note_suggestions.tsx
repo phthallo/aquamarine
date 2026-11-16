@@ -3,6 +3,7 @@ import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
 import { BLANK, contextDay, dayLabel, MAX_VISIBLE, noteStructure, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
+import { dateOrder, type DateOrder } from "../date_phrases";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/host";
@@ -30,6 +31,7 @@ export interface SuggestSource {
   // The note's own day, which relative dates in it are read from.
   anchor: () => string | null;
   timeFormat: () => string;
+  dateOrder: () => DateOrder;
   autonomy: Accessor<Record<PolicyKind, Autonomy>>;
   counts: () => Partial<Record<PolicyKind, Counts>>;
   count: (kind: PolicyKind, accepted: boolean) => void;
@@ -168,6 +170,9 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     pageId: page.pageId,
     anchor: () => page.anchor?.() ?? null,
     timeFormat: () => store.timeFormat,
+    // Only a date format the user chose; the default says nothing of how
+    // they write 11/12.
+    dateOrder: () => dateOrder(String(store.me?.account?.preferences?.date_format ?? "")),
     autonomy,
     counts: () => suggestionCounts(store),
     count: (kind, yes) => countSuggestion(store, kind, yes),
@@ -333,7 +338,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const s = source();
     return new Vocabulary(s?.on() ? s.known() : { notes: [], people: [], tags: [] }, s?.self() ?? []);
   });
-  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, timeFormat: () => source()?.timeFormat() ?? "24h" });
+  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, timeFormat: () => source()?.timeFormat() ?? "24h", dateOrder: () => source()?.dateOrder() ?? null });
   const ai = new AiSuggester({
     request: (body) => source()!.request(body),
     allowed: () => {
@@ -693,7 +698,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const when = s.refs[0] as DateRef;
       const today = isoDate(new Date());
       const head = [when.date ? dayLabel(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null].filter(Boolean).join(" ");
-      const day = when.date ?? (when.time ? today : null);
+      const day = when.date ?? (when.time ? src.anchor() ?? today : null);
       const block = blockAt(s.from);
       frameRecords = null;
       const same = block ? sameFor(src, block, s.from, s.to, day, null) : null;
@@ -705,7 +710,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         kind,
         title: localTitle(s.from, s.to),
         when: day ? (when.time ? `${day}T${when.time}` : day) : "",
-        end: "",
+        end: day && when.time && when.end ? `${day}T${when.end}` : "",
         same,
         from,
         to,
