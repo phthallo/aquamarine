@@ -6,19 +6,10 @@ import type { Parsed, Task } from "../types";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { fmtTime, fmtMinutes, fmtDay, isoDate, parseTime } from "../format";
-import { attempt, note } from "../notify";
+import { attempt } from "../notify";
 import { draggable, dropTarget, type Payload } from "../dnd";
 import { PRIORITIES, REPEATS, taskEditor } from "./task_editor";
 import { TaskChanges } from "./ai_inline";
-
-// Schedules unscheduled open tasks into the free time of the days from
-// `from` to `to` and says how many landed.
-export async function autoplan(store: Store, from?: string, to?: string) {
-  await attempt(async () => {
-    const planned = await store.autoplan(from, to);
-    note(planned ? `Planned ${planned} ${planned === 1 ? "task" : "tasks"}` : "Nothing left to plan.");
-  });
-}
 
 // Makes `list`, which renders `.task` rows in position order, reorder its
 // tasks by drag: the insertion index comes from the pointer against each

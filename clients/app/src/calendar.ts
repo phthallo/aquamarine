@@ -16,6 +16,8 @@ export interface Placed<T> extends Timed<T> {
 
 export const HOUR_HEIGHT = 48;
 const MIN_BLOCK_HEIGHT = 18;
+// Below this a block has room for one line, so title and time sit side by side.
+const TWO_LINE_HEIGHT = 32;
 
 // Overlapping blocks share the column side by side. A block takes the first
 // lane that is free when it starts; a run of overlapping blocks is one
@@ -43,6 +45,11 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
   }
   flush();
   return result;
+}
+
+// True when a block is drawn too short for its title and time on two lines.
+export function isShort(block: Timed<unknown>, hourHeight = HOUR_HEIGHT) {
+  return ((block.end.getTime() - block.start.getTime()) / 3600000) * hourHeight < TWO_LINE_HEIGHT;
 }
 
 // Blocks leave this strip on the right of a column empty, so there is always

@@ -1,0 +1,38 @@
+{
+  "method": "POST",
+  "path": "/tasks/autoplan",
+  "status": 200,
+  "request": {
+    "from": "2026-11-12",
+    "to": "2026-11-12",
+    "preview": true,
+    "ids": [
+      "0b6a3c1e-7a51-4f43-9d3e-2b8c5f1a9e10"
+    ]
+  },
+  "response": {
+    "date": "2026-11-12",
+    "from": "2026-11-12",
+    "to": "2026-11-12",
+    "preview": true,
+    "past": false,
+    "planned": 1,
+    "moved": 0,
+    "placements": [
+      {
+        "id": "0b6a3c1e-7a51-4f43-9d3e-2b8c5f1a9e10",
+        "title": "Call the bank",
+        "scheduled_at": "2026-11-12T09:00:00.000Z",
+        "duration_minutes": 30
+      }
+    ],
+    "unplaced": [
+      {
+        "id": "8a1c4e2b-3f6d-4b7a-9c05-1e2d3f4a5b6c",
+        "title": "Sort the shed",
+        "duration_minutes": 120,
+        "reason": "no_room"
+      }
+    ]
+  }
+}

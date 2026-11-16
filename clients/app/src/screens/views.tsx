@@ -4,8 +4,8 @@ import type { Store } from "../store";
 import type { Nav } from "./shell";
 import type { Task } from "../types";
 import { attempt } from "../notify";
-import { autoplan } from "./tasks";
 import { PendingTasks } from "./ai_inline";
+import { autoplanSheet } from "./autoplan";
 import { ProjectBar } from "./projects";
 import { VIEWS, isViewId, planMove, TaskView, type ViewId, type Patch } from "../views/task_views";
 import { normalizeFilter, filterActive, filterCount, filterTasks, tagNames, FilterBar, type TaskFilter } from "../views/task_filters";
@@ -104,7 +104,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string; ref
             </button>
             <OverflowMenu actions={[
               { label: "New task", icon: Plus, run: () => props.nav.newTask({}) },
-              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplan(props.store) }
+              { label: "Autoplan", icon: CalendarClock, collapse: "medium", title: store().offline ? "Autoplan needs the server" : "Schedule unscheduled tasks into today's free time", disabled: store().offline, run: () => autoplanSheet(props.store) }
             ]} />
           </div>
         </header>

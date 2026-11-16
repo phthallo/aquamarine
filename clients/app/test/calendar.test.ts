@@ -22,10 +22,18 @@ describe("calendar placement", () => {
     expect(by).toEqual({ a: [0, 2], b: [1, 2], c: [0, 2] });
   });
 
-  it("puts back-to-back short blocks side by side when their drawn height would overlap", () => {
-    const placed = lanes([timed("a", at(9), at(9, 15)), timed("b", at(9, 15), at(9, 30)), timed("c", at(10), at(10, 30))]);
-    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes]]));
-    expect(by).toEqual({ a: [0, 2], b: [1, 2], c: [0, 1] });
+  it("draws short blocks at a readable height and puts them side by side when that height would reach the next block", () => {
+    const placed = lanes([
+      timed("a", at(9), at(9, 5)),
+      timed("b", at(9, 5), at(9, 10)),
+      timed("c", at(9, 30), at(9, 45)),
+      timed("d", at(11, 10), at(11, 25)),
+      timed("e", at(11, 30), at(14, 30))
+    ]);
+    const by = Object.fromEntries(placed.map((p) => [p.item, [p.lane, p.lanes, blockStyle(p, 8).height]]));
+    expect(by).toEqual({
+      a: [0, 2, "18px"], b: [1, 2, "18px"], c: [0, 1, "18px"], d: [0, 2, "18px"], e: [1, 2, "144px"]
+    });
   });
 
   it("sizes a block from its time, widens short ones to be readable and leaves a free strip on the right", () => {

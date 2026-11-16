@@ -90,7 +90,9 @@ fn shape(fixture: &str) -> Option<Shape> {
             response: None,
         },
         "tasks_reorder" | "projects_reorder" => send_no_answer::<Reorder>(),
-        "tasks_autoplan" => send::<tasks::AutoplanRequest, tasks::Autoplan>(),
+        "tasks_autoplan" | "tasks_autoplan_preview" => {
+            send::<tasks::AutoplanRequest, tasks::Autoplan>()
+        }
         "parses_create" => send::<tasks::CaptureText, tasks::Parsed>(),
         "captures_create" => send::<tasks::CaptureText, tasks::Captured>(),
 

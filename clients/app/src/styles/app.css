@@ -589,6 +589,37 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .week .allday button.block { width: 100%; }
 .week .block.tagged { background: color-mix(in srgb, var(--c) 22%, var(--bg)); color: var(--ink); box-shadow: inset 3px 0 0 var(--c); }
 .week .block.tagged:hover { background: color-mix(in srgb, var(--c) 32%, var(--bg)); }
+/* Too short for two lines or too narrow for title and time: the title alone,
+   the time stays in the block's title and label. */
+.week .block { container-type: inline-size; }
+.week .block.short { display: flex; align-items: center; padding-block: 0; line-height: 1.2; }
+.week .block.short .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week .block.short .t { display: none; }
+@container (max-width: 90px) { .week .block .t { display: none; } }
+/* Autoplan preview and AI proposals: proposed blocks are dashed; a dropped
+   one fades until it is clicked back in. */
+.week .block.proposed { border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg)); color: var(--accent); z-index: 1; }
+.week button.block.proposed { cursor: pointer; transition: opacity 150ms ease-out, background-color 150ms ease-out; }
+.week button.block.proposed:hover { background: var(--accent-soft); }
+.week button.block.proposed:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.week button.block.proposed.dropped { border-color: var(--ink-3); background: var(--bg); color: var(--ink-3); opacity: 0.6; }
+.week button.block.proposed.dropped .n { text-decoration: line-through; }
+.plan-bar { flex: none; display: flex; flex-direction: column; gap: 4px; margin: 0 0 8px; }
+.plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-count { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.plan-count button.link { font: inherit; }
+.left-for-later { font-size: 13px; }
+.left-for-later h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.left-for-later ul { list-style: none; margin: 0; padding: 0; }
+.left-for-later li { padding: 2px 0; overflow-wrap: anywhere; }
+.left-for-later .why { color: var(--ink-3); }
+.left-for-later button.link { margin-top: 2px; font: inherit; }
+.autoplan-sheet .plan-list { list-style: none; margin: 0; padding: 0; }
+.autoplan-sheet .plan-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.autoplan-sheet .plan-list .t { flex: none; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.autoplan-sheet .plan-list .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoplan-sheet .plan-list label.dropped .n { color: var(--ink-3); text-decoration: line-through; }
+.autoplan-sheet .form-actions { flex-wrap: wrap; margin-top: 4px; }
 
 /* Routine run */
 .focus { text-align: center; padding-top: 24px; }
@@ -999,7 +1030,7 @@ button.page-row:hover { background: var(--surface-2); }
 .ai-act.accept { border-color: var(--accent); color: var(--accent); }
 .ai-act:disabled { opacity: 0.5; cursor: default; }
 .ai-item .ai-act, .block .ai-act { width: 22px; padding: 0; text-align: center; }
-.ai-pending { border: 1px dashed var(--accent) !important; background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
+.ai-pending:not(.block) { border: 1px dashed var(--accent) !important; background: color-mix(in srgb, var(--accent) 6%, transparent) !important; }
 .ai-pending-group { margin: 0 0 6px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .ai-pending-group > .ai-proposal-bar { margin: 0; border: 0; border-radius: 0; padding: 4px 8px; }
 .task.ai-pending { margin: 0; border: 0 !important; border-radius: 0; background: none !important; cursor: default; }
@@ -1009,7 +1040,6 @@ button.page-row:hover { background: var(--surface-2); }
 .task.ai-pending:is(:hover, :focus-within) .ai-decide { opacity: 1; }
 @media (hover: none), (max-width: 640px) { .task.ai-pending .ai-decide { opacity: 1; } }
 .check-btn.ai-ghost { border-style: dashed; pointer-events: none; }
-.block.ai-pending { display: flex; flex-direction: column; color: var(--ink); overflow: hidden; }
 .block.ai-pending .ai-decide { position: absolute; right: 2px; top: 2px; }
 .allday .block.ai-pending { position: relative; flex-direction: row; align-items: center; gap: 4px; }
 .allday .block.ai-pending .ai-decide { position: static; margin-left: auto; }

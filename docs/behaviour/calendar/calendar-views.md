@@ -111,7 +111,7 @@ After an interrupt the user is left on the same range, or on the screen they wen
 ## Edge cases
 
 - A block outside the workday widens the visible hours, so the axis can start before and end after the workday.
-- Two back-to-back short blocks are put side by side when their drawn height would overlap.
+- Every block is drawn at least 18 px tall. Blocks sit side by side when their drawn heights overlap, so two back-to-back 5-minute blocks share the width. A block shorter than two lines or narrower than about 90 px shows only its title; its time stays in the hover title and the label read by screen readers. The time shown is always the real one.
 - A range longer than 31 days returns only the first 31 days. The screen never asks for more.
 - The mode is a module variable: it survives closing and reopening the screen but not reloading the app. Not confirmed on the desktop app across restarts.
 
@@ -119,6 +119,6 @@ After an interrupt the user is left on the same range, or on the screen they wen
 
 - Not confirmed: how events that cannot be decrypted are drawn.
 - Not confirmed: whether the README's claim that events can be moved or resized by dragging is intended. The code only lets tasks be dragged onto the calendar; events cannot be moved or resized by drag ([calendar events](calendar-events.md)).
-- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "puts back-to-back short blocks side by side when their drawn height would overlap"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "finds the week start by the workspace's week start preference". Server: `test/integration/api_test.rb` "calendar returns events and tasks per day for a range".
+- Kept tests (`clients/app/test/calendar.test.ts`): "puts overlapping blocks in lanes and leaves separate ones full width"; "reuses a lane once the block in it has ended"; "draws short blocks at a readable height and puts them side by side when that height would reach the next block"; "sizes a block from its time, widens short ones to be readable and leaves a free strip on the right"; "places the current time only inside the rows shown"; "widens the visible hours to cover blocks outside the workday"; "finds the week start by the workspace's week start preference". Server: `test/integration/api_test.rb` "calendar returns events and tasks per day for a range".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.
