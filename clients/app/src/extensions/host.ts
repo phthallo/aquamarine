@@ -648,6 +648,13 @@ export class ExtensionHost extends EventTarget {
     });
   }
 
+  // Whether a record of the claim's collection can be made from its title
+  // alone: the schema requires no other field.
+  canCreateReference(entry: ReferenceEntry) {
+    const required = this.running.get(entry.extensionId)?.manifest.collections[entry.collection]?.schema.required;
+    return this.running.has(entry.extensionId) && (!Array.isArray(required) || required.every((f) => f === entry.title));
+  }
+
   // A record named `title` in the claim's collection, made as the
   // extension, so an encrypted collection is sealed on the device.
   async createReference(entry: ReferenceEntry, title: string): Promise<ReferenceMatch | null> {

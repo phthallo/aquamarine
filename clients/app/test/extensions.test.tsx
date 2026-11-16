@@ -21,7 +21,8 @@ import { sanitizeWidget } from "../src/extensions/widget";
 import { sanitizeView, viewRoute, extensionViewScreen } from "../src/extensions/view";
 import { pageScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
-import type { CalendarEvent } from "../src/types";
+import type { AiSuggestionRequest, CalendarEvent } from "../src/types";
+import { saveAutonomy, saveSuggestions } from "../src/suggest_setting";
 import { EditorView } from "@codemirror/view";
 import { fillHostParts, prepareHtml, suggestions } from "../src/extensions/enhance";
 import { connectFrame, inlineFrame } from "../src/extensions/frame_host";
@@ -47,10 +48,16 @@ function communityFetch(url: string) {
 
 const MANIFEST = { id: "probe", name: "Probe", version: "1.0.0", minAppVersion: "0.1.0", scopes: ["read:notes"], main: "main.js" };
 
-async function workspace() {
+// `ai` answers the requests under /ai/ in place of the fake server.
+async function workspace(ai?: (path: string, body: unknown) => unknown) {
   const server = fakeServer();
   const storage = memoryStorage({ server: "https://s", token: "tok", account: "a1" });
-  const store = new Store(storage, { fetch: server.fetch });
+  const fetch = (async (url: string, init: RequestInit = {}) => {
+    const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
+    if (!ai || !path.startsWith("/ai/")) return server.fetch(url, init);
+    return new Response(JSON.stringify(ai(path, init.body ? JSON.parse(String(init.body)) : null)), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof globalThis.fetch;
+  const store = new Store(storage, { fetch });
   await store.refresh();
   const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
   await host.load();
@@ -419,8 +426,8 @@ describe("the aquamarine object", () => {
 
 // Installs one of the community extensions from the index, enabled with
 // what its manifest asks for.
-async function community(id: string) {
-  const ctx = await workspace();
+async function community(id: string, ai?: (path: string, body: unknown) => unknown) {
+  const ctx = await workspace(ai);
   await ctx.host.install((await ctx.host.index()).find((e) => e.id === id)!);
   await ctx.host.enable(id);
   await settle();
@@ -1443,6 +1450,162 @@ describe("note references", () => {
     await vi.waitFor(() => expect([...screen.el.querySelectorAll("a.ref.missing")].map((a) => a.textContent)).toEqual(["Not available", "Not available"]));
     screen.dispose!();
   });
+
+  it("links names the AI finds to People and Recipes entries, on Auto only when the server named the entry", async () => {
+    const asked: AiSuggestionRequest[] = [];
+    const { host, server, store } = await community("people", (path, body) => {
+      if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
+      if (path !== "/ai/suggestions") return [];
+      const request = body as AiSuggestionRequest;
+      asked.push(request);
+      const p = request.paragraphs[0];
+      const span = (words: string) => [p.text.indexOf(words), p.text.indexOf(words) + words.length];
+      const recipe = request.candidates?.find((c) => c.kind === "record");
+      return { suggestions: [
+        { paragraph_id: p.id, span: span("greg"), kind: "person", fields: { title: "Greg", name: "Greg" }, blanks: [], confidence: 0.95, label: "Person · Greg" },
+        { paragraph_id: p.id, span: span("banana bread"), kind: "link", fields: { title: "Banana bread" }, blanks: [], confidence: 0.7, label: "Link · Banana bread", ...(recipe ? { same_as: { id: recipe.id, p: 0.9 } } : {}) }
+      ].filter((s) => s.span[0] >= 0) };
+    });
+    await host.install((await host.index()).find((e) => e.id === "recipes")!);
+    await host.enable("recipes");
+    await settle();
+    const greg = (await host.viewAction("people", "people", "save", { full_name: "Greg" }, "new")).path;
+    const bread = (await host.viewAction("recipes", "recipes", "save", BANANA_BREAD, "new")).path;
+    server.me.user.ai_enabled = true;
+    server.state.pages.push({ id: "n1", title: "Weekend", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    // The AI's underlines alone, so the device's own matches do not take the words first.
+    saveSuggestions(store, false);
+    // A new person could be added without asking, but Greg is already in People.
+    saveAutonomy(store, "person", "auto");
+    saveAutonomy(store, "link", "auto");
+    const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("Baking banana bread with greg.\n");
+
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain(`[%Banana bread](aquamarine:recipes/${bread})`), { timeout: 5000 });
+    expect(asked[0].candidates).toEqual(expect.arrayContaining([
+      { id: `people/${greg}`, kind: "person", title: "Greg", collection: "People" },
+      { id: `recipes/${bread}`, kind: "record", title: "Banana bread", collection: "Recipes" }
+    ]));
+    expect(screen.el.querySelector(".suggest-line")?.textContent).toContain("Added automatically");
+    const mark = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent === "greg");
+      expect(m).toBeDefined();
+      return m!;
+    });
+    mark.click();
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")];
+    expect(items().map((b) => b.textContent)).toEqual(["Link to Greg (People)", "Add to People", "Dismiss", "Find related"]);
+    items()[0].click();
+    expect(view.state.doc.toString()).toBe(`Baking [%Banana bread](aquamarine:recipes/${bread}) with [@Greg](aquamarine:people/${greg}).\n`);
+    expect(server.state.records.filter((r: any) => r.collection === "people")).toHaveLength(1);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
+  it("links a lower-case name inside a task's words, and linking the task moves the person onto it", async () => {
+    const { host, server, store } = await community("people", (path, body) => {
+      if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
+      if (path !== "/ai/suggestions") return [];
+      const request = body as AiSuggestionRequest;
+      const p = request.paragraphs[0];
+      if (!p.text.startsWith("meet with")) return { suggestions: [] };
+      const alice = request.candidates?.find((c) => c.kind === "person");
+      const task = { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task · Meet Alice" };
+      // Once linked, the name is no longer a suggestion of its own, and the
+      // server leaves out what the device sends as already underlined.
+      const shown = (request.known ?? []).some((k) => k.kind !== "date" && k.span[0] < 15 && 10 < k.span[1]);
+      if (!p.text.startsWith("meet with alice") || shown) return { suggestions: [task] };
+      return { suggestions: [
+        task,
+        { paragraph_id: p.id, span: [10, 15], kind: "person", fields: { title: "Alice", name: "Alice" }, blanks: [], confidence: 0.9, label: "Person · Alice", ...(alice ? { same_as: { id: alice.id, p: 0.95 } } : {}) }
+      ] };
+    });
+    const alice = (await host.viewAction("people", "people", "save", { full_name: "Alice" }, "new")).path;
+    server.me.user.ai_enabled = true;
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    server.state.tasks.push({ id: "t9", title: "Meet Alice", status: "inbox", position: 1, tags: [] });
+    await store.refresh();
+    saveAutonomy(store, "link", "auto");
+    const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("meet with alice on friday\n");
+
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe(`meet with [@Alice](aquamarine:people/${alice}) on friday\n`), { timeout: 5000 });
+    expect([...screen.el.querySelectorAll(".suggest-line")].map((l) => l.textContent)).toEqual(["Added automatically · Undo"]);
+    const mark = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent!.startsWith("meet with"));
+      expect(m).toBeDefined();
+      return m!;
+    });
+    mark.click();
+    const link = [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === "Link to Meet Alice");
+    expect(link).toBeDefined();
+    link!.click();
+    // The task link takes the whole clause, and Alice goes onto the task.
+    expect(view.state.doc.toString()).toBe("[Meet Alice](aquamarine:aquamarine/task-t9)\n");
+    expect(store.tasks.get("t9")!.record_refs).toEqual([`people/${alice}`]);
+    // Words linked to the task are not offered as a new task again.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.el.querySelector(".source-host .suggest-ai")).toBeNull();
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("adds a task on Auto with the people its paragraph names", async () => {
+    const { host, server, store } = await community("people", (path, body) => {
+      if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
+      if (path !== "/ai/suggestions") return [];
+      const p = (body as AiSuggestionRequest).paragraphs[0];
+      if (!p.text.startsWith("meet with alice")) return { suggestions: [] };
+      return { suggestions: [{ paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice", due_on: "2026-11-20" }, blanks: [], confidence: 0.97, label: "Task · Meet Alice" }] };
+    });
+    const alice = (await host.viewAction("people", "people", "save", { full_name: "Alice" }, "new")).path;
+    server.me.user.ai_enabled = true;
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    saveAutonomy(store, "task", "auto");
+    const { screen, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("meet with alice on friday\n");
+
+    const task = await vi.waitFor(() => {
+      const t = server.state.tasks.find((x: { title: string }) => x.title === "Meet Alice");
+      expect(t).toBeDefined();
+      return t;
+    }, { timeout: 5000 });
+    expect(task.record_refs).toEqual([`people/${alice}`]);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
+  it("offers a lower-case name inside a task's words as a new person when no one in People has it", async () => {
+    const { server, store } = await community("people", (path, body) => {
+      if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
+      if (path !== "/ai/suggestions") return [];
+      const p = (body as AiSuggestionRequest).paragraphs[0];
+      if (!p.text.startsWith("meet with alice")) return { suggestions: [] };
+      return { suggestions: [
+        { paragraph_id: p.id, span: [0, p.text.length], kind: "task", fields: { title: "Meet Alice" }, blanks: ["due_on"], confidence: 0.8, label: "Task · Meet Alice" },
+        { paragraph_id: p.id, span: [10, 15], kind: "person", fields: { title: "Alice", name: "Alice" }, blanks: [], confidence: 0.8, label: "Person · Alice" }
+      ] };
+    });
+    server.me.user.ai_enabled = true;
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("meet with alice on friday\n");
+
+    const marks = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].map((x) => x.textContent);
+      expect(m).toContain("alice");
+      return m;
+    }, { timeout: 5000 });
+    expect(marks.some((m) => m!.startsWith("meet with"))).toBe(true);
+    [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest-ai")].find((x) => x.textContent === "alice")!.click();
+    expect([...document.querySelectorAll(".suggest-menu .suggest-item")].map((b) => b.textContent)).toEqual(["Add to People", "Dismiss", "Find related"]);
+    expect(view.state.doc.toString()).toBe("meet with alice on friday\n");
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
 });
 
 describe("sandbox", () => {

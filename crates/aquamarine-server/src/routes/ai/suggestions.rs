@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::decision::{Decision, Saved};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::references::{
-    self, Candidate, Grouped, NEW, ProposedReferences, Reference, ReferenceResolver,
+    self, Candidate, Grouped, NEW, ProposedReferences, RECORD, Reference, ReferenceResolver,
 };
 use super::{internal, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
@@ -59,6 +59,7 @@ const CLASSIFY_TOKENS: u32 = 2_048;
 const FLAG_AT: f64 = 0.5;
 const EXTRACT_TOKENS: u32 = 4_096;
 pub(super) const KINDS: [&str; 5] = ["task", "event", "note", "person", "link"];
+const CANDIDATE_KINDS: [&str; 6] = ["task", "event", "note", "person", "link", RECORD];
 /// A title longer than this is left blank.
 const MAX_TITLE: usize = 60;
 /// The model's flat field set; each kind keeps its own.
@@ -250,6 +251,7 @@ impl Known {
     fn covers(&self, found: &Found) -> bool {
         let same = match self.kind.as_str() {
             "person" => found.kind == "person",
+            "record" => matches!(found.kind, "person" | "link"),
             "title" | "page" | "note" => matches!(found.kind, "note" | "link"),
             "tag" => found.kind == "note",
             _ => false,
@@ -353,7 +355,7 @@ async fn create(
     require_ai_enabled(&ctx.user)?;
     let paragraphs = paragraphs(&params)?;
     let anchor = anchor_date(&params)?;
-    let candidates = references::candidates(&params, &KINDS)?;
+    let candidates = references::candidates(&params, &CANDIDATE_KINDS)?;
     let known = known(&params);
     let mut conn = state.pool.acquire().await?;
     let allow_sealed = params.get("allow_sealed").and_then(params::boolean) == Some(true);
@@ -557,6 +559,10 @@ not the whole sentence. A person's title is their name.
 - same_as is the id of the existing record the proposal is about, from the list of \
 existing records, or \"new\". same_as_p is the probability, from 0 to 1, that it is \
 that record. A link can be about an existing note.
+- An existing record of kind \"person\" is someone the user already has; a name that \
+is one of them, written in any case (\"greg\" for Greg), is a person with that same_as. \
+An existing record of kind \"record\" is an entry in the collection it names, such as a \
+recipe; words that name one are a link with that same_as and its title.
 - Propose nothing for a paragraph that asks for nothing.";
 
 fn classify_schema(choices: &[&str]) -> Value {
@@ -800,7 +806,11 @@ fn suggest(
             (!choices.is_empty()).then(|| {
                 let reference = Reference {
                     kind: found.kind,
-                    title: found.fields.get("title").and_then(Value::as_str),
+                    title: found
+                        .fields
+                        .get("title")
+                        .or_else(|| found.fields.get("name"))
+                        .and_then(Value::as_str),
                     quote,
                     paragraph: &paragraphs[*i].text,
                     choices,

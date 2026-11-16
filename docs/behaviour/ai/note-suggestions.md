@@ -23,9 +23,9 @@ A paragraph is not sent when:
 - it is a line ending in ":" with lines under it, which is read only as context for them;
 - it is a checked item ("- [x] call Sam") or a struck-out line ("~~call Sam~~"). These get no underlines from the device either, and the server proposes nothing for them.
 
-The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows.
+The app sends at most 8 paragraphs of at most 2,000 characters, closest to the caret first, with the matches it already shows. A match on a collection entry that also goes as a candidate is left out of those, so the server can answer that the words are that entry.
 
-The app also sends up to 20 candidate records: open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
+The app also sends up to 20 candidate records: up to 10 entries from the user's content collections whose name appears in the paragraphs (People entries as kind "person", others as kind "record" with their collection's name, such as "Recipes"), then open tasks and events on the device within 14 days of a day named in the paragraphs, plus records sharing title words. Entries of a collection that is encrypted while notes are not are never sent. The server can then answer that a suggestion is the same thing as a candidate (`same_as`, with a likelihood), and give suggestions about the same thing a shared `group`.
 
 ### The lines above and the note's day
 
@@ -56,6 +56,7 @@ The model is told how notes are written:
 - "greg -> send slides", "greg → send slides" and "greg to send deck by fri" are tasks titled as what the person does ("Greg sends slides"), with the person as a separate suggestion.
 - Under "Attendees:" or "Present:", each name is a person. Under "Action items:", "AIs:" or "Next steps:", each line is a task.
 - Something already done ("met with greg yesterday", "called mum") gives no task or event, at most the people in it.
+- A name written in lower case ("greg") that is someone in People is that person. Words naming an entry of another collection ("wings" for the recipe "Hot wings") are a link to it.
 - A paragraph about several things gets a suggestion for each, each underlining its own words. "I have a meeting next week with the design team, and on Saturday I'm cooking wings with Greg. There's also an apartment inspection next Wednesday with Alice for Bob." gives three events and three people.
 
 In a workspace whose notes are encrypted, "Check with AI" is off by default and must be turned on before paragraphs are sent. Turning it on asks first and names every host that receives text, for example "Paragraphs are sent to Claude (api.anthropic.com) and to your decision model (api.typesafe.ai)." The device keeps the hosts the user agreed to; when a host is added later, such as a decision model set up after the opt-in, the switch turns off and nothing is sent until the user agrees again. No candidates are sent. The device guesses "same as" itself: same day and two shared title words (or a one-word title), or every word of a title of two or more words. Only the server's answer links on its own under Auto. Without the opt-in the server refuses.
@@ -73,7 +74,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 ### Matching records the app has
 
-- For each proposal with candidates of its kind (or, for a link, a note), the server decides whether it is one of them or a new record. Without a decision model the user's model answers this in the same request that proposes the records. With one, the decision model decides in one more request for all of them.
+- For each proposal with candidates of its kind (or, for a link, a note or a collection entry), the server decides whether it is one of them or a new record. Without a decision model the user's model answers this in the same request that proposes the records. With one, the decision model decides in one more request for all of them.
 - A proposal that is a candidate with a probability of at least 0.5 has `same_as: {id, p}`. An id the app did not send is dropped.
 - Proposals in one answer about the same thing share a `group` ("g1", "g2"): the same `same_as` id, or the same kind, no two different days, and more than half the words of the shorter title in common. A proposal about nothing else has no `group`.
 
@@ -90,12 +91,14 @@ Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates
 
 ## The menu on an underline
 
-- Task or event: "Create task…" or "Create event…" opens a small card under the underline, not the full sheet. It has an editable title, When (event) or Due (task), With (people matched in that paragraph, linked to the record) and Note (this note, linked). A field that is not known shows ___, which can be clicked to fill. Add creates the record directly. More… opens the full task or event sheet prefilled. Esc closes the card.
+- Task or event: "Create task…" or "Create event…" opens a small card under the underline, not the full sheet. It has an editable title, When (event) or Due (task), With (people matched or already linked in that paragraph, linked to the record; a task or event made by Auto gets the same people) and Note (this note, linked). A field that is not known shows ___, which can be clicked to fill. Add creates the record directly. More… opens the full task or event sheet prefilled. Esc closes the card.
 - Several at once: when the AI proposes two or more new tasks or events for the lines under one line ending in ":" (or under one heading), each of their menus also has "Create 4 tasks for next week…", naming the counts and the day that line gives ("Create 3 tasks and 1 event for friday…"), or the line's own words when it gives no day ("Create 2 tasks from Groceries…"). It opens one card with the summary, a row per record with a checkbox, its title and its day, and "Add 4", counting the checked rows. Only records that could be added on their own are listed: a task needs a title, an event a title and a time. Add makes each checked record as Add on its own card would. Esc closes the card.
 - Title: the AI's short title when it has one. Otherwise the sentence around the day or time phrase, with the phrase and the word tying it in ("for", "on", "at") removed, list markers and a leading "so", "and" or "then" dropped, cut near 60 characters at a word. If nothing sensible is left, the title is blank, not a guess.
-- Same as an existing record: the card and menu say "Same as: <title> · <day and time>". Link writes a link to that task or event in place of the words, and is the primary action when linking is worth more than creating. "Link to <title>" also appears at the top of the menu.
-- Person: "Add to People" creates a People record and links the words. Person suggestions are hidden without the People extension.
-- Link or note: "Link to <note>" writes a [[wikilink]] to an existing note. "Create note" makes the note first and links it.
+- Same as an existing record: the card and menu say "Same as: <title> · <day and time>". Link replaces the whole clause the title came from with a link to that task or event, named by its title, and is the primary action when linking is worth more than creating. "Link to <title>" also appears at the top of the menu. People and other collection entries linked in those words are added to the record's linked records (a task's With people) instead: "meet with [@Alice](aquamarine:people/<id>) on friday" becomes "[Meet Alice](aquamarine:aquamarine/task-<id>)", and the task is linked to Alice. Other links in the words, such as a [[wikilink]], stay after the task's link. Undo after Auto puts the words back and takes the added people off the record. Words already linked to a task or event are not offered as a new one.
+- A name inside a task's words: "meet with alice on friday" gets two underlines, the task over the whole line and the person over "alice". When the server names the People entry, its underline replaces the device's own on the same words, and with links set to Auto the name is linked first while the task underline stays. Linking the task then moves Alice onto it. With no Alice in People, the person underline offers "Add to People".
+- Entries the words may name: "Link to Greg (People)" or "Link to Hot wings (Recipes)", up to 3, the one the server named first, then People entries whose name matches in any case. Link writes the collection's link, such as "[@Greg](aquamarine:people/<id>)", in place of the words. The device underlines a People name written in lower case too, unless the name is also an everyday word ("will", "may", "mark"), and a name typed after a collection's prefix ("@greg", "%wings").
+- Person: "Add to People" creates a People record and links the words. It comes after any Link. A person is never created on its own while someone in People may be them. "Add to People" is left out when a People entry cannot be made from a name alone. Person suggestions are hidden without the People extension unless they match an entry. Other collections are only linked to, never added to.
+- Link or note: "Link to <note>" writes a [[wikilink]] to an existing note. "Create note" makes the note first and links it, and is left out when an entry of a collection matches.
 - Every menu has "Find related", which searches notes and tasks on the device, up to 5, and says "Nothing related on this device" when none match. When AI may be used for this note, it also has an "Ask about this…" box that sends the words and the question to the AI bar.
 
 ## Autonomy
@@ -104,7 +107,9 @@ Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks
 
 A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind on this device move the likelihood.
 
-Auto applies only away from the paragraph being typed, and only with the fields it needs. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record.
+Auto links words to a collection entry only when the server named that entry. Auto adds a new person to People only when the server's confidence is at least 0.85, and never while someone in People may be them.
+
+Auto applies only away from the paragraph being typed, and only with the fields it needs. While an edited paragraph waits for its new answer it keeps the earlier underlines that still fit its words, but Auto makes no record from them. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record.
 
 ## Changed after accepting
 
@@ -117,7 +122,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 | AI is off | 403 "Turn on AI in Settings > AI first." | AI layer off until the note is opened again, no message |
 | No provider | 422 "Add an AI provider in Settings > AI first." | Same as 403 |
 | More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, or an `anchor_date` that is not a date | 422 | Same as 403 |
-| More than 20 candidates, or one without an id, a known kind or a title | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
+| More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
 | Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
 | The provider fails | 502 with the provider's error | Checking pauses for 30 seconds, "checking paused" |

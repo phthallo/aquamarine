@@ -566,10 +566,13 @@ export interface AiSuggestionRequest {
   allow_sealed?: boolean;
   // Records the text may be about, for `same_as`. Times are local
   // "YYYY-MM-DDTHH:MM", `due` a day.
-  candidates?: AiCandidate[];
+  candidates?: (AiCandidate | AiEntryCandidate)[];
 }
 
 export interface AiCandidate { id: string; kind: "task" | "event"; title: string; start?: string; end?: string; due?: string }
+// Someone in People, or an entry in another collection, named by the
+// collection's display name.
+export interface AiEntryCandidate { id: string; kind: "person" | "record"; title: string; collection: string }
 
 export interface AiSuggestion {
   paragraph_id: string;

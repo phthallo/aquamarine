@@ -4,7 +4,7 @@ import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceB
 const TUESDAY = "2026-11-03";
 const KNOWN: Known = {
   notes: [{ id: "n1", title: "Ada Lovelace", aliases: ["countess"] }, { id: "n2", title: "Ada", aliases: [] }, { id: "n3", title: "Roadmap", aliases: [] }],
-  people: [{ extensionId: "people", recordId: "r1", name: "Grace Hopper", prefix: "@" }],
+  records: [{ extensionId: "people", recordId: "r1", name: "Grace Hopper", prefix: "@", collection: "People", person: true }],
   tags: ["groceries"]
 };
 const vocab = new Vocabulary(KNOWN, ["Roadmap"]);
@@ -13,8 +13,23 @@ const found = (text: string) => findSuggestions(text, vocab, TUESDAY).map((s) =>
 describe("finding suggestions", () => {
   it("matches the longest known name, aliases, people, tags and dates, never the note's own name", () => {
     expect(found("Ada Lovelace met the Countess and Grace Hopper about groceries on Friday 3pm. Roadmap next.")).toEqual([
-      ["Ada Lovelace", "note"], ["Countess", "note"], ["Grace Hopper", "person"], ["groceries", "tag"], ["on Friday 3pm", "date"]
+      ["Ada Lovelace", "note"], ["Countess", "note"], ["Grace Hopper", "record"], ["groceries", "tag"], ["on Friday 3pm", "date"]
     ]);
+  });
+
+  it("underlines a person written in lower case and a name typed after a prefix, but not everyday words", () => {
+    const known: Known = {
+      notes: [{ id: "n1", title: "Ideas", aliases: [] }],
+      records: [
+        { extensionId: "people", recordId: "p1", name: "Greg", prefix: "@", collection: "People", person: true },
+        { extensionId: "people", recordId: "p2", name: "Will", prefix: "@", collection: "People", person: true },
+        { extensionId: "recipes", recordId: "c1", name: "Wings", prefix: "%", collection: "Recipes", person: false }
+      ],
+      tags: []
+    };
+    const tracker = new SuggestionTracker(() => new Vocabulary(known), { today: () => TUESDAY });
+    const shown = (text: string) => tracker.update({ blocks: [{ from: 0, text }], caret: null, changed: false }).visible.map((s) => [s.text, s.refs.map((r) => r.kind === "record" ? r.recordId : r.kind)]);
+    expect(shown("greg will cook wings from ideas, then %wings with @will and @wings")).toEqual([["greg", ["p1"]], ["%wings", ["c1"]], ["@will", ["p2"]]]);
   });
 
   it("leaves out code, links, wikilinks still being typed, addresses and written tags", () => {

@@ -56,6 +56,10 @@ pub const CASES: &[Case] = &[
     rust_only("ai/decision-model-refusals", decision_model_refusals),
     rust_only("ai/suggestion-references", suggestion_references),
     rust_only("ai/suggestions-in-prose", suggestions_in_prose),
+    rust_only(
+        "ai/suggestions-of-collection-entries",
+        suggestions_of_collection_entries,
+    ),
 ];
 
 /// Tool arguments and results: each tool has its own shape.
@@ -1680,7 +1684,7 @@ fn suggestions(env: &Env) -> Outcome {
             "/ai/suggestions",
             json!({
                 "paragraphs": paragraphs,
-                "known": [{ "paragraph_id": "p1", "span": [5, 8], "kind": "person", "ref": "x" }],
+                "known": [{ "paragraph_id": "p1", "span": [5, 8], "kind": "record", "ref": "x" }],
             }),
         )?;
         again.status(200)?;
@@ -1786,6 +1790,10 @@ fn suggestion_refusals(env: &Env) -> Outcome {
     crowded["candidates"] = json!(many);
     ws.post("/ai/suggestions", crowded)?
         .refused(422, "Candidates are too many (maximum is 20)")?;
+    let mut unnamed = one.clone();
+    unnamed["candidates"] = json!([{ "id": "recipes/r1", "kind": "record", "title": "Hot wings" }]);
+    ws.post("/ai/suggestions", unnamed)?
+        .refused(422, "Candidate collection can't be blank")?;
     ws.create(
         "/ai/providers",
         json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:9/v1", "model": "llama3" }),
@@ -2290,6 +2298,104 @@ fn suggestions_in_prose(env: &Env) -> Outcome {
             .any(|s| !s["group"].is_null())
         {
             return Err("different things were grouped as one".into());
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    result
+}
+
+const ENTRIES: &str = "cooking wings with greg and sam";
+
+static ENTRY_LABELS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    anthropic_text(json!({ "paragraphs": [{ "id": "1", "scores": [
+        { "choice": "person", "p": 0.9 }, { "choice": "link", "p": 0.8 },
+    ] }] }))
+});
+
+/// The stand-in's proposals for ENTRIES: greg as someone in People, the
+/// wings as a recipe, and sam as a recipe, which a person cannot be.
+static ENTRY_PROPOSALS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let one = |kind: &str, quote: &str, title: &str, name: &str, same_as: &str| {
+        json!({
+            "paragraph": "1", "quote": quote, "kind": kind, "title": title, "due_on": "",
+            "scheduled_at": "", "starts_at": "", "ends_at": "", "name": name, "url": "",
+            "date_words": "", "blanks": [], "confidence": 0.8, "same_as": same_as, "same_as_p": 0.9,
+        })
+    };
+    anthropic_text(json!({ "suggestions": [
+        one("link", "wings", "Hot wings", "", "recipes/r1"),
+        one("person", "greg", "Greg", "Greg", "people/g1"),
+        one("person", "sam", "Sam", "Sam", "recipes/r1"),
+    ] }))
+});
+
+/// Entries in the user's collections sent as candidates: a name is the
+/// person in People and a dish is the recipe, each with its collection
+/// shown to the model.
+fn suggestions_of_collection_entries(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (
+            200,
+            if haiku {
+                ENTRY_LABELS.as_str()
+            } else {
+                ENTRY_PROPOSALS.as_str()
+            },
+        )
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({
+                "paragraphs": [{ "id": "p1", "text": ENTRIES }],
+                "candidates": [
+                    { "id": "people/g1", "kind": "person", "title": "Greg", "collection": "People" },
+                    { "id": "recipes/r1", "kind": "record", "title": "Hot wings", "collection": "Recipes" },
+                ],
+            }),
+        )?;
+        found.status(200)?;
+        let shown: Vec<(String, String, Value)> = found
+            .at("/suggestions")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                let span = |i: usize| s["span"][i].as_u64().unwrap_or(0) as usize;
+                (
+                    s["kind"].as_str().unwrap_or("").to_string(),
+                    ENTRIES[span(0)..span(1)].to_string(),
+                    s["same_as"]["id"].clone(),
+                )
+            })
+            .collect();
+        let want = vec![
+            ("link".to_string(), "wings".to_string(), json!("recipes/r1")),
+            ("person".to_string(), "greg".to_string(), json!("people/g1")),
+            ("person".to_string(), "sam".to_string(), Value::Null),
+        ];
+        if shown != want {
+            return Err(format!("suggestions: {shown:?}"));
+        }
+        let model = taken(&model);
+        if !model
+            .iter()
+            .any(|d| d.body.contains(r#"\"collection\":\"Recipes\""#))
+        {
+            return Err("the model was not told the recipe's collection".into());
         }
         Ok(())
     })();

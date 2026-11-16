@@ -83,6 +83,34 @@ export async function updateMade(store: Store, made: Made, patch: Fields) {
   }
 }
 
+// Links the extension records `refs` ("people/<id>") from an existing task
+// or event, and returns those it did not link already, for undo.
+export function addRefs(store: Store, record: RecordId, refs: string[]): string[] {
+  const found = linkedFrom(store, record);
+  if (!found) return [];
+  const had = found.record_refs ?? [];
+  const added = [...new Set(refs)].filter((r) => !had.includes(r));
+  if (added.length) setRefs(store, record, [...had, ...added]);
+  return added;
+}
+
+// Takes back links that addRefs made.
+export function removeRefs(store: Store, record: RecordId, refs: string[]) {
+  const had = linkedFrom(store, record)?.record_refs ?? [];
+  if (had.some((r) => refs.includes(r))) setRefs(store, record, had.filter((r) => !refs.includes(r)));
+}
+
+type RecordId = { kind: "task" | "event"; id: string };
+
+function linkedFrom(store: Store, record: RecordId): { record_refs?: string[] } | undefined {
+  return record.kind === "task" ? store.tasks.get(record.id) : store.cachedEvents().find((e) => e.id === record.id);
+}
+
+function setRefs(store: Store, record: RecordId, record_refs: string[]) {
+  if (record.kind === "task") void store.updateTask(record.id, { record_refs });
+  else store.updateEvent(record.id, { record_refs });
+}
+
 // Makes the record without asking, for Add and Auto, linked to the note
 // and to `refs`. Null when a field it needs is missing.
 export async function makeRecord(store: Store, kind: AiSuggestion["kind"], f: Fields, pageId: string | null, refs: string[] = []): Promise<Made | null> {

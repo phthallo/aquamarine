@@ -17,10 +17,13 @@ describe("suggestion policy", () => {
   });
 
   it("applies Auto only when the gain outweighs undoing, which costs more for an event than a link", () => {
-    const auto = (kind: "link" | "event", p: number) => decide({ kind, p, autonomy: "auto", moment: "settle" });
+    const auto = (kind: "link" | "event" | "person", p: number) => decide({ kind, p, autonomy: "auto", moment: "settle" });
     expect(auto("link", 0.3)).toBe("auto");
     expect(auto("event", 0.3)).toBe("show");
     expect(auto("event", 0.7)).toBe("auto");
+    // A new person needs more than an event does.
+    expect(auto("person", 0.7)).toBe("show");
+    expect(auto("person", 0.9)).toBe("auto");
   });
 
   it("moves p toward what was accepted and skipped on this device", () => {

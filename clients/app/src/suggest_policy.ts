@@ -41,11 +41,15 @@ export function calibrate(p: number, counts: Counts | undefined) {
 
 export type Decision = "hide" | "show" | "auto";
 
+// A new person is added without asking only when at least this likely:
+// a stray entry in People outlives the note it came from.
+export const AUTO_PERSON_AT = 0.85;
+
 export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts }): Decision {
   if (input.autonomy === "off") return "hide";
   const p = calibrate(input.p, input.counts);
   const worth = p * gain(input.kind);
-  if (input.autonomy === "auto" && worth > (1 - p) * undoCost(input.kind)) return "auto";
+  if (input.autonomy === "auto" && worth > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
   return worth > interruptCost(input.moment) ? "show" : "hide";
 }
 

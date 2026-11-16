@@ -1,6 +1,6 @@
 import { ApiError } from "./api";
 import { contextText, MASK, noteStructure, type Block } from "./suggestions";
-import type { AiCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
@@ -24,6 +24,25 @@ const SENTENCE_DONE = /[.!?]["')\]]?\s?$/;
 
 export type AiStatus = "checking" | "nothing" | "paused";
 export const AI_STATUS_TEXT: Record<AiStatus, string> = { checking: "checking…", nothing: "nothing found", paused: "checking paused" };
+
+// An earlier answer's suggestions after one edit to its paragraph, until
+// the new text is answered: those before the edit stay, those after it
+// move with the text, those around it grow with it (a task over a sentence
+// whose name was just linked), and those it cut into are dropped.
+function carried(before: string, after: string, items: AiSuggestion[]): AiSuggestion[] {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const changed = before.length - end;
+  const shift = after.length - before.length;
+  return items.flatMap((s) => {
+    if (s.span[1] <= start) return [s];
+    if (s.span[0] >= changed) return [{ ...s, span: [s.span[0] + shift, s.span[1] + shift] as [number, number] }];
+    if (s.span[0] <= start && s.span[1] >= changed && s.span[1] - s.span[0] > changed - start) return [{ ...s, span: [s.span[0], s.span[1] + shift] as [number, number] }];
+    return [];
+  });
+}
 
 // FNV-1a over the UTF-16 code units, as hex.
 export function paragraphHash(text: string) {
@@ -64,6 +83,9 @@ export interface AiShown {
   key: string;
   block: Block;
   suggestion: AiSuggestion;
+  // From an answer to the paragraph's earlier text, kept until the new
+  // text is answered.
+  carried?: boolean;
 }
 
 // A match the editor already shows, in editor offsets, sent so the server
@@ -80,7 +102,7 @@ export interface AiDeps {
   anchor?: () => string | null;
   // Existing records the paragraphs may be about, sent so the server can
   // say a suggestion is the same thing as one of them.
-  candidates?: (blocks: Block[]) => AiCandidate[];
+  candidates?: (blocks: Block[]) => (AiCandidate | AiEntryCandidate)[];
   // An answer or a status changed; the editor draws again.
   changed: () => void;
   now?: () => number;
@@ -174,10 +196,13 @@ export class AiSuggester {
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
     const paragraphs = wanted.map(({ block, hash, context }, i) => ({ id: String(i), text: block.text, hash, ...(context ? { context } : {}) }));
-    const known = wanted.flatMap(({ block }, i) => this.known
-      .filter((k) => k.from >= block.from && k.to <= block.from + block.text.length)
-      .map((k) => ({ paragraph_id: String(i), span: [k.from - block.from, k.to - block.from] as [number, number], kind: k.kind, ...(k.ref ? { ref: k.ref } : {}) })));
     const candidates = this.deps.candidates?.(wanted.map((w) => w.block)) ?? [];
+    // A match on an entry sent as a candidate is left for the server to
+    // confirm with same_as, which may then link it without asking.
+    const confirmable = new Set(candidates.map((c) => `record:${c.id}`));
+    const known = wanted.flatMap(({ block }, i) => this.known
+      .filter((k) => k.from >= block.from && k.to <= block.from + block.text.length && !(k.ref && confirmable.has(k.ref)))
+      .map((k) => ({ paragraph_id: String(i), span: [k.from - block.from, k.to - block.from] as [number, number], kind: k.kind, ...(k.ref ? { ref: k.ref } : {}) })));
     for (const w of wanted) this.inflight.add(w.hash);
     this.state = { hash: wanted[0].hash, status: "checking" };
     this.deps.changed();
@@ -219,18 +244,19 @@ export class AiSuggester {
     const seen = new Map<string, number>();
     this.sendable(blocks).forEach(({ block, hash, context }, i) => {
       let list = this.cache.get(hash);
+      const carriedOver = !list;
       if (list) {
         this.previous.set(i, { text: block.text, context, items: list });
       } else {
         const prev = this.previous.get(i);
-        list = prev && prev.context === context ? prev.items.filter((s) => s.span[1] <= block.text.length && prev.text.slice(s.span[0], s.span[1]) === block.text.slice(s.span[0], s.span[1])) : [];
+        list = prev && prev.context === context ? carried(prev.text, block.text, prev.items) : [];
       }
       for (const s of list) {
         const text = block.text.slice(s.span[0], s.span[1]);
         const base = `ai|${s.kind}|${text.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
-        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s });
+        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}) });
       }
     });
     return out;

@@ -13,6 +13,10 @@ pub(super) const MAX_CANDIDATES: usize = 20;
 const MAX_ID: usize = 100;
 const MAX_TITLE: usize = 200;
 const MAX_DATE: usize = 40;
+const MAX_COLLECTION: usize = 60;
+/// A candidate kind for an entry in one of the user's collections, such as
+/// a recipe; its `collection` names which.
+pub(super) const RECORD: &str = "record";
 /// The choice that means "not any of the candidates".
 pub(super) const NEW: &str = "new";
 /// A suggestion is that record when its candidate scores at least this.
@@ -27,6 +31,7 @@ pub(super) struct Candidate {
     pub(super) start: Option<String>,
     pub(super) end: Option<String>,
     pub(super) due: Option<String>,
+    pub(super) collection: Option<String>,
 }
 
 impl Candidate {
@@ -36,6 +41,7 @@ impl Candidate {
             ("start", &self.start),
             ("end", &self.end),
             ("due", &self.due),
+            ("collection", &self.collection),
         ] {
             if let Some(value) = value {
                 out[key] = json!(value);
@@ -45,13 +51,14 @@ impl Candidate {
     }
 
     /// Whether a suggestion of `kind` can be this record: the same kind, or
-    /// a link to an existing note.
+    /// a link to an existing note or collection entry.
     pub(super) fn fits(&self, kind: &str) -> bool {
-        self.kind == kind || (kind == "link" && self.kind == "note")
+        self.kind == kind || (kind == "link" && (self.kind == "note" || self.kind == RECORD))
     }
 }
 
-/// `candidates`: at most 20, each with a unique id, a kind and a title.
+/// `candidates`: at most 20, each with a unique id, a kind and a title; a
+/// `record` also names its collection.
 pub(super) fn candidates(
     params: &Params,
     kinds: &[&'static str],
@@ -99,6 +106,17 @@ pub(super) fn candidates(
             Ok((!value.is_empty()).then_some(value))
         };
         let (start, end, due) = (date("start")?, date("end")?, date("due")?);
+        let collection = params::strip(&text("collection")).to_string();
+        if collection.chars().count() > MAX_COLLECTION {
+            return Err(params::invalid(&[format!(
+                "Candidate collection is too long (maximum is {MAX_COLLECTION} characters)"
+            )]));
+        }
+        if kind == RECORD && collection.is_empty() {
+            return Err(params::invalid(&[
+                "Candidate collection can't be blank".into()
+            ]));
+        }
         out.push(Candidate {
             id,
             kind,
@@ -106,6 +124,7 @@ pub(super) fn candidates(
             start,
             end,
             due,
+            collection: (!collection.is_empty()).then_some(collection),
         });
     }
     Ok(out)
@@ -318,6 +337,7 @@ mod tests {
             start: None,
             end: None,
             due: None,
+            collection: None,
         };
         let reference = Reference {
             kind: "event",
@@ -335,5 +355,23 @@ mod tests {
         );
         assert_eq!(pick(&reference, &p(&[("e1", 0.4), (NEW, 0.6)])), None);
         assert_eq!(pick(&reference, &p(&[("x9", 0.9)])), None);
+    }
+
+    #[test]
+    fn a_collection_entry_is_only_a_link() {
+        let recipe = Candidate {
+            id: "recipes/r1".into(),
+            kind: RECORD,
+            title: "Hot wings".into(),
+            start: None,
+            end: None,
+            due: None,
+            collection: Some("Recipes".into()),
+        };
+        let fits: Vec<&str> = ["task", "event", "note", "person", "link"]
+            .into_iter()
+            .filter(|k| recipe.fits(k))
+            .collect();
+        assert_eq!(fits, ["link"]);
     }
 }

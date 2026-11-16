@@ -97,9 +97,13 @@ export function richBlocks(doc: Node): Block[] {
     if (node.type.spec.code) return false;
     let text = "";
     let struck = node.childCount > 0;
+    const linked: NonNullable<Block["linked"]> = [];
     node.forEach((child) => {
       if (child.isText && child.text!.trim() && !child.marks.some((m) => m.type === schema.marks.strike)) struck = false;
       const hidden = !child.isText || child.marks.some((m) => m.type === schema.marks.link || m.type === schema.marks.code);
+      const mark = child.marks.find((m) => m.type === schema.marks.link);
+      if (child.type === schema.nodes.reference) linked.push({ at: text.length, size: child.nodeSize, text: String(child.attrs.label), href: String(child.attrs.href) });
+      else if (child.isText && mark) linked.push({ at: text.length, size: child.nodeSize, text: child.text!, href: String(mark.attrs.href) });
       text += hidden ? MASK.repeat(child.nodeSize) : child.text!;
     });
     const task = (parent?.type === schema.nodes.list_item && parent.attrs.checked === false && parent.firstChild === node) || isTodo(text);
@@ -108,7 +112,7 @@ export function richBlocks(doc: Node): Block[] {
     for (let d = at.depth; d > 0; d--) if (at.node(d).type === schema.nodes.list_item) level++;
     const shape = level ? { level } : node.type === schema.nodes.heading ? { heading: node.attrs.level as number } : {};
     const checked = parent?.type === schema.nodes.list_item && parent.attrs.checked === true && parent.firstChild === node;
-    blocks.push({ from: pos + 1, text, task, ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}) });
+    blocks.push({ from: pos + 1, text, task, ...shape, ...(checked || (struck && text.trim()) ? { done: true } : {}), ...(linked.length ? { linked } : {}) });
     return false;
   });
   return blocks;

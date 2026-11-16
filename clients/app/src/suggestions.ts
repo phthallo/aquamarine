@@ -8,9 +8,12 @@ import { fmtDayMonth, isoDate } from "./format";
 
 export type SuggestionRef =
   | { kind: "note"; id: string; title: string }
+  // An entry in an extension's collection, such as a person or a recipe.
   // `prefix` and `saved` are the claim's prefix and the name a reference
-  // link saves, as the reference picker writes them.
-  | { kind: "person"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string }
+  // link saves, as the reference picker writes them; `collection` is the
+  // name the menu shows ("People"); `person` that the entry is someone in
+  // People.
+  | { kind: "record"; extensionId: string; recordId: string; name: string; prefix: string; saved?: string; collection: string; person: boolean }
   | { kind: "tag"; name: string }
   | { kind: "date"; date: string | null; time: string | null; end?: string };
 
@@ -30,9 +33,13 @@ export interface Suggestion {
 
 export interface Known {
   notes: { id: string; title: string; aliases: string[] }[];
-  people: { extensionId: string; recordId: string; name: string; prefix: string; saved?: string; aliases?: string[] }[];
+  records: { extensionId: string; recordId: string; name: string; prefix: string; saved?: string; aliases?: string[]; collection: string; person: boolean }[];
   tags: string[];
 }
+
+// Names that are also everyday words; written in lower case they are
+// taken as the word, not the record.
+const EVERYDAY = new Set(["will", "may", "june", "april", "august", "mark", "rose", "bill", "pat", "sue", "grace", "hope", "joy", "faith", "art", "rob", "jack", "ray", "dawn", "sky", "summer", "amber", "ruby", "max", "guy", "frank", "gene", "don", "nick", "carol", "sage", "iris", "lily", "olive", "penny", "ivy", "rich", "chase", "drew", "lane", "page", "rock", "stone", "wood", "king", "young", "white", "black", "brown", "green", "bell", "hunter", "baker", "cook", "miller", "taylor", "carter", "mason", "parker", "harper"]);
 
 // Matches below this are kept but not shown.
 export const SHOW_AT = 0.6;
@@ -78,10 +85,10 @@ export class Vocabulary {
       add(n.title, ref);
       for (const alias of n.aliases) add(alias, ref);
     }
-    for (const p of known.people) {
-      const ref: SuggestionRef = { kind: "person", extensionId: p.extensionId, recordId: p.recordId, name: p.name, prefix: p.prefix, saved: p.saved };
-      add(p.name, ref);
-      for (const alias of p.aliases ?? []) add(alias, ref);
+    for (const r of known.records) {
+      const ref: SuggestionRef = { kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person };
+      add(r.name, ref);
+      for (const alias of r.aliases ?? []) add(alias, ref);
     }
     for (const t of known.tags) add(t, { kind: "tag", name: t });
     for (const list of this.byFirst.values()) list.sort((a, b) => b.name.length - a.name.length);
@@ -101,7 +108,7 @@ export class Vocabulary {
 export function refKey(ref: SuggestionRef) {
   switch (ref.kind) {
     case "note": return `note:${ref.id}`;
-    case "person": return `person:${ref.extensionId}/${ref.recordId}`;
+    case "record": return `record:${ref.extensionId}/${ref.recordId}`;
     case "tag": return `tag:${ref.name.toLowerCase()}`;
     case "date": return "date";
   }
@@ -123,9 +130,32 @@ const NEVER = [
   /(?<=^|[\s(])[@%&^~$!][^\s]*/gu
 ];
 
-export function maskText(text: string) {
+// With `prefixed`, words after a reference prefix are left for the
+// mentions pass.
+export function maskText(text: string, prefixed = false) {
   let out = text;
-  for (const pattern of NEVER) out = out.replace(pattern, (m) => MASK.repeat(m.length));
+  for (const pattern of prefixed ? NEVER.slice(0, -1) : NEVER) out = out.replace(pattern, (m) => MASK.repeat(m.length));
+  return out;
+}
+
+// A claim's prefix typed before a name and left as text: "@greg".
+const MENTION = /(?<=^|[\s(])([@%&^~$!])(?=[\p{L}\p{N}])/gu;
+
+function mentions(text: string, vocab: Vocabulary): Suggestion[] {
+  const open = maskText(text, true);
+  const out: Suggestion[] = [];
+  for (const m of open.matchAll(MENTION)) {
+    const after = m.index + 1;
+    const word = open.slice(after).match(/^[\p{L}\p{N}]+/u)?.[0];
+    if (!word) continue;
+    for (const entry of vocab.candidates(word.toLowerCase())) {
+      const refs = entry.refs.filter((r) => r.kind === "record" && r.prefix === m[1]);
+      const end = after + entry.name.length;
+      if (!refs.length || open.slice(after, end).replace(/\s+/g, " ").toLowerCase() !== entry.name || (end < open.length && WORD_CHAR.test(open[end]))) continue;
+      out.push({ from: m.index, to: end, text: text.slice(m.index, end), kind: "record", refs, confidence: 0.9 });
+      break;
+    }
+  }
   return out;
 }
 
@@ -140,18 +170,20 @@ function dateConfidence(p: DatePhrase) {
 // hold MASK characters where the editor knows not to look.
 export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate(new Date()), context: ContextDay | null = null, order: DateOrder = null): Suggestion[] {
   const masked = maskText(text);
-  const found: Suggestion[] = [];
+  const found: Suggestion[] = mentions(text, vocab);
   WORD.lastIndex = 0;
   for (let w = WORD.exec(masked); w; w = WORD.exec(masked)) {
     const start = w.index;
+    if (found.some((f) => start >= f.from && start < f.to)) continue;
     for (const entry of vocab.candidates(w[0].toLowerCase())) {
       const end = start + entry.name.length;
       const seen = masked.slice(start, end);
       if (seen.replace(/\s+/g, " ").toLowerCase() !== entry.name || (end < masked.length && WORD_CHAR.test(masked[end]))) continue;
       const kind = entry.refs[0].kind;
       // A lower-case single word that names a note ("ideas") is usually
-      // just the word.
-      const sure = kind === "tag" ? 0.6 : /\s/.test(entry.name) || seen[0] !== seen[0].toLowerCase() ? 0.9 : 0.5;
+      // just the word; one that names a person ("greg") is usually them.
+      const named = entry.refs.some((r) => r.kind === "record" && r.person) && !EVERYDAY.has(entry.name);
+      const sure = kind === "tag" ? 0.6 : /\s/.test(entry.name) || seen[0] !== seen[0].toLowerCase() ? 0.9 : named ? SHOW_AT : 0.5;
       found.push({ from: start, to: end, text: text.slice(start, end), kind, refs: entry.refs, confidence: sure });
       WORD.lastIndex = end;
       break;
@@ -168,7 +200,9 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
 // editor, `task` that it is an open task list item. `level` is set on list
 // items, larger when nested deeper; `heading` is a heading's level. `done`
 // is a checked item or a struck-out line, which gets no suggestions.
-export interface Block { from: number; text: string; task?: boolean; level?: number; heading?: number; done?: boolean }
+// `linked` holds the words and targets of links the rich editor masks in
+// `text`, at their offsets and with the length they take there.
+export interface Block { from: number; text: string; task?: boolean; level?: number; heading?: number; done?: boolean; linked?: { at: number; size: number; text: string; href: string }[] }
 
 // The lines a block sits under, outermost first: its headings, the line
 // ending in ":" that its list or lines follow, and the bullets it is nested
@@ -409,7 +443,7 @@ export class SuggestionTracker {
     for (const s of here) {
       const ref = s.refs[0];
       if (ref.kind === "note") items.push([`link ${ref.title}`]);
-      else if (ref.kind === "person") items.push([`link ${ref.name}`]);
+      else if (ref.kind === "record") items.push([`link ${ref.name}`]);
       else if (ref.kind === "tag") items.push([`tag #${ref.name}`]);
       else {
         dated = true;
