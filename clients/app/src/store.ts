@@ -1852,6 +1852,11 @@ export class Store extends EventTarget {
   // The lowercased names `page` links to.
   linksOf(page: Page) { return [...namesOf(page).links]; }
 
+  // Each note outside the trash with its lowercased aliases.
+  noteNames(): { page: Page; aliases: string[] }[] {
+    return [...this.pages.values()].filter((p) => isNote(p) && !p.archived_at && p.title?.trim()).map((page) => ({ page, aliases: namesOf(page).aliases }));
+  }
+
   // Pages with a link that goes to `page`.
   backlinksOf(page: Page): Page[] {
     const names = this.linkNames();
