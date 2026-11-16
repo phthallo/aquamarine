@@ -383,6 +383,7 @@ async fn create(
     let missing: Vec<usize> = (0..paragraphs.len())
         .filter(|&i| found[i].is_none())
         .collect();
+    let mut trace = None;
     if !missing.is_empty() {
         if state.rate_limits.exceeded_for(
             "ai/suggestions",
@@ -415,7 +416,8 @@ async fn create(
         })
         .await
         .map_err(|_| internal("the suggestion request panicked"))?;
-        let read = read.map_err(|message| refused(StatusCode::BAD_GATEWAY, &message))?;
+        let (read, ran) = read.map_err(|message| refused(StatusCode::BAD_GATEWAY, &message))?;
+        trace = Some(ran);
         for (&i, each) in missing.iter().zip(read) {
             state.suggestions.put(keys[i], each.clone());
             found[i] = Some(each);
@@ -442,7 +444,10 @@ async fn create(
         .zip(&groups)
         .map(|((id, f), group)| f.json(id, group.as_deref()))
         .collect();
-    Ok(Json(json!({ "suggestions": suggestions })))
+    Ok(Json(json!({
+        "suggestions": suggestions,
+        "trace": trace.as_ref().map(Trace::json),
+    })))
 }
 
 const CLASSIFY_SYSTEM: &str = "You sort paragraphs from a person's own notes. For each \
@@ -581,27 +586,37 @@ fn suggest(
     candidates: &[Candidate],
     today: NaiveDate,
     zone: Tz,
-) -> Result<Vec<Vec<Found>>, String> {
-    let scores = decision_or(
-        decision.map(|d| d.classify(texts, &KINDS)),
-        "labels",
-        || ModelClassifier { provider }.classify(texts, &KINDS),
-    )?;
-    let flagged: Vec<(usize, Vec<&str>)> = scores
-        .iter()
-        .enumerate()
-        .filter_map(|(i, scores)| {
-            let kinds: Vec<&str> = scores
-                .iter()
-                .filter(|s| s.p >= FLAG_AT)
-                .map(|s| s.choice)
-                .collect();
-            (!kinds.is_empty()).then_some((i, kinds))
-        })
-        .collect();
+) -> Result<(Vec<Vec<Found>>, Trace), String> {
+    let default = || ModelClassifier { provider }.classify(texts, &KINDS);
+    let mut trace = Trace {
+        labelled_by: if decision.is_some() {
+            "decision"
+        } else {
+            "default"
+        },
+        ..Trace::default()
+    };
+    let mut scores = match decision.map(|d| d.classify(texts, &KINDS)) {
+        Some(Err(error)) => {
+            tracing::warn!(stage = "labels", %error, "the decision model failed; the default answered instead");
+            trace.labelled_by = "default after the decision model failed";
+            default()?
+        }
+        Some(Ok(scores)) => scores,
+        None => default()?,
+    };
+    let mut flagged = flag(&scores);
+    // A decision model that flags nothing may be scoring low across the
+    // board, so the default gets a say.
+    if flagged.is_empty() && decision.is_some() && trace.labelled_by == "decision" {
+        scores = default()?;
+        flagged = flag(&scores);
+        trace.labelled_by = "default after the decision model flagged nothing";
+    }
+    trace.flagged = flagged.len();
     let mut out = vec![Vec::new(); texts.len()];
     if flagged.is_empty() {
-        return Ok(out);
+        return Ok((out, trace));
     }
     let mut prompt = format!(
         "Today is {} in the time zone {}.\n\n",
@@ -633,12 +648,12 @@ fn suggest(
     // Each kept suggestion with its paragraph, quote and the model's answer
     // about the existing records.
     let mut kept: Vec<(usize, Found, String, (String, f64))> = Vec::new();
-    for raw in extracted
+    let proposed = extracted
         .get("suggestions")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+        .map_or(&[][..], Vec::as_slice);
+    trace.proposed = proposed.len();
+    for raw in proposed {
         let Some(i) = raw
             .get("paragraph")
             .map(params::to_s)
@@ -695,8 +710,44 @@ fn suggest(
             found.same_as = picks.next().flatten();
         }
         out[i].push(found);
+        trace.kept += 1;
     }
-    Ok(out)
+    Ok((out, trace))
+}
+
+fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
+    scores
+        .iter()
+        .enumerate()
+        .filter_map(|(i, scores)| {
+            let kinds: Vec<&'static str> = scores
+                .iter()
+                .filter(|s| s.p >= FLAG_AT)
+                .map(|s| s.choice)
+                .collect();
+            (!kinds.is_empty()).then_some((i, kinds))
+        })
+        .collect()
+}
+
+/// How one request went, by count only: no text, so the app can show it.
+#[derive(Debug, Default)]
+struct Trace {
+    labelled_by: &'static str,
+    flagged: usize,
+    proposed: usize,
+    kept: usize,
+}
+
+impl Trace {
+    fn json(&self) -> Value {
+        json!({
+            "labelled_by": self.labelled_by,
+            "flagged": self.flagged,
+            "proposed": self.proposed,
+            "kept": self.kept,
+        })
+    }
 }
 
 /// One choice's probability for a paragraph.

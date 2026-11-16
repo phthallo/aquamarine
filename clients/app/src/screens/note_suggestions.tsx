@@ -11,7 +11,7 @@ import { localSameAs, pickCandidates, sentenceBounds, sentenceTitle } from "../s
 import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { decide, linkWins, POLICY_KINDS, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
-import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../types";
+import type { AiCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest } from "../types";
 import { currentFields, fromStamp, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
@@ -32,7 +32,7 @@ export interface SuggestSource {
   counts: () => Partial<Record<PolicyKind, Counts>>;
   count: (kind: PolicyKind, accepted: boolean) => void;
   open: (ref: SuggestionRef) => void;
-  request: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>;
+  request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // Opens the full task or event sheet prefilled; blanks stay empty.
   // `refs` are linked records besides the note.
   more: (kind: CardKind, fields: Fields, refs: string[], onCreated: (made: Made) => void) => void;
@@ -497,7 +497,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status] });
+    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}) });
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {

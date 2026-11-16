@@ -52,6 +52,7 @@ function lineElement(line: Line, hooks: SuggestHooks) {
   el.contentEditable = "false";
   el.dataset.line = line.key;
   el.append(line.text);
+  if (line.title) el.title = line.title;
   if (line.action) {
     el.append(" · ");
     const button = document.createElement("button");
@@ -67,7 +68,7 @@ function lineElement(line: Line, hooks: SuggestHooks) {
   return el;
 }
 
-const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""}`;
+const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""} ${line.title ?? ""}`;
 
 function picked(event: Event, hooks: SuggestHooks) {
   const e = event as MouseEvent;

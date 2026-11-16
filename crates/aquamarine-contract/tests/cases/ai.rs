@@ -1760,6 +1760,9 @@ const JEV_REFERENCES: &str = r#"{"answers":{"s0_existing":{"type":"noul","noul":
 /// `JEV_LABELS` as Workers AI's REST API may wrap it.
 const CLEF_LABELS: &str = r#"{"result":{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.6},"p0_link":{"noul":0.02},"p1_task":{"noul":0.05},"p1_event":{"noul":0.1},"p1_note":{"noul":0.2},"p1_person":{"noul":0.01},"p1_link":{"noul":0.01}}}}"#;
 
+/// Every kind unlikely for one paragraph.
+const JEV_LOW: &str = r#"{"answers":{"p0_task":{"noul":0.1},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.1},"p0_link":{"noul":0.1}}}"#;
+
 const DECISION_KEY: &str = "decision-contract-7777";
 /// The decision model's stand-in, the user's own endpoint.
 const DECISION_URL: &str = "http://127.0.0.1:3994";
@@ -1860,6 +1863,10 @@ fn suggestions_by_decision_model(env: &Env) -> Outcome {
             return Err(format!("same_as p is {p}, expected 0.6"));
         }
         found.same("/suggestions/1/same_as", Value::Null)?;
+        found.same(
+            "/trace",
+            json!({ "labelled_by": "decision", "flagged": 1, "proposed": 2, "kept": 2 }),
+        )?;
         let jev = taken(&jev);
         let [labels, references] = jev.as_slice() else {
             return Err(format!("the decision model took {} requests", jev.len()));
@@ -2033,8 +2040,12 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
         let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
         (200, if haiku { LABELS } else { PROPOSALS })
     })?;
-    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |_, _| {
-        (500, r#"{"error":"down"}"#)
+    let jev_listener = listen_with(3994, jev.clone(), stop.clone(), |request, _| {
+        if request.body.contains("Pay the rent") {
+            (200, JEV_LOW)
+        } else {
+            (500, r#"{"error":"down"}"#)
+        }
     });
     let result = (|| {
         let _ = jev_listener.as_ref().map_err(String::clone)?;
@@ -2051,19 +2062,47 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
         let fallen = ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?;
         fallen.status(200)?;
         fallen.same("/suggestions/0/kind", json!("task"))?;
+        fallen.same(
+            "/trace/labelled_by",
+            json!("default after the decision model failed"),
+        )?;
+        fallen.same("/trace/flagged", json!(1))?;
+        fallen.same("/trace/kept", json!(2))?;
         let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
         if (jev_count, model_count) != (1, 2) {
             return Err(format!(
                 "the decision model took {jev_count} requests and the model {model_count}"
             ));
         }
+        // Low scores for every kind: the default labeller is asked as well.
+        let low = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": "Pay the rent and call Sam", "hash": "c" }] }),
+        )?;
+        low.status(200)?;
+        low.same("/suggestions/0/kind", json!("task"))?;
+        low.same(
+            "/trace/labelled_by",
+            json!("default after the decision model flagged nothing"),
+        )?;
+        let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
+        if (jev_count, model_count) != (2, 4) {
+            return Err(format!(
+                "low scores: the decision model took {jev_count} requests and the model {model_count}"
+            ));
+        }
+        let again = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [{ "id": "p1", "text": "Pay the rent and call Sam", "hash": "c" }] }),
+        )?;
+        again.same("/trace", Value::Null)?;
         super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
         ws.post("/ai/suggestions", json!({ "paragraphs": paragraphs }))?
             .refused(
                 409,
                 "Notes in this workspace are encrypted, so they are not sent to a model.",
             )?;
-        if (taken(&jev).len(), taken(&model).len()) != (1, 2) {
+        if (taken(&jev).len(), taken(&model).len()) != (2, 4) {
             return Err("sealed without the opt-in reached a model".into());
         }
         // New text: the first answer is cached for the same words.
@@ -2077,7 +2116,7 @@ fn suggestions_without_decision_model(env: &Env) -> Outcome {
         sealed.status(200)?;
         sealed.same("/suggestions/0/kind", json!("task"))?;
         let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
-        if (jev_count, model_count) != (2, 4) {
+        if (jev_count, model_count) != (3, 6) {
             return Err(format!(
                 "sealed: the decision model took {jev_count} requests and the model {model_count}"
             ));

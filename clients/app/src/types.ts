@@ -543,6 +543,12 @@ export interface AiAction {
 
 export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
 
+// How a request that reached a model went, by count; null when every
+// paragraph was answered from the server's memory.
+export interface AiSuggestionTrace { labelled_by: string; flagged: number; proposed: number; kept: number }
+
+export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null }
+
 // Spans are [start, end) in UTF-16 code units of the paragraph text.
 export interface AiSuggestionRequest {
   page_id?: string | null;

@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestion, AiSuggestionRequest, AiWebSearch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch } from "./types";
 import type { Sealing } from "./sealing";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
@@ -456,6 +456,6 @@ export class Api {
   undoAiAction(id: string) { return this.post<AiAction>(`/ai/actions/${id}/undo`); }
   mcpChanges() { return this.get<AiAction[]>("/ai/actions"); }
   aiSuggestions(request: AiSuggestionRequest) {
-    return this.post<{ suggestions: AiSuggestion[] }>("/ai/suggestions", request);
+    return this.post<AiSuggestionAnswer>("/ai/suggestions", request);
   }
 }

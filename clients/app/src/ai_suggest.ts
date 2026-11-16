@@ -1,6 +1,6 @@
 import { ApiError } from "./api";
 import { MASK, type Block } from "./suggestions";
-import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "./types";
+import type { AiCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
@@ -33,6 +33,13 @@ export function paragraphHash(text: string) {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+// The hover text of "nothing found": which model sorted the paragraphs and
+// how many survived each step.
+function traceText(trace: AiSuggestionTrace | null | undefined) {
+  if (!trace) return "Answered from memory";
+  return `Sorted by: ${trace.labelled_by}. Paragraphs flagged: ${trace.flagged}. Proposed: ${trace.proposed}. Kept: ${trace.kept}.`;
+}
+
 // A suggestion placed in the editor: offsets are the editor's.
 export interface AiShown {
   from: number;
@@ -48,7 +55,7 @@ export interface AiShown {
 export interface KnownSpan { from: number; to: number; kind: string; ref?: string }
 
 export interface AiDeps {
-  request: (body: AiSuggestionRequest) => Promise<{ suggestions: AiSuggestion[] }>;
+  request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // Null when nothing may be sent; otherwise whether the opt-in for
   // encrypted notes goes along.
   allowed: () => { allowSealed: boolean } | null;
@@ -69,7 +76,7 @@ export class AiSuggester {
   private inflight = new Set<string>();
   private off = false;
   private pausedUntil = 0;
-  private state: { hash: string; status: AiStatus } | null = null;
+  private state: { hash: string; status: AiStatus; detail?: string } | null = null;
   // The last answered text per block index, so a paragraph keeps its
   // underlines while its new text is checked, where the words still match.
   private previous = new Map<number, { text: string; items: AiSuggestion[] }>();
@@ -153,7 +160,7 @@ export class AiSuggester {
     this.state = { hash: wanted[0].hash, status: "checking" };
     this.deps.changed();
     const sent = ++this.sent;
-    let answer: { suggestions: AiSuggestion[] };
+    let answer: AiSuggestionAnswer;
     try {
       answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
     } catch (e) {
@@ -180,7 +187,7 @@ export class AiSuggester {
       this.cache.set(hash, mine);
     });
     while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
-    this.state = found ? null : { hash: wanted[0].hash, status: "nothing" };
+    this.state = found ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
     this.deps.changed();
   }
 
@@ -208,11 +215,11 @@ export class AiSuggester {
   }
 
   // The quiet status line and the end of the paragraph it belongs to.
-  status(blocks: Block[]): { at: number; status: AiStatus } | null {
+  status(blocks: Block[]): { at: number; status: AiStatus; detail?: string } | null {
     if (!this.state) return null;
-    const { hash, status } = this.state;
+    const { hash, status, detail } = this.state;
     if (status === "paused" && this.now() >= this.pausedUntil) return null;
     const block = blocks.find((b) => paragraphHash(b.text) === hash);
-    return block ? { at: block.from + block.text.length, status } : null;
+    return block ? { at: block.from + block.text.length, status, ...(detail ? { detail } : {}) } : null;
   }
 }
