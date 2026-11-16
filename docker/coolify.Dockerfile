@@ -1,3 +1,3 @@
 # Coolify's app builds this file: it only pulls the image the Image workflow
 # pushed, so the production server never compiles. Bump the tag to deploy.
-FROM ghcr.io/phthallo/aquamarine:d6ad9b38fafd5ceb06d6d6dabc4568def46ada53
+FROM ghcr.io/phthallo/aquamarine:3bdbcdee0da0da4ae3487e29f452df117ea9f0ec
