@@ -77,7 +77,10 @@ pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Opt
         .filter(|key| !args.contains_key(*key))
         .collect();
     if !missing.is_empty() {
-        return Some(format!("Missing required arguments: {}", missing.join(", ")));
+        return Some(format!(
+            "Missing required arguments: {}",
+            missing.join(", ")
+        ));
     }
     let mut schema = schema.clone();
     if schema.get("type").is_none() {

@@ -15,8 +15,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::executor::{self, Failure};
-use super::{require_ai_enabled, toolbox};
 use super::workspace::{SEALED_EVENT_FIELDS, SealedEvent};
+use super::{require_ai_enabled, toolbox};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::routes::sealed;
@@ -230,7 +230,13 @@ async fn apply(
     params: Params,
 ) -> Result<Response, ApiError> {
     require_ai_enabled(&ctx.user)?;
-    decide(ctx, state, id, Step::Apply(sealed_event(params.get("sealed")))).await
+    decide(
+        ctx,
+        state,
+        id,
+        Step::Apply(sealed_event(params.get("sealed"))),
+    )
+    .await
 }
 
 async fn reject(
@@ -338,9 +344,7 @@ async fn batch(
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
         let step = match decision {
-            "accept" => Step::Apply(sealed_event(
-                params.get("sealed").and_then(|s| s.get(&id)),
-            )),
+            "accept" => Step::Apply(sealed_event(params.get("sealed").and_then(|s| s.get(&id)))),
             "skip" => Step::Reject,
             _ => Step::Undo,
         };
