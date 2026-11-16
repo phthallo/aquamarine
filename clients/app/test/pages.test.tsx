@@ -261,6 +261,37 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("keeps the create card open when the AI's answer arrives over its words", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
+      await vi.waitFor(() => expect(document.querySelector(".suggest-card")).not.toBeNull(), { timeout: 8000 });
+      const suggestion = { paragraph_id: p.id, span: [0, p.text.length], kind: "event", fields: { title: "Call the landlord", starts_at: "2026-11-20" }, blanks: ["time"], confidence: 0.8, label: "Event · Fri" };
+      return new Response(JSON.stringify({ suggestions: [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    typeSource(screen.el, "Call the landlord on friday\n");
+    const mark = await vi.waitFor(() => {
+      const m = [...screen.el.querySelectorAll<HTMLElement>(".source-host .suggest")].find((s) => s.textContent === "on friday");
+      expect(m).toBeDefined();
+      return m!;
+    });
+    mark.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === "Create event…")!.click();
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 8000 });
+    expect(document.querySelector(".suggest-card")).not.toBeNull();
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
   // Auto only applies away from the paragraph being written, so the caret
   // ends on the empty line after it.
   const write = (el: Element, text: string) => {

@@ -584,7 +584,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     onResult(result) {
       latest = result;
       const o = open();
-      if (o && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      // The card holds what it needs, so an answer that replaces its
+      // underline leaves it open.
+      if (o && !card() && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
     },
     onPick(picked, anchor) {
       const first = alias.get(picked);
@@ -855,7 +857,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   let menuEl: HTMLDivElement | undefined;
   const view = (
-    <Show when={open() && menu().length ? open() : null}>
+    <Show when={open() && (card() || menu().length) ? open() : null}>
       {(o) => (
         <Portal>
           <div class="suggest-menu" role={card() ? "dialog" : "menu"} aria-label={card() ? (card()!.kind === "event" ? "New event" : "New task") : "Suggestion"} style={{ top: `${o().below}px`, left: `${o().left}px` }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }} ref={(el) => { menuEl = el; place(el, o()); }}>
