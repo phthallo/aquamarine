@@ -72,6 +72,8 @@ jobs:
       DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
       CONTRACT_DATABASE_URL: postgres://aquamarine:aquamarine@127.0.0.1:5432/aquamarine_contract
       AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS: "true"
+      # The ai/suggestions cases answer as Jev on this port.
+      AQUAMARINE_JEV_BASE_URL: http://127.0.0.1:3994
       # Not secrets: the values the integrations cases sign and compare with
       # (crates/aquamarine-contract/tests/cases/integrations.rs).
       AQUAMARINE_SLACK_CLIENT_ID: contract-slack-id

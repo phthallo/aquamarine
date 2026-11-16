@@ -10,7 +10,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::{decrypt, providers, web_search};
+use super::{decrypt, jev, providers, web_search};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -42,6 +42,7 @@ async fn payload(
         servers: servers(conn, user, zone).await?,
         web_search: web_search::find(conn, user).await?.map(|s| s.json()),
         ai_instructions: instructions(conn, user).await?,
+        jev_key_set: jev::key(conn, user).await?.is_some(),
     })
 }
 
@@ -71,13 +72,33 @@ async fn show(
     ))
 }
 
-/// `PATCH` and `PUT /ai/settings`: `ai_enabled` and `ai_instructions`.
+/// `PATCH` and `PUT /ai/settings`: `ai_enabled`, `ai_instructions`, and
+/// `jev_api_key`, where a blank key keeps the saved one and
+/// `clear_jev_key` removes it.
 async fn update(
     ctx: Ctx<SettingsController>,
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<AiSettings>, ApiError> {
     let mut conn = state.pool.acquire().await?;
+    let jev_key = params
+        .scalar("jev_api_key")
+        .filter(|k| params::present(k))
+        .and_then(params::string);
+    if jev_key
+        .as_deref()
+        .is_some_and(|k| k.chars().count() > jev::KEY_LIMIT)
+    {
+        return Err(params::invalid(&[format!(
+            "Jev api key is too long (maximum is {} characters)",
+            jev::KEY_LIMIT
+        )]));
+    }
+    if params.get("clear_jev_key").and_then(params::boolean) == Some(true) {
+        jev::save_key(&mut conn, ctx.user.id, None).await?;
+    } else if let Some(key) = jev_key {
+        jev::save_key(&mut conn, ctx.user.id, Some(params::strip(&key))).await?;
+    }
     if let Some(text) = params.scalar("ai_instructions").and_then(params::string) {
         if text.chars().count() > INSTRUCTIONS_LIMIT {
             return Err(ApiError::new(

@@ -68,6 +68,7 @@
       "key_set": false,
       "key_hint": null
     },
-    "ai_instructions": "Answer in French."
+    "ai_instructions": "Answer in French.",
+    "jev_key_set": false
   }
 }

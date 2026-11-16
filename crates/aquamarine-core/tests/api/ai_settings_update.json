@@ -11,6 +11,7 @@
     "providers": [],
     "servers": [],
     "web_search": null,
-    "ai_instructions": "Answer in French."
+    "ai_instructions": "Answer in French.",
+    "jev_key_set": false
   }
 }
