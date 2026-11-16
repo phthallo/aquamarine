@@ -17,7 +17,7 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
   const server = fakeServer({ tasks: [{ id: "t1", title: "Buy milk", status: "inbox", position: 1, tags: [] }] });
   const ai: { method: string; path: string; body: any }[] = [];
   const action = { id: "x1", tool: "tasks_update", summary: "Rename task “Buy milk”", arguments: { id: "t1", title: "Oat milk" }, status: "proposed", error: null, remote: false, server: null, undoable: false };
-  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", jev_key_set: false };
+  const settings = { ai_enabled: false, ready: false, providers, servers, ai_instructions: "be brief", decision_format: "system_one", decision_base_url: null as string | null, decision_model: null as string | null, decision_key_set: false };
   const fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = String(input);
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
@@ -26,8 +26,11 @@ function aiServer(servers: any[] = [], done: Record<string, unknown> = {}, provi
     const body = init.body ? JSON.parse(init.body as string) : {};
     ai.push({ method, path, body });
     if (path === "/ai/settings" && method === "GET") return json(settings);
-    if (path === "/ai/settings" && ("jev_api_key" in body || "clear_jev_key" in body)) {
-      settings.jev_key_set = !body.clear_jev_key;
+    if (path === "/ai/settings" && "decision_format" in body) {
+      settings.decision_format = body.decision_format || "system_one";
+      settings.decision_base_url = body.decision_base_url || null;
+      settings.decision_model = body.decision_model || null;
+      settings.decision_key_set = body.clear_decision_key ? false : settings.decision_key_set || !!body.decision_api_key;
       return json(settings);
     }
     if (path === "/ai/settings") return json({ ...settings, ...body });
@@ -161,7 +164,7 @@ describe("AI", () => {
     store.stop();
   });
 
-  it("saves a Jev key without showing it again, and removes it after asking", async () => {
+  it("saves a decision model with its key without showing the key again, and removes it after asking", async () => {
     const { ai, fetch } = aiServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
     await store.refresh();
@@ -169,22 +172,29 @@ describe("AI", () => {
     document.body.append(el);
     await wait();
 
-    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Jev API key"])')!;
-    fireEvent.input(form.querySelector('[aria-label="Jev API key"]')!, { target: { value: " jev-secret " } });
+    const form = el.querySelector<HTMLFormElement>('form:has([aria-label="Decision API key"])')!;
+    fireEvent.change(form.querySelector('[aria-label="API format"]')!, { target: { value: "cloudflare" } });
+    fireEvent.input(form.querySelector('[aria-label="Decision base URL"]')!, { target: { value: " https://api.cloudflare.com/client/v4/accounts/acct " } });
+    fireEvent.input(form.querySelector('[aria-label="Decision API key"]')!, { target: { value: " cf-secret " } });
     fireEvent.submit(form);
     await wait();
-    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { jev_api_key: "jev-secret" } });
-    expect(el.querySelector('[aria-label="Jev API key"]')).toBeNull();
-    expect(el.textContent).toContain("Key saved");
-    expect(el.innerHTML).not.toContain("jev-secret");
+    expect(ai.at(-1)).toEqual({
+      method: "PATCH",
+      path: "/ai/settings",
+      body: { decision_format: "cloudflare", decision_base_url: "https://api.cloudflare.com/client/v4/accounts/acct", decision_model: "", decision_api_key: "cf-secret" }
+    });
+    expect(el.querySelector('[aria-label="Decision API key"]')).toBeNull();
+    expect(el.textContent).toContain("Cloudflare Clef");
+    expect(el.textContent).toContain("clef · https://api.cloudflare.com/client/v4/accounts/acct · key saved");
+    expect(el.innerHTML).not.toContain("cf-secret");
 
     fireEvent.click([...el.querySelectorAll("button")].find((b) => b.textContent === "Remove")!);
     await wait();
     const ask = document.querySelector<HTMLElement>(".confirm")!;
     [...ask.querySelectorAll("button")].find((b) => b.textContent === "Remove")!.click();
     await wait();
-    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { clear_jev_key: true } });
-    expect(el.querySelector('[aria-label="Jev API key"]')).not.toBeNull();
+    expect(ai.at(-1)).toEqual({ method: "PATCH", path: "/ai/settings", body: { clear_decision_key: true, decision_format: "", decision_base_url: "", decision_model: "" } });
+    expect(el.querySelector('[aria-label="Decision API key"]')).not.toBeNull();
     el.remove();
     store.stop();
   });

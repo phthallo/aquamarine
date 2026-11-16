@@ -41,8 +41,19 @@ pub const CASES: &[Case] = &[
     // Rails has no suggestions route.
     rust_only("ai/suggestions-from-a-local-model", suggestions),
     rust_only("ai/suggestion-refusals", suggestion_refusals),
-    rust_only("ai/suggestions-labelled-by-jev", suggestions_by_jev),
-    rust_only("ai/suggestions-without-jev", suggestions_without_jev),
+    rust_only(
+        "ai/suggestions-labelled-by-decision-model",
+        suggestions_by_decision_model,
+    ),
+    rust_only(
+        "ai/suggestions-without-decision-model",
+        suggestions_without_decision_model,
+    ),
+    rust_only(
+        "ai/suggestions-labelled-by-clef-without-key",
+        suggestions_by_clef,
+    ),
+    rust_only("ai/decision-model-refusals", decision_model_refusals),
     rust_only("ai/suggestion-references", suggestion_references),
 ];
 
@@ -1746,7 +1757,12 @@ const JEV_LABELS: &str = r#"{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul
 /// most likely `t1`.
 const JEV_REFERENCES: &str = r#"{"answers":{"s0_existing":{"type":"noul","noul":0.8},"s0_which":{"type":"choice","choice":"t1","confidence":0.6,"probabilities":{"t1":0.75,"t2":0.25}}}}"#;
 
-const JEV_KEY: &str = "jev-contract-7777";
+/// `JEV_LABELS` as Workers AI's REST API may wrap it.
+const CLEF_LABELS: &str = r#"{"result":{"answers":{"p0_task":{"noul":0.9},"p0_event":{"noul":0.1},"p0_note":{"noul":0.1},"p0_person":{"noul":0.6},"p0_link":{"noul":0.02},"p1_task":{"noul":0.05},"p1_event":{"noul":0.1},"p1_note":{"noul":0.2},"p1_person":{"noul":0.01},"p1_link":{"noul":0.01}}}}"#;
+
+const DECISION_KEY: &str = "decision-contract-7777";
+/// The decision model's stand-in, the user's own endpoint.
+const DECISION_URL: &str = "http://127.0.0.1:3994";
 
 /// The requests each local listener got.
 fn taken(
@@ -1763,27 +1779,34 @@ fn taken(
         .collect()
 }
 
-/// Saves the Jev key and checks it is only ever answered as set.
-fn save_jev_key(ws: &Workspace<'_>) -> Outcome {
-    let saved = ws.patch("/ai/settings", json!({ "jev_api_key": JEV_KEY }))?;
+/// Points the decision model at the stand-in with a key, and checks the
+/// key is only ever answered as set.
+fn save_decision_model(ws: &Workspace<'_>) -> Outcome {
+    let saved = ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": format!("{DECISION_URL}/v1/systemone/"), "decision_api_key": DECISION_KEY }),
+    )?;
     saved.status(200)?;
-    saved.same("/jev_key_set", json!(true))?;
+    saved.same("/decision_key_set", json!(true))?;
+    saved.same("/decision_base_url", json!(DECISION_URL))?;
+    saved.same("/decision_format", json!("system_one"))?;
+    saved.same("/decision_model", Value::Null)?;
     let shown = ws.get("/ai/settings")?;
-    shown.same("/jev_key_set", json!(true))?;
-    shown.same("/providers", json!([]))?;
+    shown.same("/decision_key_set", json!(true))?;
     for body in [&saved.body, &shown.body] {
-        if body.to_string().contains(JEV_KEY) {
-            return Err("the Jev key was answered".into());
+        if body.to_string().contains(DECISION_KEY) {
+            return Err("the decision model's key was answered".into());
         }
     }
-    let kept = ws.patch("/ai/settings", json!({ "jev_api_key": "" }))?;
-    kept.same("/jev_key_set", json!(true))
+    let kept = ws.patch("/ai/settings", json!({ "decision_api_key": "" }))?;
+    kept.same("/decision_key_set", json!(true))
 }
 
-/// With a Jev key, Jev labels the paragraphs in one request with the
-/// user's key, only the paragraph it flags reaches the user's model, and
-/// Jev decides in one more request which candidate a suggestion is.
-fn suggestions_by_jev(env: &Env) -> Outcome {
+/// With a decision model at the user's own base URL, it labels the
+/// paragraphs in one request with the user's key, only the paragraph it
+/// flags reaches the user's model, and it decides in one more request
+/// which candidate a suggestion is.
+fn suggestions_by_decision_model(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -1808,13 +1831,11 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
     let result = (|| {
         let _ = jev_listener.as_ref().map_err(String::clone)?;
         let ws = enabled(env)?;
-        save_jev_key(&ws)?;
+        save_decision_model(&ws)?;
         ws.create(
             "/ai/providers",
             json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
         )?;
-        ws.get("/ai/settings")?
-            .same("/providers/0/name", json!("Claude"))?;
         let found = ws.post(
             "/ai/suggestions",
             json!({
@@ -1831,8 +1852,8 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
         found.status(200)?;
         found.same("/suggestions/0/kind", json!("task"))?;
         found.same("/suggestions/1/kind", json!("person"))?;
-        // The user's model named no record, so this is Jev's answer: the
-        // Noul's 0.8 times the Choice's 0.75.
+        // The user's model named no record, so this is the decision model's
+        // answer: the Noul's 0.8 times the Choice's 0.75.
         found.same("/suggestions/0/same_as/id", json!("t1"))?;
         let p = found.at("/suggestions/0/same_as/p").as_f64().unwrap_or(0.0);
         if (p - 0.6).abs() > 1e-9 {
@@ -1841,8 +1862,11 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
         found.same("/suggestions/1/same_as", Value::Null)?;
         let jev = taken(&jev);
         let [labels, references] = jev.as_slice() else {
-            return Err(format!("Jev took {} requests", jev.len()));
+            return Err(format!("the decision model took {} requests", jev.len()));
         };
+        if !labels.head.starts_with("POST /v1/systemone ") {
+            return Err(format!("labels went to {:?}", labels.head.lines().next()));
+        }
         let references: Value =
             serde_json::from_str(&references.body).map_err(|e| e.to_string())?;
         if references["questions"]["s0_which"]["type"] != json!("choice")
@@ -1856,8 +1880,8 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
                 aquamarine_contract::excerpt(&references)
             ));
         }
-        if labels.header("authorization") != Some(format!("Bearer {JEV_KEY}").as_str()) {
-            return Err("Jev was not sent the user's key".into());
+        if labels.header("authorization") != Some(format!("Bearer {DECISION_KEY}").as_str()) {
+            return Err("the decision model was not sent the user's key".into());
         }
         let labels: Value = serde_json::from_str(&labels.body).map_err(|e| e.to_string())?;
         let questions = labels["questions"].as_object().map_or(0, |q| q.len());
@@ -1878,8 +1902,9 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
         {
             return Err("the user's model was not asked about the flagged paragraph only".into());
         }
-        let removed = ws.patch("/ai/settings", json!({ "clear_jev_key": true }))?;
-        removed.same("/jev_key_set", json!(false))
+        let removed = ws.patch("/ai/settings", json!({ "clear_decision_key": true }))?;
+        removed.same("/decision_key_set", json!(false))?;
+        removed.same("/decision_base_url", json!(DECISION_URL))
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = model_listener.join();
@@ -1889,10 +1914,115 @@ fn suggestions_by_jev(env: &Env) -> Outcome {
     result
 }
 
-/// When Jev fails the default model labels the paragraphs instead, and an
-/// encrypted workspace never sends Jev any text, even with the opt-in that
-/// lets it reach the user's own model.
-fn suggestions_without_jev(env: &Env) -> Outcome {
+/// Cloudflare's Clef with no key, as behind a proxy that adds its own: the
+/// model goes in the path under the account's base URL, no Authorization
+/// header is sent, and answers wrapped in `result` are read.
+fn suggestions_by_clef(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let model = Arc::new(Mutex::new(Vec::new()));
+    let clef = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let model_listener = listen_with(3993, model.clone(), stop.clone(), |request, _| {
+        let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
+        (200, if haiku { LABELS } else { PROPOSALS })
+    })?;
+    let clef_listener = listen_with(3994, clef.clone(), stop.clone(), |_, _| (200, CLEF_LABELS));
+    let result = (|| {
+        let _ = clef_listener.as_ref().map_err(String::clone)?;
+        let ws = enabled(env)?;
+        ws.patch(
+            "/ai/settings",
+            json!({ "decision_format": "cloudflare", "decision_base_url": "" }),
+        )?
+        .refused(422, "Decision base url can't be blank for this format")?;
+        let saved = ws.patch(
+            "/ai/settings",
+            json!({
+                "decision_format": "cloudflare",
+                "decision_base_url": format!("{DECISION_URL}/client/v4/accounts/acct/ai/run"),
+                "decision_model": "@cf/cloudflare/clef",
+            }),
+        )?;
+        saved.status(200)?;
+        saved.same("/decision_format", json!("cloudflare"))?;
+        saved.same("/decision_model", json!("clef"))?;
+        saved.same("/decision_key_set", json!(false))?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
+        )?;
+        let found = ws.post(
+            "/ai/suggestions",
+            json!({ "paragraphs": [
+                { "id": "p1", "text": "Call Sam about the lease", "hash": "a" },
+                { "id": "p2", "text": "The weather was nice.", "hash": "b" },
+            ] }),
+        )?;
+        found.status(200)?;
+        found.same("/suggestions/0/kind", json!("task"))?;
+        let clef = taken(&clef);
+        let [labels] = clef.as_slice() else {
+            return Err(format!("Clef took {} requests", clef.len()));
+        };
+        if !labels
+            .head
+            .starts_with("POST /client/v4/accounts/acct/ai/run/@cf/cloudflare/clef ")
+            || labels.header("authorization").is_some()
+            || !labels.body.contains(r#""model":"clef""#)
+        {
+            return Err(format!("labels: {:?}", labels.head.lines().next()));
+        }
+        // Labelled by Clef, so only the flagged paragraph reached the model.
+        let model = taken(&model);
+        if model.len() != 1 || model[0].body.contains("weather") {
+            return Err(format!("the model took {} requests", model.len()));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model_listener.join();
+    if let Ok(listener) = clef_listener {
+        let _ = listener.join();
+    }
+    result
+}
+
+/// A decision model's base URL is checked like a provider's: refused when
+/// it is not http(s) and, unless the server allows private hosts, when it
+/// points at a private address. A format outside the list is refused.
+fn decision_model_refusals(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": "ftp://127.0.0.1/v1" }),
+    )?
+    .refused(422, "Decision base url must be an http or https URL")?;
+    ws.patch("/ai/settings", json!({ "decision_format": "openai" }))?
+        .refused(422, "Decision format is not included in the list")?;
+    ws.patch("/ai/settings", json!({ "decision_model": "bad model" }))?
+        .refused(422, "Decision model is invalid")?;
+    let private = ws.patch(
+        "/ai/settings",
+        json!({ "decision_base_url": "https://127.0.0.1:9" }),
+    )?;
+    let allowed = std::env::var("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+        .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "t" | "yes" | "on"));
+    if allowed {
+        private.same("/decision_base_url", json!("https://127.0.0.1:9"))
+    } else {
+        private.refused(
+            422,
+            "Decision base url points at a private or local address",
+        )
+    }
+}
+
+/// When the decision model fails the default model labels the paragraphs
+/// instead, and an encrypted workspace never sends the decision model any
+/// text, even with the opt-in that lets it reach the user's own model.
+fn suggestions_without_decision_model(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -1909,7 +2039,7 @@ fn suggestions_without_jev(env: &Env) -> Outcome {
     let result = (|| {
         let _ = jev_listener.as_ref().map_err(String::clone)?;
         let ws = enabled(env)?;
-        save_jev_key(&ws)?;
+        save_decision_model(&ws)?;
         ws.create(
             "/ai/providers",
             json!({ "name": "Claude", "kind": "anthropic", "base_url": "http://127.0.0.1:3993", "model": "claude-contract", "api_key": "sk-contract-4444" }),
@@ -1924,7 +2054,7 @@ fn suggestions_without_jev(env: &Env) -> Outcome {
         let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
         if (jev_count, model_count) != (1, 2) {
             return Err(format!(
-                "Jev took {jev_count} requests and the model {model_count}"
+                "the decision model took {jev_count} requests and the model {model_count}"
             ));
         }
         super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
@@ -1937,7 +2067,7 @@ fn suggestions_without_jev(env: &Env) -> Outcome {
         let (jev_count, model_count) = (taken(&jev).len(), taken(&model).len());
         if (jev_count, model_count) != (1, 4) {
             return Err(format!(
-                "sealed: Jev took {jev_count} requests and the model {model_count}"
+                "sealed: the decision model took {jev_count} requests and the model {model_count}"
             ));
         }
         Ok(())

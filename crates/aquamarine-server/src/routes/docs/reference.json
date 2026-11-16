@@ -1284,7 +1284,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers, and jev_key_set when they saved a Jev key (the key is never answered)."
+          "description": "The signed-in user's AI settings: whether AI is on, whether it is ready, their providers and their MCP servers, and their decision model: decision_format (system_one or cloudflare), decision_base_url and decision_model (null for the format's default), and decision_key_set when they saved a key (the key is never answered)."
         },
         {
           "verbs": [
@@ -1293,7 +1293,7 @@
           ],
           "path": "/ai/settings",
           "scope": "full",
-          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions`, and saves a Jev key with `jev_api_key` (a blank key keeps the saved one; `clear_jev_key: true` removes it). Answers the same shape as `GET /ai/settings`."
+          "description": "Turns AI on or off with `ai_enabled`, saves `ai_instructions`, and saves the decision model with `decision_format` (`system_one` or `cloudflare`), `decision_base_url`, `decision_model` and `decision_api_key` (a blank key keeps the saved one; a blank format, base URL or model resets it to the default; `clear_decision_key: true` removes the key). The base URL follows the provider rules: https, and no private or local address unless the server allows private hosts; the `cloudflare` format needs one. Answers 422 for an unknown format, an invalid model or a refused base URL. Answers the same shape as `GET /ai/settings`."
         }
       ]
     },
@@ -1529,7 +1529,7 @@
           ],
           "path": "/ai/suggestions",
           "scope": "full",
-          "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs (paragraphs: id and text, at most 2,000 characters each; known: matches the app already shows, by paragraph_id and span; candidates: up to 20 records the app has, each with id, kind, title and optional start, end and due). Each suggestion has paragraph_id, span (UTF-16 offsets), kind, fields (always a short title of at most 60 characters, or \"title\" in blanks), blanks (fields the text does not state, left empty), confidence (0.35 to 1) and label; same_as: {id, p} when it is one of the candidates; and group, shared by suggestions about the same thing. A cheap model, or Jev when the user saved a Jev key and the notes are not encrypted, picks the paragraphs worth reading and only those reach the user's model; an unchanged paragraph is answered from memory. Nothing is saved. Answers 403 with AI off, 422 without a provider or with more than 20 candidates, 409 when the workspace's notes are encrypted unless allow_sealed is true, 429 past 30 model requests a minute, and 502 when the provider fails."
+          "description": "Proposes new tasks, events, notes, people and links from up to 8 note paragraphs (paragraphs: id and text, at most 2,000 characters each; known: matches the app already shows, by paragraph_id and span; candidates: up to 20 records the app has, each with id, kind, title and optional start, end and due). Each suggestion has paragraph_id, span (UTF-16 offsets), kind, fields (always a short title of at most 60 characters, or \"title\" in blanks), blanks (fields the text does not state, left empty), confidence (0.35 to 1) and label; same_as: {id, p} when it is one of the candidates; and group, shared by suggestions about the same thing. A cheap model, or the user's decision model when they saved a key or base URL for one and the notes are not encrypted, picks the paragraphs worth reading and only those reach the user's model; an unchanged paragraph is answered from memory. Nothing is saved. Answers 403 with AI off, 422 without a provider or with more than 20 candidates, 409 when the workspace's notes are encrypted unless allow_sealed is true, 429 past 30 model requests a minute, and 502 when the provider fails."
         }
       ]
     },

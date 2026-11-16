@@ -3,9 +3,10 @@
 //! an accepted suggestion through the record's own create route. A cheap
 //! model first labels each paragraph, and only labelled ones go on to the
 //! user's model. Results are kept in memory by paragraph text, so an
-//! unchanged paragraph never reaches a model twice. With a Jev key and
-//! notes that are not encrypted, Jev labels the paragraphs and decides
-//! which suggestions are records the app sent as candidates.
+//! unchanged paragraph never reaches a model twice. With a decision model
+//! set up and notes that are not encrypted, the decision model labels the
+//! paragraphs and decides which suggestions are records the app sent as
+//! candidates.
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +22,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::jev::{self, Jev};
+use super::decision::{Decision, Saved};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::references::{
     self, Candidate, Grouped, NEW, ProposedReferences, Reference, ReferenceResolver,
@@ -341,19 +342,22 @@ async fn create(
     let provider = providers::load(&mut conn, chosen)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    // Jev is a third party the user did not pick as their model, so the
-    // opt-in for encrypted notes does not reach it.
-    let jev = if sealed {
+    // The decision model is not the model the user chose for their notes,
+    // so the opt-in for encrypted notes does not reach it.
+    let decision = if sealed {
         None
     } else {
-        jev::key(&mut conn, ctx.user.id).await?.map(Jev::new)
+        Saved::load(&mut conn, ctx.user.id).await?.model_to_ask()
     };
     drop(conn);
 
     let today = time::today(ctx.zone);
     let context = format!(
         "{}\n{}",
-        if jev.is_some() { "jev" } else { "" },
+        decision
+            .as_ref()
+            .map(Decision::cache_tag)
+            .unwrap_or_default(),
         Value::Array(candidates.iter().map(Candidate::json).collect())
     );
     let keys: Vec<[u8; 32]> = paragraphs
@@ -404,7 +408,14 @@ async fn create(
             .collect();
         let zone = ctx.zone;
         let read = tokio::task::spawn_blocking(move || {
-            suggest(&provider, jev.as_ref(), &texts, &candidates, today, zone)
+            suggest(
+                &provider,
+                decision.as_ref(),
+                &texts,
+                &candidates,
+                today,
+                zone,
+            )
         })
         .await
         .map_err(|_| internal("the suggestion request panicked"))?;
@@ -548,17 +559,17 @@ fn tagged(id: usize, text: &str) -> String {
     format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
 }
 
-/// Jev's answer, or else the default's. Jev's failure is logged by what
-/// failed only: never the text or the key.
-fn jev_or<T>(
-    jev: Option<Result<T, String>>,
+/// The decision model's answer, or else the default's. Its failure is
+/// logged by what failed only: never the text or the key.
+fn decision_or<T>(
+    decision: Option<Result<T, String>>,
     stage: &'static str,
     default: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    match jev {
+    match decision {
         Some(Ok(answer)) => Ok(answer),
         Some(Err(error)) => {
-            tracing::warn!(stage, %error, "Jev failed; the default answered instead");
+            tracing::warn!(stage, %error, "the decision model failed; the default answered instead");
             default()
         }
         None => default(),
@@ -569,15 +580,17 @@ fn jev_or<T>(
 /// suggestions, in order, or the message the user sees.
 fn suggest(
     provider: &Provider,
-    jev: Option<&Jev>,
+    decision: Option<&Decision>,
     texts: &[String],
     candidates: &[Candidate],
     today: NaiveDate,
     zone: Tz,
 ) -> Result<Vec<Vec<Found>>, String> {
-    let scores = jev_or(jev.map(|j| j.classify(texts, &KINDS)), "labels", || {
-        ModelClassifier { provider }.classify(texts, &KINDS)
-    })?;
+    let scores = decision_or(
+        decision.map(|d| d.classify(texts, &KINDS)),
+        "labels",
+        || ModelClassifier { provider }.classify(texts, &KINDS),
+    )?;
     let flagged: Vec<(usize, Vec<&str>)> = scores
         .iter()
         .enumerate()
@@ -671,7 +684,7 @@ fn suggest(
     let resolved = if asked.is_empty() {
         Vec::new()
     } else {
-        jev_or(jev.map(|j| j.resolve(&asked)), "references", || {
+        decision_or(decision.map(|d| d.resolve(&asked)), "references", || {
             ProposedReferences { answers }.resolve(&asked)
         })?
     };

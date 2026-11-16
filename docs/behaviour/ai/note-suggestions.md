@@ -30,20 +30,23 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 ### Becoming extended
 
 - A small, cheap model first scores each paragraph for each kind of record. Only paragraphs that score at least 0.5 for some kind are sent to the user's model, which proposes the records.
-- When the user saved a Jev key in Settings > AI, TypeSafe's Jev scores the paragraphs instead, in one request with the user's key. If Jev fails or takes over 10 seconds, the cheap model scores them for that request. In a workspace whose notes are encrypted, Jev is never sent any text, even when the user agreed to send it to their own model.
+- When the user set a decision model in Settings > AI, it scores the paragraphs instead, in one request. It is on once the user saves a key or their own base URL. Two API formats are supported:
+  - TypeSafe System One (default base URL `https://api.typesafe.ai`, model `jev-1.14.0`). Gateways that serve it unchanged work by base URL: OpenRouter `https://openrouter.ai/api`, Vercel AI Gateway `https://ai-gateway.vercel.sh/typesafe`, Pydantic AI Gateway `https://gateway-us.pydantic.dev/proxy/typesafe`.
+  - Cloudflare Clef on Workers AI (base URL `https://api.cloudflare.com/client/v4/accounts/<account id>`, model `clef`, a Cloudflare API token as the key).
+- The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. In a workspace whose notes are encrypted, the decision model is never sent any text, even when the user agreed to send it to their own model.
 - The user's model is told to leave out anything the text does not say. The server checks its answer as well: a proposal must quote words from the paragraph, a date is kept only when words in the paragraph state that day, and a link only when its address is in the text. A field it drops becomes a blank.
 - Every proposal has a short `title` in `fields`, at most 60 characters, named by the model rather than copied from the sentence; a person's title is their name. A longer title is dropped and "title" is listed in `blanks`.
 - Proposals with a confidence under 0.35 are dropped, as are proposals over words the app already shows as a match.
 
 ### Matching records the app has
 
-- For each proposal with candidates of its kind (or, for a link, a note), the server decides whether it is one of them or a new record. Without Jev the user's model answers this in the same request that proposes the records. With Jev, and notes that are not encrypted, Jev decides in one more request for all of them.
+- For each proposal with candidates of its kind (or, for a link, a note), the server decides whether it is one of them or a new record. Without a decision model the user's model answers this in the same request that proposes the records. With one, and notes that are not encrypted, the decision model decides in one more request for all of them.
 - A proposal that is a candidate with a probability of at least 0.5 has `same_as: {id, p}`. An id the app did not send is dropped.
 - Proposals in one answer about the same thing share a `group` ("g1", "g2"): the same `same_as` id, or the same kind, no two different days, and more than half the words of the shorter title in common. A proposal about nothing else has no `group`.
 
 ### While extended
 
-- A paragraph the server has already read today with the same provider, model, Jev setting and candidates is answered from memory, without asking a model. A restart forgets these answers.
+- A paragraph the server has already read today with the same provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
 - A quiet status after the paragraph says "checking…", "nothing found" or "checking paused".
 - Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
