@@ -5,7 +5,7 @@ import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLin
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { useStore } from "../solid";
-import type { Store } from "../store";
+import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
@@ -48,6 +48,10 @@ export interface SuggestSource {
   addRefs: (record: AiCandidate, refs: string[]) => string[];
   removeRefs: (record: AiCandidate, refs: string[]) => void;
   remove: (made: Made) => Promise<void>;
+  // The server's id of a task or event made here, once its create is sent,
+  // or null when that takes too long. A link holding the id the device
+  // gave it would break once the record has the server's.
+  settled: (made: Made) => Promise<string | null>;
   current: (made: Made) => Fields | null;
   update: (made: Made, patch: Fields) => Promise<void>;
   note: (title: string) => { id: string; title: string } | null;
@@ -141,6 +145,7 @@ function peopleNamed(records: Entry[], name: string): Entry[] {
 const entryRef = (r: Entry): Extract<SuggestionRef, { kind: "record" }> => ({ kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person });
 const entryId = (r: { extensionId: string; recordId: string }) => `${r.extensionId}/${r.recordId}`;
 const RELATED_LIMIT = 5;
+const SETTLE_MS = 10_000;
 
 type Names = Known["notes"];
 const sameNames = (a: Names, b: Names) => a.length === b.length && a.every((n, i) => n.id === b[i].id && n.title === b[i].title && n.aliases.join("\n") === b[i].aliases.join("\n"));
@@ -253,6 +258,15 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     addRefs: (r, refs) => addRefs(store, r, refs),
     removeRefs: (r, refs) => removeRefs(store, r, refs),
     remove: (m) => removeMade(store, m),
+    settled: (m) => new Promise((done) => {
+      const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
+      if (sent()) { done(sent()); return; }
+      const timer = setTimeout(() => { stop(); done(null); }, SETTLE_MS);
+      const stop = store.subscribe(() => {
+        const id = sent();
+        if (id) { stop(); clearTimeout(timer); done(id); }
+      });
+    }),
     current: (m) => currentFields(store, m),
     update: (m, patch) => updateMade(store, m, patch),
     note: noteRef,
@@ -491,6 +505,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const dismissed = new Set<string>();
   const applied = new Set<string>();
   let autos: Auto[] = [];
+  let writing = false;
   const [open, setOpen] = createSignal<Open | null>(null);
   const [index, setIndex] = createSignal(0);
   const [related, setRelated] = createSignal<string | null>(null);
@@ -653,7 +668,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // was kept.
     autos = autos.filter((a) => {
       const block = frame.blocks[a.block];
-      if (frame.changed && block && block === caretBlock) { s.count(a.kind, true); return false; }
+      if (frame.changed && !writing && block && block === caretBlock) { s.count(a.kind, true); return false; }
       return true;
     });
     for (const a of autos) {
@@ -754,11 +769,33 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return out.slice(0, MAX_REFS);
   }
 
-  // Writes a link over `item` when its words are still there.
+  // Writes a link over the words at [from, to) when they are still `text`.
+  // The edit is not the person writing in the paragraph again, so it keeps
+  // the paragraph's Undo line.
+  function writeLink(from: number, to: number, text: string, link: Link | null) {
+    if (!link || edit.text(from, to) !== text) return null;
+    writing = true;
+    try { edit.link(from, to, link); } finally { writing = false; }
+    return { markdown: link.markdown, text };
+  }
+
   function linkOver(item: AiShown, link: Link | null) {
-    if (!link || edit.text(item.from, item.to) !== item.text) return null;
-    edit.link(item.from, item.to, link);
-    return { markdown: link.markdown, text: item.text };
+    return writeLink(item.from, item.to, item.text, link);
+  }
+
+  // Links the words to the task or event `made` once it has the server's
+  // id. With `entry`, only while its Undo line stands, which then takes the
+  // link back too.
+  async function linkMade(src: SuggestSource, made: Made, title: string, words: { from: number; to: number; text: string }, entry?: Auto) {
+    if (made.type !== "task" && made.type !== "event") return;
+    const id = await src.settled(made);
+    if (!id || (entry && !autos.includes(entry))) return;
+    const record: AiCandidate = { kind: made.type, id, title };
+    const done = linkRecord(words.from, words.to, words.text, record);
+    if (entry && done) {
+      entry.link = { markdown: done.markdown, text: done.text };
+      entry.linked = { record, refs: done.refs };
+    }
   }
 
   // The links written in `words`, which start at `from`: Markdown in the
@@ -794,15 +831,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // From the end, so earlier offsets hold: the words between kept links
     // go, and the record's link takes the words before the first.
     const removed: Link = { kind: "text", markdown: "" };
-    kept.forEach((k, i) => {
-      const at = kept.length - 1 - i;
-      const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
-      edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });
-    });
-    if (kept.length) {
-      edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
-      edit.link(from, from + kept[0].start, link);
-    } else edit.link(from, to, link);
+    writing = true;
+    try {
+      kept.forEach((k, i) => {
+        const at = kept.length - 1 - i;
+        const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
+        edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });
+      });
+      if (kept.length) {
+        edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
+        edit.link(from, from + kept[0].start, link);
+      } else edit.link(from, to, link);
+    } finally { writing = false; }
     const added = refs.length ? s.addRefs(record, refs) : [];
     return { markdown: link.markdown, text, refs: added };
   }
@@ -838,8 +878,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (written) s.accepted.save([...s.accepted.load(), { quote: item.text, made, written }]);
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
-    autos.push({ key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}) });
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}) };
+    autos.push(entry);
     edit.refresh();
+    if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
   }
 
   async function undo(key: string) {
@@ -949,7 +991,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const src = source();
     if (!src || !canAdd(c)) return;
     close();
-    void src.make(c.kind, cardFields(c), c.who.map((w) => w.ref)).then((made) => { if (made) c.done(made); }).catch(() => {});
+    const fields = cardFields(c);
+    void src.make(c.kind, fields, c.who.map((w) => w.ref)).then((made) => {
+      if (!made) return;
+      c.done(made);
+      return linkMade(src, made, fields.title!, c);
+    }).catch(() => {});
   }
 
   function moreCard(c: Card) {

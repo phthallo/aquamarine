@@ -209,6 +209,11 @@ describe("page", () => {
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && (r.path === "/calendar_events" || r.path === "/tasks")) as { body: { title: string } }[];
     await vi.waitFor(() => expect(created().map((r) => r.body.title)).toEqual(["Ask Bob about it", "Ask Bob about it"]));
     expect(server.state.requests.filter((r: { path: string }) => r.path === "/parse")).toEqual([]);
+    // Add puts a link to the event, by the server's id, in place of the
+    // words its title came from; More… leaves the words.
+    const event = server.state.events[0] as { id: string };
+    await vi.waitFor(() => expect(q<HTMLElement>(screen.el, ".rich-host a.ref").dataset.ref).toBe(`aquamarine/event-${event.id}`));
+    expect(q<HTMLElement>(screen.el, ".rich-host p").textContent).toBe("Ask Bob about it.");
 
     saveSuggestions(store, false);
     await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());
@@ -413,10 +418,13 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
-  it("removes a task added on Auto when Undo is pressed", async () => {
+  it("links the words to a task added on Auto, and Undo removes the task and puts the words back", async () => {
     const { server, screen, line } = await autoTask();
+    const task = server.state.tasks[0] as { id: string };
+    await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call Sam about the lease](aquamarine:aquamarine/task-${task.id}).\n`));
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
+    expect(source(screen.el).state.doc.toString()).toBe("Call Sam about the lease.\n");
     screen.dispose!();
     localStorage.clear();
   });
