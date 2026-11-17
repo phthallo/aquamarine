@@ -18,7 +18,6 @@ import {
   TODAY_CARDS, EXCLUDED_WIDGETS, addCard, defaultDashboard, moveCard, normalizeDashboard, removeCard, toggleWide, withWeekCard,
   type Card, type Dashboard
 } from "../today_dashboard";
-import { WeekCard } from "./week_card";
 import { attempt } from "../notify";
 
 export function Section(props: { title: string; count?: number; children: JSX.Element }) {
@@ -38,7 +37,7 @@ interface CardProps {
 
 const ADDABLE: { kind: string; name: string; needs?: "page" | "task" | "routine" }[] = [
   ...TODAY_CARDS.map((c) => ({ kind: c.kind, name: c.name })),
-  ...WIDGETS.filter((w) => !EXCLUDED_WIDGETS.has(w.kind)).map((w) => ({ kind: w.kind, name: w.name, needs: w.needs }))
+  ...WIDGETS.filter((w) => !EXCLUDED_WIDGETS.has(w.kind) && !TODAY_CARDS.some((c) => c.kind === w.kind)).map((w) => ({ kind: w.kind, name: w.name, needs: w.needs }))
 ];
 
 function cardName(store: Store, card: Card) {
@@ -289,7 +288,7 @@ function RoutinesCard(props: CardProps) {
 }
 
 const OWN: Record<string, Component<CardProps>> = {
-  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard, week: WeekCard
+  summary: SummaryCard, next: NextCard, schedule: ScheduleCard, due: DueCard, overdue: OverdueCard, routines: RoutinesCard
 };
 
 function EventRow(props: { event: CalendarEvent; timeFormat: string }) {

@@ -209,6 +209,9 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .simple-tasks .task { margin: 0; padding: 4px 8px; }
 .simple-tasks .task .when { flex: none; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 .simple-tasks .task .when.overdue { color: var(--ink); font-weight: 600; }
+.week-widget { display: grid; gap: 16px; align-content: start; }
+.week-report { border-top: 1px solid var(--line); padding-top: 12px; }
+.week-report .bars .bar > span { white-space: nowrap; font-size: 11px; }
 .this-week { display: grid; gap: 8px; }
 .this-week .wday { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; }
 .this-week .wday-head { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--ink-3); font-size: 11px; }

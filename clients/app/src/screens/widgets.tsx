@@ -14,6 +14,7 @@ import { TaskRow, byDue } from "./tasks";
 import { filterTasks } from "../views/task_filters";
 import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
+import { WeekCard } from "./week_card";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
 import { taskDay, type ViewId } from "../views/task_views";
@@ -61,7 +62,7 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "links", name: "Links", icon: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", component: LinksWidget },
   { kind: "tags", name: "Tags", icon: "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42zM7.5 7.5h.01", component: TagsWidget },
   { kind: "calendar", name: "Calendar", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", component: CalendarWidget },
-  { kind: "agenda", name: "This week", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01", component: WeekWidget },
+  { kind: "week", name: "This week", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01", component: WeekWidget },
   { kind: "tasks", name: "Task list", icon: "M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8", component: TasksWidget },
   { kind: "note", name: "Note", icon: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8", needs: "page", component: NoteWidget },
   { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
@@ -252,8 +253,9 @@ function CalendarWidget(props: WidgetProps) {
   );
 }
 
-// Today and the six days after it: each day's events, then its open tasks.
-// Tasks come from the store so edits show at once; events are fetched.
+// Today and the six days after it: each day's events, then its open tasks;
+// below, the week's focus report. Tasks come from the store so edits show
+// at once; events are fetched.
 function WeekWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const today = () => store().today?.date || isoDate(new Date());
@@ -287,7 +289,8 @@ function WeekWidget(props: WidgetProps) {
   };
   const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? fmtTime(t.scheduled_at, store().timeFormat) : "");
   return (
-    <div class="widget-body this-week" data-size={props.size()}>
+    <div class="widget-body week-widget">
+    <div class="this-week" data-size={props.size()}>
       <For each={dates()}>{(ymd) => (
         <section class="wday" classList={{ today: ymd === today() }}>
           <button
@@ -318,6 +321,10 @@ function WeekWidget(props: WidgetProps) {
           </ul>
         </section>
       )}</For>
+    </div>
+    <section class="week-report">
+      <WeekCard store={props.store} />
+    </section>
     </div>
   );
 }
