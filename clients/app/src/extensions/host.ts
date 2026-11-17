@@ -15,7 +15,7 @@ import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, APP_VERSION, API_VERSION, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
 import { sandboxedFrame, type FrameFactory } from "./frame_host";
-import { Api, ApiError } from "../api";
+import { Api, ApiError, secureAddress } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { CalendarEvent, Page, Task } from "../types";
@@ -287,7 +287,7 @@ export class ExtensionHost extends EventTarget {
 
   setIndexUrl(url: string) {
     const trimmed = url.trim();
-    if (trimmed && !/^https?:\/\//.test(trimmed)) throw new Error("The index address must start with http:// or https://");
+    if (trimmed && !secureAddress(trimmed)) throw new Error("The index address must start with https:// (http:// only for localhost)");
     this.store.write("ext_index_url", trimmed || null);
     this.changed();
   }
@@ -306,7 +306,7 @@ export class ExtensionHost extends EventTarget {
 
   async install(entry: IndexEntry) {
     const base = new URL(entry.url.endsWith("/") ? entry.url : `${entry.url}/`, this.indexUrl);
-    if (!/^https?:$/.test(base.protocol)) throw new Error("Extensions install over http or https only");
+    if (!secureAddress(base.href)) throw new Error("Extensions install over https only (http only from localhost)");
     const manifest = validateManifest(await (await this.fetchOk(new URL("manifest.json", base).href)).json());
     if (manifest.id !== entry.id) throw new Error(`The index lists ${entry.id} but its manifest says ${manifest.id}`);
     const current = this.installed.get(manifest.id);

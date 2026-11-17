@@ -6,6 +6,17 @@ import type { GithubWebStart, Onboarding, OnboardingStep, Publication, Publicati
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
 import type { Sealing } from "./sealing";
 
+// Plain http only to this machine: anywhere else the token and note text
+// would cross the network unencrypted.
+export function secureAddress(address: string) {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.

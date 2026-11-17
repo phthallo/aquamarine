@@ -25,6 +25,14 @@ describe("connection", () => {
     await expect(store.setServer("https://x.example")).rejects.toThrow("not an Aquamarine server");
     expect(store.connected).toBe(false);
   });
+
+  it("refuses plain http except to this machine", async () => {
+    const { store } = make({ signIn: { email: true } });
+    await expect(store.setServer("http://notes.example")).rejects.toThrow("https://");
+    expect(store.server).toBeFalsy();
+    await store.setServer("http://localhost:3000");
+    expect(store.server).toBe("http://localhost:3000");
+  });
 });
 
 describe("sign-in", () => {
