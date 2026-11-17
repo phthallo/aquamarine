@@ -265,6 +265,11 @@ export function fakeServer(options = {}) {
       state.decisions.push(row);
       return json(row, 201);
     }
+    const decision = path.match(/^\/pages\/([^/]+)\/suggestion_decisions\/([^/]+)$/);
+    if (decision && method === "DELETE") {
+      state.decisions = state.decisions.filter((d) => d.id !== decision[2]);
+      return json(null, 204);
+    }
     if (path === "/suggestion_decisions/counts") return json({});
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);

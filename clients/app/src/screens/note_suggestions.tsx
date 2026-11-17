@@ -723,7 +723,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const autonomy = s.autonomy();
     const counts = s.counts();
     const elsewhere = s.dismissed();
-    const gone = (key: string) => dismissed.has(key) || elsewhere.has(key);
+    // A note not yet saved keeps its dismissals for this session only.
+    const gone = (key: string) => (s.pageId() ? elsewhere.has(key) : dismissed.has(key));
 
     const ctx = s.context();
     const today = isoDate(new Date());

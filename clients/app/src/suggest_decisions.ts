@@ -44,6 +44,13 @@ export function recordDecision(store: Store, pageId: string, kind: PolicyKind, d
   void store.api.createSuggestionDecision(id, row).catch(() => { /* kept for this session */ });
 }
 
+// Takes a decision back; a dismissed suggestion shows again.
+export function forgetDecision(store: Store, pageId: string, id: string) {
+  entry(store, pageId).set((now) => now.filter((d) => d.id !== id));
+  const page = store.serverId(pageId);
+  if (!isLocal(page)) void store.api.deleteSuggestionDecision(page, id).catch(() => { /* gone for this session */ });
+}
+
 // The keys of the note's dismissed suggestions.
 export function dismissedKeys(list: SuggestionDecision[]): Set<string> {
   return new Set(list.filter((d) => d.decision === "dismissed" && d.data).map((d) => d.data!.key));

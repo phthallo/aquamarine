@@ -197,7 +197,7 @@ describe("page", () => {
       const screen = pageScreen(store, nav, id);
       document.body.append(screen.el);
       await cycleMode(screen);
-      return screen;
+      return Object.assign(screen, { store });
     };
     const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
     const first = await device("p8");
@@ -207,6 +207,19 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
     const [dismissal] = server.state.decisions;
     expect(dismissal).toMatchObject({ page_id: "p8", kind: "link", decision: "dismissed", data: { text: "Ada Lovelace" } });
+    await wait(50);
+    expect(marks(first.el)).toEqual([]);
+    // Show again, from the note's suggestion history.
+    const press = (el: Element) => el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+    press(q(first.el, "[aria-label='Note options']"));
+    const history = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent === "Suggestion history")!);
+    history.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    const again = await vi.waitFor(() => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((m) => m.textContent?.includes("Show again"))!);
+    expect(again.textContent).toBe("Dismissed Ada LovelaceShow again");
+    again.focus();
+    again.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
+    await vi.waitFor(() => expect(server.state.requests.some((r: { method: string; path: string }) => r.method === "DELETE" && r.path === `/pages/p8/suggestion_decisions/${dismissal.id}`)).toBe(true));
     first.dispose!();
     // The same words dismissed in another note, as another device left them.
     server.state.decisions.push({ ...dismissal, id: "d2", page_id: "p9" });

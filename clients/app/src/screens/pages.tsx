@@ -18,7 +18,9 @@ import { noteDay } from "../suggestions";
 import { noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
 import { KINDS, noteContext, type Kind } from "../note_context";
 import { QUIET_BELOW } from "../suggest_policy";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { forgetDecision, noteDecisions } from "../suggest_decisions";
+import type { SuggestionVerdict } from "../types";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -418,6 +420,9 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
     const so = (k.score ?? 0) >= QUIET_BELOW ? "tasks and events are only suggested here, never added on their own" : k.dated ? "only dated plans are suggested here" : "tasks and events aren't suggested here";
     return `Looks like ${k.label}, so ${so}.`;
   };
+  // The newest decisions this device can read.
+  const decisions = noteDecisions(props.store, props.pageId);
+  const history = () => decisions().filter((d) => d.data?.text).slice(0, 12);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
@@ -436,10 +441,31 @@ function NoteMenu(props: { store: Store; pageId: string; title: string; body: st
             </>
           )}</Show>
         </DropdownMenuGroup>
+        <Show when={history().length}>
+          <DropdownMenuSeparator />
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Suggestion history</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent class="max-w-72">
+              <For each={history()}>{(d) => (
+                <Show
+                  when={d.decision === "dismissed"}
+                  fallback={<p class="truncate px-2 py-1.5 text-sm"><span class="text-muted-foreground">{VERDICT[d.decision]}</span> {d.data?.text}</p>}
+                >
+                  <DropdownMenuItem onSelect={() => forgetDecision(props.store, props.pageId, d.id)} title="Show this suggestion again">
+                    <span class="truncate"><span class="text-muted-foreground">Dismissed</span> {d.data?.text}</span>
+                    <DropdownMenuShortcut>Show again</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                </Show>
+              )}</For>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </Show>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
+
+const VERDICT: Record<SuggestionVerdict, string> = { accepted: "Added", dismissed: "Dismissed", auto: "Added automatically", kept: "Kept", undone: "Undone" };
 
 // Edit and source modes: the frontmatter fields above the editor. Tags,
 // category and date live in the frontmatter, so an edit in either place

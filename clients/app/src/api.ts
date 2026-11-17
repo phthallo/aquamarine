@@ -255,6 +255,7 @@ export class Api {
     const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.decision(row.id, data)) } : row;
     return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
   }
+  deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
   suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
