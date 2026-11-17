@@ -10,13 +10,14 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
-import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
+import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
+import { dismissedKeys, noteDecisions, recordDecision } from "../suggest_decisions";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { todoLines } from "../todo_lines";
 import { derivedFields } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest } from "../types";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
@@ -44,7 +45,11 @@ export interface SuggestSource {
   dateOrder: () => DateOrder;
   autonomy: Accessor<Record<PolicyKind, Autonomy>>;
   counts: () => Partial<Record<PolicyKind, Counts>>;
-  count: (kind: PolicyKind, accepted: boolean) => void;
+  // Counts the decision and keeps it with the note. `key` is the
+  // suggestion's dismissal key.
+  count: (kind: PolicyKind, decision: SuggestionVerdict, about: { key: string; text: string }) => void;
+  // The keys of the note's suggestions dismissed on any device.
+  dismissed: () => Set<string>;
   open: (ref: SuggestionRef) => void;
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
   // Opens the full task or event sheet prefilled; blanks stay empty.
@@ -223,6 +228,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: isoDate(new Date()) }) : { kind: null, score: 1, lines: new Map<string, number>() };
   });
   const anyway = createMemo(() => (suggestionSaves(), suggestAnyway(store, page.pageId())));
+  syncSuggestionCounts(store);
   const noteRef = (title: string) => {
     const lower = title.trim().toLowerCase();
     const found = notes().find((n) => n.title.toLowerCase() === lower || n.aliases.some((a) => a.toLowerCase() === lower));
@@ -259,7 +265,15 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     dateOrder: () => dateOrder(String(store.me?.account?.preferences?.date_format ?? "")),
     autonomy,
     counts: () => suggestionCounts(store),
-    count: (kind, yes) => countSuggestion(store, kind, yes),
+    count(kind, decision, about) {
+      countSuggestion(store, kind, decision === "accepted" || decision === "kept");
+      const id = page.pageId();
+      if (id) recordDecision(store, id, kind, decision, { key: about.key, text: about.text.slice(0, 500) });
+    },
+    dismissed() {
+      const id = page.pageId();
+      return id ? dismissedKeys(noteDecisions(store, id)()) : new Set();
+    },
     open(ref) {
       if (ref.kind === "note") page.open({ wiki: ref.title });
       else if (ref.kind === "record") page.open({ href: referenceHref(ref.extensionId, ref.recordId), text: referenceLabel(ref.prefix, ref.name) });
@@ -690,6 +704,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
+  createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
 
   function moment(from: number, to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
@@ -707,6 +722,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const caretBlock = caret == null ? null : frame.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
     const autonomy = s.autonomy();
     const counts = s.counts();
+    const elsewhere = s.dismissed();
+    const gone = (key: string) => dismissed.has(key) || elsewhere.has(key);
 
     const ctx = s.context();
     const today = isoDate(new Date());
@@ -722,7 +739,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     opened ??= new Set(frame.blocks.map((b) => b.text));
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
-      if (dismissed.has(localQuote(v))) return false;
+      if (gone(localQuote(v))) return false;
       const block = blockAt(v.from);
       const kind = localKind(v, block, frame.blocks, places);
       const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
@@ -790,7 +807,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const group = ids.map((id) => grouped.get(id)).find(Boolean);
       if (group) { also.push({ from: item.from, to: item.to, key: group, style: "ai" }); continue; }
       for (const id of ids) grouped.set(id, item.key);
-      if (dismissed.has(aiQuote(item)) || applied.has(item.key)) continue;
+      if (gone(aiQuote(item)) || applied.has(item.key)) continue;
       if ((sug.kind === "task" || sug.kind === "event") && accepted.length) {
         if (accepted.some((a) => a.quote === item.text)) continue;
         const entry = accepted.find((a) => (a.made.type === sug.kind) && !present(a.quote) && sameSentence(a.quote, item.text));
@@ -885,7 +902,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // was kept.
     autos = autos.filter((a) => {
       const block = frame.blocks[a.block];
-      if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, true); return false; }
+      if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, "kept", { key: a.key, text: block.text }); return false; }
       return true;
     });
     const byShare = new Map<string, Auto[]>();
@@ -989,7 +1006,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const made = await src.make(row.kind, cardFields(row), whoNear(row.item.from).map((w) => w.ref)).catch(() => null);
       if (!made) continue;
       applied.add(row.item.key);
-      src.count(row.kind, true);
+      src.count(row.kind, "accepted", { key: aiQuote(row.item), text: row.item.text });
       const written = src.current(made);
       if (written) src.accepted.save([...src.accepted.load(), { quote: row.item.text, made, written }]);
     }
@@ -1215,7 +1232,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     autos = autos.filter((x) => !undone.includes(x));
     for (const a of undone) {
       a.undone = true;
-      if (a.kind) s.count(a.kind, false);
+      if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
       if (a.link) edit.unlink(a.link.markdown, a.link.text);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
@@ -1356,7 +1373,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const block = blockIndex(at);
       const done = write();
       if (!done) return;
-      src.count("link", true);
+      src.count("link", "accepted", { key: localQuote(s), text: s.text });
       remember(block, text, done);
     };
     if (s.kind === "date") {
@@ -1380,8 +1397,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         from,
         to,
         text: words,
-        done: () => src.count(kind, true),
-        linked: () => src.count("link", true)
+        done: () => src.count(kind, "accepted", { key: localQuote(s), text: words }),
+        linked: () => src.count("link", "accepted", { key: localQuote(s), text: words })
       }, s.confidence);
       const actions: Action[] = [];
       const kind = localKind(s, block, blocks, places);
@@ -1411,7 +1428,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function dismissLocal(s: Shown, kind: PolicyKind, src: SuggestSource, run: (fn: () => void) => () => void): Action {
-    return { label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(localQuote(s)); src.count(kind, false); edit.refresh(); }) };
+    return { label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(localQuote(s)); src.count(kind, "dismissed", { key: localQuote(s), text: s.text }); edit.refresh(); }) };
   }
 
   function aiGroups(p: Placed, src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
@@ -1434,7 +1451,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     const name = f.title || f.name || item.text;
     const actions: Action[] = [];
-    const accepted = (kind: PolicyKind) => { applied.add(item.key); src.count(kind, true); edit.refresh(); };
+    const accepted = (kind: PolicyKind) => { applied.add(item.key); src.count(kind, "accepted", { key: aiQuote(item), text: item.text }); edit.refresh(); };
     const linkItem = (write: () => Undoable | null, kind: PolicyKind) => {
       const block = blockIndex(item.from);
       const done = write();
@@ -1484,7 +1501,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
-    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(aiQuote(item)); src.count(sug.kind, false); edit.refresh(); }) });
+    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(aiQuote(item)); src.count(sug.kind, "dismissed", { key: aiQuote(item), text: item.text }); edit.refresh(); }) });
     return [{ head: name, icon: iconFor(sug.kind), actions }];
   }
 

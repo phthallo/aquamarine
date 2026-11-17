@@ -194,6 +194,18 @@ export function suggestionCounts(store: Store): Partial<Record<PolicyKind, Count
   return readJson(COUNTS_KEY, store, {});
 }
 
+// The server's counts replace this device's once per session, so every
+// device learns from what was taken and skipped on the others.
+const synced = new Set<string>();
+export function syncSuggestionCounts(store: Store) {
+  const account = store.accountId ?? "";
+  if (synced.has(account)) return;
+  synced.add(account);
+  void store.api.suggestionDecisionCounts().then((all) => {
+    if (all && typeof all === "object" && !Array.isArray(all)) writeJson(COUNTS_KEY, store, all);
+  }, () => synced.delete(account));
+}
+
 export function countSuggestion(store: Store, kind: PolicyKind, accepted: boolean) {
   const all = suggestionCounts(store);
   const c = all[kind] ?? { accepted: 0, skipped: 0 };

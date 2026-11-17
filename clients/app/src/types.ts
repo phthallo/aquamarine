@@ -551,6 +551,19 @@ export interface AiSuggestionTrace { labelled_by: string; flagged: number; propo
 // for the writer's own notes.
 export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null }
 
+// What the person did with one suggestion on a note. `data` is null on a
+// sealed one this device has no key for (`locked`).
+export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone";
+export interface SuggestionDecision {
+  id: string;
+  kind: "link" | "task" | "event" | "note" | "person";
+  decision: SuggestionVerdict;
+  // `key` keeps a dismissed suggestion dismissed when its words move.
+  data: { key: string; text: string } | null;
+  created_at: string;
+  locked?: boolean;
+}
+
 // Spans are [start, end) in UTF-16 code units of the paragraph text.
 export interface AiSuggestionRequest {
   page_id?: string | null;

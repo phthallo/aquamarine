@@ -21,6 +21,7 @@ export function fakeServer(options = {}) {
     members: options.members || [{ id: "m1", role: "owner", user_id: "u1", name: "Ada", email_address: "ada@example.com", you: true, created_at: "2026-11-01T10:00:00Z" }],
     invitations: options.invitations || [],
     passkeys: options.passkeys || [],
+    decisions: /** @type {any[]} */ ([]),
     // Registered extension declarations by id, and their records.
     extensions: /** @type {Record<string, any>} */ ({}),
     records: /** @type {{ id: string, extension_id: string, collection: string, data?: any, tags?: string[], ciphertext?: string, key_version?: number }[]} */ (options.records || []),
@@ -257,6 +258,14 @@ export function fakeServer(options = {}) {
       }
       return json(page);
     }
+    const decisions = path.match(/^\/pages\/([^/]+)\/suggestion_decisions$/);
+    if (decisions && method === "GET") return json(state.decisions.filter((d) => d.page_id === decisions[1]).reverse());
+    if (decisions && method === "POST") {
+      const row = { ...body, page_id: decisions[1], created_at: new Date().toISOString() };
+      state.decisions.push(row);
+      return json(row, 201);
+    }
+    if (path === "/suggestion_decisions/counts") return json({});
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
     if (publication && method === "PUT") {

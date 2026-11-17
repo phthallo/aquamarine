@@ -184,6 +184,38 @@ describe("page", () => {
     screen.dispose!();
   });
 
+  it("stores a dismissal on the server, and a note opened elsewhere leaves that suggestion out", async () => {
+    const pages = [
+      { id: "p8", title: "Trip", body: "Met Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p9", title: "Plans", body: "Call Ada Lovelace.\n", updated_at: "2026-11-01T10:00:00Z" },
+      { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
+    ];
+    const server = fakeServer({ pages });
+    const device = async (id: string) => {
+      const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
+      await store.refresh();
+      const screen = pageScreen(store, nav, id);
+      document.body.append(screen.el);
+      await cycleMode(screen);
+      return screen;
+    };
+    const marks = (el: Element) => [...el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent);
+    const first = await device("p8");
+    await vi.waitFor(() => expect(marks(first.el)).toEqual(["Ada Lovelace"]));
+    q<HTMLElement>(first.el, ".rich-host .suggest").click();
+    choose("Dismiss");
+    await vi.waitFor(() => expect(server.state.decisions).toHaveLength(1));
+    const [dismissal] = server.state.decisions;
+    expect(dismissal).toMatchObject({ page_id: "p8", kind: "link", decision: "dismissed", data: { text: "Ada Lovelace" } });
+    first.dispose!();
+    // The same words dismissed in another note, as another device left them.
+    server.state.decisions.push({ ...dismissal, id: "d2", page_id: "p9" });
+    const second = await device("p9");
+    await wait(100);
+    expect(marks(second.el)).toEqual([]);
+    second.dispose!();
+  });
+
   it("underlines nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {
     const server = fakeServer();
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
@@ -245,6 +277,12 @@ describe("page", () => {
     await vi.waitFor(() => expect(server.state.events).toHaveLength(0));
     expect(screen.el.querySelector(".rich-host a.ref")).toBeNull();
     expect(words()).toBe("Ask Bob about it on Friday 3pm.");
+    // What was done with them is sealed too, and opens again when read.
+    const sent = server.state.decisions as Record<string, unknown>[];
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((d) => typeof d.ciphertext !== "string" || "data" in d)).toEqual([]);
+    const read = await store.api.suggestionDecisions(id);
+    expect(read.filter((d) => d.locked || !d.data?.text.includes("Ask Bob"))).toEqual([]);
 
     saveSuggestions(store, false);
     await vi.waitFor(() => expect(screen.el.querySelector(".suggest")).toBeNull());

@@ -15,9 +15,11 @@ type Row = Record<string, any>;
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
 // events carry `extension_id` too, so that cannot tell them apart.
+// A suggestion decision is sealed under the pages key.
 function collectionOf(row: Row): "pages" | "calendar_events" | null {
   if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "collection" in row) return null;
   if ("starts_at" in row) return "calendar_events";
+  if ("decision" in row) return "pages";
   if ("links" in row || "kind" in row) return "pages";
   return null;
 }
@@ -50,7 +52,7 @@ export class Sealing {
 
   // A write this device cannot seal is refused like one the server refused,
   // so the outbox moves past it instead of retrying it forever.
-  private async seal(collection: "pages" | "calendar_events", id: string, data: Record<string, string>) {
+  private async seal(collection: "pages" | "calendar_events", id: string, data: Record<string, unknown>) {
     try {
       return await this.keys.seal(CORE, collection, id, data);
     } catch (e) {
@@ -76,6 +78,11 @@ export class Sealing {
       const data = opened[i];
       delete row.ciphertext;
       delete row.key_version;
+      if ("decision" in row) {
+        row.data = data?.data ?? null;
+        if (!data) row.locked = true;
+        return;
+      }
       // A page sealed before titles were keeps its plain title until the
       // pages move to a new key.
       if (data) for (const f of fields) { if (typeof data[f] === "string") row[f] = data[f]; else row[f] ??= ""; }
@@ -104,6 +111,11 @@ export class Sealing {
     const parsed = derivedFields(body);
     const listed = typeof rest.tag_names === "string" ? rest.tag_names.split(",").map((t: string) => t.trim()).filter(Boolean) : tags;
     return { ...rest, ...sealed, category: parsed.category, date: parsed.date, tag_names: [...new Set([...listed, ...parsed.tags])].join(",") };
+  }
+
+  // The body of a suggestion decision's write.
+  async decision(id: string, data: unknown) {
+    return this.seal("pages", id, { data });
   }
 
   // The body of an event write. A sealed event's text is replaced as a

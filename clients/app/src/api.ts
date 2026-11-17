@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
@@ -248,6 +248,14 @@ export class Api {
     const current = "title" in attrs && "body" in attrs ? {} : await this.page(id);
     return this.patch<Page>(`/pages/${id}`, await this.sealing.page(id, attrs, current, tags));
   }
+  suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
+  // The device picks the id, which a sealed decision's ciphertext is bound to.
+  async createSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {
+    const { data, ...rest } = row;
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.decision(row.id, data)) } : row;
+    return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
+  }
+  suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {
     return this.post<Page>(`/pages/${id}/archive`, confirmTakedown ? { confirm_takedown: true } : undefined);
