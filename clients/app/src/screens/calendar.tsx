@@ -67,7 +67,7 @@ const MIN_FIT_HOUR = 8;
 const MIN_ROW = 24;
 const ROW_SPANS = [1, 2, 3, 4, 6];
 function storedFit() {
-  try { return localStorage.getItem(FIT_KEY) === "1"; } catch { return false; }
+  try { return localStorage.getItem(FIT_KEY) !== "0"; } catch { return true; }
 }
 
 export function CalendarView(props: { store: Store; nav: Nav }) {
