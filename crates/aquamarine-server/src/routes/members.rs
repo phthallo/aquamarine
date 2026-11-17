@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use super::require_manager;
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::queue::{self, Job};
@@ -53,21 +54,6 @@ static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-
-/// `Settings::BaseController#require_manager`: an admin or the owner.
-async fn require_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<(), ApiError> {
-    let role: Option<i32> =
-        sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1 AND account_id = $2")
-            .bind(ctx.user.id)
-            .bind(ctx.account.id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    if matches!(role, Some(1 | OWNER)) {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden("Only workspace admins can do that."))
-    }
-}
 
 /// `Settings::BaseController#members_payload`.
 async fn payload<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<Value, ApiError> {

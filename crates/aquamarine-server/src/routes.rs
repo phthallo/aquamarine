@@ -62,6 +62,29 @@ pub async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
+/// `Membership#manager?`: an admin or the owner.
+pub(crate) async fn is_manager<C>(conn: &mut PgConnection, ctx: &Ctx<C>) -> Result<bool, ApiError> {
+    let role: Option<i32> =
+        sqlx::query_scalar("SELECT role FROM memberships WHERE user_id = $1 AND account_id = $2")
+            .bind(ctx.user.id)
+            .bind(ctx.account.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(matches!(role, Some(1 | 2)))
+}
+
+/// `BaseController#require_manager`, for workspace-wide settings.
+pub(crate) async fn require_manager<C>(
+    conn: &mut PgConnection,
+    ctx: &Ctx<C>,
+) -> Result<(), ApiError> {
+    if is_manager(conn, ctx).await? {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Only workspace admins can do that."))
+    }
+}
+
 pub struct MeController;
 
 impl Controller for MeController {
@@ -88,8 +111,13 @@ pub async fn update_me(
     params: Params,
 ) -> Result<Json<Me>, ApiError> {
     let account = ctx.account.id;
-    let raw = onboarding::preference_params(&params);
+    let mut raw = onboarding::preference_params(&params);
     let mut tx = state.pool.begin().await?;
+    // Custom CSS styles every member's app, so only an admin sets it.
+    if !is_manager(&mut tx, &ctx).await? {
+        raw.remove("custom_css");
+        raw.remove("custom_css_in_extensions");
+    }
     let before = onboarding::load(&mut tx, account).await?;
     let mut after = before.clone();
     for (key, shape) in preferences::shapes() {

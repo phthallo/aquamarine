@@ -255,6 +255,8 @@ async fn update(
     State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Value>, ApiError> {
+    // Declared tools reach every member's AI runs and MCP clients.
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     refuse_core(&extension_id)?;
     let name = string_param(&params, "name");
     let version = string_param(&params, "version");
@@ -334,6 +336,7 @@ async fn destroy(
     ctx: Ctx<ExtensionsController>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     refuse_core(&extension_id)?;
     let deleted =
         sqlx::query("DELETE FROM extension_installs WHERE account_id = $1 AND extension_id = $2")

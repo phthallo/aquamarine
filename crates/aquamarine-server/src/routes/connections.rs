@@ -267,8 +267,10 @@ async fn index(
 /// `POST /settings/connections`: the URL the client opens in the browser.
 async fn create(
     ctx: Ctx<ConnectionsController>,
+    State(state): State<AppState>,
     params: Params,
 ) -> Result<Json<Redirect>, ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let key = params
         .get("provider")
         .filter(|v| params::present(v) || **v == Value::Bool(false))
@@ -305,6 +307,7 @@ async fn update(
     Path(key): Path<String>,
     params: Params,
 ) -> Result<Json<Connection>, ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let mut connection = find(&state, ctx.account.id, &key).await?;
     let provider = provider(&key).ok_or_else(|| {
         tracing::error!("a stored connection names an unknown provider");
@@ -345,6 +348,7 @@ async fn sync(
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let connection = find(&state, ctx.account.id, &key).await?;
     crate::queue::enqueue_now(
         &state.pool,
@@ -362,6 +366,7 @@ async fn destroy(
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    super::require_manager(&mut *state.pool.acquire().await?, &ctx).await?;
     let connection = find(&state, ctx.account.id, &key).await?;
     let tokens = sqlx::query("SELECT access_token, refresh_token FROM connections WHERE id = $1")
         .bind(connection.id)

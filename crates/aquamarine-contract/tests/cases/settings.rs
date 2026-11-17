@@ -19,6 +19,14 @@ pub const CASES: &[Case] = &[
     case("settings/members-and-invitations", members),
     case("settings/members-managed-by-admins-only", members_managers),
     case("settings/members-owner-stays", members_owner),
+    case(
+        "settings/workspace-settings-managed-by-admins-only",
+        settings_managers,
+    ),
+    case(
+        "settings/scoped-tokens-cannot-manage-devices",
+        settings_scoped_devices,
+    ),
     case("settings/invitations-check-the-address", invitations),
     case("settings/invitations-mail-the-address", invitation_mail),
     case("settings/passkeys", passkeys),
@@ -469,6 +477,63 @@ fn members_managers(env: &Env) -> Outcome {
         Body::Json(&invite),
     )?
     .status(201)
+}
+
+fn settings_managers(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let (_, ana, _, ana_token) = env.identity("ana", Some("Ana"))?;
+    env.member(ws.account_id, ana.expect("a user"), 0)?;
+    let account = ws.account();
+    let as_ana = |method: &str, path: &str, body: Value| {
+        env.call(
+            method,
+            path,
+            Some(&ana_token),
+            Some(&account),
+            Body::Json(&body),
+        )
+    };
+    let hook = json!({ "url": "https://hooks.example.test/x", "events": ["task.created"] });
+    as_ana("POST", "/settings/webhooks", hook)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "PATCH",
+        "/settings/ask",
+        json!({ "ai_api_key": "sk-member" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let extension = json!({ "name": "Recipes", "version": "1", "tools": [] });
+    as_ana("PUT", "/extensions/recipes", extension)?.refused(403, ADMINS_ONLY)?;
+    as_ana(
+        "POST",
+        "/settings/connections",
+        json!({ "provider": "slack" }),
+    )?
+    .refused(403, ADMINS_ONLY)?;
+    let prefs = json!({ "preferences": { "custom_css": "body{}", "theme": "dark" } });
+    as_ana("PATCH", "/me", prefs)?.status(200)?;
+    let me = ws.get("/me")?;
+    me.same("/account/preferences/custom_css", json!(""))?;
+    me.same("/account/preferences/theme", json!("dark"))?;
+    ws.get("/settings/webhooks")?.same("", json!([]))?;
+    ws.get("/extensions")?.same("", json!([]))
+}
+
+fn settings_scoped_devices(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let scoped = ws.scoped(&["read:settings", "write:settings"])?;
+    let account = ws.account();
+    let as_scoped = |method: &str, path: &str| {
+        env.call(method, path, Some(&scoped), Some(&account), Body::None)
+    };
+    as_scoped("GET", "/settings/passkeys")?
+        .refused(403, "this token cannot use settings/passkeys")?;
+    as_scoped("GET", "/settings/devices")?
+        .refused(403, "this token cannot use settings/devices")?;
+    let spare = ws.create("/settings/devices", json!({ "name": "Old phone" }))?;
+    as_scoped("DELETE", &format!("/settings/devices/{spare}"))?
+        .refused(403, "this needs a signed-in device, not a scoped token")?;
+    ws.delete(&format!("/settings/devices/{spare}"))?
+        .status(204)
 }
 
 fn members_owner(env: &Env) -> Outcome {
