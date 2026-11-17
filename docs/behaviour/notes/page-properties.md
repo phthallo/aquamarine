@@ -2,11 +2,11 @@
 
 ## Summary
 
-Properties are the fields stored in a note's frontmatter, the block between two `---` lines at the top of its text. The page editor shows tags, category and date as fields, shows an icon and other keys in read mode, and lets the user change all of them in source mode. A change to a field is a change to the note's text and is saved with it ([page editor](page-editor.md)). Aliases are a property that [links and backlinks](links-and-backlinks.md) use.
+Properties are the fields stored in a note's frontmatter, the block between two `---` lines at the top of its text. The page editor shows tags, category and date as one line of fields under the meta line, shows them and other keys on the same kind of line in read mode, and lets the user change all of them in source mode. A change to a field is a change to the note's text and is saved with it ([page editor](page-editor.md)). Aliases are a property that [links and backlinks](links-and-backlinks.md) use.
 
 ## The simple case
 
-The user opens a note in edit mode and clicks the tags field. A list offers the tags the workspace already has: "home" and "money". They type "garden" and press Enter. A chip "garden" appears. Eight hundred milliseconds later the footer reads "Saved" and the note's text now starts with a frontmatter block that lists the tag. Read mode shows "garden" in the properties list.
+The user opens a note in edit mode and clicks "Add tags" under the meta line. A list offers the tags the workspace already has: "home" and "money". They type "garden" and press Enter. A chip "garden" appears. Eight hundred milliseconds later the footer reads "Saved" and the note's text now starts with a frontmatter block that lists the tag. Read mode shows a "garden" chip after the tag icon.
 
 ## The interaction, event by event
 
@@ -22,7 +22,8 @@ stateDiagram-v2
 
 ### Starting
 
-- **Fields.** In edit mode a "Tags" field with chips, a "Category" field with suggestions, and a date field show above the text. Read mode lists the properties that have a value, with the tags as links to their tag page. The reader also shows the outline of headings and, below the text, "Linked from" ([links and backlinks](links-and-backlinks.md)).
+- **Fields.** In edit and source modes one line under the meta line holds three fields, each after an icon instead of a label: tags as chips, the category, and the date written as the app writes dates elsewhere ("Mon 23 Nov", following the date format preference; a date in another year adds the year). The fields have no border until pointed at or focused. An empty field shows "Add tags", "Category" or "Date". When all three are empty, the line is faint until the pointer is over the title, the meta line or the fields, or a field has focus; on a touch screen it is shown at full strength. Tab moves through the fields. Clicking the date opens the date picker; while focused it is a date input.
+- **Read mode** shows the properties that have a value on the same kind of line: tags as chips, the category and the formatted date after their icons, and any other key as "key: value". With no values the line is not shown. The reader also shows the outline of headings and, below the text, "Linked from" ([links and backlinks](links-and-backlinks.md)).
 - **Source mode.** Shows the frontmatter as text. Any key can be added there.
 - **Opening a tag field** lists known tags. Typing narrows the list and adds an entry "Add “<text>”".
 
@@ -59,7 +60,7 @@ If the frontmatter is not valid YAML, the server keeps the text and ignores the 
 | Several tags in one entry | Split at commas. | No effect. |
 | Encrypted workspace, key on this device | Properties are part of the sealed body. | No effect. |
 | Encrypted workspace, note locked | Not shown. | Not applicable. |
-| Narrow window | Same. | No effect. |
+| Narrow window or pane | The line wraps; chips wrap inside the tags field. | No effect. |
 | Web app | Same. | No effect. |
 | Unknown key | Shown in read mode as text. Kept when other keys change. | No effect. |
 
@@ -105,7 +106,7 @@ If the frontmatter is not valid YAML, the server keeps the text and ignores the 
 
 **Notifications and webhooks.** An accepted save fires `page.updated`.
 
-**Preferences.** None.
+**Preferences.** The date format preference sets how the date reads at rest. The frontmatter always stores `YYYY-MM-DD`.
 
 ## Edge cases
 
