@@ -10,9 +10,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 use p256::SecretKey;
-use rand_core::OsRng;
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
@@ -61,7 +61,7 @@ pub fn device_key_create(app: AppHandle, state: State<DeviceKey>) -> Result<Stri
     if let Some(secret) = held.as_ref() {
         return public_key(secret);
     }
-    let secret = SecretKey::random(&mut OsRng);
+    let secret = SecretKey::generate();
     save(&app, &secret)?;
     let public = public_key(&secret)?;
     *held = Some(secret);

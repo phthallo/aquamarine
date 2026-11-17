@@ -14,8 +14,8 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
+use p256::elliptic_curve::Generate;
 use p256::SecretKey;
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -505,8 +505,8 @@ pub fn keys_create(app: AppHandle, state: State<Keys>, replace: bool) -> Result<
             "Make a new key",
         )?;
     }
-    let encryption = SecretKey::random(&mut OsRng);
-    let signing = SecretKey::random(&mut OsRng);
+    let encryption = SecretKey::generate();
+    let signing = SecretKey::generate();
     let code = crypto::recovery_code();
     let (recovery, check) = crypto::recovery_keys(&code)?;
     let recovery_public_key = crypto::public_key_of(&recovery);
@@ -600,8 +600,8 @@ pub fn keys_rotate(app: AppHandle, state: State<Keys>, revoke: Vec<String>) -> R
     let (unlocked, old_signing) = signer_of(&inner)?;
     let old = &unlocked.key;
     let index = index(&inner)?;
-    let encryption = SecretKey::random(&mut OsRng);
-    let signing = SecretKey::random(&mut OsRng);
+    let encryption = SecretKey::generate();
+    let signing = SecretKey::generate();
     let mut key = new_key(&old.identity_id, old.version + 1, &encryption, &signing, old.recovery_public_key.clone());
     key.rotation_signature = Some(crypto::sign(old_signing, &messages::rotation(&key)));
 
@@ -959,7 +959,7 @@ pub fn keys_key_token(state: State<Keys>, account_id: String, collections: Vec<(
     let inner = lock(&state)?;
     let (unlocked, signing) = signer_of(&inner)?;
     let secret = crypto::random::<32>();
-    let pair = SecretKey::random(&mut OsRng);
+    let pair = SecretKey::generate();
     let public_key = crypto::public_key_of(&pair);
     let certificate = crypto::sign(signing, &messages::key_token(&account_id, &public_key));
     let encrypted_private_key = crypto::encrypt(crypto::token_key(secret.as_ref(), &public_key).as_ref(), &crypto::pkcs8(&pair), &messages::token_aad(&public_key))?;
