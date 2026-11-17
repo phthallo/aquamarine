@@ -916,12 +916,45 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .doc .prose .callout[data-callout="tip"], .doc .prose .callout[data-callout="success"] { border-left-color: var(--ok); }
 .doc .prose li.todo { list-style: none; margin-left: -20px; }
 .doc .prose img { max-width: 100%; }
-.doc .properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; color: var(--ink-2); margin: 0 0 20px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.doc .properties dt { color: var(--ink-3); }
-.doc .properties dd { margin: 0; }
-.doc .props-editor { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 0 0 12px; }
-.doc .props-editor .field label { font-size: 12px; color: var(--ink-3); }
-:is([data-tile="compact"], [data-tile="medium"]) .doc .props-editor { grid-template-columns: 1fr; }
+/* Properties: one line under the meta line, an icon before each value. In
+   edit and source modes the values are inputs without a box until hovered
+   or focused. */
+.doc .toolbar:has(+ :is(.properties, .props-editor)) { margin-bottom: 8px; }
+.doc :is(.properties, .props-editor) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0 0 16px; padding: 0; border: 0; background: none; font-size: 13px; line-height: 24px; color: var(--ink-2); transition: opacity 120ms var(--ease-out); }
+.doc .properties > div, .doc .props-editor .field { display: flex; flex-direction: row; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; margin: 0; }
+.doc .properties dt, .doc .props-editor .field > label { display: inline-flex; flex: none; align-items: center; height: 24px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+.doc .props-editor .field > label { cursor: pointer; }
+.doc .properties dt:not([title])::after { content: ":"; }
+.doc :is(.properties dt, .props-editor .field > label) svg { width: 14px; height: 14px; }
+.doc .properties dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; min-height: 24px; margin: 0; overflow-wrap: anywhere; }
+.doc :is(.properties, .props-editor) .chip { line-height: 18px; padding: 0 6px; }
+.doc .props-editor .pick { min-width: 0; max-width: 100%; }
+.doc .props-editor .pick .box { min-height: 24px; max-width: 100%; padding: 0 2px; gap: 4px; border-color: transparent; background: none; }
+.doc .props-editor .pick .chip { padding-right: 2px; }
+.doc .props-editor :is(.pick .box, .date-shown):hover { background: var(--surface); }
+.doc .props-editor :is(.pick .box, .date-shown):focus-within { outline: none; background: var(--surface); box-shadow: inset 0 -2px 0 var(--focus); }
+.doc .props-editor .field input { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; min-height: 0; height: 24px; padding: 0 2px; border: 0; border-radius: 0; background: none; font-size: 13px; color: var(--ink-2); outline: none; }
+.doc .props-editor .field input::placeholder, .doc .props-editor .date-shown .placeholder { color: var(--ink-3); }
+.doc .props-editor .pick ul { right: auto; width: max-content; min-width: 100%; max-width: 240px; }
+/* Wide enough for the focused input's digits, so focusing it never rewraps
+   the line. A click opens the picker, so the input drops its own button. */
+.doc .props-editor .date-shown { display: inline-grid; align-items: center; min-width: 12ch; border-radius: var(--radius); }
+.doc .props-editor .date-shown > * { grid-area: 1 / 1; }
+.doc .props-editor .date-shown > span { padding: 0 4px; white-space: nowrap; pointer-events: none; }
+.doc .props-editor .date-shown input { width: 0; min-width: 100%; opacity: 0; cursor: pointer; }
+.doc .props-editor .date-shown input::-webkit-calendar-picker-indicator { display: none; }
+.doc .props-editor .date-shown:focus-within input { opacity: 1; }
+.doc .props-editor .date-shown:focus-within > span { visibility: hidden; }
+/* With a mouse, an all-empty row stays faint until the header is pointed at,
+   and a chip's remove button shows with the pointer or focus in its field.
+   Touch screens show both at full strength. */
+@media (hover: hover) and (pointer: fine) {
+  .doc .props-editor.empty { opacity: 0.55; }
+  .doc:has(.toolbar:hover, .title-input:hover) .props-editor.empty, .doc .props-editor.empty:is(:hover, :focus-within) { opacity: 1; }
+  .doc .props-editor .pick .chip button { opacity: 0; }
+  .doc .props-editor .pick:is(:hover, :focus-within) .chip button { opacity: 0.6; }
+  .doc .props-editor .pick .chip button:is(:hover, :focus-visible) { opacity: 1; }
+}
 /* The pane's size containment makes it the containing block for this fixed box. */
 .doc .page-outline { position: fixed; right: 20px; top: 140px; width: 160px; font-size: 12px; color: var(--ink-3); border-left: 1px solid var(--line); padding-left: 10px; }
 .doc .page-outline a { display: block; padding: 2px 0; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
