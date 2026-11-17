@@ -26,8 +26,10 @@ class VaultExport
     (page.ancestors.reject(&:section?).map { |a| file_name(a.display_title) } + [ "#{file_name(page.display_title)}.md" ]).join("/")
   end
 
+  # A title of only dots would be "." or ".." in the archive's paths.
   def file_name(title)
-    title.gsub(%r{[\\/:*?"<>|]}, "-").strip.presence || "Untitled"
+    name = title.gsub(%r{[\\/:*?"<>|]}, "-").strip
+    name.match?(/\A\.*\z/) ? "Untitled" : name
   end
 
   def markdown_for(page)
