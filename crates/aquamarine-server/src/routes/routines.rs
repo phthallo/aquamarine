@@ -839,7 +839,7 @@ pub(crate) async fn remind(pool: &sqlx::PgPool) -> Result<(), crate::queue::Fail
                 continue;
             }
             let name = routine.name.clone().unwrap_or_default();
-            let pattern = format!("{}%", name);
+            let pattern = format!("{}:%", super::pages::like_escape(&name));
             let sent: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM notifications WHERE account_id = $1 \
                  AND kind = 'routine_due' AND created_at BETWEEN $2 AND $3 AND title LIKE $4)",
