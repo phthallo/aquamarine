@@ -136,7 +136,7 @@ export function Devices(props: { store: Store }) {
               <label class="row">
                 <input type="checkbox" checked={chosen().includes(`${ext}/${c}`)}
                   onChange={(e) => setChosen(e.currentTarget.checked ? [...chosen(), `${ext}/${c}`] : chosen().filter((x) => x !== `${ext}/${c}`))} />
-                {ext === CORE ? (c === "pages" ? "Note bodies" : "Calendar event text") : `${ext}/${c}`}
+                {ext === CORE ? (c === "pages" ? "Notes" : "Calendar event text") : `${ext}/${c}`}
               </label>
             )}</For>
             <label class="row"><input type="checkbox" checked={writes()} onChange={(e) => setWrites(e.currentTarget.checked)} /> Can change records</label>
