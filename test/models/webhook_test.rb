@@ -13,6 +13,15 @@ class WebhookTest < ActiveSupport::TestCase
     assert_not @account.webhooks.new(url: "ftp://x", events: []).valid?
   end
 
+  test "a webhook cannot point at a private or local address when the deployment refuses them" do
+    ENV["AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS"] = "false"
+    hook = @account.webhooks.new(url: "https://169.254.169.254/latest/meta-data", events: [])
+    assert_not hook.valid?
+    assert_match(/private or local/, hook.errors[:url].first)
+  ensure
+    ENV.delete("AQUAMARINE_AI_ALLOW_PRIVATE_HOSTS")
+  end
+
   test "task writes dispatch the matching events" do
     assert_enqueued_with job: DeliverWebhookJob, args: ->(args) { args[1] == "task.created" } do
       @task = Task.create!(title: "Hooked")
