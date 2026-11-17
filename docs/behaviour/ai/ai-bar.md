@@ -6,7 +6,7 @@ The AI bar is a panel over the current screen where the user asks the assistant 
 
 ## The simple case
 
-The user selects a sentence in a note, presses Ctrl+Shift+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Edit" and "Skip". The user clicks "Edit" and the note changes.
+The user selects a sentence in a note, presses Ctrl+Shift+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Apply" and "Skip". The user clicks "Apply" and the note changes.
 
 ## The interaction, event by event
 
@@ -43,7 +43,7 @@ Enter sends the prompt, the selection and the records to the user's model provid
 - The screen asks the server for the run every 300 ms at first, then every second.
 - The assistant reads at once, with tools that only read: notes, tasks, calendar, web search if the user set one up, and read tools of remote servers.
 - Writes do not run. Each becomes a proposed action ([proposed actions](proposed-actions.md)) shown as soon as it exists.
-- The assistant can stop and ask a question. The bar shows the question with up to five option buttons and a field "Or type an answer"; one click or typed reply continues the same conversation.
+- The assistant can stop and ask a question. It asks only this way, never in its reply or inside a page it writes. The bar shows the question with up to four choice buttons and "Other", which moves to the input ("Or type an answer"); one click or a typed reply continues the same conversation.
 - A run is limited to 10 turns of the model.
 - The user can keep working elsewhere; the panel does not block the screen.
 
@@ -54,9 +54,10 @@ The run ends when the assistant gives its answer. The answer is a list of blocks
 - **Text**: the reply, one or two sentences. Past three lines it folds behind "More".
 - **Records**: tasks, events and notes the assistant looked up, under a heading such as "Next week · Nov 23–29". Tasks and events are rows with an icon, the title and the date or time; a done task is struck through. A list of only notes shows as chips. Clicking one opens the task, the note, or the calendar for an event. A list with nothing in it is one muted line, such as "Nothing scheduled". A title follows the record as it is now when this device has it; the assistant can only list records of this workspace.
 - **Proposals**: the run's [proposed actions](proposed-actions.md), as one card.
+- **Question**: what the assistant needs to know, with its choices and "Other", under the latest answer only.
 - **Next steps**: up to three buttons under the latest answer, such as "Add both". A click sends the button's prompt as the next message in the conversation, and leaves whatever is typed in the input.
 
-A block type the app does not know shows its text, if it has any. The answer column is at most 680 px wide. Tab moves through the record rows, the card's fields and buttons, then the next steps, then the input; Enter activates the focused button.
+A block type the app does not know shows its text, if it has any. The answer column is at most 680 px wide. Tab moves through the record rows, the card's fields and buttons, the question's choices and "Other", then the next steps, then the input; Enter activates the focused button.
 
 The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started.
 

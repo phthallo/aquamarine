@@ -529,7 +529,7 @@ export interface AiAction {
   summary: string;
   // Exactly what is sent when the action is accepted.
   arguments: Record<string, unknown>;
-  status: "proposed" | "applied" | "rejected" | "failed" | "undone";
+  status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced";
   error: string | null;
   // The record the change made or changed, once accepted.
   result?: { id?: string } | null;
@@ -621,6 +621,7 @@ export type AiBlock =
   | { type: "text"; text: string }
   | { type: "records"; title: string; empty: string | null; items: AiRecordItem[] }
   | { type: "proposals" }
+  | { type: "question"; text: string; options: string[] }
   | { type: "actions"; items: { label: string; prompt: string }[] };
 
 // A past conversation as its first run, with how many runs it holds.

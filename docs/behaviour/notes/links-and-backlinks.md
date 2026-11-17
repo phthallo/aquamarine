@@ -117,12 +117,13 @@ A second click on the same link opens the note in a new tab instead.
 - **Links in code blocks** are not links. Not confirmed.
 - **Links to a heading or block** are not confirmed.
 - **Many matches.** Duplicate titles give an ambiguous link.
+- **A web link labelled with its own address**, or a piece of it such as `%20Start.pdf`, shows a readable label in read mode and in the editor: the file name without its extension and the type, "Computer Science - T1 2026 Start (PDF)", or the host and the last part of the path, "unsw.edu.au/handbook". The page text keeps the address. In the editor the address shows again while the cursor is in the link. Published pages, rendered by the server, show the address.
 - **Notes beyond the first 200** that the server sends are not seen by link resolution ([page tree](page-tree.md#open-questions-and-verification)).
 
 ## Open questions and verification
 
 - **Looks like a bug: links resolve only against the 200 notes the server sends.** A link to an older note shows as missing and clicking opens a new empty note with that title. `app/controllers/api/v1/pages_controller.rb:12-14`.
 - Ambiguous titles, heading links, links in code and a self link are not confirmed.
-- Kept tests: `clients/app/test/pages.test.tsx` "renders links and backlinks in read mode and opens a missing page as new". `clients/app/test/markdown.test.js`: "renders wikilinks with their target title, marking missing pages"; "counts words and link targets without the frontmatter". Server `test/models/page_test.rb` "wikilinks become backlinks".
+- Kept tests: `clients/app/test/pages.test.tsx` "renders links and backlinks in read mode and opens a missing page as new". `clients/app/test/markdown.test.js`: "renders wikilinks with their target title, marking missing pages"; "labels a link written as its own address with the file or page name"; `clients/app/test/editor.test.ts` "shows a link labelled with its own address by its file name until the cursor enters it"; "counts words and link targets without the frontmatter". Server `test/models/page_test.rb` "wikilinks become backlinks".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

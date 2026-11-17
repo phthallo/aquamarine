@@ -614,7 +614,7 @@ export function fakeServer(options = {}) {
 // apply, reject and undo that change the server's records the way the
 // tools do. Actions whose id is in `fail` are refused on apply.
 // `saved`: the proposals were made before the app started.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = undefined } = {}) {
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = /** @type {unknown[] | undefined} */ (undefined) } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));

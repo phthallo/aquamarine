@@ -82,6 +82,7 @@ export class AiSession {
         if (this.store.stale(generation)) return;
         this.put(run);
       }
+      await this.refreshReplaced(run, generation);
     } catch (e) {
       if (!this.store.stale(generation)) this.error = (e as Error).message;
     } finally {
@@ -90,6 +91,23 @@ export class AiSession {
         this.store.changed();
       }
     }
+  }
+
+  // A run's proposal can replace one still waiting from an earlier run of
+  // the conversation; the earlier runs are fetched again to show that.
+  private async refreshReplaced(run: AiRun, generation: number) {
+    if (!run.actions.length) return;
+    const waiting = this.runs.some((r) => r.id !== run.id && r.actions.some((a) => this.latest(a).status === "proposed"));
+    if (!waiting) return;
+    let all: AiRun[];
+    try {
+      all = await this.store.api.aiConversation(run.conversation_id);
+    } catch {
+      // Best effort; the earlier proposal is refused by the server if accepted.
+      return;
+    }
+    if (this.store.stale(generation)) return;
+    for (const r of all) if (r.id !== run.id && this.runs.some((x) => x.id === r.id)) this.put(r);
   }
 
   // Accepts, skips or undoes one change, then fetches what it changed.
@@ -322,9 +340,11 @@ export function pastOfAll(actions: AiAction[]) {
   return verbs.size === 1 ? [...verbs][0] : "accepted";
 }
 
-// The word on a change's accept button: "Add", "Change", "Delete".
+// The word on a change's accept button: "Add", "Change", "Delete". "Edit"
+// would read as opening an editor, so a note edit says "Apply".
 export function acceptVerb(action: AiAction) {
-  return verbOf(action)?.[0] || "Accept";
+  const verb = verbOf(action)?.[0];
+  return verb === "Edit" ? "Apply" : verb || "Accept";
 }
 
 // The name an action's summary quotes, or the whole summary.

@@ -2,7 +2,7 @@
 
 ## Summary
 
-When the assistant wants to change something, it does not. It proposes. A run's proposed changes appear under its reply in the AI bar as one card, each change a line describing it with a labelled accept button right after the text ("Add", "Change", "Delete", or "Accept" when the kind is unknown) and "Skip". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
+When the assistant wants to change something, it does not. It proposes. A run's proposed changes appear under its reply in the AI bar as one card, each change a line describing it with a labelled accept button right after the text ("Add", "Change", "Apply" for a note edit, "Delete", or "Accept" when the kind is unknown) and "Skip". Accepting makes the change, as the user, and the line shows what happened ("Added", "Changed"). Afterwards the user can take it back with "Undo". Reads happen without asking ([AI bar](ai-bar.md)).
 
 ## The simple case
 
@@ -18,11 +18,14 @@ stateDiagram-v2
     Applied --> Failed: server cannot apply
     Applied --> Undone: Undo
     Proposed --> Failed: record changed or gone
+    Proposed --> Replaced: assistant proposes the same change again
 ```
 
 ### Starting
 
-An action appears as soon as the assistant proposes it, while the run continues. Each line is a summary built from the action's arguments (for example the note's title, or an event's title and time). "Details" shows the arguments. A proposed new task shows its title as a field and its due date as a button ("add date" when it has none); a changed title or date is saved to the proposal before it is accepted. A task with a scheduled time shows the time without a field. The state shows as "Added" (or the past tense of the accept button), "Skipped", "Failed" or "Undone" once decided, and "Not accepted" in history.
+An action appears as soon as the assistant proposes it, while the run continues. Each line is a summary built from the action's arguments (for example the note's title, or an event's title and time). "Details" shows the arguments. A proposed new task shows its title as a field and its due date as a button ("add date" when it has none); a changed title or date is saved to the proposal before it is accepted. A task with a scheduled time shows the time without a field. A page edit reads "Edit “Semester plan”: + 2 sections, + 1 link, − 1 line", counting the lines the new text adds and removes. The state shows as "Added" (or the past tense of the accept button), "Skipped", "Failed", "Undone" or "Replaced" once decided, and "Not accepted" in history.
+
+When the assistant proposes again a change to the same record, or a new page, task or event with the same title, while the earlier one in the conversation still waits, the earlier one becomes "Replaced" and only the new one can be accepted.
 
 Two or more changes of one run share a card headed by what they do ("Add 2 tasks", or "3 changes" when they differ) with "Add all" (or the shared verb, or "Accept all" when the verbs differ) and "Skip all". The card folds to its heading when the screen already shows every waiting change in place. Changes in a remote server get their own card.
 
@@ -108,6 +111,7 @@ On success the line shows "Added" or the past tense of its verb. On refusal it s
 ## Open questions and verification
 
 - Not confirmed: whether "Accept all" continues after a failure.
-- Kept tests: `clients/app/test/ai.test.tsx` "lets the user allow one server tool to run without asking, keeping the others asking". Server: `ai_runs_test.rb` "reads run at once, writes wait for the user, and an accepted change can be undone"; "another member of the workspace cannot see, accept or undo a user's AI changes"; `ai_servers_test.rb` "a header server's secret stays on the server, its tools are listed, and only a tool the user allowed runs without asking".
+- Replacement matches a waiting change by record id for an update and by title for a new page, task or event, even when the fields differ; the assistant is told what it replaced and to include it.
+- Kept tests: `clients/app/test/ai.test.tsx` "lets the user allow one server tool to run without asking, keeping the others asking". The card and replacement are covered by the tests listed in [AI bar](ai-bar.md#open-questions-and-verification). Server unit test `body_change_counts_added_sections_links_and_removed_lines`. Server: `ai_runs_test.rb` "reads run at once, writes wait for the user, and an accepted change can be undone"; "another member of the workspace cannot see, accept or undo a user's AI changes"; `ai_servers_test.rb` "a header server's secret stays on the server, its tools are listed, and only a tool the user allowed runs without asking".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

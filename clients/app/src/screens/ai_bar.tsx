@@ -53,7 +53,7 @@ function describe(context: AiContext) {
   ].filter(Boolean).join(", ");
 }
 
-const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone" };
+const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed.
@@ -308,6 +308,7 @@ function Reply(props: { text: string }) {
 }
 
 type RecordsBlock = Extract<AiBlock, { type: "records" }>;
+type QuestionBlock = Extract<AiBlock, { type: "question" }>;
 const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText };
 
 // When a record is: "tomorrow 09:00", or a due date's day.
@@ -363,10 +364,15 @@ function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any.
-function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void }) {
+function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
   const blocks = (): AiBlock[] => {
     const run = props.run;
-    const list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
+    let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
+    if (!run.blocks?.length && run.question) {
+      const asked = run.question.text;
+      list = list.map((b) => (b.type === "text" && b.text.endsWith(asked) ? { ...b, text: b.text.slice(0, -asked.length).trim() } : b));
+      list.push({ type: "question", ...run.question });
+    }
     if (run.actions.length && !list.some((b) => b.type === "proposals")) {
       const at = list.findIndex((b) => b.type === "actions");
       list.splice(at < 0 ? list.length : at, 0, { type: "proposals" });
@@ -383,6 +389,17 @@ function Answer(props: { store: Store; nav: Navigate; route: () => string; run: 
         <Match when={block().type === "proposals"}>
           <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>
         </Match>
+        <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
+          <div class="ai-question">
+            <p>{q().text}</p>
+            <Show when={props.latest}>
+              <div class="ai-next" role="group" aria-label={q().text}>
+                <For each={q().options}>{(option) => <button type="button" class="ai-chip" onClick={() => props.send(option)}>{option}</button>}</For>
+                <button type="button" class="ai-chip other" onClick={props.other}>Other</button>
+              </div>
+            </Show>
+          </div>
+        )}</Match>
         <Match when={block().type === "actions"}>
           <Show when={props.latest}>
             <div class="ai-next" role="group" aria-label="Next steps">
@@ -458,15 +475,10 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
           <For each={runs()}>{(run) => (
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-              <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} />
+              <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
               <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
             </div>
           )}</For>
-          <Show when={question()?.options.length}>
-            <div class="ai-options" role="group" aria-label={question()!.text}>
-              <For each={question()!.options}>{(option) => <button type="button" class="ai-act" onClick={() => send(option)}>{option}</button>}</For>
-            </div>
-          </Show>
         </div>
       </Show>
       <textarea
