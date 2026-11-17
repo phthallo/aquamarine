@@ -41,6 +41,7 @@ export interface KeyOwner { api: Api; accountId: string | null; read(key: string
 
 // Where versions before the keychain kept the private key, as PKCS8.
 const LEGACY_DEVICE_KEY = "collection_device_key";
+const PINNED = "encrypted_collections";
 const PAGE = 500;
 // The app's own install: pages and calendar events encrypt under its keys.
 export const CORE = "aquamarine";
@@ -55,6 +56,7 @@ export class CollectionKeys {
   private backend: KeyBackend;
   private held = new Set<string>();
   private installs: Map<string, Install> | null = null;
+  private pins: Record<string, number> = {};
   private loading: Promise<void> | null = null;
   private loadedFor: string | null = null;
   private devicePair: Promise<DeviceKey | null> | null = null;
@@ -93,6 +95,7 @@ export class CollectionKeys {
         // A later call started another load; its result wins.
         if (this.loading !== loading) return this.loading ?? undefined;
         this.installs = state.installs;
+        this.pins = this.pin(account, state.installs);
         this.status = state.status;
         this.identity = state.identity;
         this.lostDeviceKey = state.lostDeviceKey;
@@ -115,7 +118,8 @@ export class CollectionKeys {
     const list = await api.get<Install[]>("/extensions");
     const installs = new Map(list.map((i) => [i.extension_id, i]));
     const none = { installs, status: null, identity: null, lostDeviceKey: false, toRekey: [] };
-    if (!needDevice && !list.some((i) => Object.keys(i.encrypted_collections || {}).length) && !(await this.hasDeviceKey())) return none;
+    const encrypts = list.some((i) => Object.keys(i.encrypted_collections || {}).length) || Object.keys(this.pin(account, installs)).length > 0;
+    if (!needDevice && !encrypts && !(await this.hasDeviceKey())) return none;
     if (!account) throw new Error("no workspace is open");
     let index = await api.get<KeyIndex>("/collection_keys");
     const device = await this.deviceKey(index.public_key);
@@ -209,8 +213,31 @@ export class CollectionKeys {
   // is null for every collection.
   get loaded() { return this.installs != null; }
 
+  // Encryption cannot be turned off, so a collection this device once saw
+  // encrypted stays encrypted here even when the server stops saying so:
+  // otherwise a compromised server could have the app send plain text.
+  // Kept per workspace as { "extension|collection": newest key version }.
+  private pin(account: string | null, installs: Map<string, Install>): Record<string, number> {
+    if (!account) return {};
+    let all: Record<string, Record<string, number>> = {};
+    try { all = JSON.parse(this.owner.read(PINNED) || "{}") || {}; } catch { /* starts over */ }
+    const pins = { ...(all[account] || {}) };
+    // Never dropped: uninstalling keeps the records, encrypted, on the server.
+    let changed = false;
+    for (const install of installs.values()) {
+      for (const [collection, version] of Object.entries(install.encrypted_collections || {})) {
+        const key = `${install.extension_id}|${collection}`;
+        if (!(pins[key] >= version)) { pins[key] = version; changed = true; }
+      }
+    }
+    if (changed) this.owner.write(PINNED, JSON.stringify({ ...all, [account]: pins }));
+    return pins;
+  }
+
   version(extensionId: string, collection: string): number | null {
-    return this.installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
+    const server = this.installs?.get(extensionId)?.encrypted_collections?.[collection] ?? null;
+    const pinned = this.pins[`${extensionId}|${collection}`] ?? null;
+    return server == null ? pinned : pinned == null ? server : Math.max(server, pinned);
   }
 
   encrypted(extensionId: string, collection: string) { return this.version(extensionId, collection) != null; }
