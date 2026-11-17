@@ -2,6 +2,7 @@ import { createSignal, onCleanup, Show, Switch, Match, For, type JSX } from "sol
 import { render } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
+import { secureAddress } from "../api";
 import type { GithubWebStart } from "../types";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel, TextFieldErrorMessage } from "~/ui/text-field";
@@ -38,14 +39,7 @@ export function Setup(props: { store: Store }) {
 
   async function save() {
     const address = url().trim();
-    let ok = false;
-    try {
-      const u = new URL(address);
-      ok = /^https?:$/.test(u.protocol) && u.hostname !== "";
-    } catch {
-      ok = false;
-    }
-    if (!ok) {
+    if (!secureAddress(address)) {
       setError("Enter the address of your Aquamarine server, starting with https://");
       return;
     }
@@ -188,7 +182,7 @@ export function SignIn(props: { store: Store }) {
   async function redeem() {
     const value = code().trim();
     if (!value) return;
-    await attempt(() => props.store.redeemCode(value));
+    await attempt(() => props.store.redeemCode(email(), value));
   }
 
   if (props.store.signInKnown) begin();

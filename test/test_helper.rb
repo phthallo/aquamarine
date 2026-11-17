@@ -61,7 +61,7 @@ class ActionDispatch::IntegrationTest
   # way the app sets it.
   def sign_in_as(identity)
     link = identity.magic_links.create!
-    post session_magic_link_path, params: { code: link.code }
+    post session_magic_link_path, params: { code: link.code, email: identity.email_address }
     identity.sessions.where(kind: "browser").order(:created_at).last
   end
 

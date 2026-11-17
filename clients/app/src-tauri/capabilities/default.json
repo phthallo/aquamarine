@@ -1,16 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2/capability",
   "identifier": "default",
-  "description": "The main window may open links in the system browser, keep the local vault in a folder under the home directory and save exports there.",
+  "description": "The main window may open links in the system browser, and read and write only the folders and files the person picked in a dialog.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "opener:allow-open-url",
     "opener:allow-default-urls",
-    {
-      "identifier": "opener:allow-open-path",
-      "allow": [{ "path": "$HOME/**" }]
-    },
     "dialog:allow-open",
     "dialog:allow-save",
     "fs:allow-exists",
@@ -21,10 +17,6 @@
     "fs:allow-write-file",
     "fs:allow-remove",
     "fs:allow-watch",
-    "fs:allow-unwatch",
-    {
-      "identifier": "fs:scope",
-      "allow": [{ "path": "$HOME/**" }]
-    }
+    "fs:allow-unwatch"
   ]
 }

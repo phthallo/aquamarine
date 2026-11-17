@@ -26,6 +26,7 @@ Rails.application.routes.draw do
       get "magic_link/:code", to: "magic_links#show", as: :magic_link_code
       resource :github, only: %i[create show destroy] do
         get :start
+        post :confirm
       end
       post "passkey/options", to: "passkeys#options", as: :passkey_options
       resource :passkey, only: :create
@@ -67,6 +68,9 @@ Rails.application.routes.draw do
       resource :onboarding, only: %i[show update]
       resource :profile, only: :create
       resources :accounts, only: %i[create destroy]
+      resources :invitations, only: :destroy do
+        member { post :accept }
+      end
       get "me", to: "me#show"
       patch "me", to: "me#update"
       get "changes", to: "changes#index"

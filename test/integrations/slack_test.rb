@@ -153,6 +153,11 @@ class SlackIntegrationTest < ActionDispatch::IntegrationTest
       task = @account.tasks.sole
       assert_equal "Buy stamps", task.title
       assert_equal Time.zone.today + 1, task.due_on
+
+      other = { command: "/aquamarine", text: "Someone else's note", team_id: "T0TEAM", user_id: "U0OTHER", trigger_id: "Tr0002" }.to_query
+      post integrations_slack_commands_path, params: other, headers: signed_headers(other).merge("Content-Type" => "application/x-www-form-urlencoded")
+      perform_enqueued_jobs only: Integrations::ProcessInboundEventJob
+      assert_equal [ "Buy stamps" ], @account.tasks.pluck(:title), "a teammate's command does not reach this workspace"
     end
   end
 

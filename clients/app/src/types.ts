@@ -307,6 +307,7 @@ export interface Me {
   user: { id: string; name: string; ai_enabled?: boolean };
   account: Account;
   accounts: Account[];
+  invitations?: { id: string; account_name: string }[];
   cursor: number;
   // Tag name to colour, for the tags not left gray.
   tag_colors?: Record<string, string>;

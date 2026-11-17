@@ -15,8 +15,15 @@ class Session < ApplicationRecord
   # The account key that signed a key token's public key, so a device
   # re-keying a collection can tell the token from one the server added.
   belongs_to :token_signer, class_name: "IdentityKey", optional: true
+  # The web app's device token belongs to the browser session that loaded
+  # it, so it expires and is revoked with that session.
+  belongs_to :browser_session, class_name: "Session", optional: true
+  has_one :web_app_token, class_name: "Session", foreign_key: :browser_session_id, inverse_of: :browser_session
   has_many :collection_keys, dependent: :delete_all
   has_secure_token length: 36
+  # Deterministic so a request's token still finds its row; a database dump
+  # alone does not give working tokens.
+  encrypts :token, deterministic: true
 
   self.filter_attributes += %i[token secret_digest encrypted_private_key]
 
@@ -54,7 +61,13 @@ class Session < ApplicationRecord
     id, encoded = match.captures
     session = find_by(id: id) or return
     return unless session.key_token? && !session.expired?
-    secret = CollectionCrypto.decode(encoded)
+    # The pattern admits a last character whose spare bits are set, which
+    # strict decoding refuses.
+    secret = begin
+      CollectionCrypto.decode(encoded)
+    rescue ArgumentError
+      return
+    end
     return unless ActiveSupport::SecurityUtils.secure_compare(CollectionCrypto.digest(secret), session.secret_digest)
     session.instance_variable_set(:@key_ring, KeyRing.new(session, secret))
     session.mark_used

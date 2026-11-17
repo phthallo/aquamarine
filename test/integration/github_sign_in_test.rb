@@ -148,6 +148,45 @@ class GithubSignInTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a browser handoff gives the device a token only after the person approves it" do
+    with_provider("github") do
+      stub_request(:post, "https://github.com/login/oauth/access_token").to_return(json_response({ "access_token" => "gh-token" }))
+      stub_github_user
+      post github_web_api_v1_session_path, params: { device_name: "Laptop" }, as: :json
+      code = json["code"]
+
+      get start_session_github_path(code: code)
+      state = Rack::Utils.parse_query(URI(response.location).query)["state"]
+      get session_github_path, params: { code: "abc", state: state }
+      assert_select "h1", text: "Sign in Laptop?"
+
+      post github_web_token_api_v1_session_path, params: { code: code }, as: :json
+      assert_response :accepted, "visiting the link alone must not hand over a token"
+
+      post confirm_session_github_path, params: { approve: "1" }
+      post github_web_token_api_v1_session_path, params: { code: code }, as: :json
+      assert_response :created
+      assert_equal "Laptop", Identity.find_by!(github_id: "4242").sessions.devices.sole.name
+    end
+  end
+
+  test "cancelling a browser handoff fails the device's sign-in" do
+    with_provider("github") do
+      stub_request(:post, "https://github.com/login/oauth/access_token").to_return(json_response({ "access_token" => "gh-token" }))
+      stub_github_user
+      post github_web_api_v1_session_path, as: :json
+      code = json["code"]
+      get start_session_github_path(code: code)
+      state = Rack::Utils.parse_query(URI(response.location).query)["state"]
+      get session_github_path, params: { code: "abc", state: state }
+
+      post confirm_session_github_path
+      post github_web_token_api_v1_session_path, params: { code: code }, as: :json
+      assert_response :unauthorized
+      assert_empty Identity.find_by!(github_id: "4242").sessions.devices
+    end
+  end
+
   test "device flow errors are reported" do
     post github_device_api_v1_session_path, as: :json
     assert_response :unprocessable_entity

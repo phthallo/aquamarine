@@ -6,6 +6,17 @@ import type { GithubWebStart, Onboarding, OnboardingStep, Publication, Publicati
 import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiWebSearch } from "./types";
 import type { Sealing } from "./sealing";
 
+// Plain http only to this machine: anywhere else the token and note text
+// would cross the network unencrypted.
+export function secureAddress(address: string) {
+  try {
+    const url = new URL(address);
+    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  } catch {
+    return false;
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   // The parsed error body, e.g. the publications a 409 names.
@@ -124,7 +135,7 @@ export class Api {
   // Sign-in
   serverInfo() { return this.get("/server"); }
   requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
-  redeemCode(code: string, deviceName: string) { return this.post<SignInResult>("/session", { code, device_name: deviceName }); }
+  redeemCode(email: string, code: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
   // `{status: pending | slow_down}` until approved, then the session.
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {
@@ -139,6 +150,8 @@ export class Api {
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
+  acceptInvitation(id: string) { return this.post<Me["accounts"][number]>(`/invitations/${id}/accept`, {}); }
+  declineInvitation(id: string) { return this.send("DELETE", `/invitations/${id}`); }
   // Owner only; every record in the workspace goes with it.
   // Published pages go offline with it, which the caller has confirmed.
   deleteWorkspace(id: string, confirmTakedown = false) {

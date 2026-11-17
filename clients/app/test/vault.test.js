@@ -56,6 +56,7 @@ describe("vault", () => {
     const used = new Map();
     expect(pagePath({ title: "Dup" }, byId, used)).toBe("Dup.md");
     expect(pagePath({ title: "dup" }, byId, used)).toBe("dup (2).md");
+    expect(pagePath({ title: ".." }, byId)).toBe("Untitled.md");
     expect(pageMarkdown(pages[0])).toBe("---\ntags:\n  - travel\nupdated: 2026-11-01\n---\n# Plan\n");
     expect(pageMarkdown(pages[1])).toBe(pages[1].body);
     expect(taskLine(tasks[0])).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04");
@@ -80,6 +81,17 @@ describe("vault", () => {
     expect(JSON.parse(fs.files.get("/v/.aquamarine/tasks.json")).map((t) => t.id)).toEqual(["t1", "t2"]);
     // A section is no directory; its members are kept by path instead.
     expect(JSON.parse(fs.files.get("/v/.aquamarine/sections.json"))).toEqual([{ id: "s1", name: "Reading", items: ["A-B test-.md", "Work"] }]);
+  });
+
+  it("never writes a page over a task list", async () => {
+    const at = "2026-11-02T10:00:00Z";
+    const server = fakeServer({ tasks, pages: [{ id: "q1", title: "Tasks", body: "", updated_at: at }, { id: "q2", title: "Inbox", body: "my note", parent_id: "q1", updated_at: at }] });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", vault_path: "/v" }), { fetch: server.fetch });
+    await store.refresh();
+    const fs = memoryFs();
+    await new Vault(store, fs).run();
+    expect(fs.files.get("/v/Tasks/Inbox.md")).toBe("- [ ] Buy milk #home ⏫ 📅 2026-11-04\n");
+    expect(fs.files.get("/v/Tasks/Inbox (2).md")).toContain("my note");
   });
 
   it("sends a note edited in the folder to the server and keeps a new one", async () => {

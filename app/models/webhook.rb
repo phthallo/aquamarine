@@ -27,9 +27,8 @@ class Webhook < ApplicationRecord
   end
 
   def url_is_http
-    uri = URI.parse(url.to_s)
-    errors.add(:url, "must start with http:// or https://") unless uri.is_a?(URI::HTTP) && uri.host.present?
-  rescue URI::InvalidURIError
-    errors.add(:url, "is not a valid address")
+    return unless url_changed?
+    problem = OutboundUrl.problem(url)
+    errors.add(:url, problem) if problem
   end
 end

@@ -25,13 +25,21 @@ describe("connection", () => {
     await expect(store.setServer("https://x.example")).rejects.toThrow("not an Aquamarine server");
     expect(store.connected).toBe(false);
   });
+
+  it("refuses plain http except to this machine", async () => {
+    const { store } = make({ signIn: { email: true } });
+    await expect(store.setServer("http://notes.example")).rejects.toThrow("https://");
+    expect(store.server).toBeFalsy();
+    await store.setServer("http://localhost:3000");
+    expect(store.server).toBe("http://localhost:3000");
+  });
 });
 
 describe("sign-in", () => {
   it("signs in with an email code and picks the only workspace", async () => {
     const { store } = make({}, { server: "https://s" });
     await store.requestCode("ada@example.com");
-    await store.redeemCode("123456");
+    await store.redeemCode("ada@example.com", "123456");
     expect(store.signedIn).toBe(true);
     expect(store.needsProfile).toBe(false);
     expect(store.accountId).toBe("a1");

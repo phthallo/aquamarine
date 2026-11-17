@@ -83,7 +83,9 @@ export async function fillHostParts(html: string, store: Store | null, extension
     if (!pills.has(ref)) pills.set(ref, RECORD_REF.test(ref) ? linkPill(store!, ref).catch(() => null) : Promise.resolve(null));
     return pills.get(ref)!;
   };
-  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-ref]")].map(async (el) => {
+  // A form field's text comes back to the extension with its next action.
+  const parts = (selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest("textarea, select, option, datalist"));
+  await Promise.all(parts("[data-ref]").map(async (el) => {
     const pill = await pillOf(el.dataset.ref || "");
     const icon = pill && iconElement(pill.icon);
     if (icon) el.replaceChildren(icon, pill!.text);
@@ -99,13 +101,13 @@ export async function fillHostParts(html: string, store: Store | null, extension
     input.value = refs.join(",");
     input.dataset.chosen = JSON.stringify(chosen);
   }));
-  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-image]")].map(async (el) => {
+  await Promise.all(parts("[data-image]").map(async (el) => {
     const size = Math.min(512, Number(el.dataset.imageSize) || 0);
     const url = await host.image(extensionId, el.dataset.image || "", size > 0 ? size : undefined).catch(() => null);
     if (url) el.innerHTML = `<img src="${escapeText(url)}" alt="${escapeText(el.dataset.alt || "")}">`;
     else el.remove();
   }));
-  await Promise.all([...root.querySelectorAll<HTMLElement>("[data-mentions]")].map(async (el) => {
+  await Promise.all(parts("[data-mentions]").map(async (el) => {
     const recordId = el.dataset.mentions || "";
     const links = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : [];
     if (links == null) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;

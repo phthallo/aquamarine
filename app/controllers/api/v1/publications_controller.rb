@@ -57,6 +57,6 @@ class Api::V1::PublicationsController < Api::V1::BaseController
     @page.title = params[:title]
     @page.body = params[:body]
     sent = params[:link_targets]
-    @page.device_link_targets = sent.respond_to?(:permit!) ? sent.permit!.to_h.to_h { |k, v| [ k.to_s.downcase, v.to_s ] } : {}
+    @page.device_link_targets = sent.respond_to?(:to_unsafe_h) ? sent.to_unsafe_h.to_h { |k, v| [ k.to_s.downcase, v.to_s ] } : {}
   end
 end

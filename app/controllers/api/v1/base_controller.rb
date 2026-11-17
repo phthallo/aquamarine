@@ -8,6 +8,7 @@ class Api::V1::BaseController < ActionController::API
 
   before_action :set_account
   before_action :require_scope
+  before_action :refuse_plain_note_copy, if: -> { request.post? || request.put? || request.patch? }
 
   rescue_from ActiveRecord::RecordNotFound do
     render json: { error: "not found" }, status: :not_found
@@ -60,6 +61,40 @@ class Api::V1::BaseController < ActionController::API
       missing = required.reject { session_record.allows?(_1) }
       render json: { error: "scope #{missing.join(' ')} required", scopes: missing }, status: :forbidden if missing.any?
     end
+  end
+
+  # Stores that keep note text end-to-end encrypted, or send it on by an
+  # explicit grant (publishing). Extension records check their collection.
+  SEALED_WRITES = %w[api/v1/pages api/v1/publications api/v1/sessions api/v1/extension_records].freeze
+
+  # The app hands decrypted notes to an extension with read:notes, and a token
+  # that carries keys reads them on the server. Neither may then write into a
+  # store the server holds as plain text.
+  def refuse_plain_note_copy
+    return if SEALED_WRITES.include?(controller_path) || !reads_decrypted_notes?
+    return if controller_path == "api/v1/calendar_events" && account.core_install&.encrypted?("calendar_events")
+    render json: { error: "notes are end-to-end encrypted, so this token writes only to encrypted data" }, status: :forbidden
+  end
+
+  def reads_decrypted_notes?
+    session_record = Current.session
+    return false if session_record.nil? || session_record.full?
+    return false unless session_record.kind == "extension" || session_record.key_token?
+    session_record.allows?("read:notes") && account&.core_install&.encrypted?("pages") == true
+  end
+
+  def membership
+    Current.membership ||= Current.user.membership_in(account)
+  end
+
+  def require_manager
+    render json: { error: "Only workspace admins can do that." }, status: :forbidden unless membership&.manager?
+  end
+
+  # Signing in and other devices are for the person, not a token they gave
+  # an extension or an MCP client.
+  def require_full_session
+    render json: { error: "this needs a signed-in device, not a scoped token" }, status: :forbidden unless Current.session.nil? || Current.session.full?
   end
 
   # Whether the token may read records of a family; a browser session may.

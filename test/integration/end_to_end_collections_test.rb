@@ -334,10 +334,12 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     assert json["locked"], "a write sealed under an older key is retried after reading the keys, not dropped"
 
-    _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes])
+    _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes write:calendar])
     get "/api/v1/pages/#{diary.id}", headers: bearer(token)
     assert_equal "Dinner with [[Diary]] #family", json["body"]
     assert_equal "Diary", json["title"]
+    post "/api/v1/calendar_events", params: { title: "Dinner", starts_at: Time.current.iso8601, ends_at: 1.hour.from_now.iso8601 }.to_json, headers: bearer(token)
+    assert_response :forbidden, "a token that reads sealed notes cannot write plain events"
     patch "/api/v1/pages/#{diary.id}", params: { title: "Logbook", body: "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)" }.to_json, headers: bearer(token)
     assert_equal "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)", json["body"]
     assert_equal "Logbook", json["title"]
@@ -710,8 +712,10 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(session.token)
     assert_response :unauthorized, "the session's plain token must not sign in without the secret"
-    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/) { _1 == "A" ? "B" : "A" })
+    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/) { _1 == "A" ? "E" : "A" })
     assert_response :unauthorized
+    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/, "B"))
+    assert_response :unauthorized, "a secret that is not valid base64"
 
     session.update_column(:expires_at, 1.minute.ago)
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token)

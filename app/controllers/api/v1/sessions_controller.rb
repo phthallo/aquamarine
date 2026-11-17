@@ -19,7 +19,7 @@ class Api::V1::SessionsController < Api::V1::BaseController
   end
 
   def create
-    magic_link = MagicLink.authenticate(params[:code])
+    magic_link = MagicLink.authenticate(params[:code], params[:email_address])
     return render json: { error: "That code has expired. Request a new one." }, status: :unauthorized unless magic_link
 
     issue_device_token(magic_link.identity)
@@ -46,7 +46,7 @@ class Api::V1::SessionsController < Api::V1::BaseController
   def github_web
     return render json: { error: "GitHub sign-in is not set up on this server." }, status: :unprocessable_entity unless GithubSignIn.configured?
 
-    pending = PendingSignIn.create!(device_name: params[:device_name].presence)
+    pending = PendingSignIn.create!(device_name: params[:device_name].presence, ip_address: request.remote_ip)
     render json: { code: pending.code, url: start_session_github_url(code: pending.code) }, status: :created
   end
 
@@ -68,6 +68,8 @@ class Api::V1::SessionsController < Api::V1::BaseController
 
   def destroy
     Current.session.destroy!
+    # Signing out of the web app also ends the browser session it came from.
+    Current.session.browser_session&.destroy!
     head :no_content
   end
 

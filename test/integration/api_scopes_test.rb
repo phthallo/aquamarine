@@ -26,7 +26,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   # Collection keys stay with the app's own sessions: a scoped token that
   # could re-key a collection could replace its records with ciphertext no
   # one can open.
-  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys].freeze
+  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys api/v1/invitations api/v1/settings/passkeys].freeze
 
   test "a token with every scope is refused on the AI and collection key routes" do
     headers = scoped_headers(*ApiScope::ALL)
@@ -41,7 +41,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   test "a token with every scope is refused on no API route" do
     headers = scoped_headers(*ApiScope::ALL)
     api_routes.each do |verb, path, controller|
-      next if controller.start_with?(*FULL_ONLY)
+      next if controller.start_with?(*FULL_ONLY) || (controller == "api/v1/settings/devices" && verb != :post)
       process(verb, path, headers: headers)
       refused = response.status == 401 || (response.status == 403 && json["error"].match?(/scope|token/))
       assert_not refused, "#{verb.upcase} #{path} (#{controller}): #{response.body}"
@@ -145,10 +145,38 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
     assert_equal({}, json["tag_colors"])
   end
 
+  test "a browser's session cookie does not widen a scoped token sent with it" do
+    sign_in_as(@identity)
+    get api_v1_tasks_path, headers: scoped_headers("read:notes")
+    assert_response :forbidden
+  end
+
+  test "an extension that reads encrypted notes writes nothing the server keeps as plain text" do
+    starts = 1.day.from_now.change(hour: 9)
+    writes = {
+      api_v1_tasks_path => { title: "Copied" },
+      api_v1_projects_path => { name: "Copied" },
+      api_v1_calendar_events_path => { title: "Copied", starts_at: starts.iso8601, ends_at: (starts + 1.hour).iso8601 }
+    }
+    writers = %w[write:tasks write:projects write:calendar]
+    ExtensionInstall.core_for(@account).update_columns(encrypted_collections: { "pages" => 1 })
+    reader = scoped_headers("read:notes", *writers, kind: "extension")
+    writes.each do |path, params|
+      post path, params: params, headers: reader
+      assert_response :forbidden, path
+    end
+    [ scoped_headers(*writers, kind: "extension"), scoped_headers("read:notes", *writers) ].each do |headers|
+      writes.each do |path, params|
+        post path, params: params, headers: headers
+        assert_response :created, path
+      end
+    end
+  end
+
   private
 
-  def scoped_headers(*scopes)
-    token = @identity.sessions.create!(kind: "device", name: "Scoped", scopes: scopes).token
+  def scoped_headers(*scopes, kind: "device")
+    token = @identity.sessions.create!(kind: kind, name: "Scoped", scopes: scopes, extension_id: kind == "extension" ? "word-count" : nil).token
     { "Authorization" => "Bearer #{token}", "X-Aquamarine-Account" => @account.id, "Accept" => "application/json" }
   end
 

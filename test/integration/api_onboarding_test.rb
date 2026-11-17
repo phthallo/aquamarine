@@ -114,6 +114,7 @@ class ApiOnboardingTest < ActionDispatch::IntegrationTest
 
       get session_github_path, params: { code: "abc", state: state }
       assert_response :success
+      post confirm_session_github_path, params: { approve: "1" }
       assert_select "h1", "You're signed in"
       assert_nil cookies[:session_token].presence, "the browser gets no session of its own"
 

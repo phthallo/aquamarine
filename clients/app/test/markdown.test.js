@@ -45,8 +45,19 @@ describe("markdown", () => {
     expect(render(src)).not.toContain("draft");
   });
 
-  it("removes script content", () => {
-    expect(render("<script>alert(1)</script><a href=\"javascript:alert(1)\">x</a>")).not.toMatch(/script|javascript:/);
+  it("removes script, style and form content", () => {
+    const html = render("<script>alert(1)</script><a href=\"javascript:alert(1)\">x</a><style>body{display:none}</style><form action=\"https://evil.test\"><input name=p></form>");
+    expect(html).not.toMatch(/script|javascript:|<style|<form|evil/);
+  });
+
+  it("links remote images in notes, drops them from model output and keeps them on published pages", () => {
+    const src = "![chart](https://tracker.test/p.png?d=secret) ![local](data:image/png;base64,AA==)";
+    const note = render(src);
+    expect(note).not.toContain("<img src=\"https://");
+    expect(note).toContain("<a href=\"https://tracker.test/p.png?d=secret\" class=\"remote-image\">Image: chart</a>");
+    expect(note).toContain("data:image/png");
+    expect(render(src, { remoteImages: "drop" })).not.toContain("tracker.test");
+    expect(render(src, { remoteImages: "keep" })).toContain("<img src=\"https://tracker.test/");
   });
 
   it("counts words and link targets without the frontmatter", () => {

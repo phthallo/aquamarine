@@ -5,7 +5,26 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
+  scan_js:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Scan for known security vulnerabilities in client packages
+        working-directory: clients/app
+        run: pnpm audit --prod --audit-level high
+
   scan_ruby:
     runs-on: ubuntu-latest
 

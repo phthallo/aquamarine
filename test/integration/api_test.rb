@@ -544,7 +544,7 @@ class ApiTest < ActionDispatch::IntegrationTest
     post api_v1_session_path, params: { code: "WRONG" }
     assert_response :unauthorized
 
-    post api_v1_session_path, params: { code: code, device_name: "Pixel" }
+    post api_v1_session_path, params: { email_address: "phone@aquamarine.test", code: code, device_name: "Pixel" }
     assert_response :created
     token = json["token"]
     assert_nil json["user"], "a new address has no profile yet"
@@ -567,7 +567,7 @@ class ApiTest < ActionDispatch::IntegrationTest
     get api_v1_me_path, headers: { "Authorization" => "Bearer #{token}" }
     assert_equal [ "Phone Person's workspace", "Side project" ], json["accounts"].map { _1["name"] }
 
-    post api_v1_session_path, params: { code: code }
+    post api_v1_session_path, params: { email_address: "phone@aquamarine.test", code: code }
     assert_response :unauthorized, "a code works once"
 
     delete api_v1_session_path, headers: { "Authorization" => "Bearer #{token}" }
@@ -577,7 +577,7 @@ class ApiTest < ActionDispatch::IntegrationTest
 
   test "an existing user signing in from a phone gets their workspaces" do
     link = @identity.magic_links.create!
-    post api_v1_session_path, params: { code: link.code }
+    post api_v1_session_path, params: { email_address: @identity.email_address, code: link.code }
     assert_response :created
     assert_equal @user.id, json.dig("user", "id")
     assert_equal [ @account.id ], json["accounts"].map { _1["id"] }
@@ -711,13 +711,26 @@ class ApiTest < ActionDispatch::IntegrationTest
 
   test "an invited member joins without gaining the inviter's other workspaces" do
     friend_identity, friend, friend_account = create_workspace("friend@aquamarine.test")
-    _, _, spare = create_workspace("spare@aquamarine.test")
+    spare_identity, _, spare = create_workspace("spare@aquamarine.test")
     spare.add_member(@user)
     post api_v1_settings_invitations_path, headers: @headers, params: { email_address: friend_identity.email_address }
     assert_response :created
+    assert_not @account.reload.member?(friend), "an existing user joins only by accepting"
+
+    get api_v1_me_path, headers: device_headers(friend_identity)
+    invite = json["invitations"].sole
+    assert_equal @account.name, invite["account_name"]
+    scoped = friend_identity.sessions.create!(kind: "device", name: "MCP", scopes: %w[read:workspace write:workspace]).token
+    post accept_api_v1_invitation_path(invite["id"]), headers: { "Authorization" => "Bearer #{scoped}" }
+    assert_response :forbidden
+    post accept_api_v1_invitation_path(invite["id"]), headers: device_headers(spare_identity)
+    assert_response :not_found
+    post accept_api_v1_invitation_path(invite["id"]), headers: device_headers(friend_identity)
+    assert_response :success
     assert @account.reload.member?(friend)
 
     get api_v1_me_path, headers: device_headers(friend_identity)
+    assert_empty json["invitations"]
     assert_equal [ @account.id, friend_account.id ].sort, json["accounts"].map { _1["id"] }.sort
     get api_v1_tasks_path, headers: device_headers(friend_identity, spare)
     assert_response :not_found

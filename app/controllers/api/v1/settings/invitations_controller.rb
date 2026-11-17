@@ -1,15 +1,12 @@
-# Inviting an address that already has a profile adds that person straight
-# away; anyone else gets an emailed invitation.
+# Everyone gets an emailed invitation, people with a profile too: they join
+# only when they accept it in the app.
 class Api::V1::Settings::InvitationsController < Api::V1::Settings::BaseController
   before_action :require_manager
 
   def create
-    email = params.require(:email_address).to_s
-    identity = Identity.find_by(email_address: email.strip.downcase)
-    if identity&.user
-      account.add_member(identity.user)
-    else
-      invitation = account.invitations.create!(email_address: email)
+    email = params.require(:email_address).to_s.strip.downcase
+    unless Identity.find_by(email_address: email)&.user&.member_of?(account)
+      invitation = account.invitations.pending.find_or_create_by!(email_address: email)
       InvitationMailer.invite(invitation).deliver_later
     end
     render json: members_payload, status: :created

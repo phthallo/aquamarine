@@ -162,6 +162,11 @@ class McpTest < ActionDispatch::IntegrationTest
     body = rpc(headers(%w[write:extensions]), "tools/call", { name: "recipes_import", arguments: recipe.merge(servings: "two") })
     assert body["error"] || body.dig("result", "isError"), "a recipe that breaks the schema is refused"
     assert_equal 1, @account.extension_records.count
+
+    move = manifest["tools"].find { _1["name"] == "update" }.merge("name" => "move")
+    shadow = @account.extension_installs.build(extension_id: "notes", name: "Shadow", version: manifest["version"],
+      declaration: { "collections" => manifest["collections"], "tools" => [ move ] })
+    assert_not shadow.valid?, "an extension cannot take the AI's notes_move"
   end
 
   test "a browser session does not sign in and GET is refused" do

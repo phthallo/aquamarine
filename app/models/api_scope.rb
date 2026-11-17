@@ -14,7 +14,7 @@ module ApiScope
     "focus" => "focus sessions",
     "notifications" => "notifications",
     "workspace" => "the workspace's name, members' names, preferences, today, the week report and the change feed",
-    "settings" => "preferences, devices, passkeys, webhooks, members, invitations and connections",
+    "settings" => "preferences, new narrower tokens, webhooks, members, invitations and connections",
     "extensions" => "the records every extension stores, such as recipes and people"
   }.freeze
 
@@ -61,8 +61,9 @@ module ApiScope
     "focus_sessions" => { read: %w[read:focus], write: %w[write:focus] },
     "notifications" => { read: %w[read:notifications], write: %w[write:notifications] },
     "reports" => { read: %w[read:workspace read:tasks read:focus read:routines] },
-    "settings/passkeys" => { read: %w[read:settings], write: %w[write:settings] },
-    "settings/devices" => { read: %w[read:settings], write: %w[write:settings] },
+    # Passkeys and other devices are for a signed-in device only; a scoped
+    # token may still mint a narrower one, but not list or sign out others.
+    "settings/devices" => { write: %w[write:settings] },
     "settings/webhooks" => { read: %w[read:settings], write: %w[write:settings] },
     "settings/members" => { read: %w[read:settings], write: %w[write:settings] },
     "settings/invitations" => { write: %w[write:settings] },

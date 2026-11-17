@@ -77,10 +77,10 @@ class ApiSettingsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
 
     other_identity, other_user, = create_workspace("other@aquamarine.test")
-    assert_no_enqueued_emails do
-      post api_v1_settings_invitations_path, headers: @headers, params: { email_address: "other@aquamarine.test" }
-    end
+    post api_v1_settings_invitations_path, headers: @headers, params: { email_address: "other@aquamarine.test" }
     assert_response :created
+    post accept_api_v1_invitation_path(json["invitations"].last["id"]), headers: device_headers(other_identity)
+    get api_v1_settings_members_path, headers: @headers
     assert_equal %w[owner member], json["members"].map { _1["role"] }
     membership_id = json["members"].last["id"]
 
@@ -102,7 +102,7 @@ class ApiSettingsTest < ActionDispatch::IntegrationTest
     delete api_v1_settings_member_path(membership_id), headers: @headers
     assert_response :no_content
     assert_equal false, @account.member?(other_user)
-    assert_empty @account.invitations
+    assert_empty @account.invitations.pending
   end
 
   test "passkeys register against a signed challenge, rename and delete" do
@@ -139,5 +139,34 @@ class ApiSettingsTest < ActionDispatch::IntegrationTest
     delete api_v1_settings_passkey_path(id), headers: @headers
     assert_response :no_content
     assert_equal 0, @identity.passkeys.count
+  end
+
+  test "workspace-wide settings change only for managers" do
+    member_identity, member, = create_workspace("member@aquamarine.test")
+    @account.add_member(member, role: :member)
+    member_headers = device_headers(member_identity, @account)
+
+    post api_v1_settings_webhooks_path, headers: member_headers, params: { url: "https://hooks.example.test/x", events: [ "task.created" ] }
+    assert_response :forbidden
+    patch api_v1_settings_ask_path, headers: member_headers, params: { ai_api_key: "sk-member" }
+    assert_response :forbidden
+    put "/api/v1/extensions/recipes", headers: member_headers, params: { name: "Recipes", version: "1", tools: [ { name: "x" } ] }
+    assert_response :forbidden
+    patch api_v1_me_path, headers: member_headers, params: { preferences: { custom_css: "body{}", theme: "dark" } }
+    assert_response :success
+    assert_equal [ "", "dark" ], [ @account.reload.preference("custom_css"), @account.preference("theme") ]
+    assert_nil @account.ai_api_key
+    assert_empty @account.webhooks
+  end
+
+  test "a scoped token cannot list or sign out other devices" do
+    headers = { "Authorization" => "Bearer #{@identity.sessions.create!(kind: 'device', name: 'MCP', scopes: %w[read:settings write:settings]).token}", "X-Aquamarine-Account" => @account.id }
+    phone = @identity.sessions.create!(kind: "device", name: "Phone")
+
+    get api_v1_settings_devices_path, headers: headers
+    assert_response :forbidden
+    delete api_v1_settings_device_path(phone), headers: headers
+    assert_response :forbidden
+    assert Session.exists?(phone.id)
   end
 end

@@ -35,7 +35,9 @@ module Authentication
   end
 
   def resume_session
-    session_record = Session.resume(cookies.signed[:session_token]) || resume_bearer
+    # An explicit token wins over the cookie the browser sends along, so a
+    # scoped or extension token is never widened to the browser's session.
+    session_record = bearer_token.present? ? resume_bearer : Session.resume(cookies.signed[:session_token])
     return false unless session_record
 
     Current.session = session_record
@@ -84,6 +86,10 @@ module Authentication
   end
 
   def start_new_session_for(identity)
+    # A fresh Rails session, so nothing planted in it before sign-in carries over.
+    return_to = session[:return_to]
+    reset_session
+    session[:return_to] = return_to if return_to
     session_record = identity.sessions.create!(kind: "browser")
     cookies.signed.permanent[:session_token] = {
       value: session_record.token, httponly: true, same_site: :lax, secure: Rails.env.production?

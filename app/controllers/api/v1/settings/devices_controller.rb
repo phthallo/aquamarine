@@ -4,6 +4,8 @@
 # token asking, and a scoped token cannot hand out a scope it lacks. A
 # scoped token is bound to the workspace it was made in.
 class Api::V1::Settings::DevicesController < Api::V1::Settings::BaseController
+  before_action :require_full_session, only: :destroy
+
   def index
     render json: Current.identity.sessions.includes(:collection_keys).order(created_at: :desc).map { serialize(_1) }
   end

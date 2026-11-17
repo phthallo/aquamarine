@@ -1,5 +1,7 @@
 # The secret is in the create response only.
 class Api::V1::Settings::WebhooksController < Api::V1::Settings::BaseController
+  before_action :require_manager, except: :index
+
   def index
     render json: account.webhooks.order(:created_at).map { serialize(_1) }
   end

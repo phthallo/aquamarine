@@ -47,9 +47,10 @@ class VaultTest < ActiveSupport::TestCase
     parent = @account.pages.create!(title: "Work")
     @account.pages.create!(title: "Plan: 2026", body: "hello", parent: parent, tag_names: "a, b")
     @account.pages.create!(title: "Raw", body: "---\nmine: yes\n---\nkept")
+    @account.pages.create!(title: "Escape", parent: @account.pages.create!(title: ".."))
     zip = VaultExport.new(@account).to_zip
     names = Zip::File.open_buffer(StringIO.new(zip)).map { |e| [ e.name, e.get_input_stream.read ] }.to_h
-    assert_equal [ "Raw.md", "Work.md", "Work/Plan- 2026.md" ], names.keys.sort
+    assert_equal [ "Raw.md", "Untitled.md", "Untitled/Escape.md", "Work.md", "Work/Plan- 2026.md" ], names.keys.sort
     assert_match(/\A---\ntags:\n- a\n- b\n.*---\nhello\z/m, names["Work/Plan- 2026.md"])
     assert_equal "---\nmine: yes\n---\nkept", names["Raw.md"]
 

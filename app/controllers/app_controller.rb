@@ -29,7 +29,9 @@ class AppController < ApplicationController
     unless INDEX.exist?
       return render plain: "The client is not built. Run pnpm build in clients/app.", status: :service_unavailable
     end
-    device = Current.identity.sessions.devices.find_or_create_by!(name: "Web app")
+    device = Current.session.web_app_token ||
+      Current.session.create_web_app_token!(identity: Current.identity, kind: "device", name: "Web app",
+        expires_at: Current.session.created_at + Session::BROWSER_LIFETIME)
     boot = { server: request.base_url, token: device.token, account: Current.account.id }
     head_tags = %(<base href="/client/">#{helpers.javascript_tag(bootstrap(boot), nonce: true)})
     render html: INDEX.read.sub("<head>", "<head>#{head_tags}").html_safe, layout: false
