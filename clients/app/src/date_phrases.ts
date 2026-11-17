@@ -1,5 +1,6 @@
 import { addDays } from "./calendar";
 import { isoDate } from "./format";
+import { typoDistance, typoOf } from "./fuzzy";
 
 // Day and time phrases in a line of text, read with the date and time rules
 // of the server's capture parser (crates/aquamarine-server/src/routes/captures.rs)
@@ -37,6 +38,24 @@ const SHORT: Record<string, string> = { tue: "tuesday", tues: "tuesday", weds: "
 const WORDLIKE: Record<string, string> = { mon: "monday", wed: "wednesday", sat: "saturday", sun: "sunday" };
 const DAY_NAMES = [...WEEKDAYS, ...Object.keys(SHORT)].join("|");
 const PART_OF_DAY = "(?:[\\t ]+(?:am|pm|morning|afternoon|evening|night))?";
+// Words before a day that make it a date: "on wed", "nxt sat", "b4 fri".
+const DAY_LEAD = "on|next|nxt|this|by|due|before|b4|until|till";
+// Misspellings too far from the word for the typo rule.
+const MISSPELT: Record<string, string> = { "2moro": "tomorrow", "2morro": "tomorrow", "2morrow": "tomorrow", "2mrw": "tomorrow", tmrrw: "tomorrow", tomoz: "tomorrow", wensday: "wednesday", wendsday: "wednesday", wenesday: "wednesday" };
+// Real words a typo away from a day: "sundae", "Frida", "sundry".
+const NOT_DAYS = new Set(["sundae", "sundry", "sunray", "sunway", "sunay", "sunda", "monda", "munday", "frida", "thursby", "thurstan", "saturnal", "saturity", "tomorrower"]);
+
+// The day or "tomorrow" a word written with a typo stands for: "fridy",
+// "firday", "tomorow", "thrusday". Null when it is close to none, to two
+// days alike, or is a real word or a plural.
+export function typoDay(word: string): string | null {
+  const w = word.toLowerCase();
+  if (MISSPELT[w]) return MISSPELT[w];
+  if (NOT_DAYS.has(w) || w.endsWith("s")) return null;
+  const close = [...WEEKDAYS, "tomorrow"].map((t) => ({ t, d: typoOf(w, t) ? typoDistance(w, t) : Infinity })).filter((x) => x.d < Infinity).sort((a, b) => a.d - b.d);
+  if (!close.length || (close.length > 1 && close[1].d === close[0].d)) return null;
+  return close[0].t;
+}
 
 type Read = Omit<DatePhrase, "from" | "to"> | null;
 type Rule = { pattern: RegExp; read: (m: RegExpExecArray, today: string, order: DateOrder) => Read };
@@ -102,6 +121,26 @@ const RULES: Rule[] = [
     }
   },
   {
+    // "3ish", "at 3ish": as "@ 5", 1 to 7 is afternoon or evening.
+    pattern: /(?:\bat[\t ]+)?\b(\d{1,2})[\t ]?ish\b/gi,
+    read: (m) => {
+      const hour = Number(m[1]);
+      if (hour < 1 || hour > 12) return null;
+      return { date: null, time: clock(hour <= 7 ? hour + 12 : hour, 0), day: null };
+    }
+  },
+  {
+    // "at 3" ending its clause or followed by a day: "drinks friday at 3",
+    // "meet at 3 tmrw", but not "at 3 tables".
+    pattern: /\bat[\t ]+(\d{1,2})\b(?![:.]?\d)/gi,
+    read: (m) => {
+      const hour = Number(m[1]);
+      const rest = m.input.slice(m.index + m[0].length);
+      if (hour < 1 || hour > 12 || !(/^[\t ]*(?:$|[,.;!?)\]-])/.test(rest) || dayWordAhead(rest))) return null;
+      return { date: null, time: clock(hour <= 7 ? hour + 12 : hour, 0), day: null };
+    }
+  },
+  {
     pattern: /\b(?:at[\t ]+)?(noon|midday|midnight)\b/gi,
     read: (m) => ({ date: null, time: m[1].toLowerCase() === "midnight" ? "00:00" : "12:00", day: null })
   },
@@ -113,22 +152,35 @@ const RULES: Rule[] = [
     pattern: /\b(?:by[\t ]+)?(eod|eow|eom|end of (?:the )?(?:day|week|month))\b/gi,
     read: (m, today) => {
       const what = m[1].toLowerCase();
-      if (what === "eod" || what.endsWith("day")) return { date: today, time: null, day: "today" };
+      // A deadline, unlike "today" in a sentence.
+      if (what === "eod" || what.endsWith("day")) return { date: today, time: null, day: "relative" };
       if (what === "eow" || what.endsWith("week")) return { date: weekdayFrom(today, "friday", true), time: null, day: "relative" };
       const [y, mo] = today.split("-").map(Number);
       return { date: isoDate(new Date(y, mo, 0)), time: null, day: "relative" };
     }
   },
   {
-    pattern: new RegExp(`\\b(?:on[\\t ]+|next[\\t ]+)?(${DAY_NAMES})\\b${PART_OF_DAY}`, "gi"),
+    pattern: new RegExp(`\\b(?:on[\\t ]+|next[\\t ]+|nxt[\\t ]+)?(${DAY_NAMES})\\b${PART_OF_DAY}`, "gi"),
     read: (m, today) => ({ date: weekdayFrom(today, dayName(m[1])), time: null, day: "weekday" })
   },
   {
-    pattern: new RegExp(`\\b(?:on|next|this|by|due)[\\t ]+(${Object.keys(WORDLIKE).join("|")})\\b${PART_OF_DAY}`, "gi"),
-    read: (m, today) => ({ date: weekdayFrom(today, dayName(m[1])), time: null, day: "weekday" })
+    // "mon", "wed", "sat" and "sun" are also words, so they count only
+    // after a word like "on" or "by", before a time ("wed 3pm"), written
+    // as an abbreviation ("wed."), or as a line's label ("mon: gym").
+    pattern: new RegExp(`\\b(?:(${DAY_LEAD})[\\t ]+)?(${Object.keys(WORDLIKE).join("|")})\\b${PART_OF_DAY}`, "gi"),
+    read: (m, today) => (m[1] || dateContext(m) ? { date: weekdayFrom(today, dayName(m[2])), time: null, day: "weekday" } : null)
   },
   {
-    pattern: /\bnext[\t ]+(?:week|wk)\b/gi,
+    // A day or "tomorrow" written with a typo: "fridy", "on saterday", "2moro".
+    pattern: new RegExp(`\\b(?:(${DAY_LEAD})[\\t ]+)?(2?[a-z]{3,})\\b${PART_OF_DAY}`, "gi"),
+    read: (m, today) => {
+      const day = typoDay(m[2]);
+      if (!day) return null;
+      return day === "tomorrow" ? { date: addDays(today, 1), time: null, day: "relative" } : { date: weekdayFrom(today, day), time: null, day: "weekday" };
+    }
+  },
+  {
+    pattern: /\b(?:next|nxt)[\t ]+(?:week|wk)\b/gi,
     read: (_m, today) => {
       const [y, mo, d] = today.split("-").map(Number);
       const fromMonday = (new Date(y, mo - 1, d).getDay() + 6) % 7;
@@ -164,13 +216,30 @@ const RULES: Rule[] = [
     }
   },
   {
-    pattern: /\b(?:by|due)[\t ]+(\d{1,2})(?:st|nd|rd|th)?\b(?!\/)/gi,
+    pattern: /\b(?:by|due)[\t ]+(?:the[\t ]+)?(\d{1,2})(?:st|nd|rd|th)?\b(?!\/)/gi,
     read: (m, today) => {
       const day = Number(m[1]);
       return day >= 1 && day <= 31 ? { date: dayOfMonth(today, day), time: null, day: "month_day" } : null;
     }
   }
 ];
+
+// A time right after a word: "wed 3pm", "sat @ 5", "mon at 9:30".
+const TIME_AFTER = /^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)\d{1,2}\b|\d{1,2}:\d{2}\b|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b)/i;
+
+// Whether a word that is also an ordinary word reads as a date where it is.
+function dateContext(m: RegExpExecArray) {
+  const rest = m.input.slice(m.index + m[0].length);
+  const head = m.input.slice(0, m.index);
+  return TIME_AFTER.test(rest) || /^\.(?:\s|$)/.test(rest) || (/^:/.test(rest) && /^\s*(?:[-*+]\s+)?$/.test(head));
+}
+
+// Whether the text starts with a word naming a day: "at 3 tmrw".
+function dayWordAhead(rest: string) {
+  const word = rest.match(/^[\t ]+(?:on[\t ]+)?(2?[a-z]+)/i)?.[1].toLowerCase();
+  if (!word) return false;
+  return /^(?:today|tdy|tonight|tomorrow|tmrw?|next|nxt|this)$/.test(word) || WEEKDAYS.includes(word) || word in SHORT || word in WORDLIKE || !!typoDay(word);
+}
 
 function clock(hour: number, minute: number) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;

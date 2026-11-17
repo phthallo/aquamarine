@@ -9,8 +9,10 @@ const SENTENCE_BREAK = /[.!?]["')\]]?(?=\s|$)|\n/g;
 // A clause joined by one of these is where the thing itself starts:
 // "go ahead, so they moved the call" is about moving the call.
 const CLAUSE_BREAK = /(?:[;]\s*|,\s+(?=(?:so|but|then|because|and then|which|after|before)\b))/gi;
-const LEADING_FILLER = /^(?:so|and|then|but|also|ok|okay|well|because)\b[\s,]*/i;
-const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to)$/i;
+// Fillers and words of intent before the thing itself: "so i gotta ring
+// the landlord" is "Ring the landlord".
+const LEADING_FILLER = /^(?:(?:so|and|then|but|also|ok|okay|well|because|i|we|gotta|got\s+to|(?:need|have|has)\s+(?:to|2)|must|pls|plz|please|don'?t\s+forget(?:\s+to)?|remember\s+to|todo:?)\b[\s,:]*)+/i;
+const DANGLING = /\s+(?:for|on|at|by|due|from|until|till|in|to|before|b4)$/i;
 const MARKERS = /^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s*)/;
 
 // [start, end) of the sentence of `text` holding [from, to).

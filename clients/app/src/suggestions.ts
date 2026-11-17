@@ -1,6 +1,7 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { fmtDayMonth, isoDate } from "./format";
+import { sentenceBounds } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
 // time phrases, found in the text of a note as it is typed. Everything here
@@ -191,7 +192,10 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
   }
   for (const p of datePhrases(masked, today, order)) {
     if (found.some((f) => p.from < f.to && p.to > f.from)) continue;
-    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}) }], confidence: dateConfidence(p) });
+    const [start, end] = sentenceBounds(text, p.from, p.to);
+    // "called the landlord fri", "should i call fri?": not a plan to make.
+    const sure = unsure(plainLine(text.slice(start, end + 1)).toLowerCase().replace(/['’]/g, "")) ? Math.min(dateConfidence(p), SHOW_AT - 0.1) : dateConfidence(p);
+    found.push({ from: p.from, to: p.to, text: text.slice(p.from, p.to), kind: "date", refs: [{ kind: "date", date: dayInContext(p, context), time: p.time, ...(p.end ? { end: p.end } : {}) }], confidence: sure });
   }
   return found.sort((a, b) => a.from - b.from);
 }
@@ -301,8 +305,39 @@ export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: 
 
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
-// "TODO call the bank" or "- todo: call the bank" reads as a task.
-export const isTodo = (text: string) => /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:TODO|todo)\b:?\s/.test(text);
+// Whether a line reads as something to do: "TODO call the bank", a word of
+// intent ("need to", "gotta", "dont forget", "pls", "asap", "due"), or a
+// clause starting with a verb of an errand and no time ("call landlord
+// fri", "landlord - call him fri"; with a time it is an appointment).
+// Never a question, a maybe, or something already done.
+export function isTodo(text: string) {
+  if (/^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:TODO|todo)\b:?\s/.test(text)) return true;
+  const line = plainLine(text).toLowerCase().replace(/['’]/g, "");
+  if (!line || unsure(line)) return false;
+  if (INTENT.test(line) && !NOT_INTENT.test(line)) return true;
+  return line.split(/\s+-\s+|:\s+|;\s*/).some((clause) => ERRAND.has(clause.match(/^[a-z/]+/)?.[0] ?? "")) && !datePhrases(text).some((p) => p.time);
+}
+
+const INTENT = /\b(?:needs?\s+(?:to|2)|gotta|have\s+(?:to|2)|has\s+to|must|should|dont\s+forget|do\s+not\s+forget|remember\s+to|pls|plz|please|todo|tbd|asap|due)\b/;
+// "you must be joking", "should have called", "i have to say".
+const NOT_INTENT = /\b(?:must|should|have\s+to|has\s+to)\s+(?:be|have|say|admit|agree)\b/;
+const ERRAND = new Set(["call", "ring", "phone", "email", "text", "msg", "message", "ping", "contact", "pay", "buy", "pick", "book", "order", "send", "post", "mail", "finish", "submit", "renew", "cancel", "fix", "return", "schedule", "reschedule", "write", "reply", "check", "review", "clean", "sign", "file", "print", "ask", "tell", "remind", "follow", "f/u", "fu", "prep", "prepare", "update", "upload", "bring", "collect", "drop", "apply", "register", "ship", "deploy", "chase", "confirm", "invite", "organise", "organize", "research", "read"]);
+const PAST = new Set(["met", "went", "had", "did", "sent", "paid", "spoke", "told", "saw", "took", "gave", "made", "bought", "rang", "wrote", "left", "came", "ate", "drank", "was", "were", "already", "finally"]);
+// Past forms that state a plan: "booked dentist fri".
+const PLANNED = new Set(["booked", "scheduled", "rescheduled", "arranged", "planned", "confirmed", "moved", "invited", "reserved", "agreed"]);
+const SUBJECT = new Set(["i", "we", "he", "she", "they", "you", "just"]);
+
+// A question, a maybe or an "if", or something already done: words in it
+// are not a plan. `sentence` is lower case.
+export function unsure(sentence: string) {
+  const s = sentence.trim();
+  if (/\?\s*["')\]]?$/.test(s) || /\b(?:yesterday|ago|last\s+(?:night|week|wk|month|year|time))\b/.test(s)) return true;
+  if (/^(?:if|maybe|perhaps|someday|one\s+day|what\s+if|wonder|would\s+be\s+nice|might)\b/.test(s)) return true;
+  const words = s.match(/[a-z]+/g) ?? [];
+  const verb = words.find((w) => !SUBJECT.has(w));
+  if (!verb || PLANNED.has(verb)) return false;
+  return PAST.has(verb) || (verb.length >= 5 && verb.endsWith("ed") && !verb.endsWith("eed"));
+}
 
 export function sourceBlocks(doc: string): Block[] {
   const blocks: Block[] = [];
@@ -326,7 +361,7 @@ export function sourceBlocks(doc: string): Block[] {
     const item = line.match(/^([\t ]*)(?:[-*+]|\d+[.)])\s/);
     const heading = line.match(/^ {0,3}(#{1,6})\s/);
     const done = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[xX]\]\s|~~.+~~\s*$)/.test(line);
-    blocks.push({ from, text: line, task: !!task || isTodo(line),...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}) });
+    blocks.push({ from, text: line, task: !done && (!!task || isTodo(line)), ...(item ? { level: item[1].replaceAll("\t", "    ").length } : heading ? { heading: heading[1].length } : {}), ...(done ? { done: true } : {}) });
   });
   return blocks;
 }

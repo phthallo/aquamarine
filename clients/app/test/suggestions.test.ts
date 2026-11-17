@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { contextText, findSuggestions, noteDay, noteStructure, planText, sourceBlocks, SuggestionTracker, Vocabulary, HOLD, MAX_VISIBLE, type Known } from "../src/suggestions";
+import { sentenceTitle } from "../src/suggest_card";
 
 const TUESDAY = "2026-11-03";
 const KNOWN: Known = {
@@ -45,7 +46,7 @@ describe("finding suggestions", () => {
   it("reads TODO lines as tasks, and checked or struck-out lines as done", () => {
     const lines = ["TODO: call the bank", "- todo call the bank", "todos are piling up", "- [x] call the bank", "~~call the bank~~", "call the ~~bank~~ office"];
     expect(sourceBlocks(lines.join("\n")).map((b) => [b.task, !!b.done])).toEqual([
-      [true, false], [true, false], [false, false], [false, true], [false, true], [false, false]
+      [true, false], [true, false], [false, false], [false, true], [false, true], [true, false]
     ]);
   });
 
@@ -148,6 +149,137 @@ describe("the lines above a paragraph", () => {
   ])("a note titled %s with date %s is about %s", (title, date, day) => {
     expect(noteDay(title, date)).toBe(day);
   });
+});
+
+// Lines as people write them, read on Tuesday 3 Nov 2026: what the device
+// offers for each. `kind` is what a day on the line becomes, or "task" for
+// a to-do with no day; `names` are the entries underlined. `miss` marks a
+// line the device still gets wrong, and why.
+interface Messy { line: string; kind: "task" | "event" | null; date?: string | null; time?: string | null; names?: string[]; title?: string; miss?: string }
+const MESSY: Messy[] = [
+  // Days written with typos or shorthand.
+  { line: "call landlord fridy", kind: "task", date: "2026-11-06", title: "Call landlord" },
+  { line: "dentist firday", kind: "event", date: "2026-11-06" },
+  { line: "pay rent tomorow", kind: "task", date: "2026-11-04", title: "Pay rent" },
+  { line: "lunch w/ alice tmrw", kind: "event", date: "2026-11-04", names: ["Alice"] },
+  { line: "drinks 2moro", kind: "event", date: "2026-11-04" },
+  { line: "standup wensday", kind: "event", date: "2026-11-04" },
+  { line: "dentist wed.", kind: "event", date: "2026-11-04" },
+  { line: "ship it nxt week", kind: "task", date: "2026-11-09" },
+  { line: "review thurs", kind: "task", date: "2026-11-05" },
+  { line: "thrusday team sync", kind: "event", date: "2026-11-05" },
+  { line: "gym on saterday", kind: "event", date: "2026-11-07" },
+  { line: "brunch sundy", kind: "event", date: "2026-11-08" },
+  { line: "mondy standup 9am", kind: "event", date: "2026-11-09", time: "09:00", miss: "a day and a time with words between are read apart" },
+  { line: "tuesdy budget review", kind: "event", date: "2026-11-10" },
+  { line: "wednsday 3pm dentist", kind: "event", date: "2026-11-04", time: "15:00" },
+  { line: "Pay Rent Fri", kind: "task", date: "2026-11-06" },
+  { line: "pay rent,fri", kind: "task", date: "2026-11-06" },
+  { line: "CALL BOB FRIDAY", kind: "task", date: "2026-11-06", names: ["Bob"] },
+  { line: "MEETING WITH ALICE FRIDAY 3PM", kind: "event", date: "2026-11-06", time: "15:00", names: ["Alice"] },
+  { line: "rent due fri", kind: "task", date: "2026-11-06" },
+  { line: "have to renew passport by the 20th", kind: "task", date: "2026-11-20" },
+  // Times.
+  { line: "call bob 3pm", kind: "event", time: "15:00", names: ["Bob"] },
+  { line: "dinner fri 3 pm", kind: "event", date: "2026-11-06", time: "15:00" },
+  { line: "sync friday 15:00", kind: "event", date: "2026-11-06", time: "15:00" },
+  { line: "coffee w greg fri 3ish", kind: "event", date: "2026-11-06", time: "15:00", names: ["Greg"] },
+  { line: "drinks friday at 3", kind: "event", date: "2026-11-06", time: "15:00" },
+  { line: "meet at 3 tmrw", kind: "event", date: "2026-11-04", time: "15:00" },
+  { line: "standup 9:30a tmrw", kind: "event", date: "2026-11-04", time: "09:30" },
+  { line: "meet w alice fri 3pm", kind: "event", date: "2026-11-06", time: "15:00", names: ["Alice"] },
+  { line: "rank them at 3 levels", kind: null },
+  { line: "split the class at 3 tables", kind: null },
+  // Other word orders and ways of saying it.
+  { line: "gotta ring the landlord friday", kind: "task", date: "2026-11-06", title: "Ring the landlord" },
+  { line: "landlord - call him fri", kind: "task", date: "2026-11-06" },
+  { line: "friday: landlord call", kind: "task", date: "2026-11-06", miss: "\"call\" as a noun after its object is not read as an errand" },
+  { line: "need 2 pay rent", kind: "task" },
+  { line: "dont forget rent", kind: "task" },
+  { line: "remember to email bob re invoice", kind: "task", names: ["Bob"] },
+  { line: "need to call Alice abt the lease b4 fri", kind: "task", date: "2026-11-06", names: ["Alice"], title: "Call Alice abt the lease" },
+  { line: "must call the bank tmrw", kind: "task", date: "2026-11-04" },
+  { line: "fix login bug asap", kind: "task" },
+  { line: "book dentist!!", kind: "task" },
+  { line: "TODO call bank fri", kind: "task", date: "2026-11-06" },
+  { line: "todo: book flights", kind: "task" },
+  { line: "tbd: venue for the party", kind: "task" },
+  { line: "Alice's bday sat", kind: "event", date: "2026-11-07", names: ["Alice"], miss: "a bare \"sat\" at the end of a line may be the verb" },
+  { line: "booked dentist fri 3pm", kind: "event", date: "2026-11-06", time: "15:00" },
+  // Shorthand words.
+  { line: "mtg w/ bob re budget tmrw 10am", kind: "event", date: "2026-11-04", time: "10:00", names: ["Bob"] },
+  { line: "call greg abt invoice b4 eod", kind: "task", date: "2026-11-03", names: ["Greg"] },
+  { line: "pls review PR asap", kind: "task" },
+  { line: "pls send deck to greg eod", kind: "task", date: "2026-11-03", names: ["Greg"] },
+  { line: "f/u w alice next wk", kind: "task", date: "2026-11-09", names: ["Alice"] },
+  { line: "email bob re: lease eow", kind: "task", date: "2026-11-06", names: ["Bob"] },
+  { line: "finish report eow", kind: "task", date: "2026-11-06" },
+  // Names with typos, and words one letter from a name.
+  { line: "my brain hurts", kind: null },
+  { line: "Brain dump for the week", kind: null },
+  { line: "a slice of cake", kind: null },
+  { line: "grey clouds all morning", kind: null },
+  { line: "bobs your uncle", kind: null },
+  // Not plans: done, past, questions, maybes, and words that look like days.
+  { line: "called the landlord fri", kind: null },
+  { line: "met greg on friday", kind: null, names: ["Greg"] },
+  { line: "already paid rent", kind: null },
+  { line: "should i call the landlord fri?", kind: null },
+  { line: "maybe someday learn piano", kind: null },
+  { line: "if it rains friday we stay in", kind: null },
+  { line: "~~call landlord fri~~", kind: null },
+  { line: "- [x] pay rent friday", kind: null },
+  { line: "you must be joking", kind: null },
+  { line: "should have called mum", kind: null },
+  { line: "i have to say the talk was great", kind: null },
+  { line: "great game friday!", kind: "event", date: "2026-11-06" },
+  { line: "money is tight this month", kind: null },
+  { line: "the wedding was lovely", kind: null },
+  { line: "may i ask a question", kind: null },
+  { line: "march on regardless", kind: null },
+  { line: "sat on the couch all day", kind: null },
+  { line: "the sun was out", kind: null },
+  { line: "ice cream sundae", kind: null },
+  { line: "fridays are quiet", kind: null },
+  { line: "mondays are the worst", kind: null },
+  { line: "we wed in june", kind: null },
+  { line: "thus it ends", kind: null },
+  { line: "pay my dues", kind: "task" },
+  { line: "new beds arrive", kind: null }
+];
+
+describe("messy notes", () => {
+  const known: Known = {
+    notes: [],
+    records: [
+      ...["Alice", "Bob", "Brian", "Greg"].map((name, i) => ({ extensionId: "people", recordId: `p${i}`, name, prefix: "@", collection: "People", person: true })),
+      { extensionId: "recipes", recordId: "c1", name: "Hot wings", prefix: "%", collection: "Recipes", person: false }
+    ],
+    tags: []
+  };
+  // What the card is made from: a day on a task line is a due date,
+  // anywhere else an event's day (note_suggestions.tsx localKind).
+  const read = (line: string) => {
+    const blocks = sourceBlocks(line);
+    const visible = new SuggestionTracker(() => new Vocabulary(known), { today: () => TUESDAY }).update({ blocks, caret: null, changed: false }).visible;
+    const day = visible.find((s) => s.kind === "date");
+    const ref = day?.refs[0];
+    const task = !!blocks[0]?.task;
+    return {
+      kind: day ? (task ? "task" : "event") : task ? "task" : null,
+      date: ref?.kind === "date" ? ref.date : null,
+      time: ref?.kind === "date" ? ref.time : null,
+      names: visible.flatMap((s) => s.refs.flatMap((r) => (r.kind === "record" ? [r.name] : []))),
+      title: day ? sentenceTitle(line, day.from, day.to) : ""
+    };
+  };
+  for (const row of MESSY) {
+    (row.miss ? it.fails : it)(`${row.line}${row.miss ? ` (still missed: ${row.miss})` : ""}`, () => {
+      const got = read(row.line);
+      expect({ kind: got.kind, date: got.date, time: got.time, names: got.names, ...(row.title != null ? { title: got.title } : {}) })
+        .toEqual({ kind: row.kind, date: row.date ?? null, time: row.time ?? null, names: row.names ?? [], ...(row.title != null ? { title: row.title } : {}) });
+    });
+  }
 });
 
 describe("the plan label", () => {
