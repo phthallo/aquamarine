@@ -1460,7 +1460,7 @@
           ],
           "path": "/ai/runs/:id",
           "scope": "full",
-          "description": "One AI request, its proposed actions, and `question` when the model asked one."
+          "description": "One AI request, its proposed actions, and `question` when the model asked one. `blocks` lists the answer in display order: `text` (the reply), `records` (a `title`, an `empty` line and `items` of tasks, events and notes the model showed, each with `kind`, `id`, `title`, `when`, `all_day` and `status`), `proposals` (where the proposed actions go), `question` (the `text` of the model's question and up to 4 `options`; the reply's `text` block leaves it out) and `actions` (up to 3 suggested follow-ups, each a `label` and the `prompt` it sends). Clients should show the `text` of a block type they don't know. An action proposed again by a later run of the conversation, for the same record or title, has status `replaced`."
         },
         {
           "verbs": [

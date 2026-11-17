@@ -93,10 +93,10 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
-    fireEvent.click(bar.querySelector('.ai-item [aria-label="Accept"]')!);
+    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change")!);
     await wait();
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
-    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Done");
+    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Changed");
     store.stop();
   });
 
@@ -119,7 +119,9 @@ describe("AI", () => {
     await wait(400);
     expect(ai.find((r) => r.path === "/ai/runs")!.body.context).toEqual({ screen: "ext", extension_id: "people" });
 
-    fireEvent.click([...bar.querySelectorAll(".ai-options button")].find((b) => b.textContent === "People")!);
+    expect(bar.querySelector(".ai-question p")!.textContent).toBe("Where should Ben go?");
+    expect([...bar.querySelectorAll(".ai-question button")].map((b) => b.textContent)).toEqual(["People", "Tasks", "Other"]);
+    fireEvent.click([...bar.querySelectorAll(".ai-question button")].find((b) => b.textContent === "People")!);
     await wait();
     expect(ai.filter((r) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "People", conversation_id: "r1" });
     store.stop();

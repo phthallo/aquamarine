@@ -529,7 +529,7 @@ export interface AiAction {
   summary: string;
   // Exactly what is sent when the action is accepted.
   arguments: Record<string, unknown>;
-  status: "proposed" | "applied" | "rejected" | "failed" | "undone";
+  status: "proposed" | "applied" | "rejected" | "failed" | "undone" | "replaced";
   error: string | null;
   // The record the change made or changed, once accepted.
   result?: { id?: string } | null;
@@ -608,9 +608,29 @@ export interface AiRun {
   error: string | null;
   // A question the model asked; the next message in the conversation answers it.
   question: { text: string; options: string[] } | null;
+  // The answer in the order it shows: the reply, lists of records the model
+  // looked up, where the proposed changes go, and follow-up buttons.
+  blocks?: AiBlock[];
   actions: AiAction[];
   created_at: string;
 }
+
+export interface AiRecordItem {
+  kind: "task" | "event" | "note";
+  id: string;
+  title: string | null;
+  // A task's scheduled time or due date, an event's start.
+  when: string | null;
+  all_day: boolean;
+  status: string | null;
+}
+
+export type AiBlock =
+  | { type: "text"; text: string }
+  | { type: "records"; title: string; empty: string | null; items: AiRecordItem[] }
+  | { type: "proposals" }
+  | { type: "question"; text: string; options: string[] }
+  | { type: "actions"; items: { label: string; prompt: string }[] };
 
 // A past conversation as its first run, with how many runs it holds.
 export type AiConversation = Omit<AiRun, "actions"> & { runs: number };

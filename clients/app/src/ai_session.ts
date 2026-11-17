@@ -82,6 +82,7 @@ export class AiSession {
         if (this.store.stale(generation)) return;
         this.put(run);
       }
+      await this.refreshReplaced(run, generation);
     } catch (e) {
       if (!this.store.stale(generation)) this.error = (e as Error).message;
     } finally {
@@ -90,6 +91,23 @@ export class AiSession {
         this.store.changed();
       }
     }
+  }
+
+  // A run's proposal can replace one still waiting from an earlier run of
+  // the conversation; the earlier runs are fetched again to show that.
+  private async refreshReplaced(run: AiRun, generation: number) {
+    if (!run.actions.length) return;
+    const waiting = this.runs.some((r) => r.id !== run.id && r.actions.some((a) => this.latest(a).status === "proposed"));
+    if (!waiting) return;
+    let all: AiRun[];
+    try {
+      all = await this.store.api.aiConversation(run.conversation_id);
+    } catch {
+      // Best effort; the earlier proposal is refused by the server if accepted.
+      return;
+    }
+    if (this.store.stale(generation)) return;
+    for (const r of all) if (r.id !== run.id && this.runs.some((x) => x.id === r.id)) this.put(r);
   }
 
   // Accepts, skips or undoes one change, then fetches what it changed.
@@ -110,6 +128,11 @@ export class AiSession {
   // A proposal with changed arguments, then accepted: a note edit with
   // some parts skipped.
   async editAndApply(action: AiAction, args: Record<string, unknown>): Promise<boolean> {
+    return (await this.edit(action, args)) && this.decide(this.latest(action), "apply");
+  }
+
+  // A proposal with changed arguments, still waiting.
+  async edit(action: AiAction, args: Record<string, unknown>): Promise<boolean> {
     try {
       this.set(await this.store.api.editAiAction(action.id, args));
     } catch (e) {
@@ -117,7 +140,7 @@ export class AiSession {
       note((e as Error).message || "That didn't work. Try again.", "error");
       return false;
     }
-    return this.decide(this.latest(action), "apply");
+    return true;
   }
 
   // The proposals still waiting from before the app started, once per
@@ -147,7 +170,7 @@ export class AiSession {
   async bulk(key: string, actions: AiAction[], verb: Verb, retry = false) {
     const prior = this.bulks.get(key);
     if (prior?.running) return;
-    const past = verb === "apply" && actions[0] ? pastOf(actions[0]) : verb === "reject" ? "skipped" : "undone";
+    const past = verb === "apply" && actions[0] ? pastOfAll(actions) : verb === "reject" ? "skipped" : "undone";
     const done = retry && prior ? prior.done : 0;
     // Replaced, not changed in place, so what shows it sees each step.
     let state: Bulk = { verb, past, total: done + actions.length, done, failed: [], running: true };
@@ -262,13 +285,14 @@ const CORE: Record<string, [string, string]> = {
 };
 const VERBS: Record<string, string> = { create: "Add", add: "Add", update: "Change", edit: "Change", delete: "Delete", remove: "Remove" };
 
-// One run's actions of the same tool, shown as one row: "Add 8 people".
+// One run's workspace changes, or its changes in one other service, shown
+// as one card: "Add 8 people", "3 changes".
 export interface Group { key: string; label: string; actions: AiAction[] }
 
 export function groupActions(run: AiRun): Group[] {
   const groups = new Map<string, Group>();
   for (const action of run.actions) {
-    const key = `${run.id}:${action.tool}`;
+    const key = `${run.id}:${action.remote ? `remote:${action.server}` : "workspace"}`;
     const group = groups.get(key) || { key, label: "", actions: [] };
     group.actions.push(action);
     groups.set(key, group);
@@ -296,7 +320,7 @@ export function groupLabel(actions: AiAction[]) {
   if (n === 1) return first.summary;
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
   const verb = verbOf(first);
-  if (!verb) return `${n} changes`;
+  if (!verb || actions.some((a) => a.tool !== first.tool)) return `${n} changes`;
   return `${verb[0]} ${n} ${verb[2] ? verb[1] : `${verb[1]}s`}`;
 }
 
@@ -309,6 +333,18 @@ const PAST: Record<string, string> = {
 export function pastOf(action: AiAction) {
   const verb = verbOf(action);
   return (verb && PAST[verb[0]]) || "accepted";
+}
+
+export function pastOfAll(actions: AiAction[]) {
+  const verbs = new Set(actions.map(pastOf));
+  return verbs.size === 1 ? [...verbs][0] : "accepted";
+}
+
+// The word on a change's accept button: "Add", "Change", "Delete". "Edit"
+// would read as opening an editor, so a note edit says "Apply".
+export function acceptVerb(action: AiAction) {
+  const verb = verbOf(action)?.[0];
+  return verb === "Edit" ? "Apply" : verb || "Accept";
 }
 
 // The name an action's summary quotes, or the whole summary.

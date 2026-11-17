@@ -19,10 +19,10 @@ const task = (id: string, args: Record<string, unknown>) => ({ id, tool: "tasks_
 
 // Opens the app on `route`, asks the AI something, and waits for the run
 // that proposes `actions`.
-async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown> } = {}) {
+async function ask(route: string, actions: any[], options: { fail?: Record<string, string>; server?: Record<string, unknown>; blocks?: unknown[] } = {}) {
   location.hash = `#/${route}`;
   const server = fakeServer(options.server);
-  const ai = fakeAi(server, actions, { fail: options.fail });
+  const ai = fakeAi(server, actions, { fail: options.fail, blocks: options.blocks });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
   render(() => <App store={store} />);
   server.me.user.ai_enabled = true;
@@ -116,6 +116,38 @@ describe("AI changes in place", () => {
     expect(server.state.events.map((e: any) => e.title)).toEqual(["Dentist"]);
     expect(content().querySelector(".block.ai-pending")).toBeNull();
     expect(content().querySelector('[data-ref="event:e-a1"]')!.textContent).toContain("Dentist");
+    store.stop();
+  });
+
+  it("answers with record lists, a card of proposals with an editable title, and next-step buttons", async () => {
+    const blocks = [
+      { type: "text", text: "Nothing next week yet." },
+      { type: "records", title: "Next week · Nov 23–29", empty: "Nothing scheduled", items: [] },
+      { type: "records", title: "Review", empty: null, items: [{ kind: "note", id: "p1", title: "Old title", when: null, all_day: false, status: null }] },
+      { type: "proposals" },
+      { type: "actions", items: [{ label: "Plan next week", prompt: "Plan my next week" }] },
+      { type: "chart", text: "A chart this app can't draw" }
+    ];
+    const { server, store, ai } = await ask("today", [task("a1", { title: "Pay rent" }), task("a2", { title: "Call landlord" })], { blocks });
+    const bar = document.querySelector<HTMLElement>(".ai-bar")!;
+    expect([...bar.querySelectorAll(".ai-reply")].map((r) => r.textContent)).toEqual(["Nothing next week yet.", "A chart this app can't draw"]);
+    expect(bar.querySelector(".ai-records-empty")!.textContent).toBe("Nothing scheduled");
+    expect(bar.querySelector(".ai-records.chips .ai-ref")!.textContent).toBe("Home");
+
+    const card = bar.querySelector<HTMLElement>(".ai-group")!;
+    expect(card.querySelector(".ai-group-head .label")!.textContent).toBe("Add 2 tasks");
+    fireEvent.change(card.querySelector<HTMLInputElement>('.ai-item input[aria-label="Title"]')!, { target: { value: "Pay rent by Friday" } });
+    fireEvent.click(button(card, "Add all"));
+    await wait(100);
+    expect(server.state.tasks.map((t: any) => t.title)).toEqual(["Buy milk", "Pay rent by Friday", "Call landlord"]);
+    expect(card.querySelector(".ai-applied")!.textContent).toContain("2 added");
+
+    const input = bar.querySelector<HTMLTextAreaElement>("textarea")!;
+    fireEvent.input(input, { target: { value: "half-typed" } });
+    fireEvent.click(button(bar, "Plan next week"));
+    await wait();
+    expect(ai.requests.filter((r: any) => r.path === "/ai/runs").at(-1)!.body).toEqual({ prompt: "Plan my next week", conversation_id: "r1" });
+    expect(input.value).toBe("half-typed");
     store.stop();
   });
 

@@ -33,6 +33,7 @@ pub const CASES: &[Case] = &[
     rust_only("ai/action-batch", action_batch),
     rust_only("ai/action-edit", action_edit),
     rust_only("ai/run-against-a-local-model", run_against_local_model),
+    rust_only("ai/answer-blocks", answer_blocks),
     rust_only("ai/instructions-and-memory", instructions_and_memory),
     rust_only(
         "ai/find-tools-loads-other-services",
@@ -1600,6 +1601,144 @@ fn run_against_local_model(env: &Env) -> Outcome {
     })();
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
+    result
+}
+
+/// A model that lists what it found, proposes a task, offers buttons with
+/// its reply, and ends with an empty turn. The run's blocks put the reply,
+/// the lists, the proposals and the buttons in that order; a record of
+/// another workspace is left out of a list, and a reply in the same
+/// conversation continues after the buttons' tool result.
+fn answer_blocks(env: &Env) -> Outcome {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut model = None;
+    let result = (|| {
+        let ws = enabled(env)?;
+        let call = ws.create("/tasks", json!({ "title": "Call landlord" }))?;
+        let review = ws.create("/pages", json!({ "title": "Weekly review" }))?;
+        let elsewhere = env
+            .workspace()?
+            .create("/tasks", json!({ "title": "Not mine" }))?;
+        let show = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "show_records", "arguments": args.to_string() } });
+        let answers: Vec<&'static str> = [
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                show("call_week", json!({ "title": "Next week · Nov 23–29", "empty": "Nothing scheduled", "records": [
+                    { "kind": "task", "id": call }, { "kind": "task", "id": elsewhere },
+                ] })),
+                show("call_note", json!({ "title": "Review", "records": [{ "kind": "note", "id": review }] })),
+                { "id": "call_make", "type": "function", "function": { "name": "tasks_create", "arguments": "{\"title\":\"Pay rent\"}" } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": "One thing next week.", "tool_calls": [
+                { "id": "call_next", "type": "function", "function": { "name": "suggest_actions", "arguments": json!({ "actions": [
+                    { "label": "Add both to next week", "prompt": "Add the landlord call and rent to next week" },
+                    { "label": "Show this week" },
+                ] }).to_string() } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "" } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_again", "type": "function", "function": { "name": "tasks_create", "arguments": "{\"title\":\"Pay rent\",\"due_on\":\"2026-11-23\"}" } },
+            ] } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
+        ]
+        .into_iter()
+        .map(|a| &*Box::leak(a.to_string().into_boxed_str()))
+        .collect();
+        model = Some(listen_in_turn(
+            3995,
+            requests.clone(),
+            stop.clone(),
+            Box::leak(answers.into_boxed_slice()),
+        )?);
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": "http://127.0.0.1:3995/v1", "model": "llama3" }),
+        )?;
+        let started = ws.post("/ai/runs", json!({ "prompt": "what do i have next week?" }))?;
+        let run = aquamarine_contract::id_of(&started.body)?;
+        let done = finished(&ws, &run)?;
+        env.expect_free(&done, "ai_runs_show", FREE)?;
+        done.same("/reply", json!("One thing next week."))?;
+        done.same(
+            "/blocks",
+            json!([
+                { "type": "text", "text": "One thing next week." },
+                { "type": "records", "title": "Next week · Nov 23–29", "empty": "Nothing scheduled", "items": [
+                    { "kind": "task", "id": call, "title": "Call landlord", "when": null, "all_day": false, "status": "inbox" },
+                ] },
+                { "type": "records", "title": "Review", "empty": null, "items": [
+                    { "kind": "note", "id": review, "title": "Weekly review", "when": null, "all_day": false, "status": null },
+                ] },
+                { "type": "proposals" },
+                { "type": "actions", "items": [
+                    { "label": "Add both to next week", "prompt": "Add the landlord call and rent to next week" },
+                    { "label": "Show this week", "prompt": "Show this week" },
+                ] },
+            ]),
+        )?;
+        done.same("/actions/0/summary", json!("Create task “Pay rent”"))?;
+
+        let reply = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "Add the landlord call and rent to next week", "conversation_id": run }),
+        )?;
+        let reply = aquamarine_contract::id_of(&reply.body)?;
+        let replied_run = finished(&ws, &reply)?;
+        replied_run.same("/reply", json!("OK"))?;
+        replied_run.same("/actions/0/status", json!("proposed"))?;
+        // The same task proposed again replaces the one still waiting.
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/actions/0/status", json!("replaced"))?;
+
+        let requests = requests.lock().unwrap();
+        let bodies: Vec<Value> = requests
+            .iter()
+            .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
+            .collect();
+        let [first, listed, _, replied, _] = bodies.as_slice() else {
+            return Err(format!("the model took {} requests", bodies.len()));
+        };
+        let tools = tool_names(first);
+        if tools[..3] != ["ask_user", "show_records", "suggest_actions"] {
+            return Err(format!("tools: {tools:?}"));
+        }
+        let week = listed["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["tool_call_id"] == json!("call_week"))
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default();
+        if week
+            != "Shown under your reply as \"Next week · Nov 23–29\" with 1 record. Do not list them again in your reply. 1 id(s) were not found and are left out."
+        {
+            return Err(format!("show_records result: {week}"));
+        }
+        let messages = replied["messages"].as_array().cloned().unwrap_or_default();
+        let roles: Vec<&str> = messages
+            .iter()
+            .rev()
+            .take(4)
+            .map(|m| m["role"].as_str().unwrap_or_default())
+            .collect();
+        if roles != ["user", "assistant", "tool", "assistant"]
+            || messages[messages.len() - 2]["content"] != json!("")
+            || messages[messages.len() - 3]["tool_call_id"] != json!("call_next")
+        {
+            return Err(format!(
+                "reply request: {}",
+                aquamarine_contract::excerpt(replied)
+            ));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    if let Some(model) = model {
+        let _ = model.join();
+    }
     result
 }
 

@@ -1,13 +1,13 @@
-import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
-import { ChevronRight } from "lucide-solid";
+import { createEffect, createSignal, For, Index, Match, on, onCleanup, Show, Switch } from "solid-js";
+import { CalendarDays, ChevronRight, FileText, SquareCheckBig } from "lucide-solid";
 import type { Store } from "../store";
-import type { AiAction, AiContext, AiRun } from "../types";
+import type { AiAction, AiBlock, AiContext, AiRecordItem, AiRun } from "../types";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown";
-import { isoDate, parseTime } from "../format";
-import { groupActions, itemLabel, pastOf, pendingTask, targetOf, type Group } from "../ai_session";
-import { BulkStatus, Decide, marks, revealOnScreen } from "./ai_inline";
+import { fmtDay, fmtTime, isoDate, parseTime } from "../format";
+import { acceptVerb, groupActions, itemLabel, pastOf, pastOfAll, pendingTask, targetOf, type Group, type Verb } from "../ai_session";
+import { BulkStatus, marks, revealOnScreen } from "./ai_inline";
 import { todayDate } from "./tasks";
 
 const SELECTION_LIMIT = 8000;
@@ -53,7 +53,7 @@ function describe(context: AiContext) {
   ].filter(Boolean).join(", ");
 }
 
-const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone" };
+const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Skipped", failed: "Failed", undone: "Undone", replaced: "Replaced" };
 
 // One message of a past conversation: what the user asked, the reply, and
 // what became of the changes it proposed.
@@ -105,13 +105,71 @@ function placeOf(store: Store, action: AiAction): { path?: string; task?: string
   return null;
 }
 
-// One change, one line: its name, which finds it on screen, and accept,
-// skip or undo. The arguments open beneath it when asked for.
-// Under a group head the name is enough; alone, the row needs the verb too.
-function Item(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; action: AiAction; alone?: boolean }) {
+type Navigate = Pick<Nav, "go" | "task" | "page">;
+
+// Edits of a card's proposals still on their way to the server; accepting
+// waits for them so it applies what the user typed.
+type Saving = Set<Promise<boolean>>;
+
+// A proposed task's title and due date, editable while it waits.
+function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
+  const store = useStore(props.store);
+  const task = () => pendingTask(props.action);
+  const [dating, setDating] = createSignal(false);
+  const save = (patch: Record<string, unknown>) => {
+    const saved = props.store.ai.edit(props.action, { ...props.action.arguments, ...patch });
+    props.saving.add(saved);
+    saved.finally(() => props.saving.delete(saved));
+  };
+  const rename = (value: string) => {
+    const title = value.trim();
+    if (title && title !== task().title) save({ title });
+  };
+  const due = () => task().due_on;
+  return (
+    <>
+      <SquareCheckBig size={14} class="ai-kind" aria-hidden="true" />
+      <input
+        class="ai-title"
+        aria-label="Title"
+        value={task().title}
+        size={Math.max(4, Math.min(task().title.length, 48))}
+        onChange={(e) => rename(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      />
+      <Show when={task().scheduled_at} fallback={
+        <Show when={dating()} fallback={
+          <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
+            {due() ? fmtDay(due()!, todayDate(store())) : "add date"}
+          </button>
+        }>
+          <input
+            type="date"
+            class="ai-date"
+            aria-label="Due date"
+            value={due() || ""}
+            ref={(el) => queueMicrotask(() => el.focus())}
+            onChange={(e) => { save({ due_on: e.currentTarget.value || null }); setDating(false); }}
+            onBlur={() => setDating(false)}
+          />
+        </Show>
+      }>
+        {(at) => <span class="ai-due">{fmtDay(isoDate(parseTime(at())!), todayDate(store()))} {fmtTime(at(), store().timeFormat)}</span>}
+      </Show>
+    </>
+  );
+}
+
+// One change, one line: what it does, which finds it on screen, then its
+// buttons right after it. A new task's title and date edit in place. The
+// arguments open beneath it when asked for. Under a group head the name is
+// enough; alone, the row needs the verb too.
+function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const editable = () => action().tool === "tasks_create" && action().status === "proposed";
   const show = () => {
     const a = action();
     if (revealOnScreen(a)) return;
@@ -122,15 +180,35 @@ function Item(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; act
     else if (place.path) props.nav.go(place.path);
     setTimeout(() => revealOnScreen(a), 150);
   };
+  const decide = async (verb: Verb) => {
+    if (busy()) return;
+    setBusy(true);
+    await Promise.all(props.saving);
+    await props.store.ai.decide(action(), verb);
+    setBusy(false);
+  };
   return (
     <li class="ai-item" data-status={action().status} {...marks(action())}>
-      <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
+      <Show when={editable()} fallback={
+        <button type="button" class="name" title={action().summary} onClick={show}>{props.alone ? action().summary : itemLabel(action())}</button>
+      }>
+        <TaskFields store={props.store} action={action()} saving={props.saving} />
+      </Show>
       <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
-      <Show when={STATUS[action().status]}><span class="state">{STATUS[action().status]}</span></Show>
-      <Show when={Object.keys(action().arguments || {}).length}>
+      <Show when={STATUS[action().status]}><span class="state">{action().status === "applied" ? capitalized(pastOf(action())) : STATUS[action().status]}</span></Show>
+      <Show when={!editable() && Object.keys(action().arguments || {}).length}>
         <button type="button" class="ai-more" aria-expanded={details() || (action().remote && action().status === "proposed") ? "true" : "false"} aria-label="Details" title={action().remote ? `Sent to ${action().server}` : "Details"} onClick={() => setDetails(!details())}><ChevronRight size={14} class="chev" /></button>
       </Show>
-      <Decide store={props.store} action={action()} icons />
+      <span class="ai-decide">
+        <Show when={action().status === "proposed"} fallback={
+          <Show when={action().status === "applied" && action().undoable}>
+            <button type="button" class="ai-act" disabled={busy()} onClick={() => decide("undo")}>Undo</button>
+          </Show>
+        }>
+          <button type="button" class="ai-act primary" disabled={busy()} onClick={() => decide("apply")}>{acceptVerb(action())}</button>
+          <button type="button" class="ai-act" disabled={busy()} onClick={() => decide("reject")}>Skip</button>
+        </Show>
+      </span>
       <Show when={details() || (action().remote && action().status === "proposed")}>
         <dl class="ai-args">
           <For each={Object.entries(action().arguments)}>{([key, value]) => (
@@ -142,10 +220,17 @@ function Item(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; act
   );
 }
 
-// A run's changes of one kind, "Add 8 people", as one row with Accept all
-// and Skip all. It opens to one line per change. Accepted ones fold into
-// "6 added · Undo all".
-function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; group: Group; route: () => string }) {
+const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// The word on a card's accept-all button: "Add all" when every change adds.
+function allVerb(actions: AiAction[]) {
+  const verbs = new Set(actions.map(acceptVerb));
+  return `${verbs.size === 1 ? [...verbs][0] : "Accept"} all`;
+}
+
+// A run's changes as one card: "Add 3 tasks" with Add all and Skip all,
+// then one line per change. Accepted ones fold into "6 added · Undo all".
+function GroupRow(props: { store: Store; nav: Navigate; group: Group; route: () => string }) {
   const store = useStore(props.store);
   const actions = () => props.group.actions.map((a) => store().ai.latest(a));
   const proposed = () => actions().filter((a) => a.status === "proposed");
@@ -167,7 +252,11 @@ function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">;
   const open = () => chosen() ?? (props.group.actions.length <= 3 && !shownIn());
   const setOpen = (next: boolean) => setChosen(next);
   const visible = () => actions().filter((a) => a.status !== "applied" || open());
-  const bulk = (list: AiAction[], verb: "apply" | "reject" | "undo") => props.store.ai.bulk(props.group.key, list, verb);
+  const saving: Saving = new Set();
+  const bulk = async (list: () => AiAction[], verb: Verb) => {
+    await Promise.all(saving);
+    props.store.ai.bulk(props.group.key, list(), verb);
+  };
   return (
     <div class="ai-group" {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
       <Show when={props.group.actions.length > 1}>
@@ -179,23 +268,23 @@ function GroupRow(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">;
           <BulkStatus store={props.store} bulkKey={props.group.key} />
           <Show when={!running() && proposed().length}>
             <span class="ai-decide">
-              <button type="button" class="ai-act accept" onClick={() => bulk(proposed(), "apply")}>Accept all</button>
-              <button type="button" class="ai-act" onClick={() => bulk(proposed(), "reject")}>Skip all</button>
+              <button type="button" class="ai-act primary" onClick={() => bulk(proposed, "apply")}>{allVerb(proposed())}</button>
+              <button type="button" class="ai-act" onClick={() => bulk(proposed, "reject")}>Skip all</button>
             </span>
           </Show>
         </div>
       </Show>
       <Show when={applied().length && props.group.actions.length > 1}>
         <div class="ai-applied">
-          <span>{applied().length} {pastOf(applied()[0])}</span>
+          <span>{applied().length} {pastOfAll(applied())}</span>
           <Show when={!running() && undoable().length}>
-            <button type="button" class="ai-act" onClick={() => bulk(undoable(), "undo")}>Undo all</button>
+            <button type="button" class="ai-act" onClick={() => bulk(undoable, "undo")}>Undo all</button>
           </Show>
         </div>
       </Show>
       <Show when={open() || props.group.actions.length === 1}>
         <ul class="ai-items">
-          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} />}</For>
+          <For each={visible()}>{(a) => <Item store={props.store} nav={props.nav} action={a} alone={props.group.actions.length === 1} saving={saving} />}</For>
         </ul>
       </Show>
     </div>
@@ -215,6 +304,113 @@ function Reply(props: { text: string }) {
       {shown()}
       <Show when={long()}><button type="button" class="ai-link" onClick={() => setAll(!all())}>{all() ? "Less" : "More"}</button></Show>
     </div>
+  );
+}
+
+type RecordsBlock = Extract<AiBlock, { type: "records" }>;
+type QuestionBlock = Extract<AiBlock, { type: "question" }>;
+const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText };
+
+// When a record is: "tomorrow 09:00", or a due date's day.
+function whenOf(item: AiRecordItem, today: string, timeFormat?: string) {
+  if (!item.when) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(item.when)) return fmtDay(item.when, today);
+  const at = parseTime(item.when);
+  if (!at) return "";
+  const day = fmtDay(isoDate(at), today);
+  return item.all_day ? day : `${day} ${fmtTime(item.when, timeFormat)}`;
+}
+
+// Records the assistant looked up, under a heading such as "Next week".
+// Tasks and events are rows with their time; notes are chips. Each opens
+// its record. Titles follow the record as it is now when this device has it.
+function Records(props: { store: Store; nav: Navigate; block: RecordsBlock }) {
+  const store = useStore(props.store);
+  const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note");
+  const titleOf = (item: AiRecordItem) =>
+    (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "note" ? store().pages.get(item.id)?.title : null)
+    || item.title || "Untitled";
+  const open = (item: AiRecordItem) => {
+    if (item.kind === "task") props.nav.task(item.id);
+    else if (item.kind === "note") props.nav.page(item.id);
+    else props.nav.go("calendar");
+  };
+  return (
+    <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={props.block.title || undefined}>
+      <Show when={props.block.title}><div class="ai-records-title">{props.block.title}</div></Show>
+      <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{props.block.empty || "Nothing found"}</p>}>
+        <ul>
+          <For each={props.block.items}>{(item) => {
+            const Icon = RECORD_ICONS[item.kind] || FileText;
+            const done = () => item.kind === "task" && (store().tasks.get(item.id)?.status ?? item.status) === "done";
+            return (
+              <li>
+                <button type="button" class="ai-ref" classList={{ done: done() }} data-ref={`${item.kind === "note" ? "page" : item.kind}:${item.id}`} onClick={() => open(item)}>
+                  <Icon size={14} class="ref-icon" aria-hidden="true" />
+                  <span class="t">{titleOf(item)}</span>
+                  <Show when={whenOf(item, todayDate(store()), store().timeFormat)}>{(when) => <span class="when">{when()}</span>}</Show>
+                </button>
+              </li>
+            );
+          }}</For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+// A run's answer in the order the server gives: the reply, record lists,
+// its proposed changes as one card, then the next steps it offers, which
+// show only under the latest answer. A run from before answers had blocks
+// shows its reply and changes. A block type this client does not know
+// shows its text, if it has any.
+function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other: () => void }) {
+  const blocks = (): AiBlock[] => {
+    const run = props.run;
+    let list: AiBlock[] = run.blocks?.length ? [...run.blocks] : run.reply ? [{ type: "text", text: run.reply }] : [];
+    if (!run.blocks?.length && run.question) {
+      const asked = run.question.text;
+      list = list.map((b) => (b.type === "text" && b.text.endsWith(asked) ? { ...b, text: b.text.slice(0, -asked.length).trim() } : b));
+      list.push({ type: "question", ...run.question });
+    }
+    if (run.actions.length && !list.some((b) => b.type === "proposals")) {
+      const at = list.findIndex((b) => b.type === "actions");
+      list.splice(at < 0 ? list.length : at, 0, { type: "proposals" });
+    }
+    return list;
+  };
+  return (
+    <Index each={blocks()}>{(block) => (
+      <Switch fallback={
+        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} />}</Show>
+      }>
+        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => <Reply text={text()} />}</Match>
+        <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => <Records store={props.store} nav={props.nav} block={b()} />}</Match>
+        <Match when={block().type === "proposals"}>
+          <Index each={groupActions(props.run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group()} route={props.route} />}</Index>
+        </Match>
+        <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (
+          <div class="ai-question">
+            <p>{q().text}</p>
+            <Show when={props.latest}>
+              <div class="ai-next" role="group" aria-label={q().text}>
+                <For each={q().options}>{(option) => <button type="button" class="ai-chip" onClick={() => props.send(option)}>{option}</button>}</For>
+                <button type="button" class="ai-chip other" onClick={props.other}>Other</button>
+              </div>
+            </Show>
+          </div>
+        )}</Match>
+        <Match when={block().type === "actions"}>
+          <Show when={props.latest}>
+            <div class="ai-next" role="group" aria-label="Next steps">
+              <For each={(block() as Extract<AiBlock, { type: "actions" }>).items}>{(item) => (
+                <button type="button" class="ai-chip" title={item.prompt !== item.label ? item.prompt : undefined} onClick={() => props.send(item.prompt)}>{item.label}</button>
+              )}</For>
+            </div>
+          </Show>
+        </Match>
+      </Switch>
+    )}</Index>
   );
 }
 
@@ -249,10 +445,13 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   const reveal = () => queueMicrotask(() => { if (thread) thread.scrollTop = thread.scrollHeight; });
   createEffect(on(() => runs().length, reveal));
 
-  async function send(text: string) {
+  // A typed message clears the input once sent; a button's leaves what is
+  // typed there.
+  async function send(text: string, typed = false) {
     text = text.trim();
     if (!text || ai().busy) return;
-    if (await props.store.ai.ask(text, context())) setPrompt("");
+    if (await props.store.ai.ask(text, context()) && typed) setPrompt("");
+    if (!typed) input.focus();
   }
   const last = () => runs().at(-1);
   const question = () => (!ai().busy && last()?.status === "done" ? last()!.question : null);
@@ -260,7 +459,7 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
   function keydown(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target === input) {
       e.preventDefault();
-      send(prompt());
+      send(prompt(), true);
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -276,16 +475,10 @@ export function AiBar(props: { store: Store; nav: Pick<Nav, "go" | "task" | "pag
           <For each={runs()}>{(run) => (
             <div class="ai-run">
               <p class="ai-prompt" title={run.prompt}>{run.prompt}</p>
-              <Show when={run.reply}>{(reply) => <Reply text={reply()} />}</Show>
+              <Answer store={props.store} nav={props.nav} route={props.route} run={run} latest={run === last() && run.status === "done" && !ai().busy} send={send} other={() => input.focus()} />
               <Show when={run.status === "failed" && run.error}><p class="ai-error" role="alert">{run.error}</p></Show>
-              <For each={groupActions(run)}>{(group) => <GroupRow store={props.store} nav={props.nav} group={group} route={props.route} />}</For>
             </div>
           )}</For>
-          <Show when={question()?.options.length}>
-            <div class="ai-options" role="group" aria-label={question()!.text}>
-              <For each={question()!.options}>{(option) => <button type="button" class="ai-act" onClick={() => send(option)}>{option}</button>}</For>
-            </div>
-          </Show>
         </div>
       </Show>
       <textarea
