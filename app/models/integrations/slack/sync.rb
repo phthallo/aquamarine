@@ -27,7 +27,11 @@ class Integrations::Slack::Sync
     link.update!(pushed_at: Time.current)
   end
 
+  # Everyone in the Slack team sends events here; only the person who
+  # connected this workspace captures into it.
   def handle_event(payload)
+    actor = payload.dig("command", "user_id") || payload.dig("event", "user")
+    return if actor.blank? || actor != @connection.setting("user_id")
     case payload["type"]
     when "slash_command" then capture_text(payload.dig("command", "text"))
     when "event_callback"
