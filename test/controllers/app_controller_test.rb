@@ -33,12 +33,19 @@ class AppControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "reuses the browser's device token" do
+  test "the web app's token is reused by its browser and signing out with it ends the browser session" do
     with_client_build do
       get account_app_path(@account)
       get account_app_path(@account)
-      assert_response :success
-      assert_equal 1, @identity.sessions.devices.where(name: "Web app").count
+      device = @identity.sessions.devices.sole
+      assert_equal "Web app", device.name
+      assert device.expires_at.present?
+
+      delete api_v1_session_path, headers: { "Authorization" => "Bearer #{device.token}" }
+      assert_response :no_content
+      assert_empty @identity.sessions.reload
+      get account_app_path(@account)
+      assert_redirected_to new_session_path
     end
   end
 

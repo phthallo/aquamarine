@@ -68,6 +68,8 @@ class Api::V1::SessionsController < Api::V1::BaseController
 
   def destroy
     Current.session.destroy!
+    # Signing out of the web app also ends the browser session it came from.
+    Current.session.browser_session&.destroy!
     head :no_content
   end
 

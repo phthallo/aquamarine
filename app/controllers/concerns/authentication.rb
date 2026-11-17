@@ -35,7 +35,9 @@ module Authentication
   end
 
   def resume_session
-    session_record = Session.resume(cookies.signed[:session_token]) || resume_bearer
+    # An explicit token wins over the cookie the browser sends along, so a
+    # scoped or extension token is never widened to the browser's session.
+    session_record = bearer_token.present? ? resume_bearer : Session.resume(cookies.signed[:session_token])
     return false unless session_record
 
     Current.session = session_record

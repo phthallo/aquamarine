@@ -145,6 +145,12 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
     assert_equal({}, json["tag_colors"])
   end
 
+  test "a browser's session cookie does not widen a scoped token sent with it" do
+    sign_in_as(@identity)
+    get api_v1_tasks_path, headers: scoped_headers("read:notes")
+    assert_response :forbidden
+  end
+
   private
 
   def scoped_headers(*scopes)
