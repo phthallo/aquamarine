@@ -1,0 +1,376 @@
+//! `/pages/:id/suggestion_decisions`: what the signed-in person did with
+//! each AI suggestion on a note, kept per person and page so a dismissed
+//! suggestion stays dismissed on every device, and the per-kind counts.
+//!
+//! The suggestion itself is `data`, plain like a page's body. While the
+//! workspace's pages are end-to-end encrypted the device seals it under the
+//! pages key instead (see `super::sealed`) and the server keeps only the
+//! ciphertext. A move to a newer pages key leaves existing ciphertexts under
+//! the key they were sealed with.
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::{get, patch};
+use chrono::NaiveDateTime;
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::pages::json_response;
+use super::sealed;
+use crate::auth::{Controller, Ctx, Rule};
+use crate::params::{self, Params};
+use crate::{ApiError, AppState, time};
+
+pub struct SuggestionDecisionsController;
+
+impl Controller for SuggestionDecisionsController {
+    const PATH: &'static str = "suggestion_decisions";
+    const READ: Rule = Rule::All(&["read:notes"]);
+    const WRITE: Rule = Rule::All(&["write:notes"]);
+    const KEY_TOKENS: bool = true;
+}
+
+type DecisionCtx = Ctx<SuggestionDecisionsController>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/suggestion_decisions/counts", get(counts))
+        .route("/pages/{id}/suggestion_decisions", get(index).post(create))
+        .route(
+            "/pages/{id}/suggestion_decisions/{decision_id}",
+            patch(update).put(update).delete(destroy),
+        )
+}
+
+/// The collection a sealed decision is sealed under.
+const SEALED: &str = "pages";
+const KINDS: &[&str] = &["link", "task", "event", "note", "person"];
+const DECISIONS: &[&str] = &["accepted", "dismissed", "auto", "kept", "undone"];
+/// What counts as taken or skipped; `auto` is later followed by `kept` or
+/// `undone`, so it counts as neither.
+const ACCEPTED: &[&str] = &["accepted", "kept"];
+const SKIPPED: &[&str] = &["dismissed", "undone"];
+const MAX_DATA_BYTES: usize = 16 * 1024;
+/// Rows kept per person and page; older ones are dropped on create.
+const LIMIT: i64 = 200;
+
+const COLUMNS: &str =
+    "id, page_id, kind, decision, data, ciphertext, key_version, created_at, updated_at";
+
+struct Decision {
+    id: Uuid,
+    page_id: Uuid,
+    kind: String,
+    decision: String,
+    data: Option<Value>,
+    ciphertext: Option<String>,
+    key_version: Option<i32>,
+    created_at: NaiveDateTime,
+    updated_at: NaiveDateTime,
+}
+
+impl Decision {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            page_id: row.try_get("page_id")?,
+            kind: row.try_get("kind")?,
+            decision: row.try_get("decision")?,
+            data: row.try_get("data")?,
+            ciphertext: row.try_get("ciphertext")?,
+            key_version: row.try_get("key_version")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+        })
+    }
+
+    fn json(&self, zone: Tz) -> Value {
+        json!({
+            "id": self.id.to_string(),
+            "page_id": self.page_id.to_string(),
+            "kind": self.kind,
+            "decision": self.decision,
+            "data": self.data,
+            "ciphertext": self.ciphertext,
+            "key_version": self.key_version,
+            "created_at": time::json(self.created_at, zone),
+            "updated_at": time::json(self.updated_at, zone),
+        })
+    }
+}
+
+/// Who and where: the person, the workspace and a page in it.
+struct Owner {
+    account: Uuid,
+    user: Uuid,
+    page: Uuid,
+}
+
+/// The page in the request's workspace, else 404.
+async fn owner(conn: &mut PgConnection, ctx: &DecisionCtx, page: &str) -> Result<Owner, ApiError> {
+    let page = Uuid::parse_str(page).map_err(|_| ApiError::not_found())?;
+    let found: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM pages WHERE account_id = $1 AND id = $2")
+            .bind(ctx.account.id)
+            .bind(page)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(Owner {
+        account: ctx.account.id,
+        user: ctx.user.id,
+        page: found.ok_or_else(ApiError::not_found)?,
+    })
+}
+
+async fn find(conn: &mut PgConnection, owner: &Owner, id: &str) -> Result<Decision, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| ApiError::not_found())?;
+    let row = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM suggestion_decisions \
+         WHERE id = $1 AND account_id = $2 AND user_id = $3 AND page_id = $4 FOR UPDATE"
+    ))
+    .bind(id)
+    .bind(owner.account)
+    .bind(owner.user)
+    .bind(owner.page)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(ApiError::not_found)?;
+    Ok(Decision::from_row(&row)?)
+}
+
+/// The sealed or plain suggestion a write sends, checked against whether
+/// the workspace's pages are end-to-end encrypted. `None` when the request
+/// sends neither.
+enum Payload {
+    Plain(Value),
+    Sealed(String, i32),
+}
+
+fn payload(params: &Params, current: Option<i64>) -> Result<Option<Payload>, ApiError> {
+    if let Some((ciphertext, version)) = sealed::client_ciphertext(params, &["data"])? {
+        if let Some(problem) = sealed::ciphertext_problem(SEALED, current, &ciphertext, version)? {
+            return Err(params::invalid(&[problem]));
+        }
+        return Ok(Some(Payload::Sealed(ciphertext, version)));
+    }
+    let Some(data) = params.get("data") else {
+        return Ok(None);
+    };
+    if current.is_some() {
+        return Err(params::invalid(&[
+            "Data must be sent as a ciphertext while pages are end-to-end encrypted".into(),
+        ]));
+    }
+    if !data.is_object() {
+        return Err(params::invalid(&["Data must be an object".into()]));
+    }
+    if data.to_string().len() > MAX_DATA_BYTES {
+        return Err(params::invalid(&["Data is larger than 16 KB".into()]));
+    }
+    Ok(Some(Payload::Plain(data.clone())))
+}
+
+/// The `kind` or `decision` sent, which must be one of `allowed`.
+fn choice(params: &Params, key: &str, label: &str, allowed: &[&str]) -> Result<String, ApiError> {
+    let value = params.text(key);
+    if allowed.contains(&value.as_str()) {
+        Ok(value)
+    } else {
+        Err(params::invalid(&[format!(
+            "{label} is not included in the list"
+        )]))
+    }
+}
+
+/// `GET /pages/:id/suggestion_decisions`: the person's latest decisions on
+/// the page, newest first.
+async fn index(
+    ctx: DecisionCtx,
+    State(state): State<AppState>,
+    Path(page): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let owner = owner(&mut conn, &ctx, &page).await?;
+    let rows = sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM suggestion_decisions \
+         WHERE account_id = $1 AND user_id = $2 AND page_id = $3 \
+         ORDER BY created_at DESC, id DESC LIMIT {LIMIT}"
+    ))
+    .bind(owner.account)
+    .bind(owner.user)
+    .bind(owner.page)
+    .fetch_all(&mut *conn)
+    .await?;
+    let out = rows
+        .iter()
+        .map(|row| Ok(Decision::from_row(row)?.json(ctx.zone)))
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(json_response(StatusCode::OK, Value::Array(out)))
+}
+
+/// `POST /pages/:id/suggestion_decisions`. A device sealing the suggestion
+/// picks the row's `id`, which the ciphertext is bound to.
+async fn create(
+    ctx: DecisionCtx,
+    State(state): State<AppState>,
+    Path(page): Path<String>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let owner = owner(&mut tx, &ctx, &page).await?;
+    let id = if params.has("id") || params.present("ciphertext") {
+        sealed::client_id(&params)?
+    } else {
+        Uuid::new_v4()
+    };
+    let kind = choice(&params, "kind", "Kind", KINDS)?;
+    let decision = choice(&params, "decision", "Decision", DECISIONS)?;
+    let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
+    let (data, ciphertext, key_version) = match payload(&params, current)? {
+        Some(Payload::Plain(data)) => (Some(data), None, None),
+        Some(Payload::Sealed(ciphertext, version)) => (None, Some(ciphertext), Some(version)),
+        None if current.is_some() => {
+            return Err(params::invalid(&[
+                "Ciphertext is required while pages are end-to-end encrypted".into(),
+            ]));
+        }
+        None => (Some(Value::Object(Map::new())), None, None),
+    };
+    sealed::match_current_key(
+        &mut tx,
+        owner.account,
+        SEALED,
+        ciphertext.as_deref(),
+        key_version,
+        data.is_none(),
+    )
+    .await?;
+    let stamp = time::now();
+    let row = sqlx::query(&format!(
+        "INSERT INTO suggestion_decisions (id, account_id, user_id, page_id, kind, decision, \
+         data, ciphertext, key_version, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) \
+         ON CONFLICT (id) DO NOTHING RETURNING {COLUMNS}"
+    ))
+    .bind(id)
+    .bind(owner.account)
+    .bind(owner.user)
+    .bind(owner.page)
+    .bind(&kind)
+    .bind(&decision)
+    .bind(&data)
+    .bind(&ciphertext)
+    .bind(key_version)
+    .bind(stamp)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| params::invalid(&["Id has already been taken".into()]))?;
+    let saved = Decision::from_row(&row)?;
+    sqlx::query(&format!(
+        "DELETE FROM suggestion_decisions WHERE id IN (SELECT id FROM suggestion_decisions \
+         WHERE account_id = $1 AND user_id = $2 AND page_id = $3 \
+         ORDER BY created_at DESC, id DESC OFFSET {LIMIT})"
+    ))
+    .bind(owner.account)
+    .bind(owner.user)
+    .bind(owner.page)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(json_response(StatusCode::CREATED, saved.json(ctx.zone)))
+}
+
+/// `PATCH /pages/:id/suggestion_decisions/:decision_id`: the decision, the
+/// suggestion, or both.
+async fn update(
+    ctx: DecisionCtx,
+    State(state): State<AppState>,
+    Path((page, id)): Path<(String, String)>,
+    params: Params,
+) -> Result<Response, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let owner = owner(&mut tx, &ctx, &page).await?;
+    let mut row = find(&mut tx, &owner, &id).await?;
+    if params.has("decision") {
+        row.decision = choice(&params, "decision", "Decision", DECISIONS)?;
+    }
+    let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
+    if let Some(payload) = payload(&params, current)? {
+        (row.data, row.ciphertext, row.key_version) = match payload {
+            Payload::Plain(data) => (Some(data), None, None),
+            Payload::Sealed(ciphertext, version) => (None, Some(ciphertext), Some(version)),
+        };
+        sealed::match_current_key(
+            &mut tx,
+            owner.account,
+            SEALED,
+            row.ciphertext.as_deref(),
+            row.key_version,
+            row.data.is_none(),
+        )
+        .await?;
+    }
+    row.updated_at = time::now();
+    sqlx::query(
+        "UPDATE suggestion_decisions SET decision = $2, data = $3, ciphertext = $4, \
+         key_version = $5, updated_at = $6 WHERE id = $1",
+    )
+    .bind(row.id)
+    .bind(&row.decision)
+    .bind(&row.data)
+    .bind(&row.ciphertext)
+    .bind(row.key_version)
+    .bind(row.updated_at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(json_response(StatusCode::OK, row.json(ctx.zone)))
+}
+
+/// `DELETE /pages/:id/suggestion_decisions/:decision_id`.
+async fn destroy(
+    ctx: DecisionCtx,
+    State(state): State<AppState>,
+    Path((page, id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let owner = owner(&mut tx, &ctx, &page).await?;
+    let row = find(&mut tx, &owner, &id).await?;
+    sqlx::query("DELETE FROM suggestion_decisions WHERE id = $1")
+        .bind(row.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /suggestion_decisions/counts`: per kind, how many of the person's
+/// suggestions in this workspace were taken and how many skipped.
+async fn counts(ctx: DecisionCtx, State(state): State<AppState>) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let rows = sqlx::query(
+        "SELECT kind, count(*) FILTER (WHERE decision = ANY($3)) AS accepted, \
+         count(*) FILTER (WHERE decision = ANY($4)) AS skipped FROM suggestion_decisions \
+         WHERE account_id = $1 AND user_id = $2 GROUP BY kind ORDER BY kind",
+    )
+    .bind(ctx.account.id)
+    .bind(ctx.user.id)
+    .bind(ACCEPTED)
+    .bind(SKIPPED)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Map::new();
+    for row in rows {
+        let accepted: i64 = row.try_get("accepted")?;
+        let skipped: i64 = row.try_get("skipped")?;
+        out.insert(
+            row.try_get("kind")?,
+            json!({ "accepted": accepted, "skipped": skipped }),
+        );
+    }
+    Ok(json_response(StatusCode::OK, Value::Object(out)))
+}

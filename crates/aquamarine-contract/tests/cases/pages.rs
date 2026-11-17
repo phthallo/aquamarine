@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::extensions::person;
-use super::{Case, case, today};
+use super::{Case, case, keys, rust_only, today};
 
 pub const CASES: &[Case] = &[
     case("pages/create", create),
@@ -42,6 +42,8 @@ pub const CASES: &[Case] = &[
     case("pages/publication-sealed", publication_sealed),
     case("pages/publishing-domain-refused", domains_refused),
     case("pages/publishing-domain-moves", domain_moves),
+    rust_only("pages/suggestion-decisions", suggestion_decisions),
+    rust_only("pages/suggestion-decisions-sealed", suggestion_decisions_sealed),
 ];
 
 fn ideas(ws: &Workspace) -> Result<String, String> {
@@ -986,4 +988,122 @@ fn domain_moves(env: &Env) -> Outcome {
         ));
     }
     Ok(())
+}
+
+/// A person's decisions on a note's AI suggestions: kept per page, newest
+/// first, counted per kind, and plain in a workspace whose pages are not
+/// end-to-end encrypted.
+fn suggestion_decisions(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/suggestion_decisions");
+
+    let dismissed = ws.post(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?;
+    dismissed.status(201)?;
+    dismissed.same("/page_id", json!(page))?;
+    dismissed.same("/data", json!({ "text": "Buy milk" }))?;
+    dismissed.same("/ciphertext", Value::Null)?;
+    dismissed.same("/key_version", Value::Null)?;
+    let dismissed = aquamarine_contract::id_of(&dismissed.body)?;
+    let chosen = Uuid::new_v4().to_string();
+    let auto = ws.post(
+        &path,
+        json!({ "id": chosen, "kind": "task", "decision": "auto", "data": { "text": "Water beans" } }),
+    )?;
+    auto.status(201)?;
+    auto.same("/id", json!(chosen))?;
+    ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "auto", "data": { "text": "Plant seeds" } }),
+    )?;
+    ws.create(
+        &path,
+        json!({ "kind": "link", "decision": "accepted", "data": { "title": "Garden" } }),
+    )?;
+    ws.post(
+        &path,
+        json!({ "kind": "chart", "decision": "accepted", "data": {} }),
+    )?
+    .refused(422, "Kind is not included in the list")?;
+    ws.post(
+        &path,
+        json!({ "id": Uuid::new_v4().to_string(), "kind": "task", "decision": "accepted",
+                "ciphertext": keys::blob()?, "key_version": 1 }),
+    )?
+    .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+    ws.get(&format!("/pages/{}/suggestion_decisions", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+
+    let listed = ws.get(&path)?;
+    listed.status(200)?;
+    let kinds = listed.pluck("", "kind");
+    if kinds != [json!("link"), json!("task"), json!("task"), json!("task")] {
+        return Err(format!("listed kinds, newest first: {kinds:?}"));
+    }
+    listed.same("/3/id", json!(dismissed))?;
+
+    let kept = ws.patch(&format!("{path}/{chosen}"), json!({ "decision": "kept" }))?;
+    kept.status(200)?;
+    kept.same("/decision", json!("kept"))?;
+    kept.same("/data", json!({ "text": "Water beans" }))?;
+
+    // The auto row still waiting to be kept or undone counts as neither.
+    let counts = ws.get("/suggestion_decisions/counts")?;
+    counts.status(200)?;
+    if counts.body
+        != json!({ "task": { "accepted": 1, "skipped": 1 },
+                   "link": { "accepted": 1, "skipped": 0 } })
+    {
+        return Err(format!("counts: {}", counts.body));
+    }
+
+    ws.delete(&format!("{path}/{dismissed}"))?.status(204)?;
+    let ids = ws.get(&path)?.pluck("", "id");
+    if ids.contains(&json!(dismissed)) || ids.len() != 3 {
+        return Err(format!("after the delete the page lists {ids:?}"));
+    }
+    ws.get("/suggestion_decisions/counts")?
+        .same("/task", json!({ "accepted": 1, "skipped": 0 }))
+}
+
+/// Turning on pages encryption drops the plain decisions, which hold note
+/// text; after that only sealed ones are taken.
+fn suggestion_decisions_sealed(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/suggestion_decisions");
+    ws.create(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?;
+    keys::encrypt_pages(env, &ws)?;
+
+    let left = ws.get(&path)?;
+    if left.body != json!([]) {
+        return Err(format!("plain decisions left after sealing: {}", left.body));
+    }
+    ws.post(
+        &path,
+        json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
+    )?
+    .refused(422, "Data must be sent as a ciphertext while pages are end-to-end encrypted")?;
+    ws.post(&path, json!({ "kind": "task", "decision": "dismissed" }))?
+        .refused(422, "Ciphertext is required while pages are end-to-end encrypted")?;
+
+    let id = Uuid::new_v4().to_string();
+    let ciphertext = keys::blob()?;
+    let made = ws.post(
+        &path,
+        json!({ "id": id, "kind": "task", "decision": "dismissed",
+                "ciphertext": ciphertext, "key_version": 1 }),
+    )?;
+    made.status(201)?;
+    made.same("/data", Value::Null)?;
+    let listed = ws.get(&path)?;
+    listed.same("/0/id", json!(id))?;
+    listed.same("/0/ciphertext", json!(ciphertext))?;
+    listed.same("/0/key_version", json!(1))
 }

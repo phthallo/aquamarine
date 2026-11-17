@@ -59,6 +59,7 @@ pub fn app(pool: PgPool, at_rest: at_rest::Key) -> Router {
         .merge(routes::projects::router())
         .merge(routes::tasks::router())
         .merge(routes::pages::router())
+        .merge(routes::suggestion_decisions::router())
         .merge(routes::publishing_domains::router())
         .merge(routes::routines::router())
         .merge(routes::settings_tags::router())

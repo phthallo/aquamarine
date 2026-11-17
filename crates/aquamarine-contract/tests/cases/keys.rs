@@ -644,6 +644,25 @@ fn sealed(read: &Resp) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+/// Turns on encryption for the workspace's pages as Kim's desktop does,
+/// with Kim the only member.
+pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Outcome {
+    let desktop = device(env, ws, ws.token.clone())?;
+    let (resp, kim) = create_key(env, ws, &desktop)?;
+    resp.status(201)?;
+    let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
+    let grant = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
+    call(
+        env,
+        ws,
+        &desktop.token,
+        "PUT",
+        ENCRYPT_PAGES,
+        json!({ "key_version": 1, "records": records, "grants": [grant] }),
+    )?
+    .same("/encrypted_collections/pages", json!(1))
+}
+
 /// Turning on encryption for pages: the device reads every page, sends each
 /// one sealed, and the new key wrapped for every member.
 fn encryption_pages(env: &Env) -> Outcome {

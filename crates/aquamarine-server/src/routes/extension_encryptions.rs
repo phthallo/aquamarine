@@ -582,6 +582,14 @@ async fn update(
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, &collection).await?;
     }
+    // Suggestion decisions are sealed under the pages key, and the ones kept
+    // plain until now would leak note text, so they go.
+    if install.core() && collection == PAGES.table {
+        sqlx::query("DELETE FROM suggestion_decisions WHERE account_id = $1 AND data IS NOT NULL")
+            .bind(account)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2 \
          AND collection = $3 AND key_version < $4",
