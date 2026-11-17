@@ -233,7 +233,8 @@ export class AiSuggester {
     const caretBlock = paused ? null : this.caretBlock();
     const baseline = this.baseline ?? new Set<string>();
     const wanted = this.sendable(this.blocks)
-      .filter((s) => asked(s) && s.block !== caretBlock && !baseline.has(s.hash) && !this.checked.has(s.hash) && !this.checking.has(s.hash) && !this.inflight.has(s.hash));
+      // A paragraph not answered yet is checked with its answer instead.
+      .filter((s) => asked(s) && s.block !== caretBlock && !baseline.has(s.hash) && this.cache.has(s.hash) && !this.checked.has(s.hash) && !this.checking.has(s.hash) && !this.inflight.has(s.hash));
     if (wanted.length) await this.send(wanted.slice(0, MAX_PARAGRAPHS));
   }
 
@@ -260,7 +261,7 @@ export class AiSuggester {
     const baseline = this.baseline ?? new Set<string>();
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
-    const unanswered = () => (toCheck ?? this.sendable(blocks)).filter((s) => asked(s) && !baseline.has(s.hash) && !this.inflight.has(s.hash) && !this.checking.has(s.hash) && (toCheck ? !this.checked.has(s.hash) : !this.cache.has(s.hash)));
+    const unanswered = () => (toCheck ?? this.sendable(blocks)).filter((s) => asked(s) && !baseline.has(s.hash) && !this.inflight.has(s.hash) && (toCheck ? !this.checking.has(s.hash) && !this.checked.has(s.hash) : !this.cache.has(s.hash)));
     if (this.deps.answers?.()) {
       const first = unanswered().filter((s) => !this.cache.has(s.hash));
       for (const s of first) this.inflight.add(s.hash);
@@ -331,6 +332,8 @@ export class AiSuggester {
     if (answer.note_kind !== undefined) this.noteKind = answer.note_kind?.trim().slice(0, 60) || null;
     if (!toCheck) this.state = shown ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
     this.deps.changed();
+    // The caret may have left a paragraph while it was being answered.
+    if (!toCheck && !checks) void this.check(false);
   }
 
   // The mistakes found in `blocks` whose words are still as written.
