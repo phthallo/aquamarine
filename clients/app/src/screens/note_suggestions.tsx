@@ -4,6 +4,7 @@ import { referenceHref, referenceLabel, referenceMarkdown } from "../references"
 import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
+import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { hostFor } from "../extensions/host";
@@ -129,13 +130,14 @@ function namedIn(text: string, name: string) {
 
 // People entries a suggested name may be, the closest first: the same
 // name or alias in any case, then names it is part of ("Greg" in "Greg
-// Smith").
+// Smith"), then names one typo away ("Alcie" for Alice).
 function peopleNamed(records: Entry[], name: string): Entry[] {
   const want = name.trim().toLowerCase();
   if (!want) return [];
   const people = records.filter((r) => r.person);
   const exact = people.filter((r) => [r.name, ...(r.aliases ?? [])].some((n) => n.trim().toLowerCase() === want));
-  return [...exact, ...people.filter((r) => !exact.includes(r) && namedIn(r.name, want))];
+  const part = people.filter((r) => !exact.includes(r) && namedIn(r.name, want));
+  return [...exact, ...part, ...people.filter((r) => !exact.includes(r) && !part.includes(r) && [r.name, ...(r.aliases ?? [])].some((n) => typoName(want, n)))];
 }
 
 const entryRef = (r: Entry): Extract<SuggestionRef, { kind: "record" }> => ({ kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person });
@@ -541,7 +543,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (key) alias.set(v.key, key);
       else first.set(id, v.key);
     }
-    const known: KnownSpan[] = visible.map((v) => ({ from: v.from, to: v.to, kind: v.kind, ref: v.kind === "date" ? undefined : refKey(v.refs[0]) }));
+    // A name read through a typo may be wrong, so the server still reads those words.
+    const known: KnownSpan[] = visible.filter((v) => !v.fuzzy).map((v) => ({ from: v.from, to: v.to, kind: v.kind, ref: v.kind === "date" ? undefined : refKey(v.refs[0]) }));
     ai.observe(frame, known, !!base.pending);
 
     placed.clear();
@@ -901,7 +904,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const out = new Map<string, string>();
     for (const v of base.visible) {
       const ref = v.refs[0];
-      if (ref.kind === "record" && ref.person && v.from >= block.from && v.to <= block.from + block.text.length) out.set(`${ref.extensionId}/${ref.recordId}`, ref.saved ?? ref.name);
+      if (ref.kind === "record" && ref.person && !v.fuzzy && v.from >= block.from && v.to <= block.from + block.text.length) out.set(`${ref.extensionId}/${ref.recordId}`, ref.saved ?? ref.name);
     }
     // People already linked in the paragraph.
     const people = source()?.known().records.filter((r) => r.person) ?? [];

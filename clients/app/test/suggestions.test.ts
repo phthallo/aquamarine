@@ -215,6 +215,11 @@ const MESSY: Messy[] = [
   { line: "email bob re: lease eow", kind: "task", date: "2026-11-06", names: ["Bob"] },
   { line: "finish report eow", kind: "task", date: "2026-11-06" },
   // Names with typos, and words one letter from a name.
+  { line: "lunch with alcie fri", kind: "event", date: "2026-11-06", names: ["Alice"] },
+  { line: "call Alic tmrw", kind: "task", date: "2026-11-04", names: ["Alice"] },
+  { line: "ask briann about the deck", kind: "task", names: ["Brian"] },
+  { line: "cook hot wigns on sat", kind: "event", date: "2026-11-07", names: ["Hot wings"] },
+  { line: "met Alcie for coffee", kind: null, names: ["Alice"] },
   { line: "my brain hurts", kind: null },
   { line: "Brain dump for the week", kind: null },
   { line: "a slice of cake", kind: null },

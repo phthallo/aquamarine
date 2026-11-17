@@ -1,6 +1,7 @@
 import { addDays } from "./calendar";
 import { datePhrases, type DatePhrase, type DateOrder } from "./date_phrases";
 import { fmtDayMonth, isoDate } from "./format";
+import { typoName } from "./fuzzy";
 import { sentenceBounds } from "./suggest_card";
 
 // Suggestions while writing: names of notes, people and tags, and day and
@@ -30,6 +31,9 @@ export interface Suggestion {
   kind: SuggestionKind;
   refs: SuggestionRef[];
   confidence: number;
+  // A collection entry matched with a typo ("alcie" for Alice): offered,
+  // never linked or added to a record on its own.
+  fuzzy?: boolean;
 }
 
 export interface Known {
@@ -64,6 +68,9 @@ interface Entry { name: string; refs: SuggestionRef[] }
 // Known names by their first word, longest first.
 export class Vocabulary {
   private byFirst = new Map<string, Entry[]>();
+  // Collection entries by first letter and word count, for names written
+  // with a typo.
+  private byLetter = new Map<string, Entry[]>();
 
   constructor(known: Known, self: string[] = []) {
     const skip = new Set(self.map((s) => s.trim().toLowerCase()));
@@ -92,10 +99,28 @@ export class Vocabulary {
       for (const alias of r.aliases ?? []) add(alias, ref);
     }
     for (const t of known.tags) add(t, { kind: "tag", name: t });
-    for (const list of this.byFirst.values()) list.sort((a, b) => b.name.length - a.name.length);
+    for (const list of this.byFirst.values()) {
+      list.sort((a, b) => b.name.length - a.name.length);
+      for (const entry of list) {
+        const words = entry.name.split(" ").length;
+        if (entry.refs[0].kind !== "record" || entry.name.length < 4 || EVERYDAY.has(entry.name)) continue;
+        const key = `${entry.name[0]}${words}`;
+        this.byLetter.set(key, [...(this.byLetter.get(key) ?? []), entry]);
+      }
+    }
   }
 
   candidates(firstWord: string) { return this.byFirst.get(firstWord) ?? []; }
+
+  // Whether a word starts a known name exactly; such a word is never read
+  // as another name with a typo.
+  knows(word: string) { return this.byFirst.has(word); }
+
+  // Collection entries that `typed` (`words` words) is with one typo.
+  near(typed: string, words: number) {
+    const lower = typed.replace(/\s+/g, " ").toLowerCase();
+    return (this.byLetter.get(`${lower[0]}${words}`) ?? []).filter((e) => typoName(lower, e.name));
+  }
 
   // Whether a known name is longer than `typed` and starts with it, so the
   // person may still be typing it.
@@ -160,6 +185,38 @@ function mentions(text: string, vocab: Vocabulary): Suggestion[] {
   return out;
 }
 
+// Words after which a lower-case word is likely a person: "with alcie",
+// "w/ alcie", "ask briann".
+const PERSON_LEAD = new Set(["with", "w", "call", "ring", "phone", "ask", "tell", "email", "text", "meet", "see", "ping", "message", "msg", "and", "for", "from", "to", "cc", "thank", "thanks", "invite", "remind"]);
+const NEXT_WORDS = /^[\p{L}\p{N}]+(?:[\t ]+[\p{L}\p{N}]+){0,2}/u;
+
+// A collection entry the words at `start` name with one typo. A single
+// word that starts a known name, or is an everyday word, is never one. One word is a
+// person's name only when capitalised mid-sentence or after a word like
+// "with"; another entry's only when capitalised mid-sentence. Names of
+// several words need no more.
+function typoMatch(text: string, start: number, vocab: Vocabulary): { to: number; refs: SuggestionRef[] } | null {
+  const words = text.slice(start).match(NEXT_WORDS)?.[0].split(/([\t ]+)/) ?? [];
+  const first = words[0]?.toLowerCase();
+  if (!first) return null;
+  const word = vocab.knows(first) || EVERYDAY.has(first);
+  const before = text.slice(0, start);
+  const lead = before.match(/([\p{L}\p{N}]+)[\t /]*$/u)?.[1].toLowerCase();
+  const sentenceStart = !plainLine(before) || /[.!?:;]\s*$/.test(before);
+  const capital = words[0][0] !== words[0][0].toLowerCase() && !sentenceStart;
+  for (let n = Math.ceil(words.length / 2); n >= 1; n--) {
+    const typed = words.slice(0, n * 2 - 1).join("");
+    const entries = vocab.near(typed, n).filter((e) => {
+      if (n > 1) return true;
+      if (word) return false;
+      const person = e.refs.some((r) => r.kind === "record" && r.person);
+      return capital || (person && !!lead && PERSON_LEAD.has(lead));
+    });
+    if (entries.length) return { to: start + typed.length, refs: entries.flatMap((e) => e.refs) };
+  }
+  return null;
+}
+
 function dateConfidence(p: DatePhrase) {
   if (p.date && p.time) return 0.9;
   // "today" alone is mostly a word in a sentence, not a plan.
@@ -188,6 +245,12 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
       found.push({ from: start, to: end, text: text.slice(start, end), kind, refs: entry.refs, confidence: sure });
       WORD.lastIndex = end;
       break;
+    }
+    if (found.at(-1)?.from === start) continue;
+    const near = typoMatch(masked, start, vocab);
+    if (near) {
+      found.push({ from: start, to: near.to, text: text.slice(start, near.to), kind: "record", refs: near.refs, confidence: SHOW_AT, fuzzy: true });
+      WORD.lastIndex = near.to;
     }
   }
   for (const p of datePhrases(masked, today, order)) {
