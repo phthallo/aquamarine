@@ -461,7 +461,7 @@ impl Browser {
              VALUES ($1, $2, 'browser', $3, $4, $5, $5)",
         )
         .bind(identity)
-        .bind(&token)
+        .bind(crate::auth::token_digest(&token))
         .bind(&self.user_agent)
         .bind(self.ip.map(|ip| ip.to_string()))
         .bind(now)

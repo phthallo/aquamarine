@@ -20,7 +20,7 @@ use super::sessions::{self, github};
 use crate::browser::{self, Browser, esc, html, redirect};
 use crate::params::{self, Params};
 use crate::webauthn::{self, Refusal, RelyingParty};
-use crate::{ApiError, AppState, auth, time, token, zones};
+use crate::{ApiError, AppState, auth, time, zones};
 
 type Answer = Result<Response, ApiError>;
 
@@ -456,12 +456,12 @@ async fn github_callback(
         Err(message) => return Ok(Err(message)),
     };
     let mut tx = state.pool.begin().await?;
-    if let Some((pending, device_name)) = pending {
+    if let Some((pending, _)) = pending {
         let identity = match sessions::identity_for(&mut tx, &account).await? {
             Ok(identity) => identity,
             Err(message) => return Ok(Err(message)),
         };
-        complete_pending(&mut tx, b, *pending, device_name.as_deref(), identity).await?;
+        complete_pending(&mut tx, *pending, identity).await?;
         tx.commit().await?;
         return Ok(Ok(html(handoff(b, None))));
     }
@@ -484,34 +484,17 @@ async fn github_callback(
     Ok(Ok(redirect(&b.after_sign_in_path())))
 }
 
-/// `PendingSignIn#complete!`: a device session the polling client collects.
+/// `PendingSignIn#complete!`: the identity the polling client gets a
+/// device session for.
 async fn complete_pending(
     conn: &mut PgConnection,
-    b: &Browser,
     pending: Uuid,
-    device_name: Option<&str>,
     identity: Uuid,
 ) -> Result<(), ApiError> {
-    let name = device_name
-        .filter(|n| !params::blank(n))
-        .unwrap_or("Device");
-    let now = time::now();
-    let session: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6) RETURNING id",
-    )
-    .bind(identity)
-    .bind(token::secure_token(36)?)
-    .bind(name)
-    .bind(&b.user_agent)
-    .bind(b.ip.map(|ip| ip.to_string()))
-    .bind(now)
-    .fetch_one(&mut *conn)
-    .await?;
-    sqlx::query("UPDATE pending_sign_ins SET session_id = $2, updated_at = $3 WHERE id = $1")
+    sqlx::query("UPDATE pending_sign_ins SET identity_id = $2, updated_at = $3 WHERE id = $1")
         .bind(pending)
-        .bind(session)
-        .bind(now)
+        .bind(identity)
+        .bind(time::now())
         .execute(&mut *conn)
         .await?;
     Ok(())

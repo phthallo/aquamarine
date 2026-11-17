@@ -27,6 +27,12 @@ use uuid::Uuid;
 
 pub type Outcome = Result<(), String>;
 
+/// What `sessions.token` holds for a plain token: its SHA-256 in hex.
+pub fn token_digest(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
 /// Response keys whose values are never printed, even from a throwaway
 /// database.
 const SECRET_KEYS: &[&str] = &[
@@ -223,7 +229,7 @@ impl Env {
         self.exec(
             sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, account_id, created_at, updated_at) VALUES ($1, $2, 'device', 'Contract', $3, $4, now(), now())")
                 .bind(identity)
-                .bind(token.clone())
+                .bind(token_digest(&token))
                 .bind(scopes)
                 .bind(account),
         )?;

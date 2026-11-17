@@ -463,7 +463,7 @@ fn writes_are_recorded(env: &Env) -> Outcome {
              AND s.token = $2 AND a.arguments->>'title' = 'Repot the fig'",
         )
         .bind(ws.account_id)
-        .bind(ws.token.clone()),
+        .bind(aquamarine_contract::token_digest(&ws.token)),
     );
     row.map_err(|_| "tasks_create left no applied action for the client".to_string())?;
 

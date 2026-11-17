@@ -194,7 +194,7 @@ fn extension_session(ws: &Workspace, extension: &str, scopes: &[&str]) -> Result
     ws.env.exec(
         sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, scopes, extension_id, account_id, created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, $4, $5, now(), now())")
             .bind(ws.identity_id)
-            .bind(token.clone())
+            .bind(aquamarine_contract::token_digest(&token))
             .bind(scopes)
             .bind(extension.to_string())
             .bind(ws.account_id),

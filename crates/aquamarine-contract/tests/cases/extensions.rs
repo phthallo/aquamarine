@@ -314,7 +314,7 @@ fn records_tokens(env: &Env) -> Outcome {
              created_at, updated_at) VALUES ($1, $2, 'extension', 'Recipes', $3, 'recipes', $4, now(), now())",
         )
         .bind(ws.identity_id)
-        .bind(token.clone())
+        .bind(aquamarine_contract::token_digest(&token))
         .bind(vec!["read:notes".to_string()])
         .bind(ws.account_id),
     )?;
@@ -625,7 +625,7 @@ fn files(env: &Env) -> Outcome {
              created_at, updated_at) VALUES ($1, $2, 'extension', 'People', $3, 'people', $4, now(), now())",
         )
         .bind(ws.identity_id)
-        .bind(token.clone())
+        .bind(aquamarine_contract::token_digest(&token))
         .bind(Vec::<String>::new())
         .bind(ws.account_id),
     )?;

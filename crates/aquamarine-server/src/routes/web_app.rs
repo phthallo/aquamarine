@@ -14,8 +14,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
@@ -23,7 +24,7 @@ use uuid::Uuid;
 use super::home::nonce;
 use super::integrations::member;
 use crate::browser::{Browser, html, redirect};
-use crate::{ApiError, AppState, auth, site, time, token};
+use crate::{ApiError, AppState, auth, site, time};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -74,7 +75,13 @@ async fn show_route(
 
 async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
     let r: Result<Response, ApiError> = async {
-        let Some(identity) = b.signed_in.as_ref().map(|s| s.identity_id) else {
+        // The page hands out a full token, so only a full session opens it.
+        let Some(identity) = b
+            .signed_in
+            .as_ref()
+            .filter(|s| s.full() && s.account_id().is_none() && s.extension_id().is_none())
+            .map(|s| s.identity_id)
+        else {
             return Ok(b.request_authentication());
         };
         let (_, user) = auth::identity_user(&state.pool, identity).await?;
@@ -100,7 +107,7 @@ async fn page(mut b: Browser, state: AppState, account_id: String) -> Response {
             set_policy(&mut response, None);
             return Ok(response);
         };
-        let token = web_app_token(&state, &b, identity).await?;
+        let token = web_app_token(&state, &b).await?;
         let flashes: Vec<serde_json::Value> = b
             .take_flashes()
             .into_iter()
@@ -155,28 +162,37 @@ fn bootstrap(boot: &str) -> String {
     )
 }
 
-/// `identity.sessions.devices.find_or_create_by!(name: "Web app")`.
-async fn web_app_token(state: &AppState, b: &Browser, identity: Uuid) -> Result<String, ApiError> {
-    let found: Option<String> = sqlx::query_scalar(
-        "SELECT token FROM sessions WHERE identity_id = $1 AND kind = 'device' AND name = $2 LIMIT 1",
-    )
-    .bind(identity)
-    .bind(auth::WEB_APP_NAME)
-    .fetch_optional(&state.pool)
-    .await?;
-    if let Some(token) = found {
-        return Ok(token);
+/// The "Web app" device token of the session that loaded the page. It is
+/// derived from that session's token, so each reload hands back the same
+/// one, and it ends when that session does.
+async fn web_app_token(state: &AppState, b: &Browser) -> Result<String, ApiError> {
+    let Some((signed_in, parent)) = b.signed_in.as_ref().and_then(|s| Some((s, s.presented()?)))
+    else {
+        return Err(ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the signed-in session has no token",
+        ));
+    };
+    if signed_in.web_app() {
+        return Ok(parent.to_string());
     }
-    let token = token::secure_token(36)?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(parent.as_bytes())
+        .map_err(|_| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "bad key"))?;
+    mac.update(b"web app");
+    let mut token = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    token.truncate(36);
     sqlx::query(
-        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6)",
+        "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, \
+         browser_session_id, expires_at, created_at, updated_at) \
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $7, $8, $8) ON CONFLICT (token) DO NOTHING",
     )
-    .bind(identity)
-    .bind(&token)
+    .bind(signed_in.identity_id)
+    .bind(auth::token_digest(&token))
     .bind(auth::WEB_APP_NAME)
     .bind(&b.user_agent)
     .bind(b.ip.map(|ip| ip.to_string()))
+    .bind(signed_in.id)
+    .bind(signed_in.ends_at())
     .bind(time::now())
     .execute(&state.pool)
     .await?;

@@ -244,21 +244,31 @@ async fn issue_device_token(
     visitor: &Visitor,
 ) -> Result<Response, ApiError> {
     let name = device_name(params).unwrap_or_else(|| "Device".into());
+    device_token(conn, identity, &name, visitor).await
+}
+
+/// A new device session named `name`, answered as its token.
+async fn device_token(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    name: &str,
+    visitor: &Visitor,
+) -> Result<Response, ApiError> {
     let token = token::secure_token(36)?;
     let now = time::now();
-    let session: Uuid = sqlx::query_scalar(
+    sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, created_at, updated_at) \
-         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6) RETURNING id",
+         VALUES ($1, $2, 'device', $3, $4, $5, $6, $6)",
     )
     .bind(identity)
-    .bind(&token)
+    .bind(auth::token_digest(&token))
     .bind(name)
     .bind(&visitor.user_agent)
     .bind(visitor.ip.map(|ip| ip.to_string()))
     .bind(now)
-    .fetch_one(&mut *conn)
+    .execute(&mut *conn)
     .await?;
-    render_device_token(conn, session).await
+    render_device_token(conn, identity, token).await
 }
 
 /// `params[:device_name].presence`.
@@ -270,17 +280,18 @@ fn device_name(params: &Params) -> Option<String> {
 }
 
 /// The device token with the person's user and workspaces, oldest first.
-async fn render_device_token(conn: &mut PgConnection, session: Uuid) -> Result<Response, ApiError> {
-    let row = sqlx::query(
-        "SELECT s.token, u.id AS user_id, u.name FROM sessions s \
-         LEFT JOIN users u ON u.identity_id = s.identity_id WHERE s.id = $1",
-    )
-    .bind(session)
-    .fetch_one(&mut *conn)
-    .await?;
-    let user = match row.try_get::<Option<Uuid>, _>("user_id")? {
-        Some(id) => Some(UserRef {
-            id: id.to_string(),
+async fn render_device_token(
+    conn: &mut PgConnection,
+    identity: Uuid,
+    token: String,
+) -> Result<Response, ApiError> {
+    let row = sqlx::query("SELECT id, name FROM users WHERE identity_id = $1")
+        .bind(identity)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let user = match row {
+        Some(row) => Some(UserRef {
+            id: row.try_get::<Uuid, _>("id")?.to_string(),
             name: row.try_get("name")?,
         }),
         None => None,
@@ -290,7 +301,7 @@ async fn render_device_token(conn: &mut PgConnection, session: Uuid) -> Result<R
         None => Vec::new(),
     };
     let body = SignedIn {
-        token: row.try_get("token")?,
+        token,
         user,
         accounts,
     };
@@ -321,15 +332,19 @@ pub(crate) async fn accounts_of(
         .map_err(ApiError::from)
 }
 
-/// `DELETE /session`: signs this token out. Any scope may.
+/// `DELETE /session`: signs this token out. Any scope may. The web app's
+/// token also ends the session that loaded the page.
 async fn destroy(
     ctx: Signed<SessionsController>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
-    sqlx::query("DELETE FROM sessions WHERE id = $1")
-        .bind(ctx.session.id)
-        .execute(&state.pool)
-        .await?;
+    sqlx::query(
+        "DELETE FROM sessions WHERE id = $1 \
+         OR id = (SELECT browser_session_id FROM sessions WHERE id = $1)",
+    )
+    .bind(ctx.session.id)
+    .execute(&state.pool)
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -381,7 +396,7 @@ async fn github_web_token(
     let code = params::to_s(params.require("code")?);
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query(
-        "SELECT id, session_id, error FROM pending_sign_ins \
+        "SELECT id, identity_id, device_name, error FROM pending_sign_ins \
          WHERE code = $1 AND expires_at > $2 FOR UPDATE",
     )
     .bind(&code)
@@ -395,22 +410,28 @@ async fn github_web_token(
         )
     })?;
     let id: Uuid = row.try_get("id")?;
-    let session: Option<Uuid> = row.try_get("session_id")?;
+    let identity: Option<Uuid> = row.try_get("identity_id")?;
     let error: Option<String> = row.try_get("error")?;
-    let finished = error.as_deref().is_some_and(|e| !params::blank(e)) || session.is_some();
+    let finished = error.as_deref().is_some_and(|e| !params::blank(e)) || identity.is_some();
     if finished {
         sqlx::query("DELETE FROM pending_sign_ins WHERE id = $1")
             .bind(id)
             .execute(&mut *tx)
             .await?;
     }
-    let response = match (error, session) {
+    let response = match (error, identity) {
         (Some(error), _) if !params::blank(&error) => {
             tx.commit().await?;
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, error));
         }
         (_, None) => pending("pending"),
-        (_, Some(session)) => render_device_token(&mut tx, session).await?,
+        (_, Some(identity)) => {
+            let name: Option<String> = row.try_get("device_name")?;
+            let name = name
+                .filter(|n| !params::blank(n))
+                .unwrap_or_else(|| "Device".into());
+            device_token(&mut tx, identity, &name, &visitor).await?
+        }
     };
     tx.commit().await?;
     Ok(response)

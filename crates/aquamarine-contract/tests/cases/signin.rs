@@ -451,7 +451,8 @@ fn return_to_web_app(env: &Env) -> Outcome {
             .map_err(|e| format!("return_to {refused:?} was kept: {e}"))?;
     }
 
-    // A bearer token wins over the cookie; a bad one falls back to it.
+    // A bearer token wins over the cookie, and a bad one never falls back
+    // to it.
     let start = format!("/{account}/start");
     let app = format!("/{account}/app");
     redirect_to(&browser.get(&start)?, &app)?;
@@ -459,7 +460,7 @@ fn return_to_web_app(env: &Env) -> Outcome {
     browser.bearer = Some(stranger.token.clone());
     redirect_to(&browser.get(&start)?, "/accounts")?;
     browser.bearer = Some("not-a-token".into());
-    redirect_to(&browser.get(&start)?, &app)
+    status(&browser.get(&start)?, 401)
 }
 
 /// A query value, percent-encoded.

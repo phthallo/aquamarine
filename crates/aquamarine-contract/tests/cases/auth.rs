@@ -234,7 +234,7 @@ fn expired(env: &Env) -> Outcome {
     env.exec(
         sqlx::query("INSERT INTO sessions (identity_id, token, kind, expires_at, created_at, updated_at) VALUES ($1, $2, 'device', now() - interval '1 minute', now(), now())")
             .bind(ws.identity_id)
-            .bind(token.clone()),
+            .bind(aquamarine_contract::token_digest(&token)),
     )?;
     env.call("GET", "/me", Some(&token), None, Body::None)?
         .refused(401, "unauthenticated")?;
@@ -243,7 +243,7 @@ fn expired(env: &Env) -> Outcome {
     env.exec(
         sqlx::query("INSERT INTO sessions (identity_id, token, kind, created_at, updated_at) VALUES ($1, $2, 'browser', now() - interval '31 days', now())")
             .bind(ws.identity_id)
-            .bind(browser.clone()),
+            .bind(aquamarine_contract::token_digest(&browser)),
     )?;
     env.call("GET", "/me", Some(&browser), None, Body::None)?
         .refused(401, "unauthenticated")
@@ -524,12 +524,12 @@ fn github_device(env: &Env) -> Outcome {
 /// finished with a device session.
 fn github_web_handover(env: &Env) -> Outcome {
     let ws = env.workspace()?;
-    let pending = |code: &str, error: Option<&str>, session: Option<Uuid>| {
+    let pending = |code: &str, error: Option<&str>, identity: Option<Uuid>| {
         env.exec(
-            sqlx::query("INSERT INTO pending_sign_ins (code, error, session_id, expires_at, created_at, updated_at) VALUES ($1, $2, $3, now() + interval '10 minutes', now(), now())")
+            sqlx::query("INSERT INTO pending_sign_ins (code, device_name, error, identity_id, expires_at, created_at, updated_at) VALUES ($1, 'Laptop', $2, $3, now() + interval '10 minutes', now(), now())")
                 .bind(code.to_string())
                 .bind(error.map(str::to_string))
-                .bind(session),
+                .bind(identity),
         )
     };
     let poll = |code: &str| {
@@ -557,24 +557,28 @@ fn github_web_handover(env: &Env) -> Outcome {
     poll(&failed)?.refused(401, "GitHub did not accept the sign-in.")?;
     poll(&failed)?.refused(401, expired)?;
 
-    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())[..36].to_string();
-    let session = env.insert(
-        sqlx::query("INSERT INTO sessions (identity_id, token, kind, name, created_at, updated_at) VALUES ($1, $2, 'device', 'Laptop', now(), now()) RETURNING id")
-            .bind(ws.identity_id)
-            .bind(token.clone()),
-    )?;
     let done = format!("done-{tag}");
-    pending(&done, None, Some(session))?;
+    pending(&done, None, Some(ws.identity_id))?;
     let resp = poll(&done)?;
     resp.status(201)?;
     resp.same(
-        "",
-        json!({
-            "token": token,
-            "user": { "id": ws.user_id.to_string(), "name": "Kim" },
-            "accounts": [{ "id": ws.account(), "name": "Kim's workspace" }],
-        }),
+        "/user",
+        json!({ "id": ws.user_id.to_string(), "name": "Kim" }),
     )?;
+    resp.same(
+        "/accounts",
+        json!([{ "id": ws.account(), "name": "Kim's workspace" }]),
+    )?;
+    let token = resp.body["token"].as_str().unwrap_or_default().to_string();
+    let named: Option<String> = env.scalar(
+        sqlx::query_scalar("SELECT max(name) FROM sessions WHERE token = $1")
+            .bind(aquamarine_contract::token_digest(&token)),
+    )?;
+    if named.as_deref() != Some("Laptop") {
+        return Err(format!("the handed-over token signs in as {named:?}"));
+    }
+    env.call("GET", "/me", Some(&token), None, Body::None)?
+        .status(200)?;
     poll(&done)?.refused(401, expired)?;
     poll("")?.status(400)
 }

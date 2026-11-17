@@ -185,6 +185,8 @@ pub struct Session {
     last_used_ip: Option<String>,
     /// An aqm_ token's secret, which opens the keys it carries.
     secret: Option<TokenSecret>,
+    /// The plain token this request signed in with.
+    presented: Option<String>,
 }
 
 impl Session {
@@ -230,6 +232,20 @@ impl Session {
     fn expired(&self, now: NaiveDateTime) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
             || (self.kind == "browser" && self.created_at < now - BROWSER_LIFETIME)
+    }
+
+    /// When this session stops working, if it ever does.
+    pub(crate) fn ends_at(&self) -> Option<NaiveDateTime> {
+        let lifetime = (self.kind == "browser").then(|| self.created_at + BROWSER_LIFETIME);
+        match (self.expires_at, lifetime) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The plain token this request signed in with, for a plain token.
+    pub(crate) fn presented(&self) -> Option<&str> {
+        self.presented.as_deref()
     }
 
     /// A token without a scope list has every scope.
@@ -353,9 +369,10 @@ impl FromRequestParts<AppState> for Visitor {
 
 /// `Authentication#resume_session` for the browser controllers under
 /// `ApplicationController`: a plain bearer token, else the signed
-/// `session_token` cookie. The web app sends both, and its own device
-/// session is the one that marks its requests. An aqm_ token is ignored
-/// there without being counted, as Rails does.
+/// `session_token` cookie. A request that sends a bearer token is signed in
+/// by that token alone, so a scoped, extension or key token is never
+/// widened to the cookie the browser sends along. An aqm_ token signs in
+/// nowhere here, and is not counted as a failed check.
 pub(crate) async fn browser_session(
     parts: &Parts,
     state: &AppState,
@@ -366,11 +383,12 @@ pub(crate) async fn browser_session(
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| !t.is_empty() && !t.starts_with("aqm_"));
-    if let Some(token) = bearer
-        && let Some(session) = resume(&state.pool, token, ip.as_deref()).await?
-    {
-        return Ok(Some(session));
+        .filter(|t| !t.is_empty());
+    if let Some(token) = bearer {
+        if token.starts_with("aqm_") {
+            return Ok(None);
+        }
+        return resume(&state.pool, token, ip.as_deref()).await;
     }
     let Some(token) = crate::browser::signed_session_token(&parts.headers) else {
         return Ok(None);
@@ -522,23 +540,30 @@ fn session_from(row: &sqlx::postgres::PgRow) -> Result<Session, sqlx::Error> {
         last_used_at: row.try_get("last_used_at")?,
         last_used_ip: row.try_get("last_used_ip")?,
         secret: None,
+        presented: None,
     })
+}
+
+/// What `sessions.token` stores for a plain token: its SHA-256, in hex.
+pub(crate) fn token_digest(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
 }
 
 /// `Session.resume` for a plain token. A key-carrying session answers only
 /// to its aqm_ token.
 async fn resume(pool: &PgPool, token: &str, ip: Option<&str>) -> Result<Option<Session>, ApiError> {
     let row = sqlx::query(&format!("SELECT {SESSION_COLUMNS} WHERE token = $1"))
-        .bind(token)
+        .bind(token_digest(token))
         .fetch_optional(pool)
         .await?;
     let Some(row) = row else { return Ok(None) };
-    let session = session_from(&row)?;
+    let mut session = session_from(&row)?;
     let now = Utc::now().naive_utc();
     if session.key_token() || session.expired(now) {
         return Ok(None);
     }
     mark_used(pool, &session, ip, now).await?;
+    session.presented = Some(token.to_string());
     Ok(Some(session))
 }
 

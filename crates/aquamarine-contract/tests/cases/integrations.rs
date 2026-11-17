@@ -125,7 +125,7 @@ pub(super) fn web_app_device<'e>(ws: &Workspace<'e>) -> Result<Workspace<'e>, St
              VALUES ($1, $2, 'device', 'Web app', now(), now())",
         )
         .bind(ws.identity_id)
-        .bind(token.clone()),
+        .bind(aquamarine_contract::token_digest(&token)),
     )?;
     Ok(Workspace {
         env: ws.env,

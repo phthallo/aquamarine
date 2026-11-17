@@ -233,7 +233,7 @@ async fn create(
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10) RETURNING {COLUMNS}"
     ))
     .bind(session.identity_id)
-    .bind(&token)
+    .bind(crate::auth::token_digest(&token))
     .bind(kind)
     .bind(&name)
     .bind(&details.user_agent)
@@ -398,7 +398,7 @@ async fn create_key_token(
          RETURNING {COLUMNS}"
     ))
     .bind(identity)
-    .bind(&token)
+    .bind(crate::auth::token_digest(&token))
     .bind(&name)
     .bind(&details.user_agent)
     .bind(&details.ip_address)
