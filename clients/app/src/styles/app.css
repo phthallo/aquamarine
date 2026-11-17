@@ -824,6 +824,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* Page editor and viewer */
 /* Column with min-height so the status footer sits at the pane bottom on short pages. */
 .doc { max-width: 720px; margin: 0 auto; padding: 48px 48px 0; display: flex; flex-direction: column; min-height: 100%; box-sizing: border-box; }
+/* Suggestions on: centred while 280px stays free on the right for docked
+   cards, else moved left (keeping --sg-left for the plan labels), then
+   narrowed down to 480px. */
+.doc[data-margin] { --sg-left: 0px; max-width: min(calc(100% - var(--sg-left)), max(480px, min(720px, calc(100% - 280px - var(--sg-left))))); margin-left: max(var(--sg-left), min(calc((100% - 720px) / 2), calc(100% - 1000px))); margin-right: auto; }
 .doc .doc-status { position: sticky; bottom: 0; margin-top: auto; display: flex; justify-content: flex-end; gap: 12px; padding: 8px 0 10px; margin-bottom: 0; font-size: 12px; color: var(--ink-3); background: var(--bg); border-top: 1px solid var(--line); }
 .doc > :nth-last-child(2) { margin-bottom: 48px; }
 .doc .title-input { font-size: 32px; font-weight: 700; border: 0; background: none; width: 100%; padding: 0; margin: 0 0 8px; color: var(--ink); letter-spacing: -0.02em; outline: none; }
@@ -906,6 +910,7 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
    new line box in the paragraph's own font, so its baseline matches the
    text's. */
 @container (min-width: 1000px) {
+  .doc[data-margin] { --sg-left: 132px; }
   .doc :has(> .suggest-pills) { position: relative; }
   .doc .suggest-pills { position: absolute; top: 0; right: calc(100% + 16px); width: 164px; text-align: right; }
   /* A list item's text is indented 22px per level. */

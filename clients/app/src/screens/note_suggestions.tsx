@@ -755,6 +755,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // The settings load after the first frame; kept answers wait for them.
   createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
+  // With suggestions on, the page column moves left to leave the margin
+  // room for docked cards (CSS `.doc[data-margin]`).
+  createEffect(() => {
+    const host = hostEl();
+    if (!host) return;
+    host.toggleAttribute("data-margin", anyOn());
+    measureSoon();
+    onCleanup(() => host.removeAttribute("data-margin"));
+  });
 
   function moment(from: number, to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
     if (block !== caretBlock || caret == null || caret < to) return "settle";
@@ -1869,5 +1878,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // blur leaves it open.
   const holdsFocus = (target: EventTarget | null) => !!menuEl && open() != null && menuEl.contains(target as Node);
 
-  return { hooks, key, view, holdsFocus, close: () => close(false), openAtCaret: () => { edit.focus(); openAtCaret(); } };
+  // A docked card scrolls with its line; only the floating popover and
+  // sheet close on scroll.
+  const scrolled = () => { if (open() && !open()!.dock) close(false); };
+  return { hooks, key, view, holdsFocus, close: () => close(false), scrolled, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }
