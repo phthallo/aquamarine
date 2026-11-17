@@ -1,4 +1,4 @@
-import { Api, ApiError, type SignInResult } from "./api";
+import { Api, ApiError, secureAddress, type SignInResult } from "./api";
 import type { Account, Calendar, CalendarDay, CalendarEvent, Change, FocusSession, FocusThen, Me, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SearchResults, Task, Today } from "./types";
 import type { AutoplanPlacement, ImportResult, OnboardingStep, OnboardingUpdate, PagePublication, Publication, PublicationSettings } from "./types";
 import { isoDate, setDateFormat } from "./format";
@@ -315,6 +315,7 @@ export class Store extends EventTarget {
   // methods it offers. Throws ApiError when it is not reachable.
   async setServer(url: string) {
     const clean = url.trim().replace(/\/+$/, "");
+    if (!secureAddress(clean)) throw new ApiError(0, "Use the server's https:// address; plain http works only for localhost.");
     const info = await new Api({ server: clean, fetch: this.fetchFn }).serverInfo();
     if (info?.name !== "Aquamarine") throw new ApiError(0, "That address is not an Aquamarine server.");
     const methods = info.sign_in || {};
