@@ -99,7 +99,7 @@ class Ai::Toolbox
   def workspace_tools
     @workspace_tools ||= begin
       tools = McpWorkspace::AGENT_TOOLS.map do |name, tool|
-        Tool.new(name: name, description: tool[:description], write: tool[:scope].is_a?(String) && tool[:scope].start_with?("write:"),
+        Tool.new(name: name, description: tool[:description], write: !read_scope?(tool[:scope]),
           input_schema: { type: "object", properties: tool[:properties], required: tool[:required] || [] }.as_json)
       end
       taken = tools.map(&:name).to_set << ASK << WEB_SEARCH
@@ -110,10 +110,16 @@ class Ai::Toolbox
         next unless taken.add?(name)
         tools << Tool.new(name: name, description: "[#{install.name} extension] #{tool['description']}".first(1_000),
           input_schema: { "type" => "object" }.merge(McpWorkspace.extension_input(install, tool).as_json),
-          write: McpWorkspace.extension_scope(tool).start_with?("write:"), extension: install, extension_tool: tool)
+          write: !read_scope?(McpWorkspace.extension_scope(tool)), extension: install, extension_tool: tool)
       end
       tools
     end
+  end
+
+  # Anything that is not a read (write:*, publish:*, or a scope added later)
+  # is proposed for the user to accept instead of run.
+  def read_scope?(scope)
+    scope.equal?(ApiScope::ANY_READ) || scope.to_s.start_with?("read:")
   end
 
   # Tools whose arguments or undo snapshot hold a note's body or an event's text.

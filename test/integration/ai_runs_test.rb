@@ -48,6 +48,21 @@ class AiRunsTest < ActionDispatch::IntegrationTest
     assert_not @account.tasks.exists?(title: "Book flights")
   end
 
+  test "publishing a note is proposed, not run" do
+    @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
+    page = as_account(@account) { @account.pages.create!(title: "Private plans", body: "secret") }
+    stub_request(:post, OPENAI).to_return(
+      openai(tool_calls: [ call("c1", "notes_publish", { id: page.id, confirm: true }) ]),
+      openai(content: "Done.")
+    )
+
+    post api_v1_ai_runs_path, headers: @headers, params: { prompt: "summarise my notes" }, as: :json
+    perform_enqueued_jobs
+    get api_v1_ai_run_path(json["id"]), headers: @headers
+    assert_equal [ [ "proposed", "Publish “Private plans” on the web" ] ], json["actions"].map { [ _1["status"], _1["summary"] ] }
+    assert_nil page.reload.publication
+  end
+
   test "a user's web search API is offered as a tool that runs without asking" do
     @user.ai_providers.create!(name: "Local", kind: "openai", base_url: "https://llm.example.com/v1", model: "llama3", selected: true)
     @user.create_web_search_provider!(kind: "brave", api_key: "brave-key", base_url: "https://search.example.com/res/v1")

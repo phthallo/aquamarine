@@ -22,6 +22,8 @@ module Ai::Summary
     when "events_update" then "Change event #{event(account, args[:id])}: #{fields(args)}"
     when "events_delete" then "Delete event #{event(account, args[:id])}"
     when "routines_start" then "Start routine #{quoted(account.routines.find_by(id: args[:id])&.name)}"
+    when "notes_publish" then "Publish #{page(account, args[:id])} on the web"
+    when "notes_unpublish" then "Take #{page(account, args[:id])} off the web"
     else tool.name.tr("_", " ").capitalize
     end.first(300)
   end
