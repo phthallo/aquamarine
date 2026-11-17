@@ -1,4 +1,5 @@
 import { ApiError } from "./api";
+import type { AnswerStore } from "./ai_answers";
 import { contextText, MASK, noteStructure, type Block } from "./suggestions";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
@@ -91,6 +92,9 @@ export interface AiShown {
   // From an answer to the paragraph's earlier text, kept until the new
   // text is answered.
   carried?: boolean;
+  // Kept on the device for a paragraph the note opened with; what was done
+  // with it then is not known, so it is never applied without asking.
+  reopened?: boolean;
 }
 
 // A match the editor already shows, in editor offsets, sent so the server
@@ -112,6 +116,8 @@ export interface AiDeps {
   changed: () => void;
   // The note's title, tags and what it looks like, sent with the paragraphs.
   note?: () => AiSuggestionRequest["note"] | null;
+  // Answers kept on the device; null where they may not be kept.
+  answers?: () => AnswerStore | null;
   now?: () => number;
 }
 
@@ -154,6 +160,7 @@ export class AiSuggester {
     if (!this.baseline) {
       this.baseline = new Set(this.sendable(frame.blocks).map((s) => s.hash));
       this.count = frame.blocks.length;
+      this.restore();
       return;
     }
     const grew = frame.blocks.length > this.count;
@@ -179,6 +186,21 @@ export class AiSuggester {
     this.pausedUntil = 0;
   }
 
+  // Shows the answers kept for the paragraphs the note opened with.
+  restore() {
+    if (this.baseline) void this.kept([...this.baseline]).then((n) => { if (n) this.deps.changed(); });
+  }
+
+  // Fills the cache from the answers kept on the device; how many were found.
+  private async kept(hashes: string[]): Promise<number> {
+    const store = this.deps.answers?.();
+    const missing = hashes.filter((h) => !this.cache.has(h));
+    if (!store || !missing.length) return 0;
+    const found = await store.get(missing);
+    for (const [h, items] of found) this.cache.set(h, items);
+    return found.size;
+  }
+
   private caretBlock() {
     const caret = this.caret;
     return caret == null ? null : this.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
@@ -199,8 +221,14 @@ export class AiSuggester {
     const baseline = this.baseline ?? new Set<string>();
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
-    const wanted = this.sendable(blocks)
-      .filter((s) => asked(s) && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
+    const unanswered = () => this.sendable(blocks).filter((s) => asked(s) && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash));
+    if (this.deps.answers?.()) {
+      const first = unanswered();
+      for (const s of first) this.inflight.add(s.hash);
+      const restored = await this.kept(first.map((s) => s.hash)).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
+      if (restored) this.deps.changed();
+    }
+    const wanted = unanswered()
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
@@ -235,17 +263,21 @@ export class AiSuggester {
       this.deps.changed();
       return;
     }
-    let found = 0;
-    wanted.forEach(({ hash }, i) => {
+    let shown = 0;
+    // A group names the same thing only within one answer, and kept answers
+    // from earlier sessions sit beside this one.
+    const tag = `${this.now().toString(36)}.${sent}`;
+    const answered: [string, AiSuggestion[]][] = wanted.map(({ hash }, i) => {
       this.inflight.delete(hash);
-      // A group names the same thing only within one answer.
-      const mine = (answer.suggestions ?? []).filter((s) => s.paragraph_id === String(i)).map((s) => (s.group ? { ...s, group: `${sent}:${s.group}` } : s));
-      found += mine.length;
+      const mine = (answer.suggestions ?? []).filter((s) => s.paragraph_id === String(i)).map((s) => (s.group ? { ...s, group: `${tag}:${s.group}` } : s));
+      shown += mine.length;
       this.cache.set(hash, mine);
+      return [hash, mine];
     });
+    this.deps.answers?.()?.put(answered);
     while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
     if (answer.note_kind !== undefined) this.noteKind = answer.note_kind?.trim().slice(0, 60) || null;
-    this.state = found ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
+    this.state = shown ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
     this.deps.changed();
   }
 
@@ -267,7 +299,7 @@ export class AiSuggester {
         const base = `ai|${s.kind}|${text.toLowerCase()}`;
         const n = seen.get(base) ?? 0;
         seen.set(base, n + 1);
-        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}) });
+        out.push({ from: block.from + s.span[0], to: block.from + s.span[1], text, key: `${base}|${n}`, block, suggestion: s, ...(carriedOver ? { carried: true } : {}), ...(this.baseline?.has(hash) ? { reopened: true } : {}) });
       }
     });
     return out;

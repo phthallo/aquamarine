@@ -17,6 +17,7 @@ import { todoLines } from "../todo_lines";
 import { derivedFields } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
+import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
@@ -52,6 +53,8 @@ export interface SuggestSource {
   dismissed: () => Set<string>;
   open: (ref: SuggestionRef) => void;
   request: (body: AiSuggestionRequest) => Promise<AiSuggestionAnswer>;
+  // The model's answers kept on the device; null in an encrypted workspace.
+  answers: () => AnswerStore | null;
   // Opens the full task or event sheet prefilled; blanks stay empty.
   // `refs` are linked records besides the note.
   more: (kind: CardKind, fields: Fields, refs: string[], onCreated: (made: Made) => void) => void;
@@ -196,6 +199,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     setAutonomy(autonomyIn(store, page.pageId()));
     void Promise.all([suggestionsOn(store), aiSuggestionsOn(store), notesSealed(store)]).then(([local, model, isSealed]) => {
       if (current !== asked) return;
+      if (isSealed) forgetAnswers(store.accountId ?? "");
       setEnabled(local);
       setAi(model);
       setSealed(isSealed);
@@ -280,6 +284,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       else if (ref.kind === "tag") nav.go(`tag/${encodeURIComponent(ref.name)}`);
     },
     request: (body) => store.api.aiSuggestions(body),
+    answers: () => (ai().on && !ai().sealed ? answerStore(store.accountId ?? "") : null),
     // The day and time were read on the device, so the title, which may be
     // from an encrypted note, is not sent to be parsed.
     async more(kind, f, refs, onCreated) {
@@ -565,6 +570,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     pageId: () => source()?.pageId() ?? null,
     anchor: () => source()?.anchor() ?? null,
     note: () => source()?.hint() ?? null,
+    answers: () => source()?.answers() ?? null,
     // Titles of an encrypted workspace's records stay on the device; there
     // "same as" is the device's guess alone.
     candidates: (blocks) => {
@@ -705,6 +711,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(() => source()?.dismissed().size, () => edit.refresh(), { defer: true }));
+  // The settings load after the first frame; kept answers wait for them.
+  createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
 
   function moment(from: number, to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
@@ -851,7 +859,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // they are now.
       // A device to-do leaves lines from when the note opened alone, as a day does.
       const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
-      if (d === "auto" && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      if (d === "auto" && !item.reopened && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);

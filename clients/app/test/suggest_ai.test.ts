@@ -4,6 +4,7 @@ import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/
 import { updateProposal } from "../src/screens/suggest_records";
 import { AiSuggester, PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
+import { answerStore, type AnswerStore } from "../src/ai_answers";
 import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
 import type { Block } from "../src/suggestions";
 
@@ -122,6 +123,32 @@ describe("AiSuggester", () => {
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(request.mock.calls[0][0].paragraphs.map((p) => p.text)).toEqual([typed.text]);
     await vi.waitFor(() => expect(ai.items([old, typed]).map((i) => i.text)).toEqual(["Call"]));
+  });
+
+  it("shows a reopened note's answers from the device without asking again, and keeps none where it may not", async () => {
+    const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [answer({})] }));
+    const open = (answers: () => AnswerStore | null) => new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, answers });
+    const typed = block("Call Ada tomorrow about the plan.");
+    const first = open(() => answerStore("a1"));
+    first.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    first.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(first.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    const again = open(() => answerStore("a1"));
+    again.observe({ blocks: [typed], caret: null, changed: false }, [], false);
+    await vi.waitFor(() => expect(again.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    // Typed again in another note: answered from the device too.
+    const elsewhere = open(() => answerStore("a1"));
+    elsewhere.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    elsewhere.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(elsewhere.items([typed]).map((i) => i.text)).toEqual(["Call"]));
+    expect(request).toHaveBeenCalledTimes(1);
+
+    const other = block("Email Bob the slides on Friday.");
+    const sealed = open(() => null);
+    sealed.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    sealed.observe({ blocks: [other], caret: other.text.length, changed: true }, [], false);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    expect((await answerStore("a1").get([...new Set(request.mock.calls[1][0].paragraphs.map((p) => p.hash))])).size).toBe(0);
   });
 
   it("waits out a pause only while no match is being typed", async () => {

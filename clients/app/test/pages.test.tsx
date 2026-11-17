@@ -554,7 +554,7 @@ describe("page", () => {
       return l!;
     });
     expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call Sam about the lease"]);
-    return { server, screen, line, asked };
+    return { server, screen, line, asked, store };
   }
 
   it("adds a task on Auto once, and an edited sentence offers to update it instead of adding a second", async () => {
@@ -573,14 +573,27 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
-  it("links the words to a task added on Auto, and Undo removes the task and puts the words back", async () => {
-    const { server, screen, line } = await autoTask();
+  it("links the words to a task added on Auto, and Undo removes the task and puts the words back, for good", async () => {
+    const { server, screen, line, store, asked } = await autoTask();
     const task = server.state.tasks[0] as { id: string };
     await vi.waitFor(() => expect(source(screen.el).state.doc.toString()).toBe(`[Call Sam about the lease](aquamarine:aquamarine/task-${task.id}).\n`));
     q<HTMLButtonElement>(line, ".suggest-line-action").click();
     await vi.waitFor(() => expect(server.state.tasks).toHaveLength(0));
     expect(source(screen.el).state.doc.toString()).toBe("Call Sam about the lease.\n");
     screen.dispose!();
+    // Opened again: the kept answer is offered, not added a second time.
+    await vi.waitFor(() => expect(server.state.pages.find((p: { id: string }) => p.id === "p1").body).toBe("Call Sam about the lease.\n"));
+    const sent = asked.length;
+    const again = pageScreen(store, nav, "p1");
+    document.body.append(again.el);
+    await wait(20);
+    await cycleMode(again);
+    await cycleMode(again);
+    await vi.waitFor(() => expect(again.el.querySelector(".source-host .suggest-plan")?.textContent).toBe("task · add due date"));
+    await wait(100);
+    expect(server.state.tasks).toHaveLength(0);
+    expect(asked).toHaveLength(sent);
+    again.dispose!();
     localStorage.clear();
   });
 
