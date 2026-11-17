@@ -14,6 +14,9 @@ export const MAX_PARAGRAPHS = 8;
 export const MAX_CHARS = 2000;
 // A pause this long is a settle point when no match is still being typed.
 export const PAUSE_MS = 4000;
+// After a finished sentence a shorter pause will do, but typing on into the
+// next sentence still waits.
+export const SENTENCE_PAUSE_MS = 1500;
 // A paragraph is checked for mistakes once the caret leaves it, or after
 // this long without typing, so half-written sentences are not checked.
 export const CHECK_PAUSE_MS = 10_000;
@@ -67,7 +70,9 @@ function sendable(blocks: Block[], anchor: string | null): Sent[] {
   const places = noteStructure(blocks);
   return blocks.map((block, i) => {
     const context = places[i].chain.length ? contextText(blocks, places[i]) : "";
-    const hash = context || anchor ? paragraphHash(`${anchor ?? ""}\n${context}\n${block.text}`) : paragraphHash(block.text);
+    // Trailing spaces change nothing a model reads, so they keep the answer.
+    const text = block.text.trimEnd();
+    const hash = context || anchor ? paragraphHash(`${anchor ?? ""}\n${context}\n${text}`) : paragraphHash(text);
     return { block, context, hash, leadIn: places[i].leadIn };
   });
 }
@@ -190,8 +195,12 @@ export class AiSuggester {
     if (this.state?.status === "nothing") this.state = null;
     clearTimeout(this.timer);
     const before = block && this.caret != null ? block.text.slice(0, this.caret - block.from) : "";
-    if (grew || SENTENCE_DONE.test(before)) { void this.send(); return; }
-    this.timer = setTimeout(() => { if (!this.pending) void this.send(); }, PAUSE_MS);
+    // A new paragraph answers the last one at once. A finished sentence
+    // only shortens the wait, so a paragraph of several sentences is not
+    // sent once per sentence.
+    if (grew) { void this.send(); return; }
+    const wait = SENTENCE_DONE.test(before) ? SENTENCE_PAUSE_MS : PAUSE_MS;
+    this.timer = setTimeout(() => { if (!this.pending) void this.send(); }, wait);
   }
 
   dispose() { clearTimeout(this.timer); clearTimeout(this.checkTimer); }

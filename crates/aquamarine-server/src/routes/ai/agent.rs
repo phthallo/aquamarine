@@ -21,6 +21,32 @@ use crate::{ApiError, jobs, time};
 
 pub(super) const MAX_TURNS: usize = 10;
 pub(super) const SELECTION_LIMIT: usize = 20_000;
+/// A light run: a question about a quote in a note.
+const LIGHT_TURNS: usize = 3;
+/// The characters of the open page a light run reads on each side of the quote.
+const LIGHT_AROUND: usize = 2_000;
+
+fn light(context: &Map<String, Value>) -> bool {
+    context.get("light").and_then(params::boolean) == Some(true)
+}
+
+/// The part of `body` a light run reads: the quote with `LIGHT_AROUND`
+/// characters each side, or the start when the quote is not found.
+fn around(body: &str, quote: &str) -> String {
+    let chars: Vec<char> = body.chars().collect();
+    let at = (!quote.is_empty())
+        .then(|| body.find(quote))
+        .flatten()
+        .map(|byte| body[..byte].chars().count());
+    let (from, to) = match at {
+        Some(at) => (
+            at.saturating_sub(LIGHT_AROUND),
+            (at + quote.chars().count() + LIGHT_AROUND).min(chars.len()),
+        ),
+        None => (0, (2 * LIGHT_AROUND).min(chars.len())),
+    };
+    chars[from..to].iter().collect()
+}
 const CONTEXT_RECORDS: usize = 20;
 const MAX_TOKENS: i64 = 16_000;
 const MEMORY_LIMIT: usize = 2_000;
@@ -241,8 +267,12 @@ async fn drive(
         name: user_name.clone(),
         preferences: account.preferences.clone(),
     };
+    let light = light(&run.context);
     let mut tools = Toolbox::load(&mut conn, author, run.account_id).await?;
     tools.carry(&carried_tools(&mut conn, run).await?);
+    if light {
+        tools.read_only();
+    }
     *loaded = tools.loaded().to_vec();
     *transcript = opening(&mut conn, &ws, run, &provider).await?;
     let instructions = super::settings::instructions(&mut conn, run.user_id).await?;
@@ -254,7 +284,7 @@ async fn drive(
     // A model often writes its reply beside its last lists and buttons, then
     // ends with an empty turn.
     let mut said = String::new();
-    for _ in 0..MAX_TURNS {
+    for _ in 0..if light { LIGHT_TURNS } else { MAX_TURNS } {
         let definitions = tools.definitions();
         let turn = turn(&provider, &system, transcript, &definitions).await?;
         transcript.push(turn.message.clone());
@@ -315,8 +345,9 @@ async fn drive(
         }
         transcript.extend(tool_result_messages(provider.kind(), &results));
     }
+    let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
     Ok((
-        format!("I stopped after {MAX_TURNS} steps without finishing. Try a narrower request."),
+        format!("I stopped after {steps} steps without finishing. Try a narrower request."),
         None,
     ))
 }
@@ -345,7 +376,8 @@ async fn turn(
 
 /// The request for one turn. Anthropic caches the prefix up to each
 /// `cache_control` mark, so the tools and the system prompt carry one and
-/// nothing in them changes from turn to turn.
+/// nothing in them changes from turn to turn. The last message carries one
+/// too, so the next turn reads the transcript so far from the cache.
 fn request_body(
     kind: &str,
     model: &str,
@@ -359,7 +391,7 @@ fn request_body(
             "model": model,
             "max_tokens": MAX_TOKENS,
             "system": [{ "type": "text", "text": system, "cache_control": cached }],
-            "messages": transcript,
+            "messages": marked(transcript, &cached),
         });
         if !tools.is_empty() {
             let mut tools = tools.to_vec();
@@ -389,6 +421,29 @@ fn request_body(
         }
         body
     }
+}
+
+/// The transcript with a cache mark on the last block of its last message.
+fn marked(transcript: &[Value], mark: &Value) -> Vec<Value> {
+    let mut messages = transcript.to_vec();
+    if let Some(Value::Object(last)) = messages.last_mut() {
+        match last.get_mut("content") {
+            Some(Value::String(text)) => {
+                let text = std::mem::take(text);
+                last.insert(
+                    "content".into(),
+                    json!([{ "type": "text", "text": text, "cache_control": mark }]),
+                );
+            }
+            Some(Value::Array(blocks)) => {
+                if let Some(Value::Object(block)) = blocks.last_mut() {
+                    block.insert("cache_control".into(), mark.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    messages
 }
 
 /// `Ai::AnthropicClient#turn`, from the parsed message.
@@ -894,7 +949,7 @@ async fn user_text(conn: &mut PgConnection, ws: &Ws, run: &Run) -> Result<String
     if !records.is_empty() {
         parts.push(format!(
             "<context>\n{}\n</context>",
-            serde_json::to_string_pretty(&Value::Object(records)).unwrap_or_default()
+            super::workspace::compact(&Value::Object(records))
         ));
     }
     Ok(parts.join("\n\n"))
@@ -940,12 +995,13 @@ async fn context_records(
                 .await?
                 .pop()
         {
-            page["body"] = json!(
-                body.unwrap_or_default()
-                    .chars()
-                    .take(SELECTION_LIMIT)
-                    .collect::<String>()
-            );
+            let body = body.unwrap_or_default();
+            page["body"] = if light(context) {
+                let quote = context.get("selection").map(params::to_s).unwrap_or_default();
+                json!(around(&body, &quote))
+            } else {
+                json!(body.chars().take(SELECTION_LIMIT).collect::<String>())
+            };
             records.insert("open_page".into(), page);
         }
     }
@@ -1056,11 +1112,21 @@ mod tests {
     }
 
     #[test]
-    fn anthropic_requests_mark_the_tools_and_system_prompt_for_caching() {
+    fn anthropic_requests_mark_the_tools_system_prompt_and_last_message_for_caching() {
         let tools = [
             json!({ "name": "notes_list", "input_schema": {} }),
             json!({ "name": "tasks_list", "input_schema": {} }),
         ];
+        let ephemeral = json!({ "type": "ephemeral" });
+        let results = json!({ "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "a", "content": "one" },
+            { "type": "tool_result", "tool_use_id": "b", "content": "two" },
+        ] });
+        let body = request_body("anthropic", "m", "fixed", &[user_message("Hi".into()), results.clone()], &tools);
+        assert_eq!(body["messages"][0], user_message("Hi".into()));
+        assert_eq!(body["messages"][1]["content"][0], results["content"][0]);
+        assert_eq!(body["messages"][1]["content"][1]["cache_control"], ephemeral);
+
         let transcript = [user_message(
             "Hi\n\nNow is Sunday 15 November 2026, 13:40.".into(),
         )];
@@ -1074,7 +1140,10 @@ mod tests {
             body["tools"][1]["cache_control"],
             json!({ "type": "ephemeral" })
         );
-        assert_eq!(body["messages"], json!(transcript));
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([{ "type": "text", "text": "Hi\n\nNow is Sunday 15 November 2026, 13:40.", "cache_control": ephemeral }])
+        );
 
         let openai = request_body("openai", "m", "fixed", &transcript, &tools);
         assert_eq!(
@@ -1082,6 +1151,17 @@ mod tests {
             json!({ "role": "system", "content": "fixed" })
         );
         assert!(!openai.to_string().contains("cache_control"));
+    }
+
+    #[test]
+    fn a_light_run_reads_the_page_around_the_quote() {
+        let body = format!("{}Café 1066 here{}", "é".repeat(3_000), "x".repeat(3_000));
+        let read = around(&body, "1066");
+        assert!(read.starts_with('é') && read.ends_with('x'));
+        assert!(read.contains("Café 1066 here"));
+        assert_eq!(read.chars().count(), 2 * LIGHT_AROUND + 4);
+        assert_eq!(around(&body, "not there").chars().count(), 2 * LIGHT_AROUND);
+        assert_eq!(around("short 1066", "1066"), "short 1066");
     }
 
     #[test]

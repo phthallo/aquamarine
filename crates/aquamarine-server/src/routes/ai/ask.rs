@@ -137,10 +137,12 @@ async fn pick(
     .bind(NOTE_LIMIT)
     .fetch_all(&mut *conn)
     .await?;
+    // Nothing matched: the latest few notes, fewer than a match sends, as
+    // they are a guess.
     if rows.is_empty() {
         rows = sqlx::query(&format!("{base} ORDER BY updated_at DESC LIMIT $2"))
             .bind(account)
-            .bind(NOTE_LIMIT)
+            .bind(NOTE_LIMIT / 2)
             .fetch_all(&mut *conn)
             .await?;
     }

@@ -459,9 +459,40 @@ pub(super) fn reply(result: Result<Value, ApiError>) -> Result<Reply, ApiError> 
     }
 }
 
-/// `answer`: the result as pretty JSON, and as an object.
+/// JSON for the model to read: compact, and without null fields, which
+/// every later turn would read again.
+pub(super) fn compact(data: &Value) -> String {
+    serde_json::to_string(&without_nulls(data)).unwrap_or_default()
+}
+
+/// What the agent's model reads of a reply: a JSON answer without its nulls.
+pub(super) fn for_model(reply: Reply) -> (String, bool) {
+    if reply.error {
+        return (reply.text, true);
+    }
+    match serde_json::from_str::<Value>(&reply.text) {
+        Ok(data) => (compact(&data), false),
+        Err(_) => (reply.text, false),
+    }
+}
+
+fn without_nulls(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.clone(), without_nulls(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(without_nulls).collect()),
+        other => other.clone(),
+    }
+}
+
+/// `answer`: the result as JSON text, and as an object. MCP clients expect
+/// the text to be the object as is, nulls included.
 fn answer(data: Value) -> Reply {
-    let text = serde_json::to_string_pretty(&data).unwrap_or_default();
+    let text = serde_json::to_string(&data).unwrap_or_default();
     let structured = if data.is_object() {
         data
     } else {
@@ -481,7 +512,7 @@ pub(super) fn failure(message: &str, details: Map<String, Value>) -> Reply {
     } else {
         format!(
             "{message}\n{}",
-            serde_json::to_string_pretty(&Value::Object(details)).unwrap_or_default()
+            serde_json::to_string(&Value::Object(details)).unwrap_or_default()
         )
     };
     Reply {
@@ -983,14 +1014,18 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_reads_answers_without_nulls() {
+        let reply = answer(json!([{ "id": "a", "due_on": null, "tags": [] }]));
+        assert!(reply.text.contains("null"));
+        assert_eq!(for_model(reply), (r#"[{"id":"a","tags":[]}]"#.to_string(), false));
+    }
+
+    #[test]
     fn a_failure_lists_its_details_under_the_message() {
         let mut details = Map::new();
         details.insert("publications".into(), json!(["a"]));
         let reply = failure("published", details);
-        assert_eq!(
-            reply.text,
-            "published\n{\n  \"publications\": [\n    \"a\"\n  ]\n}"
-        );
+        assert_eq!(reply.text, "published\n{\"publications\":[\"a\"]}");
         assert!(reply.error);
     }
 }

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { decide, linkWins } from "../src/suggest_policy";
 import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { updateProposal } from "../src/screens/suggest_records";
-import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS } from "../src/ai_suggest";
+import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS, SENTENCE_PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
 import { answerStore, type AnswerStore } from "../src/ai_answers";
 import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
@@ -114,15 +114,31 @@ describe("AiSuggester", () => {
     return { ai, request };
   }
 
-  it("sends only paragraphs changed since the note opened, once a sentence ends", async () => {
+  it("sends only paragraphs changed since the note opened, once a short pause follows a sentence", async () => {
+    vi.useFakeTimers();
     const { ai, request } = setup(async () => ({ suggestions: [answer({})] }));
     const old = block("An old paragraph that is long enough.");
-    ai.observe({ blocks: [old], caret: null, changed: false }, [], false);
-    const typed = block("Call Ada tomorrow about the plan.", old.text.length + 1);
-    ai.observe({ blocks: [old, typed], caret: typed.from + typed.text.length, changed: true }, [], false);
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    ai.observe({ blocks: [old, block("", old.text.length + 1)], caret: null, changed: false }, [], false);
+    const at = (text: string) => {
+      const typed = block(text, old.text.length + 1);
+      ai.observe({ blocks: [old, typed], caret: typed.from + typed.text.length, changed: true }, [], false);
+      return typed;
+    };
+    // Typing on into the next sentence sends nothing for the first.
+    at("Call Ada tomorrow about the plan.");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS / 2);
+    at("Call Ada tomorrow about the plan. Then");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS + 10);
+    expect(request).not.toHaveBeenCalled();
+    const typed = at("Call Ada tomorrow about the plan. Then email Bob.");
+    await vi.advanceTimersByTimeAsync(SENTENCE_PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0][0].paragraphs.map((p) => p.text)).toEqual([typed.text]);
-    await vi.waitFor(() => expect(ai.items([old, typed]).map((i) => i.text)).toEqual(["Call"]));
+    expect(ai.items([old, typed]).map((i) => i.text)).toEqual(["Call"]);
+    // A space after the full stop is the same paragraph.
+    at(`${typed.text} `);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS + 10);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it("shows a reopened note's answers from the device without asking again, and keeps none where it may not", async () => {
@@ -130,7 +146,7 @@ describe("AiSuggester", () => {
     const open = (answers: () => AnswerStore | null) => new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, answers });
     const typed = block("Call Ada tomorrow about the plan.");
     const first = open(() => answerStore("a1"));
-    first.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    first.observe({ blocks: [], caret: null, changed: false }, [], false);
     first.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(first.items([typed]).map((i) => i.text)).toEqual(["Call"]));
     const again = open(() => answerStore("a1"));
@@ -138,14 +154,14 @@ describe("AiSuggester", () => {
     await vi.waitFor(() => expect(again.items([typed]).map((i) => i.text)).toEqual(["Call"]));
     // Typed again in another note: answered from the device too.
     const elsewhere = open(() => answerStore("a1"));
-    elsewhere.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    elsewhere.observe({ blocks: [], caret: null, changed: false }, [], false);
     elsewhere.observe({ blocks: [typed], caret: typed.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(elsewhere.items([typed]).map((i) => i.text)).toEqual(["Call"]));
     expect(request).toHaveBeenCalledTimes(1);
 
     const other = block("Email Bob the slides on Friday.");
     const sealed = open(() => null);
-    sealed.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    sealed.observe({ blocks: [], caret: null, changed: false }, [], false);
     sealed.observe({ blocks: [other], caret: other.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
     expect((await answerStore("a1").get([...new Set(request.mock.calls[1][0].paragraphs.map((p) => p.hash))])).size).toBe(0);
@@ -203,7 +219,7 @@ describe("AiSuggester", () => {
   ])("after %i the status is %s", async (status, shown) => {
     const { ai } = setup(() => Promise.reject(new ApiError(status, "no")));
     const b = block("Call Ada tomorrow about the plan.");
-    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
     ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(ai.status([b])?.status ?? null).toBe(shown));
   });
@@ -234,7 +250,7 @@ describe("AiSuggester", () => {
   it("sends candidates and keeps one answer's groups apart from the next", async () => {
     const candidates: AiCandidate[] = [{ id: "e1", kind: "event", title: "Weekly review", start: "2026-11-09T10:00" }];
     const { ai, request } = setup(async () => ({ suggestions: [answer({ group: "g1" })] }), candidates);
-    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [], caret: null, changed: false }, [], false);
     const one = block("Call about the weekly review.");
     ai.observe({ blocks: [one], caret: one.text.length, changed: true }, [], false);
     await vi.waitFor(() => expect(ai.items([one])).toHaveLength(1));

@@ -81,7 +81,7 @@ export async function askAbout(store: Store, pageId: string, quote: string, ques
   e.set((now) => [...now, { id, page_id: page, data, created_at: new Date().toISOString() }]);
   try {
     await store.api.saveAiComment(page, id, data, false);
-    const run = await store.api.aiRun(question, { selection: quote, page_id: page });
+    const run = await store.api.aiRun(question, { selection: quote, page_id: page, light: true });
     data = { ...data, run_id: run.id };
     patch(store, page, id, data);
     await store.api.saveAiComment(page, id, data, true);

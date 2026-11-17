@@ -39,7 +39,9 @@ pub fn router() -> Router<AppState> {
 const MAX_PER_CONVERSATION: i64 = 30;
 const PROMPT_LIMIT: usize = 8_000;
 const STALE_AFTER_MINUTES: i64 = 15;
-const CONTEXT_SCALARS: &[&str] = &["selection", "page_id", "screen", "extension_id"];
+// `light`: a question about a quote in a note, answered with read-only
+// tools, the page around the quote and a few steps.
+const CONTEXT_SCALARS: &[&str] = &["selection", "page_id", "screen", "extension_id", "light"];
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
 const COLUMNS: &str =

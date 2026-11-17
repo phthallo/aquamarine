@@ -251,6 +251,8 @@ pub(super) struct Toolbox {
     loaded: Vec<String>,
     search: Option<web_search::Stored>,
     author: Author,
+    /// Without ask_user and the display blocks, for an answer shown as text.
+    bare: bool,
 }
 
 impl Toolbox {
@@ -351,6 +353,7 @@ impl Toolbox {
             loaded: Vec::new(),
             search,
             author,
+            bare: false,
         })
     }
 
@@ -359,8 +362,11 @@ impl Toolbox {
     /// connected, `find_tools` and the tools it loaded.
     pub(super) fn definitions(&self) -> Vec<Value> {
         let definition = |t: &Tool| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema });
-        let mut out = vec![ask_definition()];
-        out.extend(blocks::definitions());
+        let mut out = Vec::new();
+        if !self.bare {
+            out.push(ask_definition());
+            out.extend(blocks::definitions());
+        }
         out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
             out.push(find_definition());
@@ -373,6 +379,16 @@ impl Toolbox {
         self.loaded
             .iter()
             .filter_map(|name| self.remote.iter().find(|t| &t.name == name))
+    }
+
+    /// Keeps only the workspace's own tools that change nothing, for an
+    /// answer shown as text.
+    pub(super) fn read_only(&mut self) {
+        self.bare = true;
+        self.tools
+            .retain(|t| !t.write && t.server.is_none() && t.extension.is_none());
+        self.remote.clear();
+        self.loaded.clear();
     }
 
     /// A tool the model was offered.
@@ -501,12 +517,12 @@ impl Toolbox {
                 full_session: true,
             };
             let reply = workspace::publication(&self.author.pool, &by, &tool.name, &args).await?;
-            (reply.text, reply.error)
+            workspace::for_model(reply)
         } else {
             // Reads only: whatever a read logs is dropped.
             let mut writes = Writes::new(ws.account_id);
             let reply = workspace::run(conn, ws, &mut writes, &tool.name, &args).await?;
-            (reply.text, reply.error)
+            workspace::for_model(reply)
         };
         Ok((text.chars().take(RESULT_LIMIT).collect(), error))
     }

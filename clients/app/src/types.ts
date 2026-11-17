@@ -679,6 +679,8 @@ export interface AiContext {
   page_id?: string;
   screen?: string;
   extension_id?: string;
+  // A question about a quote: read-only tools, the page around the quote.
+  light?: boolean;
   task_ids?: string[];
   event_ids?: string[];
   page_ids?: string[];

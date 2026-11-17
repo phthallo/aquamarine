@@ -185,6 +185,9 @@ struct Read {
     /// Whether `checks` was asked for; a paragraph read without it is
     /// checked later without reading its records again.
     checked: bool,
+    /// The labels' probability that it states facts, kept so a later check
+    /// does not label it again.
+    claim: Option<f64>,
 }
 
 /// Suggestions by paragraph with when each was last used, in memory and
@@ -572,8 +575,9 @@ async fn create(
     }
     if !unchecked.is_empty() {
         let asked: Vec<Paragraph> = unchecked.iter().map(|&i| paragraphs[i].clone()).collect();
+        let claims: Vec<Option<f64>> = unchecked.iter().map(|&i| found[i].as_ref().and_then(|r| r.claim)).collect();
         let (provider, about) = (provider.clone(), about.clone());
-        let checked = tokio::task::spawn_blocking(move || check_only(&provider, &asked, about.as_deref()))
+        let checked = tokio::task::spawn_blocking(move || check_only(&provider, &asked, &claims, about.as_deref()))
             .await
             .map_err(|_| internal("the mistake check panicked"))?;
         for (&i, found_checks) in unchecked.iter().zip(checked.into_iter().flatten()) {
@@ -807,9 +811,10 @@ fn classify_schema(choices: &[&str]) -> Value {
     })
 }
 
-fn extract_schema(candidates: &[Candidate]) -> Value {
-    let mut same_as: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
-    same_as.push(NEW);
+// The same schema for every request, so the provider compiles it once:
+// `same_as` is a plain string, and an id that is not a candidate is dropped
+// by `references::pick`.
+fn extract_schema() -> Value {
     let mut properties = Map::new();
     properties.insert("paragraph".into(), json!({ "type": "string" }));
     properties.insert("quote".into(), json!({ "type": "string" }));
@@ -825,7 +830,7 @@ fn extract_schema(candidates: &[Candidate]) -> Value {
     properties.insert("confidence".into(), json!({ "type": "number" }));
     properties.insert(
         "same_as".into(),
-        json!({ "type": "string", "enum": same_as }),
+        json!({ "type": "string" }),
     );
     properties.insert("same_as_p".into(), json!({ "type": "number" }));
     properties.insert("owner".into(), json!({ "type": "number" }));
@@ -904,10 +909,9 @@ fn suggest(
 ) -> Result<(Vec<Read>, Trace), String> {
     let texts = labelled(paragraphs);
     let texts = texts.as_slice();
-    // The cheap labels also say which paragraphs state facts, so only those
-    // are checked for mistakes.
-    let choices: &[&'static str] = if want_checks { &KINDS_AND_CLAIM } else { &KINDS };
-    let default = || ModelClassifier { provider }.classify(texts, choices);
+    // The default's labels also say which paragraphs state facts, so only
+    // those are checked for mistakes, now or later from the kept score.
+    let default = || ModelClassifier { provider }.classify(texts, &KINDS_AND_CLAIM);
     let mut trace = Trace {
         labelled_by: if decision.is_some() {
             "decision"
@@ -943,6 +947,9 @@ fn suggest(
         (read, checked)
     });
     let mut read = read?;
+    for (each, s) in read.iter_mut().zip(&scores) {
+        each.claim = s.iter().find(|s| s.choice == CLAIM).map(|s| s.p);
+    }
     if let Some(found) = checked.and_then(logged) {
         for (each, found) in read.iter_mut().zip(found) {
             each.checks = found;
@@ -954,9 +961,19 @@ fn suggest(
 
 /// The mistakes in paragraphs whose records were read earlier without a
 /// check; `None` when the check failed.
-fn check_only(provider: &Provider, paragraphs: &[Paragraph], about: Option<&str>) -> Option<Vec<Vec<Check>>> {
+fn check_only(
+    provider: &Provider,
+    paragraphs: &[Paragraph],
+    claims: &[Option<f64>],
+    about: Option<&str>,
+) -> Option<Vec<Vec<Check>>> {
     let texts = labelled(paragraphs);
-    logged(check_claims(provider, paragraphs, &texts, None, about))
+    // Labelled again only when a paragraph has no kept claim score.
+    let kept: Option<Vec<Vec<Score>>> = claims
+        .iter()
+        .map(|c| c.map(|p| vec![Score { choice: CLAIM, p }]))
+        .collect();
+    logged(check_claims(provider, paragraphs, &texts, kept.as_deref(), about))
 }
 
 fn logged(checked: Result<Vec<Vec<Check>>, String>) -> Option<Vec<Vec<Check>>> {
@@ -1077,7 +1094,7 @@ fn propose(
         EXTRACT_SYSTEM,
         prompt.trim_end().to_string(),
         "propose_records",
-        extract_schema(candidates),
+        extract_schema(),
         EXTRACT_TOKENS,
         false,
     )?;
@@ -1160,6 +1177,7 @@ fn propose(
             note_kind: note_kind.clone(),
             checks: Vec::new(),
             checked: false,
+            claim: None,
         })
         .collect();
     Ok(read)
@@ -1334,7 +1352,8 @@ pub(super) fn structured(
         let body = json!({
             "model": provider.model(),
             "max_tokens": max_tokens,
-            "system": system,
+            // Cached once it is long enough; the extract prompt is.
+            "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }],
             "messages": [{ "role": "user", "content": user }],
             "output_config": output,
         });
