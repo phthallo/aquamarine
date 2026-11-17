@@ -401,16 +401,18 @@ interface Group { head: string; icon?: Component<LucideProps>; notes?: string[];
 // `dock`: where the card stands in the margin beside its line, when the
 // pane has room for it.
 // `sheet`: shown along the bottom of a phone-sized window.
-interface Open { key: string; below: number; above: number; left: number; dock: { top: number; left: number } | null; sheet: boolean }
+interface Open { key: string; below: number; above: number; left: number; dock: { top: number; left: number; width: number } | null; sheet: boolean }
 
 // A margin row: the suggestion `key` beside its line, `top` from the top
 // of the page column.
 interface Row { key: string; from: number; to: number; label: string; kind: string; question: boolean; quiet: boolean; top: number }
-// Room right of the text column: rows with labels from ROWS_AT, the card
-// docked beside its line from DOCK_AT, and only dots below ROWS_AT.
+// Room right of the text column: rows with labels and the card docked
+// beside its line from ROWS_AT, only dots below it. A docked card fills
+// the margin up to DOCK_WIDTH, keeping DOCK_EDGE clear.
 const ROWS_AT = 180;
-const DOCK_AT = 296;
 const ROW_GAP = 24;
+const DOCK_EDGE = 16;
+const DOCK_WIDTH = 256;
 const ROW_HEIGHT = 28;
 const ROW_WIDTH = 220;
 const SHEET_BELOW = 640;
@@ -743,8 +745,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const sheet = window.innerWidth < SHEET_BELOW;
     const popover = { below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)), dock: null, sheet };
     const host = hostEl();
-    if (sheet || !host || geom().free < DOCK_AT) return popover;
-    return { ...popover, dock: { top: anchor.top - host.getBoundingClientRect().top, left: geom().left + ROW_GAP } };
+    if (sheet || !host || geom().free < ROWS_AT) return popover;
+    const width = Math.min(DOCK_WIDTH, geom().free - ROW_GAP - DOCK_EDGE);
+    return { ...popover, dock: { top: anchor.top - host.getBoundingClientRect().top, left: geom().left + ROW_GAP, width } };
   }
 
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
@@ -755,15 +758,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // The settings load after the first frame; kept answers wait for them.
   createEffect(on(() => !!source()?.answers(), (kept) => { if (kept) ai.restore(); }, { defer: true }));
   createEffect(on(anyOn, (on) => { if (!on) { tracker.reset(); setOpen(null); } }, { defer: true }));
-  // With suggestions on, the page column moves left to leave the margin
-  // room for docked cards (CSS `.doc[data-margin]`).
-  createEffect(() => {
-    const host = hostEl();
-    if (!host) return;
-    host.toggleAttribute("data-margin", anyOn());
-    measureSoon();
-    onCleanup(() => host.removeAttribute("data-margin"));
-  });
 
   function moment(from: number, to: number, block: Block, caret: number | null, caretBlock: Block | null): Moment {
     if (block !== caretBlock || caret == null || caret < to) return "settle";
@@ -1842,7 +1836,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let menuEl: HTMLDivElement | undefined;
   const panel = (o: Accessor<Open>) => (
     <div class="suggest-menu" data-dock={o().dock ? "" : undefined} data-sheet={o().sheet ? "" : undefined}
-      style={o().dock ? { top: `${o().dock!.top}px`, left: `${o().dock!.left}px` } : o().sheet ? {} : { top: `${o().below}px`, left: `${o().left}px` }}
+      style={o().dock ? { top: `${o().dock!.top}px`, left: `${o().dock!.left}px`, width: `${o().dock!.width}px` } : o().sheet ? {} : { top: `${o().below}px`, left: `${o().left}px` }}
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
       onFocusOut={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
       ref={(el) => { menuEl = el; place(el, o()); }}>

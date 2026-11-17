@@ -16,7 +16,7 @@ Where the plan label and the lines after a paragraph ("checking…", "Added auto
 
 They work the same in both places, in the rich and the source editor.
 
-While suggestions are on, the page moves left, and narrows down to 480 pixels when needed, so that 280 pixels stay free to the right of the text (keeping 132 pixels on the left for the plan labels in panes 1,000 pixels or wider). Each underline then has a row in that right margin, level with its line, and its menu or card opens there beside the line, joined to the underlined words by a dashed line. It stays open while the note scrolls. When the pane is too narrow for that, the menu or card opens under the underline and closes on scroll; in a window under 640 pixels it opens along the bottom.
+With at least 180 pixels free to the right of the text, each underline has a row in that margin, level with its line, and its menu or card opens there beside the line, joined to the underlined words by a dashed line. The card takes the margin's width, up to 256 pixels, and its buttons wrap onto more lines when it is narrow. It stays open while the note scrolls. With less room, the menu or card opens under the underline and closes on scroll; in a window under 640 pixels it opens along the bottom.
 
 ## The interaction, event by event
 
