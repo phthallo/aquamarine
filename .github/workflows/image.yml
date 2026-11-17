@@ -35,7 +35,7 @@ jobs:
 
       - name: Restore the client build
         id: dist
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: clients/app/dist
           key: client-dist-${{ hashFiles('clients/app/**', '!clients/app/src-tauri/**', '!clients/app/node_modules/**', '!clients/app/dist/**') }}
