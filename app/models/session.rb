@@ -21,6 +21,9 @@ class Session < ApplicationRecord
   has_one :web_app_token, class_name: "Session", foreign_key: :browser_session_id, inverse_of: :browser_session
   has_many :collection_keys, dependent: :delete_all
   has_secure_token length: 36
+  # Deterministic so a request's token still finds its row; a database dump
+  # alone does not give working tokens.
+  encrypts :token, deterministic: true
 
   self.filter_attributes += %i[token secret_digest encrypted_private_key]
 
