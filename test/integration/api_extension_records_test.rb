@@ -57,6 +57,18 @@ class ApiExtensionRecordsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "a token that reads encrypted notes cannot write a plain collection" do
+    reader = token(%w[read:notes], kind: "extension", extension_id: "recipes")
+    create_recipe(reader)
+    assert_response :created
+
+    ExtensionInstall.core_for(@account).update_columns(encrypted_collections: { "pages" => 1 })
+    create_recipe(reader)
+    assert_response :forbidden
+    create_recipe(token([], kind: "extension", extension_id: "recipes"))
+    assert_response :created
+  end
+
   test "an extension's files are ciphertext its own token reaches and no other extension's does" do
     own = token([], kind: "extension", extension_id: "people")
     id = SecureRandom.uuid

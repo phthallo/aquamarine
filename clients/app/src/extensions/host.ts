@@ -19,7 +19,7 @@ import { Api, ApiError, secureAddress } from "../api";
 import type { Store } from "../store";
 import type { LocalFs } from "../platform";
 import type { CalendarEvent, Page, Task } from "../types";
-import { keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
+import { CORE, keysFor, search, type CollectionKeys, type StoredRecord } from "../collection_keys";
 import type { View } from "../screens/widgets";
 import type { TileSize } from "../ui/responsive";
 import { referenceLabel } from "../references";
@@ -113,6 +113,9 @@ export interface HostOptions {
 type Handler = (this: any, ext: Running, args: unknown[]) => unknown;
 
 const METHOD_SCOPES: Record<string, string | null> = Object.fromEntries(spec.methods.map((m) => [m.name, m.scope]));
+// Methods that send text to a store the server keeps in the clear. Deletes
+// carry no text; records check their own collection on the server.
+const PLAIN_WRITES = new Set(spec.methods.filter((m) => ["write:tasks", "write:calendar", "write:routines"].includes(m.scope ?? "") && m.name !== "calendar.delete").map((m) => m.name));
 
 const str = (value: unknown, what: string) => {
   if (typeof value !== "string" || !value) throw new Error(`${what} must be a non-empty string`);
@@ -441,6 +444,19 @@ export class ExtensionHost extends EventTarget {
     if (this.store.read(this.key("ext_registered", id)) !== manifest.version) {
       this.registerData(manifest).catch((e) => { this.errors.set(id, `The server did not take its data: ${(e as Error).message}`); this.changed(); });
     }
+    if (manifest.scopes.includes("read:notes")) void this.warnPlainCollections(manifest);
+  }
+
+  // The server refuses its writes to a plain collection while notes are end
+  // to end encrypted, so it could not store decrypted note text in the clear.
+  private async warnPlainCollections(manifest: Manifest) {
+    const keys = keysFor(this.store);
+    try { await keys.ready(); } catch { return; }
+    if (!keys.encrypted(CORE, "pages")) return;
+    const plain = Object.keys(manifest.collections).filter((name) => !keys.encrypted(manifest.id, name));
+    if (!plain.length) return;
+    this.errors.set(manifest.id, `Notes are end-to-end encrypted, so it cannot save ${plain.join(", ")} until you encrypt them under Settings → Extensions.`);
+    this.changed();
   }
 
   // Tells the server the collections and tools the manifest declares, so
@@ -736,7 +752,18 @@ export class ExtensionHost extends EventTarget {
     if (typeof method !== "string" || !Object.hasOwn(METHOD_SCOPES, method)) throw new Error(`unknown method ${JSON.stringify(method)}`);
     const scope = METHOD_SCOPES[method];
     if (scope && !running.manifest.scopes.includes(scope)) throw new ScopeError(running.manifest.name, scope);
+    if (PLAIN_WRITES.has(method) && running.manifest.scopes.includes("read:notes")) await this.refusePlainCopy(method);
     return HANDLERS[method].call(this, running, args);
+  }
+
+  // Mirrors the server: while notes are end-to-end encrypted, an extension
+  // that reads them writes nothing the server keeps as plain text.
+  private async refusePlainCopy(method: string) {
+    const keys = keysFor(this.store);
+    await keys.ready();
+    if (!keys.encrypted(CORE, "pages")) return;
+    if (method.startsWith("calendar.") && keys.encrypted(CORE, "calendar_events")) return;
+    throw new Error(`notes are end-to-end encrypted, so an extension that reads them cannot use ${method}`);
   }
 
   private async fetchPage(ext: Running, id: string) {

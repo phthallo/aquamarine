@@ -12,6 +12,7 @@ class Api::V1::ExtensionRecordsController < Api::V1::BaseController
   include ExtensionDataAccess
   include SealedRows
   before_action :set_install, :require_collection_key
+  before_action :refuse_plain_copy, only: %i[create update]
 
   rescue_from ExtensionRecord::Locked do |e|
     render json: { error: e.message }, status: :forbidden
@@ -87,6 +88,11 @@ class Api::V1::ExtensionRecordsController < Api::V1::BaseController
     return unless Current.key_ring
     return if @install.encrypted?(params[:collection]) && Current.key_ring.holds?(@install.extension_id, params[:collection], @install.key_version(params[:collection]))
     render json: { error: "this token does not carry the key for #{@install.extension_id}'s #{params[:collection]}" }, status: :forbidden
+  end
+
+  def refuse_plain_copy
+    return if @install.encrypted?(params[:collection]) || !reads_decrypted_notes?
+    render json: { error: "notes are end-to-end encrypted, so #{@install.extension_id}'s #{params[:collection]} must be encrypted before this token writes to it" }, status: :forbidden
   end
 
   # A client without the key: it gets ciphertext and searches on its device.

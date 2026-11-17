@@ -334,10 +334,12 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
     assert json["locked"], "a write sealed under an older key is retried after reading the keys, not dropped"
 
-    _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes])
+    _, token = key_token([ [ Sealed::CORE, "pages" ] ], scopes: %w[read:notes write:notes write:calendar])
     get "/api/v1/pages/#{diary.id}", headers: bearer(token)
     assert_equal "Dinner with [[Diary]] #family", json["body"]
     assert_equal "Diary", json["title"]
+    post "/api/v1/calendar_events", params: { title: "Dinner", starts_at: Time.current.iso8601, ends_at: 1.hour.from_now.iso8601 }.to_json, headers: bearer(token)
+    assert_response :forbidden, "a token that reads sealed notes cannot write plain events"
     patch "/api/v1/pages/#{diary.id}", params: { title: "Logbook", body: "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)" }.to_json, headers: bearer(token)
     assert_equal "Breakfast with [[Anna]] and [@Ada](aquamarine:people/r1)", json["body"]
     assert_equal "Logbook", json["title"]
