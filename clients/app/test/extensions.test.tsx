@@ -814,7 +814,8 @@ describe("end-to-end encrypted note bodies", () => {
     const from = server.state.requests.length;
     await store.updatePage(id, { body: "Dinner with [@Bo](aquamarine:people/r9)" });
     await store.flush();
-    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("r9");
+    // The whole reference: a bare "r9" turns up in random ciphertext.
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("people/r9");
   });
 
   it("keeps a body it has no key for locked, and sends no plain text in its place", async () => {
