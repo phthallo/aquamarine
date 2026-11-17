@@ -39,10 +39,16 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
     assert_select "a", text: "Side project"
   end
 
-  test "the emailed link signs in too" do
+  test "the emailed link fills in the code and signs in only once the person submits it" do
     identity, = create_workspace("link@aquamarine.test")
     link = identity.magic_links.create!
-    get magic_link_code_session_path(link.code)
+    get magic_link_code_session_path(link.code, email: identity.email_address)
+    assert_response :success
+    assert_nil link.reload.used_at
+    assert_select "input[name=code][value=?]", link.code
+    assert_select "input[name=email][value=?]", identity.email_address
+
+    post session_magic_link_path, params: { code: link.code, email: identity.email_address }
     assert_redirected_to accounts_path
     assert link.reload.used_at
   end
@@ -53,8 +59,8 @@ class SignInFlowTest < ActionDispatch::IntegrationTest
     post session_magic_link_path, params: { code: "WRONG000" }
     assert_redirected_to new_session_magic_link_path
     assert_not_nil flash[:alert]
-    post session_magic_link_path, params: { code: link.code }
-    post session_magic_link_path, params: { code: link.code }
+    post session_magic_link_path, params: { code: link.code, email: identity.email_address }
+    post session_magic_link_path, params: { code: link.code, email: identity.email_address }
     assert_not_nil flash[:alert]
   end
 

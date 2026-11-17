@@ -19,7 +19,7 @@ class Api::V1::SessionsController < Api::V1::BaseController
   end
 
   def create
-    magic_link = MagicLink.authenticate(params[:code])
+    magic_link = MagicLink.authenticate(params[:code], params[:email_address])
     return render json: { error: "That code has expired. Request a new one." }, status: :unauthorized unless magic_link
 
     issue_device_token(magic_link.identity)

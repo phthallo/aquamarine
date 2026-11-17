@@ -31,7 +31,7 @@ describe("sign-in", () => {
   it("signs in with an email code and picks the only workspace", async () => {
     const { store } = make({}, { server: "https://s" });
     await store.requestCode("ada@example.com");
-    await store.redeemCode("123456");
+    await store.redeemCode("ada@example.com", "123456");
     expect(store.signedIn).toBe(true);
     expect(store.needsProfile).toBe(false);
     expect(store.accountId).toBe("a1");

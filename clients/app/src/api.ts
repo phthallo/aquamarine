@@ -124,7 +124,7 @@ export class Api {
   // Sign-in
   serverInfo() { return this.get("/server"); }
   requestCode(email: string) { return this.post("/session/code", { email_address: email }); }
-  redeemCode(code: string, deviceName: string) { return this.post<SignInResult>("/session", { code, device_name: deviceName }); }
+  redeemCode(email: string, code: string, deviceName: string) { return this.post<SignInResult>("/session", { email_address: email, code, device_name: deviceName }); }
   githubDeviceCode() { return this.post("/session/github/device"); }
   // `{status: pending | slow_down}` until approved, then the session.
   async githubToken(deviceCode: string, deviceName: string): Promise<SignInResult> {

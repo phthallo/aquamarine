@@ -7,14 +7,16 @@ class AuthModelsTest < ActiveSupport::TestCase
     assert_equal "max@aquamarine.test", @identity.email_address
   end
 
-  test "magic links are single use and expire" do
+  test "magic links work once, only for their own address, and expire" do
     link = @identity.magic_links.create!
     assert_equal 8, link.code.length
-    assert_equal link, MagicLink.authenticate(link.code.downcase)
-    assert_nil MagicLink.authenticate(link.code)
+    assert_nil MagicLink.authenticate(link.code, "someone.else@aquamarine.test")
+    assert_nil MagicLink.authenticate(link.code, nil)
+    assert_equal link, MagicLink.authenticate(link.code.downcase, " MAX@aquamarine.test ")
+    assert_nil MagicLink.authenticate(link.code, @identity.email_address)
     stale = @identity.magic_links.create!
     stale.update!(expires_at: 1.minute.ago)
-    assert_nil MagicLink.authenticate(stale.code)
+    assert_nil MagicLink.authenticate(stale.code, @identity.email_address)
   end
 
   test "sending a magic link enqueues the email" do

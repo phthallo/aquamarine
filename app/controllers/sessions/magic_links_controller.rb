@@ -9,19 +9,17 @@ class Sessions::MagicLinksController < ApplicationController
     @email = params[:email]
   end
 
-  # GET /session/magic_link/:code from the email, or POST with a typed code.
+  # GET /session/magic_link/:code from the email fills in the form instead of
+  # signing in, so a mail scanner opening the link does not use up the code
+  # and a link from someone else cannot sign this browser into their account.
   def show
-    authenticate(params[:code])
+    @email = params[:email]
+    @code = params[:code]
+    render :new
   end
 
   def create
-    authenticate(params[:code])
-  end
-
-  private
-
-  def authenticate(code)
-    if (magic_link = MagicLink.authenticate(code))
+    if (magic_link = MagicLink.authenticate(params[:code], params[:email]))
       start_new_session_for(magic_link.identity)
       redirect_to after_sign_in_path
     else

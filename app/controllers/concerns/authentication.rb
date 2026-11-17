@@ -86,6 +86,10 @@ module Authentication
   end
 
   def start_new_session_for(identity)
+    # A fresh Rails session, so nothing planted in it before sign-in carries over.
+    return_to = session[:return_to]
+    reset_session
+    session[:return_to] = return_to if return_to
     session_record = identity.sessions.create!(kind: "browser")
     cookies.signed.permanent[:session_token] = {
       value: session_record.token, httponly: true, same_site: :lax, secure: Rails.env.production?
