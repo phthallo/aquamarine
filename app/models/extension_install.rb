@@ -161,7 +161,7 @@ class ExtensionInstall < ApplicationRecord
 
     names = tool_names
     errors.add(:declaration, "declares a tool twice") if names.uniq.size != names.size
-    taken = McpWorkspace::TOOLS.keys + account.extension_installs.where.not(id: id).flat_map(&:tool_names)
+    taken = McpWorkspace::AGENT_TOOLS.keys + account.extension_installs.where.not(id: id).flat_map(&:tool_names)
     clash = names & taken
     errors.add(:declaration, "tool #{clash.first} is already taken in this workspace") if clash.any?
   end
