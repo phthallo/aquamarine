@@ -45,6 +45,7 @@ const Button = <T extends ValidComponent = "button">(
   return (
     <ButtonPrimitive.Root
       class={cn(buttonVariants({ variant: local.variant, size: local.size }), local.class)}
+      data-variant={local.variant ?? "default"}
       {...others}
     />
   )
