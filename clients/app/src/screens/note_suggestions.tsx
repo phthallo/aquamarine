@@ -306,7 +306,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
 }
 
 // `card`: the kind of record the action opens the card for.
-interface Action { label: string; run: () => void; card?: CardKind }
+interface Action { label: string; run: () => void; card?: CardKind; batch?: true }
 interface Group { head: string; notes?: string[]; actions: Action[] }
 interface Open { key: string; below: number; above: number; left: number }
 
@@ -1041,11 +1041,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setOpen({ key, below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)) });
     },
     onLine: (key) => void undo(key),
-    // The plan item of a task or event opens its card, with the day or
-    // time ready to fill when the item lacks one.
+    // The plan item of a task or event opens the grouped card of its
+    // lead-in, else its own card, with the day or time ready to fill when
+    // the item lacks one.
     onPlan(key, anchor) {
       const item = latest.plan?.items.find((i) => i.key === key);
       hooks.onPick(key, anchor);
+      const group = item?.kind ? actions().find((a) => a.batch) : undefined;
+      if (group) { group.run(); return; }
       const make = item?.kind ? actions().find((a) => a.card === item.kind) : undefined;
       if (!item || !make) return;
       make.run();
@@ -1226,7 +1229,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const linked = () => accepted("link");
       if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linkItem(() => linkTo(item.from, item.to, item.text, same.record), "link")) });
       const all = batchFor(item);
-      if (all) actions.push({ label: `${all.summary}…`, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
+      if (all) actions.push({ label: `${all.summary}…`, batch: true, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
       actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),

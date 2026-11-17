@@ -393,6 +393,24 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("opens the grouped card of a lead-in from an item's plan label", async () => {
+    const { screen } = await writeLeadInList("suggest");
+    await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(3));
+    const view = source(screen.el);
+    view.focus();
+    view.dispatch({ selection: { anchor: LEAD_IN_LIST.indexOf("- pay rent") + "- pay rent".length } });
+    const part = await vi.waitFor(() => {
+      const i = screen.el.querySelector<HTMLElement>(".source-host .suggest-plan [data-plan]");
+      expect(i).not.toBeNull();
+      return i!;
+    });
+    part.click();
+    const card = q<HTMLElement>(document.body, ".suggest-card");
+    expect([...card.querySelectorAll(".suggest-batch-title")].map((r) => r.textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    screen.dispose!();
+    localStorage.clear();
+  });
+
   it("opens a day's card from its plan label with the missing time ready to fill", async () => {
     const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await cycleMode(screen);

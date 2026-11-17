@@ -130,7 +130,7 @@ In the plan label the day of such a sentence reads "task · due Fri" rather than
 
 Under a line ending in ":" (or a heading) with several to-dos, such as "next week i need to:" and three list items, the kind's setting decides:
 - Auto: each item Auto would make on its own is made, due on the day the line names when the item names none. Instead of a line after each item, one line after the last of them reads "Added 3 tasks · Undo" ("Added 2 tasks and 1 event"), and its Undo removes them all and puts their words back. The grouped card is offered only for the items left over.
-- Suggest: nothing is made; each item's menu offers the grouped card ("Create 3 tasks for next week…").
+- Suggest: nothing is made; each item's menu offers the grouped card ("Create 3 tasks for next week…") above "Create task…", and clicking an item's task or event part in the plan label opens the grouped card.
 
 ## Changed after accepting
 
