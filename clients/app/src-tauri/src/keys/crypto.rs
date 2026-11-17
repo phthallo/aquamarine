@@ -14,6 +14,7 @@ use hmac::{Hmac, Mac};
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{DerSignature, Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
+use p256::elliptic_curve::Generate;
 use p256::{PublicKey, SecretKey};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};
@@ -129,7 +130,7 @@ pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Zeroizing<[u8; 32]> {
 // one one-time key, so an identity key's two halves share an
 // ephemeral_public_key. Answers the one-time public key and the values.
 pub fn wrap_parts(parts: &[(&[u8], &str)], recipient: &str) -> Result<(String, Vec<String>)> {
-    let ephemeral = SecretKey::random(&mut OsRng);
+    let ephemeral = SecretKey::generate();
     let ephemeral_public_key = public_key_of(&ephemeral);
     let shared = ecdh(&ephemeral, &public_key(recipient)?);
     let kek = hkdf(shared.as_ref(), &decode(&ephemeral_public_key)?, &format!("{WRAP_INFO}|{recipient}"));
@@ -201,7 +202,7 @@ pub fn verify(public: &str, signature: &str, message: &str) -> bool {
     let (Ok(public), Ok(bytes)) = (public_key(public), decode(signature)) else { return false };
     let Ok(signature) = Signature::from_der(&bytes) else { return false };
     // A signature from OpenSSL may carry a high s; both forms are valid.
-    let signature = signature.normalize_s().unwrap_or(signature);
+    let signature = signature.normalize_s();
     VerifyingKey::from(&public).verify(message.as_bytes(), &signature).is_ok()
 }
 
