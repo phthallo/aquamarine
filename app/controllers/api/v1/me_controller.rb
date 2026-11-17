@@ -8,6 +8,8 @@ class Api::V1::MeController < Api::V1::BaseController
     raw = params.fetch(:preferences, {})
     scalars = Account::Preferences::DEFAULTS.keys - Account::Preferences::LISTS - Account::Preferences::HASHES.keys
     prefs = raw.permit(*scalars, Account::Preferences::LISTS.index_with { [] }).to_h
+    # Custom CSS styles every member's app, so only an admin sets it.
+    prefs.except!("custom_css", "custom_css_in_extensions") unless membership&.manager?
     # Hash preferences are the workspace's own data with a client-defined
     # shape (nested arrays for the layout), so they pass through whole and
     # the model trims them.

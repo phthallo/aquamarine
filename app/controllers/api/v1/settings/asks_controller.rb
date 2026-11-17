@@ -1,4 +1,6 @@
 class Api::V1::Settings::AsksController < Api::V1::BaseController
+  before_action :require_manager, only: :update
+
   def show
     render json: payload
   end

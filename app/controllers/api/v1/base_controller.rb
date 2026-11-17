@@ -62,6 +62,20 @@ class Api::V1::BaseController < ActionController::API
     end
   end
 
+  def membership
+    Current.membership ||= Current.user.membership_in(account)
+  end
+
+  def require_manager
+    render json: { error: "Only workspace admins can do that." }, status: :forbidden unless membership&.manager?
+  end
+
+  # Signing in and other devices are for the person, not a token they gave
+  # an extension or an MCP client.
+  def require_full_session
+    render json: { error: "this needs a signed-in device, not a scoped token" }, status: :forbidden unless Current.session.nil? || Current.session.full?
+  end
+
   # Whether the token may read records of a family; a browser session may.
   def can_read?(family)
     Current.session.nil? || Current.session.allows?("read:#{family}")

@@ -6,6 +6,8 @@ class Api::V1::ExtensionsController < Api::V1::BaseController
     render json: account.extension_installs.order(:name).map { serialize(_1) }
   end
 
+  # Declared tools reach every member's AI runs and MCP clients.
+  before_action :require_manager, only: %i[update destroy]
   before_action :refuse_core, only: %i[update destroy]
 
   def update

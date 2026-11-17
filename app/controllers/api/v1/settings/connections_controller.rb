@@ -1,4 +1,5 @@
 class Api::V1::Settings::ConnectionsController < Api::V1::BaseController
+  before_action :require_manager, except: :index
   before_action :set_connection, only: %i[update sync destroy]
 
   def index

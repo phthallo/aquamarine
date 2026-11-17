@@ -26,7 +26,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   # Collection keys stay with the app's own sessions: a scoped token that
   # could re-key a collection could replace its records with ciphertext no
   # one can open.
-  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys].freeze
+  FULL_ONLY = %w[api/v1/ai/ api/v1/collection_keys api/v1/extension_encryptions api/v1/identity_keys api/v1/settings/passkeys].freeze
 
   test "a token with every scope is refused on the AI and collection key routes" do
     headers = scoped_headers(*ApiScope::ALL)
@@ -41,7 +41,7 @@ class ApiScopesTest < ActionDispatch::IntegrationTest
   test "a token with every scope is refused on no API route" do
     headers = scoped_headers(*ApiScope::ALL)
     api_routes.each do |verb, path, controller|
-      next if controller.start_with?(*FULL_ONLY)
+      next if controller.start_with?(*FULL_ONLY) || (controller == "api/v1/settings/devices" && verb != :post)
       process(verb, path, headers: headers)
       refused = response.status == 401 || (response.status == 403 && json["error"].match?(/scope|token/))
       assert_not refused, "#{verb.upcase} #{path} (#{controller}): #{response.body}"
