@@ -1610,6 +1610,10 @@ const LABELS: &str = r#"{"content":[{"type":"text","text":"{\"paragraphs\":[{\"i
 /// person, and a note below the confidence floor.
 const PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7},{\"paragraph\":\"1\",\"quote\":\"the lease\",\"kind\":\"note\",\"title\":\"Lease\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.2}]}"}],"stop_reason":"end_turn"}"#;
 
+/// `PROPOSALS` for a note the app described: the task's owner out of
+/// range, the person's left out, and a padded label over 60 characters.
+const NOTE_PROPOSALS: &str = r#"{"content":[{"type":"text","text":"{\"note_kind\":\"  Tabletop RPG session notes for the long-running Curse of Strahd campaign\",\"suggestions\":[{\"paragraph\":\"1\",\"quote\":\"Call Sam about the lease\",\"kind\":\"task\",\"title\":\"Call Sam about the lease\",\"due_on\":\"2026-12-01\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.8,\"owner\":1.7},{\"paragraph\":\"1\",\"quote\":\"Sam\",\"kind\":\"person\",\"title\":\"\",\"due_on\":\"\",\"scheduled_at\":\"\",\"starts_at\":\"\",\"ends_at\":\"\",\"name\":\"Sam\",\"url\":\"\",\"date_words\":\"\",\"blanks\":[],\"confidence\":0.7}]}"}],"stop_reason":"end_turn"}"#;
+
 /// Paragraphs go to the cheap model first and only the flagged one reaches
 /// the user's model. A guessed date becomes a blank, a low-confidence
 /// proposal is dropped, an unchanged paragraph is answered without a
@@ -1622,7 +1626,15 @@ fn suggestions(env: &Env) -> Outcome {
     let stop = Arc::new(AtomicBool::new(false));
     let listener = listen_with(3993, requests.clone(), stop.clone(), |request, _| {
         let haiku = request.body.contains(r#""model":"claude-haiku-5-5""#);
-        (200, if haiku { LABELS } else { PROPOSALS })
+        let described = request.body.contains("About this note: titled");
+        (
+            200,
+            match (haiku, described) {
+                (true, _) => LABELS,
+                (false, true) => NOTE_PROPOSALS,
+                (false, false) => PROPOSALS,
+            },
+        )
     })?;
     let result = (|| {
         let ws = enabled(env)?;
@@ -1650,6 +1662,7 @@ fn suggestions(env: &Env) -> Outcome {
         )?;
         first.status(200)?;
         first.same("/suggestions", json!([task, person]))?;
+        first.same("/note_kind", Value::Null)?;
         {
             let requests = requests.lock().unwrap();
             let [labels, proposals] = requests.as_slice() else {
@@ -1695,43 +1708,56 @@ fn suggestions(env: &Env) -> Outcome {
                 "the cached paragraphs reached the model: {count} requests"
             ));
         }
-        // The same text under other lines, in a dated note, is asked again,
-        // with the lines, the date and the user's date order in the prompt
-        // but never quoted.
+        // The same text under other lines, in a dated note the app
+        // describes, is asked again, with the lines, the date, the user's
+        // date order and the note's title, tags and kind in the prompt but
+        // never quoted. The model's label and owner come back in range.
         ws.patch("/me", json!({ "preferences": { "date_format": "mdy" } }))?
             .status(200)?;
-        let under = ws.post(
-            "/ai/suggestions",
-            json!({
-                "paragraphs": [{ "id": "p1", "text": "Call Sam about the lease", "context": "# Flat\nnext week i need to:" }],
-                "anchor_date": "2026-11-10",
-            }),
-        )?;
+        let described = json!({
+            "paragraphs": [{ "id": "p1", "text": "Call Sam about the lease", "context": "# Flat\nnext week i need to:" }],
+            "anchor_date": "2026-11-10",
+            "note": { "title": "Flat \"move\"\nplan", "tags": ["#home", " admin "], "kind": "a to-do list" },
+        });
+        let under = ws.post("/ai/suggestions", described.clone())?;
         under.status(200)?;
-        under.same("/suggestions", json!([task, person]))?;
-        let requests = requests.lock().unwrap();
-        let [_, _, labels, proposals] = requests.as_slice() else {
-            return Err(format!(
-                "a paragraph under new lines took {} requests in all",
-                requests.len()
-            ));
-        };
-        if !labels
-            .body
-            .contains("(under: # Flat / next week i need to:)")
-            || !proposals.body.contains(
-                "<context>\\n# Flat\\nnext week i need to:\\n</context>\\nCall Sam about the lease",
-            )
-            || !proposals
-                .body
-                .contains("The note is dated Tuesday 10 November 2026 (2026-11-10)")
-            || !proposals
-                .body
-                .contains("The user writes numeric dates as month/day")
+        let mut owned = task.clone();
+        owned["owner"] = json!(1.0);
+        let note_kind = json!("Tabletop RPG session notes for the long-running Curse of Str");
+        under.same("/suggestions", json!([owned, person]))?;
+        under.same("/note_kind", note_kind.clone())?;
         {
+            let requests = requests.lock().unwrap();
+            let [_, _, labels, proposals] = requests.as_slice() else {
+                return Err(format!(
+                    "a paragraph under new lines took {} requests in all",
+                    requests.len()
+                ));
+            };
+            let asked: Value = serde_json::from_str(&proposals.body).map_err(|e| e.to_string())?;
+            let asked = asked["messages"][0]["content"].as_str().unwrap_or("");
+            if !labels
+                .body
+                .contains("(under: # Flat / next week i need to:)")
+                || !asked.contains(
+                    "<context>\n# Flat\nnext week i need to:\n</context>\nCall Sam about the lease",
+                )
+                || !asked.contains("The note is dated Tuesday 10 November 2026 (2026-11-10)")
+                || !asked.contains("The user writes numeric dates as month/day")
+                || !asked.contains(
+                    "\nAbout this note: titled \"Flat \\\"move\\\"\\nplan\", tagged \"home\", \"admin\"; the app reads it as a to-do list.\n",
+                )
+            {
+                return Err(format!("context prompts: {} {asked}", labels.body));
+            }
+        }
+        // Answered from memory, the note keeps its label.
+        let again = ws.post("/ai/suggestions", described)?;
+        again.same("/note_kind", note_kind)?;
+        let count = requests.lock().unwrap().len();
+        if count != 4 {
             return Err(format!(
-                "context prompts: {} {}",
-                labels.body, proposals.body
+                "the described note was asked again: {count} requests"
             ));
         }
         Ok(())
@@ -1779,6 +1805,10 @@ fn suggestion_refusals(env: &Env) -> Outcome {
         422,
         "Paragraph context is too long (maximum is 300 characters)",
     )?;
+    let mut titled = one.clone();
+    titled["note"] = json!({ "title": "t".repeat(201) });
+    ws.post("/ai/suggestions", titled)?
+        .refused(422, "Note title is too long (maximum is 200 characters)")?;
     let mut undated = one.clone();
     undated["anchor_date"] = json!("next tuesday");
     ws.post("/ai/suggestions", undated)?
