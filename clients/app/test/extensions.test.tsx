@@ -1330,6 +1330,7 @@ describe("note references", () => {
   it("lists the notes, tasks, events and records that link a record in the extension's view without the extension reading them", async () => {
     const { host, store, server, call } = await running(`
       aquamarine.views.register({ id: "v", name: "V", render: ({ path }) => aquamarine.ui.mentions(path, { empty: "Nobody yet" }) });
+      aquamarine.views.register({ id: "leak", name: "Leak", render: () => '<form><textarea name="t" data-mentions="r1"></textarea><select name="s"><option data-ref="aquamarine/task-t1"></option></select></form>' });
     `, [], {
       collections: { people: { schema: { type: "object" } }, meetups: { schema: { type: "object" } } },
       references: [{ prefix: "@", collection: "people", title: "name", view: "v" }],
@@ -1354,6 +1355,12 @@ describe("note references", () => {
       .toEqual(["aquamarine/task-t1:Call Anna", "aquamarine/event-ev1:Dinner", "probe/p9:Picnic"]);
     expect((await shown("r3")).textContent).toBe("Nobody yet");
     await expect(call("notes.mentioning", "r1")).rejects.toThrow(/read:notes/);
+
+    const leak = document.createElement("div");
+    leak.innerHTML = await fillHostParts(prepareHtml(sanitizeView(await host.renderView("probe", "leak", "")), store), store, "probe");
+    const form = leak.querySelector("form")!;
+    expect(form.querySelector("textarea")).not.toBeNull();
+    expect([...new FormData(form).values()].join("")).not.toMatch(/Lunch|Call Anna/);
   });
 
   it("puts an extension's yearly event on the calendar and lets it change only its own", async () => {
