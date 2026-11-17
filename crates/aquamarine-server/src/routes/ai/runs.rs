@@ -16,7 +16,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::agent::{self, SELECTION_LIMIT};
-use super::{actions, providers, require_ai_enabled};
+use super::{actions, blocks, providers, require_ai_enabled};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
@@ -43,7 +43,7 @@ const CONTEXT_SCALARS: &[&str] = &["selection", "page_id", "screen", "extension_
 const CONTEXT_LISTS: &[&str] = &["task_ids", "event_ids", "page_ids"];
 
 const COLUMNS: &str =
-    "id, conversation_id, prompt, reply, status, error, question, context, created_at";
+    "id, conversation_id, prompt, reply, status, error, question, context, blocks, created_at";
 
 struct AiRun {
     id: Uuid,
@@ -54,6 +54,7 @@ struct AiRun {
     error: Option<String>,
     question: Option<Value>,
     context: Value,
+    blocks: Value,
     created_at: NaiveDateTime,
 }
 
@@ -68,12 +69,14 @@ impl AiRun {
             error: row.try_get("error")?,
             question: row.try_get("question")?,
             context: row.try_get("context")?,
+            blocks: row.try_get("blocks")?,
             created_at: row.try_get("created_at")?,
         })
     }
 
-    /// `as_json` without its actions.
-    fn json(&self, zone: Tz) -> Map<String, Value> {
+    /// `as_json` without its actions; `proposed` when it has some, which the
+    /// answer's blocks place.
+    fn json(&self, zone: Tz, proposed: bool) -> Map<String, Value> {
         let question = self.question.as_ref().filter(|q| !q.is_null()).map(|q| {
             let mut kept = Map::new();
             for key in ["text", "options"] {
@@ -94,6 +97,10 @@ impl AiRun {
         out.insert("status".into(), json!(self.status));
         out.insert("error".into(), json!(self.error));
         out.insert("question".into(), json!(question));
+        out.insert(
+            "blocks".into(),
+            blocks::answer(self.reply.as_deref(), &self.blocks, proposed),
+        );
         out.insert(
             "created_at".into(),
             json!(time::json(self.created_at, zone)),
@@ -116,11 +123,9 @@ async fn with_actions(
     Ok(runs
         .iter()
         .map(|run| {
-            let mut out = run.json(zone);
-            out.insert(
-                "actions".into(),
-                Value::Array(by_run.remove(&run.id).unwrap_or_default()),
-            );
+            let actions = by_run.remove(&run.id).unwrap_or_default();
+            let mut out = run.json(zone, !actions.is_empty());
+            out.insert("actions".into(), Value::Array(actions));
             Value::Object(out)
         })
         .collect())
@@ -181,7 +186,7 @@ async fn index(
         roots
             .iter()
             .map(|run| {
-                let mut out = run.json(ctx.zone);
+                let mut out = run.json(ctx.zone, false);
                 out.insert("runs".into(), json!(counts.get(&run.id)));
                 Value::Object(out)
             })
@@ -357,7 +362,7 @@ async fn create(
     let run = AiRun::from(&row)?;
     agent::enqueue(&mut tx, run.id).await?;
     tx.commit().await?;
-    let mut out = run.json(ctx.zone);
+    let mut out = run.json(ctx.zone, false);
     out.insert("actions".into(), json!([]));
     Ok((StatusCode::ACCEPTED, Json(Value::Object(out))).into_response())
 }

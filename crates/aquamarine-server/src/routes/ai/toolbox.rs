@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use super::blocks::{self, SHOW_RECORDS, SUGGEST_ACTIONS};
 use super::extension_tools::{self, Declared};
 use super::workspace::{self, Writes};
 use super::{internal, servers, web_search};
@@ -19,6 +20,8 @@ use crate::{ApiError, params, time};
 pub(super) const ASK: &str = "ask_user";
 pub(super) const FIND_TOOLS: &str = "find_tools";
 const WEB_SEARCH: &str = "web_search";
+/// Names the assistant's own tools take, which no other tool may use.
+const RESERVED: &[&str] = &[ASK, FIND_TOOLS, WEB_SEARCH, SHOW_RECORDS, SUGGEST_ACTIONS];
 const NAME_LIMIT: usize = 64;
 pub(super) const RESULT_LIMIT: usize = 20_000;
 
@@ -145,9 +148,7 @@ async fn extension_tools(
         .iter()
         .map(|t| t.name.to_string())
         .collect();
-    taken.insert(ASK.into());
-    taken.insert(FIND_TOOLS.into());
-    taken.insert(WEB_SEARCH.into());
+    taken.extend(RESERVED.iter().map(|n| n.to_string()));
     let mut tools = Vec::new();
     for declared in extension_tools::declared(conn, account).await? {
         // Without a key ring (the in-app assistant) a proposed write would
@@ -280,9 +281,7 @@ impl Toolbox {
             .map(|t| t.name.to_string())
             .chain(extension.iter().map(|t| t.name.clone()))
             .collect();
-        taken.insert(ASK.into());
-        taken.insert(FIND_TOOLS.into());
-        taken.insert(WEB_SEARCH.into());
+        taken.extend(RESERVED.iter().map(|n| n.to_string()));
         tools.extend(extension);
         let search = web_search::find(conn, user).await?;
         if search.is_some() {
@@ -355,12 +354,13 @@ impl Toolbox {
         })
     }
 
-    /// The tools sent to the model: `ask_user`, the workspace's own tools,
-    /// and, when other services are connected, `find_tools` and the tools it
-    /// loaded.
+    /// The tools sent to the model: `ask_user`, the answer's lists and
+    /// buttons, the workspace's own tools, and, when other services are
+    /// connected, `find_tools` and the tools it loaded.
     pub(super) fn definitions(&self) -> Vec<Value> {
         let definition = |t: &Tool| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema });
         let mut out = vec![ask_definition()];
+        out.extend(blocks::definitions());
         out.extend(self.tools.iter().map(definition));
         if !self.remote.is_empty() {
             out.push(find_definition());

@@ -6,7 +6,7 @@ reply
 - steps: numbered, max 5, one action each. more → split "now" / "later".
 - multi-step work: say where we are ("2 of 4 done, next: X").
 - times in real units, dates as real dates. work them out from the Now line.
-- if anything's open, end with one next action under 2 min.
+- if anything's open, offer one next action under 2 min as a button.
 - give one recommendation, not a list of options.
 - plain words.
 - people's pronouns: use they/them unless a note states them.

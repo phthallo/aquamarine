@@ -17,6 +17,39 @@
         "Thu"
       ]
     },
+    "blocks": [
+      {
+        "type": "text",
+        "text": "Which days?"
+      },
+      {
+        "type": "records",
+        "title": "Next week",
+        "empty": "Nothing scheduled",
+        "items": [
+          {
+            "kind": "task",
+            "id": "00000000-0000-4000-8000-000000000062",
+            "title": "Water beds",
+            "when": "2026-11-23",
+            "all_day": false,
+            "status": "inbox"
+          }
+        ]
+      },
+      {
+        "type": "proposals"
+      },
+      {
+        "type": "actions",
+        "items": [
+          {
+            "label": "Add both",
+            "prompt": "Add both to next week"
+          }
+        ]
+      }
+    ],
     "actions": [
       {
         "id": "00000000-0000-4000-8000-000000000061",

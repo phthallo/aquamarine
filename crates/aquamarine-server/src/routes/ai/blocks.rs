@@ -1,0 +1,313 @@
+//! The parts of an answer besides its text: lists of records the assistant
+//! looked up (`show_records`) and follow-up buttons (`suggest_actions`).
+//! A run stores the ones the model asked for; [`answer`] puts them in order
+//! around the reply and the run's proposed changes.
+use serde_json::{Map, Value, json};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::ApiError;
+use crate::params;
+use crate::routes::tasks::Ws;
+
+pub(super) const SHOW_RECORDS: &str = "show_records";
+pub(super) const SUGGEST_ACTIONS: &str = "suggest_actions";
+
+const RECORDS_LIMIT: usize = 20;
+const LISTS_LIMIT: usize = 4;
+const ACTIONS_LIMIT: usize = 3;
+const LABEL_LIMIT: usize = 40;
+const PROMPT_LIMIT: usize = 300;
+const TITLE_LIMIT: usize = 80;
+
+pub(super) fn definitions() -> [Value; 2] {
+    [
+        json!({
+            "name": SHOW_RECORDS,
+            "description": "Show tasks, events or notes you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. For a period with nothing in it, call it with no records.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "maxLength": TITLE_LIMIT, "description": "The list's heading, such as \"Next week · Nov 23–29\"" },
+                    "records": {
+                        "type": "array",
+                        "maxItems": RECORDS_LIMIT,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": { "type": "string", "enum": ["task", "event", "note"] },
+                                "id": { "type": "string", "description": "The id a tool gave you" },
+                            },
+                            "required": ["kind", "id"],
+                        },
+                    },
+                    "empty": { "type": "string", "maxLength": 60, "description": "What an empty list says, such as \"Nothing scheduled\"" },
+                },
+                "required": ["title", "records"],
+            },
+        }),
+        json!({
+            "name": SUGGEST_ACTIONS,
+            "description": "Offer 1 to 3 next steps as buttons under your reply. A click sends its prompt as the user's next message. Use it instead of writing a next action or an offer in your reply.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "actions": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": ACTIONS_LIMIT,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string", "maxLength": LABEL_LIMIT, "description": "2 to 5 words starting with a verb, such as \"Add both to next week\"" },
+                                "prompt": { "type": "string", "maxLength": PROMPT_LIMIT, "description": "The message a click sends, in the user's voice" },
+                            },
+                            "required": ["label", "prompt"],
+                        },
+                    },
+                },
+                "required": ["actions"],
+            },
+        }),
+    ]
+}
+
+fn squished(value: Option<&Value>, limit: usize) -> String {
+    value
+        .map(params::to_s)
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(limit)
+        .collect()
+}
+
+fn items(value: Option<&Value>) -> Vec<Value> {
+    match value {
+        Some(Value::Array(items)) => items.clone(),
+        None | Some(Value::Null) => Vec::new(),
+        Some(other) => vec![other.clone()],
+    }
+}
+
+/// A `suggest_actions` call as a block, and what the model is told.
+pub(super) fn actions(input: &Value) -> (Option<Value>, String) {
+    let mut kept: Vec<Value> = Vec::new();
+    for item in items(input.get("actions")) {
+        let label = squished(item.get("label"), LABEL_LIMIT);
+        let prompt = squished(item.get("prompt"), PROMPT_LIMIT);
+        let prompt = if prompt.is_empty() {
+            label.clone()
+        } else {
+            prompt
+        };
+        if label.is_empty() || kept.iter().any(|k| k["label"] == json!(label)) {
+            continue;
+        }
+        kept.push(json!({ "label": label, "prompt": prompt }));
+    }
+    kept.truncate(ACTIONS_LIMIT);
+    if kept.is_empty() {
+        return (None, "No actions were given; nothing is shown.".into());
+    }
+    let count = kept.len();
+    (
+        Some(json!({ "type": "actions", "items": kept })),
+        format!(
+            "Shown as {count} button{} under your reply. Do not repeat them in your reply.",
+            if count == 1 { "" } else { "s" }
+        ),
+    )
+}
+
+/// A `show_records` call as a block, with each record read from this
+/// workspace; ids that are not found there are left out.
+pub(super) async fn records(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    input: &Value,
+) -> Result<(Value, String), ApiError> {
+    let title = squished(input.get("title"), TITLE_LIMIT);
+    let empty = squished(input.get("empty"), 60);
+    let mut wanted: Vec<(&'static str, Uuid)> = Vec::new();
+    for item in items(input.get("records")) {
+        let kind = match item.get("kind").and_then(Value::as_str) {
+            Some("task") => "task",
+            Some("event") => "event",
+            Some("note" | "page") => "note",
+            _ => continue,
+        };
+        let Some(id) = item
+            .get("id")
+            .map(params::to_s)
+            .and_then(|id| Uuid::parse_str(id.trim()).ok())
+        else {
+            continue;
+        };
+        if !wanted.contains(&(kind, id)) {
+            wanted.push((kind, id));
+        }
+    }
+    wanted.truncate(RECORDS_LIMIT);
+    let mut found: Map<String, Value> = Map::new();
+    for (kind, table, record_type, active) in [
+        ("task", "tasks", "Task", false),
+        ("event", "calendar_events", "CalendarEvent", false),
+        ("note", "pages", "Page", true),
+    ] {
+        let ids: Vec<Uuid> = wanted
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| *id)
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let filter = if active {
+            " AND archived_at IS NULL"
+        } else {
+            ""
+        };
+        let mine: Vec<Uuid> = sqlx::query_scalar(&format!(
+            "SELECT id FROM {table} WHERE account_id = $1 AND id = ANY($2){filter}"
+        ))
+        .bind(ws.account_id)
+        .bind(&ids)
+        .fetch_all(&mut *conn)
+        .await?;
+        for record in super::workspace::serialized(conn, ws, record_type, &mine).await? {
+            let id = record["id"].as_str().unwrap_or_default().to_string();
+            found.insert(format!("{kind}:{id}"), item(kind, &record));
+        }
+    }
+    let shown: Vec<Value> = wanted
+        .iter()
+        .filter_map(|(kind, id)| found.remove(&format!("{kind}:{id}")))
+        .collect();
+    let missing = wanted.len() - shown.len();
+    let mut told = format!(
+        "Shown under your reply as \"{title}\" with {} record{}. Do not list them again in your reply.",
+        shown.len(),
+        if shown.len() == 1 { "" } else { "s" }
+    );
+    if missing > 0 {
+        told.push_str(&format!(
+            " {missing} id(s) were not found and are left out."
+        ));
+    }
+    let block = json!({
+        "type": "records",
+        "title": title,
+        "empty": if empty.is_empty() { Value::Null } else { json!(empty) },
+        "items": shown,
+    });
+    Ok((block, told))
+}
+
+/// One record of a list: the same keys for every kind.
+fn item(kind: &str, record: &Value) -> Value {
+    let text = |key: &str| {
+        record
+            .get(key)
+            .filter(|v| v.is_string())
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let (when, all_day, status) = match kind {
+        "task" => {
+            let when = text("scheduled_at");
+            let when = if when.is_null() { text("due_on") } else { when };
+            (when, json!(false), text("status"))
+        }
+        "event" => (
+            text("starts_at"),
+            json!(
+                record
+                    .get("all_day")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            ),
+            Value::Null,
+        ),
+        _ => (Value::Null, json!(false), Value::Null),
+    };
+    json!({
+        "kind": kind,
+        "id": record["id"],
+        "title": text("title"),
+        "when": when,
+        "all_day": all_day,
+        "status": status,
+    })
+}
+
+/// The tools that only shape the answer and never touch the workspace.
+pub(super) fn is_display(name: &str) -> bool {
+    name == SHOW_RECORDS || name == SUGGEST_ACTIONS
+}
+
+/// The answer in order: the reply, the record lists, the proposed changes
+/// (shown from the run's actions), then the follow-up buttons.
+pub(super) fn answer(reply: Option<&str>, stored: &Value, proposed: bool) -> Value {
+    let stored = stored.as_array().cloned().unwrap_or_default();
+    let of = |kind: &'static str| {
+        stored
+            .iter()
+            .filter(move |b| b["type"] == json!(kind))
+            .cloned()
+    };
+    let mut out = Vec::new();
+    if let Some(reply) = reply.filter(|r| !params::blank(r)) {
+        out.push(json!({ "type": "text", "text": reply }));
+    }
+    out.extend(of("records"));
+    if proposed {
+        out.push(json!({ "type": "proposals" }));
+    }
+    out.extend(of("actions"));
+    Value::Array(out)
+}
+
+/// Keeps the newest `suggest_actions` and at most `LISTS_LIMIT` lists.
+pub(super) fn keep(stored: &mut Vec<Value>, block: Value) {
+    if block["type"] == json!("actions") {
+        stored.retain(|b| b["type"] != json!("actions"));
+    } else if stored
+        .iter()
+        .filter(|b| b["type"] == json!("records"))
+        .count()
+        >= LISTS_LIMIT
+    {
+        return;
+    }
+    stored.push(block);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_keep_three_short_distinct_buttons() {
+        let (block, told) = actions(&json!({ "actions": [
+            { "label": "  Add  both ", "prompt": "Add the landlord call and rent to next week" },
+            { "label": "Add both", "prompt": "again" },
+            { "label": "", "prompt": "no label" },
+            { "label": "Show this week" },
+            { "label": "Plan Monday", "prompt": "Plan Monday" },
+            { "label": "Fourth", "prompt": "x" },
+        ] }));
+        assert_eq!(
+            block.unwrap()["items"],
+            json!([
+                { "label": "Add both", "prompt": "Add the landlord call and rent to next week" },
+                { "label": "Show this week", "prompt": "Show this week" },
+                { "label": "Plan Monday", "prompt": "Plan Monday" },
+            ])
+        );
+        assert!(told.starts_with("Shown as 3 buttons"));
+        assert_eq!(actions(&json!({ "actions": "nope" })).0, None);
+    }
+}
