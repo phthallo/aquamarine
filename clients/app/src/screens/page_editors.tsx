@@ -1,6 +1,6 @@
 import { createEffect, createSignal, on, onCleanup, onMount, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, Quote, Strikethrough } from "lucide-solid";
+import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, ListTodo, MessageCircle, Quote, Strikethrough } from "lucide-solid";
 import type { EditorView as RichView } from "prosemirror-view";
 import type { EditorView as SourceView } from "@codemirror/view";
 import { schema, fromMarkdown, toMarkdown, type Parsed } from "../editor/markdown_doc";
@@ -16,6 +16,7 @@ import "prosemirror-view/style/prosemirror.css";
 type Open = (link: { wiki?: string; href?: string; text?: string }) => void;
 
 const KEY_LABEL = Object.fromEntries(Object.entries(KEYS).map(([key, format]) => [format, key]));
+const firstLine = (text: string) => text.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
 const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 const keyLabel = (key?: string) => key?.replace("Mod", isMac ? "⌘" : "Ctrl").replace("Alt", isMac ? "⌥" : "Alt").replace(/-/g, "+");
 
@@ -49,6 +50,9 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
   let [front, rest] = splitFrontmatter(props.body);
   const [menu, setMenu] = createSignal<{ top: number; left: number } | null>(null);
   const [linking, setLinking] = createSignal<string | null>(null);
+  // The selected words while the toolbar asks about them.
+  const [asking, setAsking] = createSignal<string | null>(null);
+  let askInput: HTMLInputElement | undefined;
   const [tick, setTick] = createSignal(0);
   let menuEl: HTMLDivElement | undefined;
   let linkInput: HTMLInputElement | undefined;
@@ -90,7 +94,21 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     refresh: () => { if (view) refreshRichSuggestions(view); },
     composing: () => view?.composing ?? false,
     focused: () => view?.hasFocus() ?? false,
-    host: () => view?.dom.closest<HTMLElement>(".doc") ?? null
+    host: () => view?.dom.closest<HTMLElement>(".doc") ?? null,
+    find: (text) => {
+      const needle = firstLine(text);
+      if (!view || !needle) return null;
+      let at: number | null = null;
+      view.state.doc.descendants((node, pos) => {
+        if (at != null) return false;
+        if (!node.isTextblock) return true;
+        const i = node.textBetween(0, node.content.size, undefined, "￼").indexOf(needle);
+        if (i >= 0) at = pos + 1 + i;
+        return false;
+      });
+      return at;
+    },
+    end: () => Math.max(0, (view?.state.doc.content.size ?? 1) - 1)
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
@@ -123,7 +141,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     picker.update(typed(v));
     const sel = v.state.selection;
     const idle = sel.empty || !v.hasFocus() || v.state.doc.nodeAt(sel.from)?.type === schema.nodes.raw;
-    if (linking() == null && idle) { setMenu(null); return; }
+    if (linking() == null && asking() == null && idle) { setMenu(null); return; }
     const start = v.coordsAtPos(sel.from);
     const end = v.coordsAtPos(sel.to);
     const width = menuEl?.offsetWidth || 360;
@@ -138,6 +156,23 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     setLinking(range?.href ?? "");
     place(v);
     queueMicrotask(() => { linkInput?.focus(); linkInput?.select(); });
+  }
+
+  function openAsk(v: RichView) {
+    const { from, to } = v.state.selection;
+    const words = v.state.doc.textBetween(from, to, "\n", "￼").trim();
+    if (!words) return;
+    setAsking(words);
+    queueMicrotask(() => askInput?.focus());
+  }
+
+  function sendAsk(question: string) {
+    const words = asking();
+    const ask = props.suggest?.ask;
+    setAsking(null);
+    setMenu(null);
+    view?.focus();
+    if (words && question.trim() && ask) ask(question.trim(), words);
   }
 
   function applyLink(href: string) {
@@ -181,6 +216,7 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
       if (menuEl?.contains(e.relatedTarget as globalThis.Node)) return;
       setMenu(null);
       setLinking(null);
+      setAsking(null);
     });
     const reposition = () => { suggestions.close(); if (view && menu()) place(view); };
     document.addEventListener("scroll", reposition, true);
@@ -217,6 +253,18 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
               style={{ top: `${at().top}px`, left: `${at().left}px` }}
               onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
             >
+              <Show when={asking() == null} fallback={
+                <form class="link-form" onSubmit={(e) => { e.preventDefault(); sendAsk(askInput!.value); }}>
+                  <input
+                    ref={askInput}
+                    type="text"
+                    aria-label="Ask AI about this"
+                    placeholder="Ask about this…"
+                    onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setAsking(null); view?.focus(); } }}
+                    onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as globalThis.Node)) setAsking(null); }}
+                  />
+                </form>
+              }>
               <Show
                 when={linking() == null}
                 fallback={
@@ -254,6 +302,13 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
                     }}</For>
                   </>
                 )}</For>
+                <Show when={props.suggest?.ask}>
+                  <span class="sep" />
+                  <button type="button" aria-label="Ask about this" title="Ask about this" onClick={() => { if (view) openAsk(view); }}>
+                    <MessageCircle size={15} />
+                  </button>
+                </Show>
+              </Show>
               </Show>
             </div>
           </Portal>
@@ -285,7 +340,13 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     refresh: () => { if (view) refreshSourceSuggestions(view); },
     composing: () => view?.composing ?? false,
     focused: () => view?.hasFocus ?? false,
-    host: () => host?.closest<HTMLElement>(".doc") ?? null
+    host: () => host?.closest<HTMLElement>(".doc") ?? null,
+    find: (text) => {
+      const needle = firstLine(text);
+      const at = needle && view ? view.state.doc.toString().indexOf(needle) : -1;
+      return at >= 0 ? at : null;
+    },
+    end: () => view?.state.doc.length ?? 0
   });
   props.suggestRef?.(suggestions.openAtCaret);
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {

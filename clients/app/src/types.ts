@@ -564,6 +564,23 @@ export interface SuggestionDecision {
   locked?: boolean;
 }
 
+// A question asked about words in a note and its answer, kept beside the
+// note until dismissed. `answer` is null while the model works on it.
+export interface NoteCommentData {
+  quote: string;
+  question: string;
+  answer: string | null;
+  run_id: string | null;
+  failed?: boolean;
+}
+export interface NoteComment {
+  id: string;
+  page_id: string;
+  data: NoteCommentData | null;
+  created_at: string;
+  locked?: boolean;
+}
+
 // Spans are [start, end) in UTF-16 code units of the paragraph text.
 export interface AiSuggestionRequest {
   page_id?: string | null;

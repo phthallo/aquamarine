@@ -3,7 +3,7 @@ import type {
   SearchResults, TagUse, Task, Today, Webhook
 } from "./types";
 import type { GithubWebStart, Onboarding, OnboardingStep, OnboardingUpdate, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, SuggestionDecision } from "./types";
+import type { AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, AiWebSearch, NoteComment, NoteCommentData, SuggestionDecision } from "./types";
 import type { Sealing } from "./sealing";
 import { recordRequestFailure, type ServerVersion } from "./diagnostics";
 
@@ -252,10 +252,17 @@ export class Api {
   // The device picks the id, which a sealed decision's ciphertext is bound to.
   async createSuggestionDecision(pageId: string, row: Pick<SuggestionDecision, "id" | "kind" | "decision" | "data">) {
     const { data, ...rest } = row;
-    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.decision(row.id, data)) } : row;
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? { ...rest, ...(await this.sealing.wrapped(row.id, data)) } : row;
     return this.post<SuggestionDecision>(`/pages/${pageId}/suggestion_decisions`, body);
   }
   deleteSuggestionDecision(pageId: string, id: string) { return this.delete(`/pages/${pageId}/suggestion_decisions/${id}`); }
+  aiComments(pageId: string) { return this.get<NoteComment[]>(`/pages/${pageId}/ai_comments`); }
+  // The device picks the id, which a sealed answer's ciphertext is bound to.
+  async saveAiComment(pageId: string, id: string, data: NoteCommentData, exists: boolean) {
+    const body = this.sealing && (await this.sealing.encrypts("pages")) ? await this.sealing.wrapped(id, data) : { data };
+    return exists ? this.patch<NoteComment>(`/pages/${pageId}/ai_comments/${id}`, body) : this.post<NoteComment>(`/pages/${pageId}/ai_comments`, { ...body, id });
+  }
+  deleteAiComment(pageId: string, id: string) { return this.delete(`/pages/${pageId}/ai_comments/${id}`); }
   suggestionDecisionCounts() { return this.get<Record<string, { accepted: number; skipped: number }>>("/suggestion_decisions/counts"); }
   // A published page needs `confirmTakedown`, or the server answers 409.
   archivePage(id: string, confirmTakedown = false) {

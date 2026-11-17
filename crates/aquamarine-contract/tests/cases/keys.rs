@@ -651,16 +651,32 @@ pub(super) fn encrypt_pages(env: &Env, ws: &Workspace) -> Outcome {
     let (resp, kim) = create_key(env, ws, &desktop)?;
     resp.status(201)?;
     let records = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/records"))?)?;
+    let attached = sealed(&ws.get(&format!("{ENCRYPT_PAGES}/attached"))?)?;
     let grant = key_grant(ws.account_id, &kim.key, &kim, "pages", 1)?;
-    call(
-        env,
-        ws,
-        &desktop.token,
-        "PUT",
-        ENCRYPT_PAGES,
-        json!({ "key_version": 1, "records": records, "grants": [grant] }),
-    )?
-    .same("/encrypted_collections/pages", json!(1))
+    let put = |attached: &[Value]| {
+        call(
+            env,
+            ws,
+            &desktop.token,
+            "PUT",
+            ENCRYPT_PAGES,
+            json!({ "key_version": 1, "records": records, "attached": attached, "grants": [grant] }),
+        )
+    };
+    if !attached.is_empty() {
+        put(&attached[1..])?.refused(
+            409,
+            "records changed since they were read; read them again and retry",
+        )?;
+    }
+    put(&attached)?.same("/encrypted_collections/pages", json!(1))?;
+    let stored = ws.get(&format!("{ENCRYPT_PAGES}/attached"))?;
+    for (row, sent) in stored.body.as_array().into_iter().flatten().zip(&attached) {
+        if row["ciphertext"] != sent["ciphertext"] || row.get("data").is_some() {
+            return Err(format!("{}: not sealed as sent", row["id"]));
+        }
+    }
+    Ok(())
 }
 
 /// Turning on encryption for pages: the device reads every page, sends each

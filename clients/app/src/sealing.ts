@@ -15,11 +15,14 @@ type Row = Record<string, any>;
 // Which collection a sealed object from the API belongs to. Extension
 // records carry `collection` and are opened by the extension host; calendar
 // events carry `extension_id` too, so that cannot tell them apart.
-// A suggestion decision is sealed under the pages key.
+// Suggestion decisions and note answers are sealed under the pages key as
+// `{data}`.
+function wrapsData(row: Row) { return "decision" in row || ("page_id" in row && "data" in row && !("kind" in row)); }
+
 function collectionOf(row: Row): "pages" | "calendar_events" | null {
   if (typeof row.ciphertext !== "string" || typeof row.key_version !== "number" || "collection" in row) return null;
   if ("starts_at" in row) return "calendar_events";
-  if ("decision" in row) return "pages";
+  if (wrapsData(row)) return "pages";
   if ("links" in row || "kind" in row) return "pages";
   return null;
 }
@@ -78,7 +81,7 @@ export class Sealing {
       const data = opened[i];
       delete row.ciphertext;
       delete row.key_version;
-      if ("decision" in row) {
+      if (wrapsData(row)) {
         row.data = data?.data ?? null;
         if (!data) row.locked = true;
         return;
@@ -113,8 +116,8 @@ export class Sealing {
     return { ...rest, ...sealed, category: parsed.category, date: parsed.date, tag_names: [...new Set([...listed, ...parsed.tags])].join(",") };
   }
 
-  // The body of a suggestion decision's write.
-  async decision(id: string, data: unknown) {
+  // The body of a suggestion decision's or note answer's write.
+  async wrapped(id: string, data: unknown) {
     return this.seal("pages", id, { data });
   }
 

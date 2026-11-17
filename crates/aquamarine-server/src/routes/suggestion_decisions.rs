@@ -104,24 +104,29 @@ impl Decision {
 }
 
 /// Who and where: the person, the workspace and a page in it.
-struct Owner {
-    account: Uuid,
-    user: Uuid,
-    page: Uuid,
+pub(super) struct Owner {
+    pub(super) account: Uuid,
+    pub(super) user: Uuid,
+    pub(super) page: Uuid,
 }
 
 /// The page in the request's workspace, else 404.
-async fn owner(conn: &mut PgConnection, ctx: &DecisionCtx, page: &str) -> Result<Owner, ApiError> {
+pub(super) async fn owner(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+    page: &str,
+) -> Result<Owner, ApiError> {
     let page = Uuid::parse_str(page).map_err(|_| ApiError::not_found())?;
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM pages WHERE account_id = $1 AND id = $2")
-            .bind(ctx.account.id)
+            .bind(account)
             .bind(page)
             .fetch_optional(&mut *conn)
             .await?;
     Ok(Owner {
-        account: ctx.account.id,
-        user: ctx.user.id,
+        account,
+        user,
         page: found.ok_or_else(ApiError::not_found)?,
     })
 }
@@ -145,15 +150,24 @@ async fn find(conn: &mut PgConnection, owner: &Owner, id: &str) -> Result<Decisi
 /// The sealed or plain suggestion a write sends, checked against whether
 /// the workspace's pages are end-to-end encrypted. `None` when the request
 /// sends neither.
-enum Payload {
+pub(super) enum Payload {
     Plain(Value),
     Sealed(String, i32),
 }
 
-fn payload(params: &Params, current: Option<i64>) -> Result<Option<Payload>, ApiError> {
+/// `max` bounds the plain JSON; a ciphertext may be a third larger, as
+/// sealing base64-encodes it.
+pub(super) fn payload(
+    params: &Params,
+    current: Option<i64>,
+    max: usize,
+) -> Result<Option<Payload>, ApiError> {
     if let Some((ciphertext, version)) = sealed::client_ciphertext(params, &["data"])? {
         if let Some(problem) = sealed::ciphertext_problem(SEALED, current, &ciphertext, version)? {
             return Err(params::invalid(&[problem]));
+        }
+        if ciphertext.len() > max / 3 * 4 + 1024 {
+            return Err(params::invalid(&["Ciphertext is too large".into()]));
         }
         return Ok(Some(Payload::Sealed(ciphertext, version)));
     }
@@ -168,8 +182,11 @@ fn payload(params: &Params, current: Option<i64>) -> Result<Option<Payload>, Api
     if !data.is_object() {
         return Err(params::invalid(&["Data must be an object".into()]));
     }
-    if data.to_string().len() > MAX_DATA_BYTES {
-        return Err(params::invalid(&["Data is larger than 16 KB".into()]));
+    if data.to_string().len() > max {
+        return Err(params::invalid(&[format!(
+            "Data is larger than {} KB",
+            max / 1024
+        )]));
     }
     Ok(Some(Payload::Plain(data.clone())))
 }
@@ -194,7 +211,7 @@ async fn index(
     Path(page): Path<String>,
 ) -> Result<Response, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let owner = owner(&mut conn, &ctx, &page).await?;
+    let owner = owner(&mut conn, ctx.account.id, ctx.user.id, &page).await?;
     let rows = sqlx::query(&format!(
         "SELECT {COLUMNS} FROM suggestion_decisions \
          WHERE account_id = $1 AND user_id = $2 AND page_id = $3 \
@@ -221,7 +238,7 @@ async fn create(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let owner = owner(&mut tx, &ctx, &page).await?;
+    let owner = owner(&mut tx, ctx.account.id, ctx.user.id, &page).await?;
     let id = if params.has("id") || params.present("ciphertext") {
         sealed::client_id(&params)?
     } else {
@@ -230,7 +247,7 @@ async fn create(
     let kind = choice(&params, "kind", "Kind", KINDS)?;
     let decision = choice(&params, "decision", "Decision", DECISIONS)?;
     let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
-    let (data, ciphertext, key_version) = match payload(&params, current)? {
+    let (data, ciphertext, key_version) = match payload(&params, current, MAX_DATA_BYTES)? {
         Some(Payload::Plain(data)) => (Some(data), None, None),
         Some(Payload::Sealed(ciphertext, version)) => (None, Some(ciphertext), Some(version)),
         None if current.is_some() => {
@@ -293,13 +310,13 @@ async fn update(
     params: Params,
 ) -> Result<Response, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let owner = owner(&mut tx, &ctx, &page).await?;
+    let owner = owner(&mut tx, ctx.account.id, ctx.user.id, &page).await?;
     let mut row = find(&mut tx, &owner, &id).await?;
     if params.has("decision") {
         row.decision = choice(&params, "decision", "Decision", DECISIONS)?;
     }
     let current = sealed::current_version(&mut tx, owner.account, SEALED).await?;
-    if let Some(payload) = payload(&params, current)? {
+    if let Some(payload) = payload(&params, current, MAX_DATA_BYTES)? {
         (row.data, row.ciphertext, row.key_version) = match payload {
             Payload::Plain(data) => (Some(data), None, None),
             Payload::Sealed(ciphertext, version) => (None, Some(ciphertext), Some(version)),
@@ -338,7 +355,7 @@ async fn destroy(
     Path((page, id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.pool.begin().await?;
-    let owner = owner(&mut tx, &ctx, &page).await?;
+    let owner = owner(&mut tx, ctx.account.id, ctx.user.id, &page).await?;
     let row = find(&mut tx, &owner, &id).await?;
     sqlx::query("DELETE FROM suggestion_decisions WHERE id = $1")
         .bind(row.id)

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import { Store } from "../src/store";
-import { fakeServer, memoryStorage } from "./fake_server.js";
+import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
+import { askAbout } from "../src/note_comments";
 import { pageScreen, pagesScreen } from "../src/screens/pages";
 import type { Nav } from "../src/screens/shell";
 import { EditorView } from "@codemirror/view";
@@ -227,6 +228,40 @@ describe("page", () => {
     await wait(100);
     expect(marks(second.el)).toEqual([]);
     second.dispose!();
+  });
+
+  it("keeps an answer about words in the note on the server, beside those words, until it is dismissed", async () => {
+    Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
+    const server = fakeServer({ pages: [{ id: "p1", title: "Trip", body: "Book the ferry to Hydra.\n", updated_at: "2026-11-01T10:00:00Z" }] });
+    server.me.user.ai_enabled = true;
+    const ai = fakeAi(server, [], { reply: "About two hours." });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await cycleMode(screen);
+
+    expect(await askAbout(store, "p1", "ferry to Hydra", "How long is the crossing?")).toBe(true);
+    await vi.waitFor(() => expect(server.state.comments[0].data).toMatchObject({ quote: "ferry to Hydra", question: "How long is the crossing?", answer: "About two hours." }), { timeout: 3000 });
+    expect(ai.requests.find((r) => r.path === "/ai/runs")!.body).toMatchObject({ prompt: "How long is the crossing?", context: { selection: "ferry to Hydra", page_id: "p1" } });
+    screen.dispose!();
+
+    // Another session reads it back from the server.
+    const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a2" }), { fetch: ai.fetch });
+    await again.refresh();
+    const reopened = pageScreen(again, nav, "p1");
+    document.body.append(reopened.el);
+    await cycleMode(reopened);
+    const row = await vi.waitFor(() => q<HTMLButtonElement>(reopened.el, ".sg-row[aria-label='How long is the crossing?']") ?? Promise.reject(new Error("no row")));
+    row.click();
+    expect(panel().textContent).toContain("About two hours.");
+    expect(panel().textContent).toContain("ferry to Hydra");
+    choose("Dismiss");
+    await vi.waitFor(() => expect(server.state.comments).toEqual([]));
+    await vi.waitFor(() => expect(reopened.el.querySelector(".sg-row[aria-label='How long is the crossing?']")).toBeNull());
+    reopened.dispose!();
+    localStorage.clear();
   });
 
   it("underlines nothing in an encrypted workspace until suggestions are turned on, and never sends the line to be parsed", async () => {

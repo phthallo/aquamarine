@@ -44,6 +44,7 @@ pub const CASES: &[Case] = &[
     case("pages/publishing-domain-moves", domain_moves),
     rust_only("pages/suggestion-decisions", suggestion_decisions),
     rust_only("pages/suggestion-decisions-sealed", suggestion_decisions_sealed),
+    rust_only("pages/ai-comments", ai_comments),
 ];
 
 fn ideas(ws: &Workspace) -> Result<String, String> {
@@ -1069,21 +1070,37 @@ fn suggestion_decisions(env: &Env) -> Outcome {
         .same("/task", json!({ "accepted": 1, "skipped": 0 }))
 }
 
-/// Turning on pages encryption drops the plain decisions, which hold note
-/// text; after that only sealed ones are taken.
+/// Turning on pages encryption seals the plain decisions and note answers
+/// with the pages, and refuses the move unless the device sent every one;
+/// after that only sealed ones are taken.
 fn suggestion_decisions_sealed(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let page = ideas(&ws)?;
     let path = format!("/pages/{page}/suggestion_decisions");
-    ws.create(
+    let decision = ws.create(
         &path,
         json!({ "kind": "task", "decision": "dismissed", "data": { "text": "Buy milk" } }),
     )?;
+    let comment = ws.create(
+        &format!("/pages/{page}/ai_comments"),
+        json!({ "data": { "quote": "beans", "question": "When to plant?" } }),
+    )?;
+    let attached = ws.get("/extensions/aquamarine/encryption/pages/attached")?;
+    let ids = attached.pluck("", "id");
+    if ids.len() != 2 || !ids.contains(&json!(decision)) || !ids.contains(&json!(comment)) {
+        return Err(format!("attached rows read for the move: {ids:?}"));
+    }
+    // In the shape a device seals them, so they open as they were.
+    let wrapped = attached.pluck("", "data");
+    if !wrapped.iter().any(|d| d["data"] == json!({ "text": "Buy milk" })) {
+        return Err(format!("attached decision as read: {wrapped:?}"));
+    }
     keys::encrypt_pages(env, &ws)?;
 
-    let left = ws.get(&path)?;
-    if left.body != json!([]) {
-        return Err(format!("plain decisions left after sealing: {}", left.body));
+    for path in [path.clone(), format!("/pages/{page}/ai_comments")] {
+        let left = ws.get(&path)?;
+        left.same("/0/data", Value::Null)?;
+        left.same("/0/key_version", json!(1))?;
     }
     ws.post(
         &path,
@@ -1106,4 +1123,58 @@ fn suggestion_decisions_sealed(env: &Env) -> Outcome {
     listed.same("/0/id", json!(id))?;
     listed.same("/0/ciphertext", json!(ciphertext))?;
     listed.same("/0/key_version", json!(1))
+}
+
+/// Answers kept on a note until dismissed: per page, oldest first, filled
+/// in when the answer arrives, and capped rather than pruned.
+fn ai_comments(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let page = ideas(&ws)?;
+    let path = format!("/pages/{page}/ai_comments");
+
+    let first = ws.post(
+        &path,
+        json!({ "data": { "quote": "beans", "question": "When to plant?", "run_id": "r1" } }),
+    )?;
+    first.status(201)?;
+    first.same("/page_id", json!(page))?;
+    first.same("/ciphertext", Value::Null)?;
+    let first = aquamarine_contract::id_of(&first.body)?;
+    let second = ws.create(&path, json!({ "data": { "quote": "soil", "question": "Which mix?" } }))?;
+    ws.post(&path, json!({}))?
+        .refused(422, "Data can't be blank")?;
+    ws.post(&path, json!({ "data": "beans" }))?
+        .refused(422, "Data must be an object")?;
+    ws.post(
+        &path,
+        json!({ "data": { "answer": "x".repeat(70 * 1024) } }),
+    )?
+    .refused(422, "Data is larger than 64 KB")?;
+    ws.post(
+        &path,
+        json!({ "id": Uuid::new_v4().to_string(), "ciphertext": keys::blob()?, "key_version": 1 }),
+    )?
+    .refused(422, "Ciphertext is only for end-to-end encrypted pages")?;
+    ws.get(&format!("/pages/{}/ai_comments", Uuid::new_v4()))?
+        .refused(404, "not found")?;
+
+    let answered = ws.patch(
+        &format!("{path}/{first}"),
+        json!({ "data": { "quote": "beans", "question": "When to plant?", "answer": "After the last frost." } }),
+    )?;
+    answered.status(200)?;
+    answered.same("/data/answer", json!("After the last frost."))?;
+    let listed = ws.get(&path)?;
+    if listed.pluck("", "id") != [json!(first), json!(second)] {
+        return Err(format!("listed oldest first: {}", listed.body));
+    }
+
+    ws.delete(&format!("{path}/{second}"))?.status(204)?;
+    ws.delete(&format!("{path}/{second}"))?.refused(404, "not found")?;
+    for n in 1..100 {
+        ws.create(&path, json!({ "data": { "question": format!("q{n}") } }))?;
+    }
+    ws.post(&path, json!({ "data": { "question": "one more" } }))?
+        .refused(422, "A note keeps at most 100 answers; dismiss one first")?;
+    ws.get(&path)?.same("/0/id", json!(first))
 }

@@ -12,22 +12,27 @@ import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
 import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
 import { dismissedKeys, noteDecisions, recordDecision } from "../suggest_decisions";
+import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
+import { note as notify } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { todoLines } from "../todo_lines";
 import { derivedFields } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, SuggestionVerdict } from "../types";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
-import { CalendarDays, FileText, Hash, Link2, ListChecks, RefreshCw, Square, UserRound, type LucideProps } from "lucide-solid";
+import { CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
 
-const ICONS: Record<string, Component<LucideProps>> = { task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
+// The margin key of a kept answer.
+const ANSWER = "answer|";
+const QUOTE_SHOWN = 160;
+const ICONS: Record<string, Component<LucideProps>> = { answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
 const iconFor = (kind: string) => ICONS[kind] ?? Link2;
 
 // What a note editor needs to offer suggestions while writing: the records
@@ -78,8 +83,12 @@ export interface SuggestSource {
   // without the People extension, or when a name alone cannot make one.
   person: { collection: string; add: (name: string) => Promise<SuggestionRef | null> } | null;
   accepted: { load: () => Accepted[]; save: (list: Accepted[]) => void };
-  // Asks the AI bar about the words; null when they may not be sent.
+  // Asks the model about the words and keeps its answer on the note; null
+  // when they may not be sent or the note is not saved yet.
   ask: ((question: string, text: string) => void) | null;
+  // The note's kept answers, oldest first, and dismissing one.
+  comments: () => NoteComment[];
+  dismissComment: (id: string) => void;
   related: (term: string) => { label: string; open: () => void }[];
   // Whether the note's tasks and events are the writer's own, and whether
   // the person chose "Suggest anyway" for it.
@@ -104,6 +113,10 @@ export interface SuggestEdit {
   focused: () => boolean;
   // The page column (`.doc`) the margin rows are placed beside.
   host: () => HTMLElement | null;
+  // Where the first line of `text` starts in the note, and where the note
+  // ends.
+  find: (text: string) => number | null;
+  end: () => number;
 }
 
 // What "Link" writes, as Markdown and as the rich editor's node.
@@ -352,12 +365,14 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     },
     get ask() {
       const model = ai();
-      if (!watched().aiEnabled || (model.sealed && !model.on)) return null;
+      const id = page.pageId();
+      if (!watched().aiEnabled || (model.sealed && !model.on) || !id || isLocal(store.serverId(id))) return null;
       return (question: string, text: string) => {
-        nav.ai?.();
-        void store.ai.ask(question, { selection: text, ...(page.pageId() ? { page_id: page.pageId()! } : {}) });
+        void askAbout(store, id, text, question).then((kept) => { if (!kept) notify(`A note keeps at most ${COMMENT_LIMIT} answers. Dismiss one first.`); });
       };
     },
+    comments: () => noteComments(store, page.pageId()),
+    dismissComment: (id) => { const p = page.pageId(); if (p) dismissComment(store, p, id); },
     related(term) {
       const found = store.localSearch(term);
       const self = page.pageId();
@@ -693,8 +708,20 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (p.type === "outdated") { out.push({ key: x.key, from: item.from, to: item.to, label: `Update ${KIND_NAME[p.entry.made.type].toLowerCase()}`, kind: "outdated", question: false, quiet: false }); continue; }
       out.push({ key: x.key, from: item.from, to: item.to, label: sug.fields.title || sug.fields.name || item.text, kind: sug.kind, question: sug.blanks.length > 0, quiet: false });
     }
+    // Kept answers beside their words; one whose words are gone, at the end.
+    for (const c of source()?.comments() ?? []) {
+      const at = c.data ? edit.find(c.data.quote) : null;
+      const from = at ?? edit.end();
+      out.push({ key: ANSWER + c.id, from, to: from, label: c.data?.question ?? "Answer on a locked note", kind: "answer", question: false, quiet: false });
+    }
     return out;
   }
+
+  const answerOpen = () => {
+    const key = open()?.key;
+    return key?.startsWith(ANSWER) ? source()?.comments().find((c) => ANSWER + c.id === key) ?? null : null;
+  };
+  createEffect(on(() => source()?.comments(), () => measureSoon()));
 
   // Docked beside its line when the margin has room, else under the
   // underline; along the bottom on a phone.
@@ -1262,7 +1289,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const o = open();
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
-      if (o && !card() && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      if (o && !card() && !o.key.startsWith(ANSWER) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
       measureSoon();
     },
     // A day or an AI task or event opens its card at once, or the grouped
@@ -1639,6 +1666,24 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   );
   const asCard = (a: Action | undefined, active = false): CardAction | null => (a ? { label: a.label, run: a.run, active } : null);
 
+  // A kept answer: the question, the words it was about, and the answer.
+  const answerView = (c: Accessor<NoteComment>) => {
+    const data = () => c().data;
+    const dismiss = () => { const id = c().id; close(); source()?.dismissComment(id); };
+    return (
+      <SuggestCard label="Answer" icon={MessageCircle} head={<SuggestText title={data()?.question}>{data()?.question ?? "Answer on a locked note"}</SuggestText>}
+        dismiss={{ label: "Dismiss", run: dismiss }}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } }}>
+        <Show when={data()} fallback={<SuggestNote>This device has no key for it.</SuggestNote>}>{(d) => (
+          <>
+            <SuggestNote>“{d().quote.length > QUOTE_SHOWN ? `${d().quote.slice(0, QUOTE_SHOWN)}…` : d().quote}”</SuggestNote>
+            <div class="sg-answer" data-waiting={d().answer == null ? "" : undefined} aria-live="polite">{d().answer ?? "Thinking…"}</div>
+          </>
+        )}</Show>
+      </SuggestCard>
+    );
+  };
+
   // The menu of a match with several ways to act: one way is the primary
   // button, more are listed.
   const menuView = () => {
@@ -1743,7 +1788,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
       onFocusOut={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
       ref={(el) => { menuEl = el; place(el, o()); }}>
-      <Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>
+      <Show when={answerOpen()} fallback={<Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>}>{answerView}</Show>
     </div>
   );
 
@@ -1757,7 +1802,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
             )}</For>
           </div>
-          <Show when={open()?.dock && (card() || batch() || menu().length) ? open() : null}>{(o) => (
+          <Show when={open()?.dock && (answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
             <>
               <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
               {panel(o)}
@@ -1765,7 +1810,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           )}</Show>
         </Portal>
       )}</Show>
-      <Show when={open() && !open()!.dock && (card() || batch() || menu().length) ? open() : null}>
+      <Show when={open() && !open()!.dock && (answerOpen() || card() || batch() || menu().length) ? open() : null}>
         {(o) => <Portal>{panel(o)}</Portal>}
       </Show>
     </>

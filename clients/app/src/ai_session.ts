@@ -43,6 +43,15 @@ export class AiSession {
     this.store.changed();
   }
 
+  // A run started elsewhere, such as a question asked in a note: the
+  // changes it proposes wait on the screens they change, as the bar's do.
+  // The run stays out of the bar's conversation.
+  track(run: AiRun) {
+    if (!run.actions.length) return;
+    for (const action of run.actions) this.actions.set(action.id, action);
+    this.store.changed();
+  }
+
   private set(action: AiAction) {
     this.actions.set(action.id, action);
     this.store.changed();

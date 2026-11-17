@@ -41,6 +41,10 @@ impl Controller for ExtensionEncryptionsController {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
+            "/extensions/aquamarine/encryption/pages/attached",
+            get(core_attached),
+        )
+        .route(
             "/extensions/aquamarine/encryption/{collection}/records",
             get(core_records),
         )
@@ -582,13 +586,8 @@ async fn update(
     if version == 1 {
         redact_ai_history(&mut tx, account, &install, &collection).await?;
     }
-    // Suggestion decisions are sealed under the pages key, and the ones kept
-    // plain until now would leak note text, so they go.
     if install.core() && collection == PAGES.table {
-        sqlx::query("DELETE FROM suggestion_decisions WHERE account_id = $1 AND data IS NOT NULL")
-            .bind(account)
-            .execute(&mut *tx)
-            .await?;
+        rewrite_attached(&mut tx, account, version_column, &params).await?;
     }
     sqlx::query(
         "DELETE FROM collection_keys WHERE account_id = $1 AND extension_id = $2 \
@@ -783,6 +782,123 @@ async fn rewrite_records(
                 .await?;
         }
         changes.updated(record_type, record.id);
+    }
+    Ok(())
+}
+
+/// Rows sealed under the pages key beside the pages themselves: what each
+/// member did with a note suggestion, and the answers kept on notes.
+const ATTACHED: &[&str] = &["suggestion_decisions", "page_ai_comments"];
+const ATTACHED_MAX_CIPHERTEXT_BYTES: usize = 128 * 1024;
+
+fn attached_union(columns: &str) -> String {
+    ATTACHED
+        .iter()
+        .map(|t| format!("SELECT {columns} FROM {t} WHERE account_id = $1"))
+        .collect::<Vec<_>>()
+        .join(" UNION ALL ")
+}
+
+/// `GET /extensions/aquamarine/encryption/pages/attached`: every member's
+/// rows of `ATTACHED`, as `core_records` answers pages, for the device
+/// moving pages to a new key to re-seal them too.
+async fn core_attached(
+    ctx: Ctx<ExtensionEncryptionsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let offset = to_i(params.get("offset")).max(0);
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ({}) a ORDER BY id LIMIT {PAGE} OFFSET $2",
+        attached_union("id, updated_at, data, ciphertext, key_version")
+    ))
+    .bind(ctx.account.id)
+    .bind(offset)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let ciphertext: Option<String> = row.try_get("ciphertext")?;
+        let mut item = json!({
+            "id": row.try_get::<Uuid, _>("id")?.to_string(),
+            "updated_at": millis(row.try_get("updated_at")?),
+        });
+        if ciphertext.as_deref().is_some_and(|c| !params::blank(c)) {
+            item["ciphertext"] = json!(ciphertext);
+            item["key_version"] = json!(row.try_get::<Option<i32>, _>("key_version")?);
+        } else {
+            // What a device seals for these rows is `{"data": ...}`.
+            item["data"] = json!({ "data": row.try_get::<Option<Value>, _>("data")? });
+        }
+        out.push(item);
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+/// The `attached` rows of a pages re-key, each sealed under the new key:
+/// refused, like the pages, unless they are exactly the rows stored now
+/// with the `updated_at` the device read.
+async fn rewrite_attached(
+    tx: &mut PgConnection,
+    account: Uuid,
+    version: i32,
+    params: &Params,
+) -> Result<(), ApiError> {
+    let mut sent: HashMap<String, Map<String, Value>> = HashMap::new();
+    for raw in keys::array(params.get("attached")) {
+        let Value::Object(raw) = raw else {
+            return Err(conflict());
+        };
+        let id = raw.get("id").map(params::to_s).unwrap_or_default();
+        sent.insert(id, raw);
+    }
+    for table in ATTACHED {
+        sqlx::query(&format!(
+            "SELECT id FROM {table} WHERE account_id = $1 ORDER BY id FOR UPDATE"
+        ))
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let rows = sqlx::query(&format!(
+        "SELECT * FROM ({}) a ORDER BY id",
+        attached_union("id, updated_at, tableoid::regclass::text AS source")
+    ))
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.len() != sent.len() {
+        return Err(conflict());
+    }
+    let now = time::now();
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        let at: NaiveDateTime = row.try_get("updated_at")?;
+        let source: String = row.try_get("source")?;
+        let raw = sent.get(&id.to_string()).ok_or_else(conflict)?;
+        let read = parse_millis(&raw.get("updated_at").map(params::to_s).unwrap_or_default())
+            .ok_or_else(conflict)?;
+        if read != at.and_utc().timestamp_millis() {
+            return Err(conflict());
+        }
+        let ciphertext = raw.get("ciphertext").map(params::to_s).unwrap_or_default();
+        if ciphertext.len() > ATTACHED_MAX_CIPHERTEXT_BYTES || !crypto::well_formed(&ciphertext) {
+            return Err(params::invalid(&["Ciphertext is not an encrypted value".into()]));
+        }
+        let table = ATTACHED
+            .iter()
+            .find(|t| **t == source)
+            .ok_or_else(conflict)?;
+        sqlx::query(&format!(
+            "UPDATE {table} SET data = NULL, ciphertext = $2, key_version = $3, updated_at = $4 \
+             WHERE id = $1"
+        ))
+        .bind(id)
+        .bind(&ciphertext)
+        .bind(version)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
     }
     Ok(())
 }

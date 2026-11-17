@@ -268,6 +268,15 @@ export class CollectionKeys {
     }
   }
 
+  private async readAttached(): Promise<StoredRecord[]> {
+    const rows: StoredRecord[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const page = await this.api.get<StoredRecord[]>(`/extensions/${CORE}/encryption/pages/attached`, { limit: String(PAGE), offset: String(offset) });
+      rows.push(...page);
+      if (page.length < PAGE) return rows;
+    }
+  }
+
   private async index() { return this.api.get<KeyIndex>("/collection_keys"); }
 
   private async ensureApproved() {
@@ -293,9 +302,15 @@ export class CollectionKeys {
       ...(index.member_tokens ?? []).filter((t) => holds(t.collection_keys))
         .map((t) => ({ id: null, public_key: t.public_key, certificate: t.certificate, signer_id: t.signer_id }))
     ];
-    const records = (await this.readAll(this.api, extensionId, collection)).map((r) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version }));
-    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records, people, tokens });
-    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...body, revoke_session_ids: revoke });
+    const row = (r: StoredRecord) => ({ id: r.id, updated_at: r.updated_at, data: r.data, ciphertext: r.ciphertext, key_version: r.key_version });
+    const records = (await this.readAll(this.api, extensionId, collection)).map(row);
+    // Suggestion decisions and note answers are sealed under the pages key
+    // too, and move with the pages.
+    const attached = extensionId === CORE && collection === "pages" ? (await this.readAttached()).map(row) : [];
+    const { uncertified_tokens: left, ...body } = await this.backend.rekey({ accountId: this.accountId(), extensionId, collection, currentVersion: current, records: [...records, ...attached], people, tokens });
+    const isAttached = new Set(attached.map((r) => r.id));
+    const sealed = { ...body, records: body.records.filter((r) => !isAttached.has(r.id)), ...(attached.length ? { attached: body.records.filter((r) => isAttached.has(r.id)) } : {}) };
+    await this.api.put(`/extensions/${extensionId}/encryption/${collection}`, { ...sealed, revoke_session_ids: revoke });
     await this.ready(true);
     if (left.length) note(`${left.length === 1 ? "A token" : `${left.length} tokens`} made before token signatures did not get the new key for ${collection}. Make ${left.length === 1 ? "it" : "them"} again in Settings to keep using ${collection} there.`);
   }

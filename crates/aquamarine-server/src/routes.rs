@@ -32,6 +32,7 @@ pub mod keys;
 pub mod members;
 pub mod notifications;
 pub mod onboarding;
+pub mod page_ai_comments;
 pub mod pages;
 pub mod projects;
 pub mod published;

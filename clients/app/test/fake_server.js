@@ -271,6 +271,24 @@ export function fakeServer(options = {}) {
       return json(null, 204);
     }
     if (path === "/suggestion_decisions/counts") return json({});
+    const comments = path.match(/^\/pages\/([^/]+)\/ai_comments$/);
+    if (comments && method === "GET") return json((state.comments ?? []).filter((c) => c.page_id === comments[1]));
+    if (comments && method === "POST") {
+      const row = { ...body, page_id: comments[1], created_at: new Date().toISOString() };
+      (state.comments ??= []).push(row);
+      return json(row, 201);
+    }
+    const comment = path.match(/^\/pages\/([^/]+)\/ai_comments\/([^/]+)$/);
+    if (comment && method === "PATCH") {
+      const row = (state.comments ?? []).find((c) => c.id === comment[2]);
+      if (!row) return json({ error: "not found" }, 404);
+      row.data = body.data;
+      return json(row);
+    }
+    if (comment && method === "DELETE") {
+      state.comments = (state.comments ?? []).filter((c) => c.id !== comment[2]);
+      return json(null, 204);
+    }
     // Publishing snapshots the body the server holds at that moment.
     const publication = path.match(/^\/pages\/([^/]+)\/publication$/);
     if (publication && method === "PUT") {
