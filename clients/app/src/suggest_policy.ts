@@ -45,11 +45,19 @@ export type Decision = "hide" | "show" | "auto";
 // a stray entry in People outlives the note it came from.
 export const AUTO_PERSON_AT = 0.85;
 
-export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts }): Decision {
+// Below this note-context score a task or event is not suggested at all.
+export const QUIET_BELOW = 0.5;
+
+// `context` is how likely the line's tasks and events are the writer's own
+// (see note_context.ts); below 1 nothing is applied without asking.
+export function decide(input: { kind: PolicyKind; p: number; autonomy: Autonomy; moment: Moment; counts?: Counts; context?: number }): Decision {
   if (input.autonomy === "off") return "hide";
-  const p = calibrate(input.p, input.counts);
+  const context = input.context ?? 1;
+  const planned = input.kind === "task" || input.kind === "event";
+  if (planned && context < QUIET_BELOW) return "hide";
+  const p = calibrate(planned ? input.p * context : input.p, input.counts);
   const worth = p * gain(input.kind);
-  if (input.autonomy === "auto" && worth > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
+  if (input.autonomy === "auto" && context >= 1 && worth > (1 - p) * undoCost(input.kind) && (input.kind !== "person" || p >= AUTO_PERSON_AT)) return "auto";
   return worth > interruptCost(input.moment) ? "show" : "hide";
 }
 

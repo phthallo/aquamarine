@@ -63,7 +63,9 @@ export const MASK = "￼";
 const WORD = /[\p{L}\p{N}]+/gu;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
-interface Entry { name: string; refs: SuggestionRef[] }
+// `part` is one word of a person's name, which may name someone else.
+interface Entry { name: string; refs: SuggestionRef[]; part?: boolean }
+const TITLES = new Set(["dr", "mr", "mrs", "ms", "mx", "prof"]);
 
 // Known names by their first word, longest first.
 export class Vocabulary {
@@ -74,7 +76,7 @@ export class Vocabulary {
 
   constructor(known: Known, self: string[] = []) {
     const skip = new Set(self.map((s) => s.trim().toLowerCase()));
-    const add = (name: string, ref: SuggestionRef) => {
+    const add = (name: string, ref: SuggestionRef, part = false) => {
       const lower = name.trim().replace(/\s+/g, " ").toLowerCase();
       if (lower.length < MIN_NAME || skip.has(lower)) return;
       const first = lower.match(WORD)?.[0];
@@ -83,8 +85,9 @@ export class Vocabulary {
       const entry = list.find((e) => e.name === lower);
       if (entry) {
         if (!entry.refs.some((r) => refKey(r) === refKey(ref))) entry.refs.push(ref);
+        entry.part &&= part;
       } else {
-        list.push({ name: lower, refs: [ref] });
+        list.push({ name: lower, refs: [ref], part });
       }
       this.byFirst.set(first, list);
     };
@@ -97,6 +100,10 @@ export class Vocabulary {
       const ref: SuggestionRef = { kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person };
       add(r.name, ref);
       for (const alias of r.aliases ?? []) add(alias, ref);
+      // Someone in People is mostly written by their first name, or by
+      // their surname after a title ("Dr. Patel").
+      const names = r.person ? r.name.match(WORD) ?? [] : [];
+      if (names.length > 1) add(TITLES.has(names[0].toLowerCase()) ? names.at(-1)! : names[0], ref, true);
     }
     for (const t of known.tags) add(t, { kind: "tag", name: t });
     for (const list of this.byFirst.values()) {
@@ -241,7 +248,8 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
       // A lower-case single word that names a note ("ideas") is usually
       // just the word; one that names a person ("greg") is usually them.
       const named = entry.refs.some((r) => r.kind === "record" && r.person) && !EVERYDAY.has(entry.name);
-      const sure = kind === "tag" ? 0.6 : /\s/.test(entry.name) || seen[0] !== seen[0].toLowerCase() ? 0.9 : named ? SHOW_AT : 0.5;
+      const capital = seen[0] !== seen[0].toLowerCase();
+      const sure = kind === "tag" ? 0.6 : entry.part ? (!named ? 0.5 : capital ? 0.75 : SHOW_AT) : /\s/.test(entry.name) || capital ? 0.9 : named ? SHOW_AT : 0.5;
       found.push({ from: start, to: end, text: text.slice(start, end), kind, refs: entry.refs, confidence: sure });
       WORD.lastIndex = end;
       break;
@@ -384,7 +392,7 @@ export function isTodo(text: string) {
 const INTENT = /\b(?:needs?\s+(?:to|2)|gotta|have\s+(?:to|2)|has\s+to|must|should|dont\s+forget|do\s+not\s+forget|remember\s+to|pls|plz|please|todo|tbd|asap|due)\b/;
 // "you must be joking", "should have called", "i have to say".
 const NOT_INTENT = /\b(?:must|should|have\s+to|has\s+to)\s+(?:be|have|say|admit|agree)\b/;
-const ERRAND = new Set(["call", "ring", "phone", "email", "text", "msg", "message", "ping", "contact", "pay", "buy", "pick", "book", "order", "send", "post", "mail", "finish", "submit", "renew", "cancel", "fix", "return", "schedule", "reschedule", "write", "reply", "check", "review", "clean", "sign", "file", "print", "ask", "tell", "remind", "follow", "f/u", "fu", "prep", "prepare", "update", "upload", "bring", "collect", "drop", "apply", "register", "ship", "deploy", "chase", "confirm", "invite", "organise", "organize", "research", "read"]);
+export const ERRAND = new Set(["call", "ring", "phone", "email", "text", "msg", "message", "ping", "contact", "pay", "buy", "pick", "book", "order", "send", "post", "mail", "finish", "submit", "renew", "cancel", "fix", "return", "schedule", "reschedule", "write", "reply", "check", "review", "clean", "sign", "file", "print", "ask", "tell", "remind", "follow", "f/u", "fu", "prep", "prepare", "update", "upload", "bring", "collect", "drop", "apply", "register", "ship", "deploy", "chase", "confirm", "invite", "organise", "organize", "research", "read"]);
 const PAST = new Set(["met", "went", "had", "did", "sent", "paid", "spoke", "told", "saw", "took", "gave", "made", "bought", "rang", "wrote", "left", "came", "ate", "drank", "was", "were", "already", "finally"]);
 // Past forms that state a plan: "booked dentist fri".
 const PLANNED = new Set(["booked", "scheduled", "rescheduled", "arranged", "planned", "confirmed", "moved", "invited", "reserved", "agreed"]);
@@ -458,6 +466,8 @@ export interface Line { at: number; key: string; text: string; action?: string; 
 
 export interface Result {
   visible: Shown[];
+  // Every match shown or due to show, beyond the MAX_VISIBLE underlines.
+  all?: Shown[];
   plan: Plan | null;
   // A match at the caret is still being typed.
   pending?: boolean;
@@ -531,7 +541,8 @@ export class SuggestionTracker {
       .slice(0, MAX_VISIBLE)
       .sort((a, b) => a.from - b.from);
 
-    return { visible: visible.map(({ block: _block, ...s }) => s), plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
+    const all = shown.filter((s) => s.confidence >= SHOW_AT).map(({ block: _block, ...s }) => s);
+    return { visible: visible.map(({ block: _block, ...s }) => s), all, plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
   }
 
   private plan(block: Block, here: Shown[], today: string): Plan | null {

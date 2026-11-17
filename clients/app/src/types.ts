@@ -547,7 +547,9 @@ export type AiSuggestionKind = "task" | "event" | "note" | "person" | "link";
 // paragraph was answered from the server's memory.
 export interface AiSuggestionTrace { labelled_by: string; flagged: number; proposed: number; kept: number }
 
-export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null }
+// `note_kind` is what the model reads the note as ("fiction draft"), null
+// for the writer's own notes.
+export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null }
 
 // Spans are [start, end) in UTF-16 code units of the paragraph text.
 export interface AiSuggestionRequest {
@@ -564,6 +566,10 @@ export interface AiSuggestionRequest {
   known?: { paragraph_id?: string; span: [number, number]; kind: string; ref?: string }[];
   // Sends text from an encrypted workspace to the model; otherwise 409.
   allow_sealed?: boolean;
+  // The note the paragraphs are from: title (at most 200 characters), tags
+  // (at most 20, each at most 60) and what the app reads it as (at most
+  // 60), so actions it only describes are not proposed.
+  note?: { title?: string; tags?: string[]; kind?: string | null };
   // Records the text may be about, for `same_as`. Times are local
   // "YYYY-MM-DDTHH:MM", `due` a day.
   candidates?: (AiCandidate | AiEntryCandidate)[];
@@ -589,6 +595,8 @@ export interface AiSuggestion {
   same_as?: { id: string; p: number } | null;
   // Shared by suggestions about the same thing.
   group?: string | null;
+  // How likely this is the writer's own plan, not one the note describes.
+  owner?: number;
 }
 
 export interface AiRun {
