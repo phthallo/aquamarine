@@ -57,6 +57,30 @@ export function typoDay(word: string): string | null {
   return close[0].t;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_NAMES = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec";
+
+// "may" and "march" are also words ("act 3 may be", "march 3 miles"): as
+// months they need an ordinal, "of", a year, or "on", "by" or "due" before.
+function wordMonth(m: RegExpExecArray) {
+  if (!/\b(?:may|march|mar)\b/i.test(m[0])) return false;
+  if (/\d(?:st|nd|rd|th)\b|\bof\b|\d{4}/i.test(m[0])) return false;
+  return !/\b(?:on|by|due|until|till|before)[\t ]+$/i.test(m.input.slice(0, m.index));
+}
+
+// A day of a named month, the next one from today unless a year is given.
+function monthDay(today: string, month: string, day: string, year: string | undefined): Read {
+  const m = MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1;
+  const [y] = today.split("-").map(Number);
+  const date = realDate(year ? Number(year) : y, m, Number(day));
+  if (!date) return null;
+  if (!year && date < today) {
+    const next = realDate(y + 1, m, Number(day));
+    return next ? { date: next, time: null, day: "month_day" } : null;
+  }
+  return { date, time: null, day: "month_day" };
+}
+
 type Read = Omit<DatePhrase, "from" | "to"> | null;
 type Rule = { pattern: RegExp; read: (m: RegExpExecArray, today: string, order: DateOrder) => Read };
 
@@ -76,6 +100,16 @@ const RULES: Rule[] = [
       const date = realDate(Number(m[1]), Number(m[2]), Number(m[3]));
       return date ? { date, time: null, day: "iso" } : null;
     }
+  },
+  {
+    // "december 4th", "Dec 4", "dec 4, 2027".
+    pattern: new RegExp(`\\b(${MONTH_NAMES})\\.?[\\t ]+(\\d{1,2})(?:st|nd|rd|th)?(?:,?[\\t ]+(\\d{4}))?\\b(?![:/.]\\d)`, "gi"),
+    read: (m, today) => (wordMonth(m) ? null : monthDay(today, m[1], m[2], m[3]))
+  },
+  {
+    // "4th december", "4 dec", "the 4th of december".
+    pattern: new RegExp(`\\b(?:the[\\t ]+)?(\\d{1,2})(?:st|nd|rd|th)?[\\t ]+(?:of[\\t ]+)?(${MONTH_NAMES})\\b(?:,?[\\t ]+(\\d{4})\\b)?`, "gi"),
+    read: (m, today) => (wordMonth(m) ? null : monthDay(today, m[2], m[1], m[3]))
   },
   {
     // "2-4pm", "9–10:30", "11am-1pm". Without am/pm or minutes it may be
@@ -103,11 +137,14 @@ const RULES: Rule[] = [
     }
   },
   {
+    // "2:30" without am or pm: 1 to 6 is afternoon, as people mean it in
+    // a plan; "02:30" is as written.
     pattern: /(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2}):(\d{2})\b/gi,
     read: (m) => {
       const hour = Number(m[1]);
       const minute = Number(m[2]);
-      return hour <= 23 && minute <= 59 ? { date: null, time: clock(hour, minute), day: null } : null;
+      const afternoon = m[1].length === 1 && hour >= 1 && hour <= 6;
+      return hour <= 23 && minute <= 59 ? { date: null, time: clock(afternoon ? hour + 12 : hour, minute), day: null } : null;
     }
   },
   {
@@ -299,5 +336,17 @@ export function datePhrases(text: string, today = isoDate(new Date()), order: Da
       joined.push(phrase);
     }
   }
+  // A day and a time a few words apart in one clause ("webinar 9am GMT
+  // fri", "mondy standup 9am") are one plan: the time goes with the day.
+  for (let i = 0; i + 1 < joined.length; i++) {
+    const [a, b] = [joined[i], joined[i + 1]];
+    const gap = text.slice(a.to, b.from);
+    if ((a.date == null) === (b.date == null) || (a.time == null) === (b.time == null) || !APART.test(gap) || (gap.match(/[\p{L}\p{N}]+/gu) ?? []).length > 3) continue;
+    const [day, time] = a.date ? [a, b] : [b, a];
+    joined.splice(i, 2, { ...day, time: time.time, end: time.end ?? null });
+  }
   return joined;
 }
+
+// Words between a day and a time of one plan: no sentence or item break.
+const APART = /^(?![\s\S]*\b(?:and|then|or)\b)[^.!?;,+&\n]*$/i;

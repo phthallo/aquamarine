@@ -170,7 +170,7 @@ const MESSY: Messy[] = [
   { line: "thrusday team sync", kind: "event", date: "2026-11-05" },
   { line: "gym on saterday", kind: "event", date: "2026-11-07" },
   { line: "brunch sundy", kind: "event", date: "2026-11-08" },
-  { line: "mondy standup 9am", kind: "event", date: "2026-11-09", time: "09:00", miss: "a day and a time with words between are read apart" },
+  { line: "mondy standup 9am", kind: "event", date: "2026-11-09", time: "09:00" },
   { line: "tuesdy budget review", kind: "event", date: "2026-11-10" },
   { line: "wednsday 3pm dentist", kind: "event", date: "2026-11-04", time: "15:00" },
   { line: "Pay Rent Fri", kind: "task", date: "2026-11-06" },
