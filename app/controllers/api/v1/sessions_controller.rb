@@ -46,7 +46,7 @@ class Api::V1::SessionsController < Api::V1::BaseController
   def github_web
     return render json: { error: "GitHub sign-in is not set up on this server." }, status: :unprocessable_entity unless GithubSignIn.configured?
 
-    pending = PendingSignIn.create!(device_name: params[:device_name].presence)
+    pending = PendingSignIn.create!(device_name: params[:device_name].presence, ip_address: request.remote_ip)
     render json: { code: pending.code, url: start_session_github_url(code: pending.code) }, status: :created
   end
 

@@ -26,6 +26,7 @@ Rails.application.routes.draw do
       get "magic_link/:code", to: "magic_links#show", as: :magic_link_code
       resource :github, only: %i[create show destroy] do
         get :start
+        post :confirm
       end
       post "passkey/options", to: "passkeys#options", as: :passkey_options
       resource :passkey, only: :create

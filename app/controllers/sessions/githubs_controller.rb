@@ -2,7 +2,7 @@
 # round trip starts from Settings > Profile, or sign a native client in when
 # it opened the round trip in the system browser.
 class Sessions::GithubsController < ApplicationController
-  allow_unauthenticated_access only: %i[create start show]
+  allow_unauthenticated_access only: %i[create start show confirm]
   skip_before_action :require_profile, :set_current_account
   rate_limit to: 10, within: 3.minutes
 
@@ -35,8 +35,10 @@ class Sessions::GithubsController < ApplicationController
 
     token = GithubSignIn.exchange(params[:code], redirect_uri: session_github_url)
     if @pending
-      @pending.complete!(GithubSignIn.identity_for(token))
-      render :handoff, layout: "public"
+      # Anyone can start a pending sign-in and send its link to someone else,
+      # so the person approves the named device before it gets a token.
+      session[:github_confirm] = { "code" => @pending.code, "identity_id" => GithubSignIn.identity_for(token).id }
+      render :confirm, layout: "public"
     elsif authenticated?
       GithubSignIn.link!(Current.identity, token)
       redirect_to after_sign_in_path, notice: "GitHub connected."
@@ -51,6 +53,22 @@ class Sessions::GithubsController < ApplicationController
     else
       redirect_to authenticated? ? after_sign_in_path : new_session_path, alert: e.message
     end
+  end
+
+  # POST /session/github/confirm approves or cancels the device sign-in shown
+  # by the callback.
+  def confirm
+    pending_confirm = session.delete(:github_confirm) || {}
+    @pending = PendingSignIn.find_active(pending_confirm["code"])
+    identity = Identity.find_by(id: pending_confirm["identity_id"])
+    return redirect_to new_session_path, alert: "That sign-in has expired. Start again from the app." unless @pending && identity && @pending.session.nil?
+
+    if params[:approve] == "1"
+      @pending.complete!(identity)
+    else
+      @pending.fail!("The sign-in was cancelled in the browser.")
+    end
+    render :handoff, layout: "public"
   end
 
   # DELETE /session/github disconnects GitHub, as long as another way in remains.
