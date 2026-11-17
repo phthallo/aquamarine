@@ -1021,7 +1021,9 @@ button.sg-chip:hover { border-color: var(--sg-line); }
 .doc .props-editor .pick .chip { padding-right: 2px; }
 .doc .props-editor :is(.pick .box, .date-shown):hover { background: var(--surface); }
 .doc .props-editor :is(.pick .box, .date-shown):focus-within { outline: none; background: var(--surface); box-shadow: inset 0 -2px 0 var(--focus); }
-.doc .props-editor .field input { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; min-height: 0; height: 24px; padding: 0 2px; border: 0; border-radius: 0; background: none; font-size: 13px; color: var(--ink-2); outline: none; }
+.doc .props-editor .field input { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; min-height: 0; height: 24px; padding: 0 2px; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 13px; color: var(--ink-2); outline: none; }
+/* Theme focus rings on text inputs would box these borderless fields. */
+.doc .props-editor .field input:focus { box-shadow: none; }
 .doc .props-editor .field input::placeholder, .doc .props-editor .date-shown .placeholder { color: var(--ink-3); }
 .doc .props-editor .pick ul { right: auto; width: max-content; min-width: 100%; max-width: 240px; }
 /* Wide enough for the focused input's digits, so focusing it never rewraps

@@ -204,9 +204,8 @@ ${WEEK} .wday-head:hover :is(.dow, .num) { border-color: var(--ink-3); }
 ${WEEK} :is(.witem.wevent, .witem.wtask > button) { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; font-size: 14px; color: var(--ink); }
 ${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; padding-top: 2px; font-size: 12px; text-align: right; }`;
 
-// Primer: underlined tabs, the note in a bordered box with a grey header
-// and footer, grey-headed panels and mono counters. `tab` is the underline
-// colour, `link` the topic-label colour.
+// Primer: underlined tabs, grey-headed panels and mono counters. `tab` is
+// the underline colour, `link` the topic-label colour.
 export const githubCss = (tab: string, link: string) => `
 .side nav a[aria-current="page"] { background: color-mix(in srgb, var(--ink) 8%, transparent); font-weight: 600; }
 .side nav .count, .task .meta, .doc .doc-status { font-family: var(--font-mono); font-size: 12px; }
@@ -214,10 +213,7 @@ export const githubCss = (tab: string, link: string) => `
 .tab { border: 0; border-radius: var(--radius) var(--radius) 0 0; }
 .tab[aria-selected="true"] { background: none; color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 ${tab}; }
 .leaf-head { background: var(--surface); font-size: 14px; font-weight: 600; color: var(--ink); }
-.doc { margin-top: 24px; margin-bottom: 24px; padding: 0 32px; border: 1px solid var(--line); border-radius: var(--radius); min-height: calc(100% - 48px); }
-.doc .toolbar { order: -1; margin: 0 -32px 24px; padding: 4px 8px 4px 14px; background: var(--surface); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
-.doc .title-input { font-size: 32px; font-weight: 600; letter-spacing: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.doc .doc-status { margin: auto -32px 0; padding: 8px 14px; background: var(--surface); border-radius: 0 0 var(--radius) var(--radius); }
+.doc .title-input { font-size: 32px; font-weight: 600; letter-spacing: 0; }
 .page > header { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .page > header h1 { font-weight: 600; }
 ${HEADINGS} h2 { font-weight: 600; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
