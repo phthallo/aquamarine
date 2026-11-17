@@ -22,12 +22,20 @@ function collectionOf(row: Row): "pages" | "calendar_events" | null {
   return null;
 }
 
-function collect(value: unknown, out: Row[]) {
-  if (Array.isArray(value)) for (const v of value) collect(v, out);
+// A page that arrived with its title or body in plain text. Lists leave out
+// the ciphertext, and give a sealed page's title as null.
+function plainPage(row: Row) {
+  const text = (v: unknown) => typeof v === "string" && v !== "";
+  return "links" in row && "aliases" in row && !("ciphertext" in row) && !("collection" in row) && (text(row.title) || text(row.body));
+}
+
+function collect(value: unknown, out: Row[], plain: Row[]) {
+  if (Array.isArray(value)) for (const v of value) collect(v, out, plain);
   else if (value && typeof value === "object") {
     const row = value as Row;
     if (collectionOf(row)) out.push(row);
-    else for (const v of Object.values(row)) collect(v, out);
+    else if (plainPage(row)) plain.push(row);
+    else for (const v of Object.values(row)) collect(v, out, plain);
   }
 }
 
@@ -62,7 +70,13 @@ export class Sealing {
   // device has no key for keeps its text null and gets `locked: true`.
   async open<T>(json: T): Promise<T> {
     const rows: Row[] = [];
-    collect(json, rows);
+    const plain: Row[] = [];
+    collect(json, rows, plain);
+    // In an encrypted workspace a plain page can only come from the server
+    // itself, so its text is not shown as if a member wrote it.
+    if (plain.length && (await this.encrypts("pages"))) {
+      for (const row of plain) Object.assign(row, { title: "", body: null, locked: true });
+    }
     if (!rows.length) return json;
     await this.keys.ready();
     const records: StoredRecord[] = rows.map((r) => ({

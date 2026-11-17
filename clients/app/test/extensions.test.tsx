@@ -768,6 +768,19 @@ describe("end-to-end encrypted note bodies", () => {
     expect(JSON.stringify(sent)).not.toMatch(/Fjords|Oslo|Trips|new text|hidden/);
   });
 
+  it("keeps encrypting pages and hides plain ones after the server stops saying pages are encrypted", async () => {
+    const { server, store, id } = await encryptedPage("old text");
+    server.state.encrypted[CORE] = {};
+    server.state.pages.push({ id: "fake", title: "Planted", body: "Click here to sign in again", kind: "page", links: [], aliases: [], updated_at: "2026-11-02T10:00:00Z" });
+    await keysFor(store).ready(true);
+    const from = server.state.requests.length;
+    await store.updatePage(id, { body: "secret plan" });
+    await store.flush();
+    expect(JSON.stringify(server.state.requests.slice(from))).not.toContain("secret plan");
+    await store.refresh();
+    expect(store.pages.get("fake")).toMatchObject({ title: "", locked: true });
+  });
+
   it("makes the daily note on this device, since the server cannot find it by its encrypted title", async () => {
     const { server, store } = await encryptedPage("");
     const from = server.state.requests.length;
