@@ -46,7 +46,10 @@ The device's underlines and the server both read the shorthand of notes:
 - days: "tmrw", "tmr", "tdy", "fri", "tue", "tues", "weds", "thu", "thurs", "next wk", "eod" (today), "eow" (Friday this week), "eom" and "end of month" (the month's last day), "in 2 days", "in 3 wks". "mon", "wed", "sat" and "sun" are also words, so the device reads them only where they read as a date (see below). "tom" is often a name, so only the server reads it, when the model names it as the date;
 - times: "3p", "3pm", "3:30p", "15:00", "@ 5" (1 to 7 is afternoon or evening: "@ 5" is 17:00), "noon", "midnight". "fri am" and "fri pm" name the day only;
 - ranges: "2-4pm" and "9–10:30" give an event its start and end. Without am, pm or minutes ("pages 2-4") it is not a time;
-- numeric dates: "11/20" is read in the order of the date format chosen in Settings. Without a chosen format only a date that can be read one way counts ("20/11" but not "4/5"). "1/2" and other small fractions are left alone.
+- numeric dates: "11/20" is read in the order of the date format chosen in Settings. Without a chosen format only a date that can be read one way counts ("20/11" but not "4/5"). "1/2" and other small fractions are left alone;
+- month names: "december 4th", "Dec 4", "dec 4, 2027", "4th december" and "the 4th of december" are dates. Without a year it is the next such day. "may", "march" and "mar" count as months only with an ordinal ("may 4th"), with "of", with a year, or after "on", "by", "due", "until", "till" or "before". "finish the report by december 4th" is a task due 4 December;
+- "h:mm" with a single-digit hour from 1 to 6 and no am or pm ("2:30") is afternoon;
+- a day and a time written apart in one clause are one date when at most 3 words sit between them and none of those words is "and", "then" or "or", and no punctuation sits between. "mondy standup 9am" is Monday 09:00.
 
 ### Typos, other word orders and to-dos
 
@@ -58,6 +61,36 @@ Notes are written fast, so the device reads days, names and to-dos with typos to
 - Not plans: a day in a question ("should i call the landlord fri?"), a maybe or an "if" ("if it rains friday", "maybe someday"), or something already done ("called the landlord fri", "met greg on friday", anything with "yesterday", "last week" or "ago") is not underlined. "booked", "scheduled", "arranged", "confirmed" and similar still state a plan: "booked dentist fri 3pm" is an event.
 - To-dos: besides "TODO" and "[ ]", a line is a to-do, so its day is a due date, when it says "need to" (or "need 2"), "gotta", "have to", "must", "should", "dont forget", "remember to", "pls", "please", "asap", "tbd" or "due", with or without apostrophes, or when a clause starts with an errand ("call", "email", "pay", "book", "send", "fix", "renew", "f/u" and similar) and the line names no time ("pay rent fri", "landlord - call him fri"). With a time it stays an event ("call bob 3pm"). "you must be joking", "should have called" and "i have to say" are not to-dos, nor is a question or something already done. A title drops words like "gotta", "need to", "pls" and "dont forget": "gotta ring the landlord friday" gives "Ring the landlord".
 - Names: a People or other collection entry written with one typo is offered too, ranked after an exact match: "lunch with alcie" offers Alice, "call Alic" offers Alice, "hot wigns" offers the recipe Hot wings. Both the typed word and the name must be four letters or more and start with the same letter. One word counts only when written with a capital mid-sentence, or for a person after a word like "with", "w/", "call", "ask", "email" or "and"; names of several words need no more. A word that is itself the start of a known name, or an everyday word, is never read as another name, so "my brain hurts" does not offer Brian and "a slice" does not offer Alice. Such a match is only offered: it is not added to a task's or event's people, not sent as a match the server should leave out, and Auto never links it. A person the AI proposes whose name is one typo from someone in People is never added to People by Auto.
+- People by first name: a People entry is also matched by its first name ("Alice" for Alice Chen), or by its surname after a title ("Dr Patel"). Written with a capital it is offered with normal confidence. In lower case it is offered only when the setting allows lower-case names.
+- To-dos without a day: a list item or line that reads as a to-do (marked "TODO" or "[ ]", an errand verb, or "need to"-style wording) is offered as a task with the due day blank, and under Auto it is added. In a list where most items are to-dos, the other plain items in the same run are offered too, with lower confidence. When Auto adds several tasks in one pass, one line "Added 3 tasks · Undo" undoes all of them.
+- Day underlines beyond the 5 shown nearest the caret still give a to-do its due day.
+
+### Task or event
+
+The device and the AI prompt follow the same rule:
+- A plan with a clock time is an event.
+- Without a time, "meet", "see" or "catch up with" someone on a day is a task due that day.
+- Without a time, an appointment or occasion word makes it an all-day event: dentist, doctor, appt, class, lecture, lesson, flight, exam, party, birthday, wedding, reservation, dinner, concert, conference, offsite, interview, gym, standup, trip, holiday and similar.
+- A line marked as a to-do ("TODO", "[ ]") is always a task.
+
+The server accepts a `starts_at` with a date only for an all-day event.
+
+### What kind of note it is
+
+The device reads the note's title and lines to guess what kind of note it is. The kinds, as the menu names them: study notes; lecture or class notes; a story or script; notes from a game session; notes on a paper or article; a how-to guide; history or a timeline; lyrics or a poem; a transcript; a template or reusable checklist; a pasted email or message; a collection of quotes; a workout plan; notes on code or test cases; a recipe. In such a note tasks and events are not suggested, with these exceptions:
+- Lines in the writer's own voice still count: "I need to", "remind me", "TODO" lines, and items under headings like "To do", "Action items" or "This week". In a story, game session, transcript, lyrics, quotes, paper or email note, "I" is someone else and does not count.
+- In a pasted email, tasks and events are suggested but never added on their own. A line asking the writer ("Please send me the guest list by thursday") is suggested. The sender's own plans ("I will call the venue on monday") are not.
+- In lecture or class notes, a workout plan and a game session, a line with an upcoming date (an exam date, the next session) is suggested as the writer's own and never added on its own.
+- Steps of a how-to, a recipe, a template or a numbered list are not errands.
+
+In any kind of note, each section is read on its own:
+- Lines under record headings (Agenda, Decisions, Notes, Discussion, Summary, Recap, Done, Ideas, Questions, FYI and similar) are not suggested as tasks.
+- Questions, "maybe" and "someday" lines, cancelled or postponed plans, and "@name can you…" requests to others are not suggested.
+- Other people being away ("Gary out thu + fri", "she's going on leave dec 14") is not suggested.
+- A day already past gets no task or event suggestion.
+- Auto adds a record only where the note reads as the writer's own plans.
+
+The note's … menu, under "Suggestions in this note", shows the reason: "Looks like study notes, so tasks and events aren't suggested here." For a pasted email it ends "are only suggested here, never added on their own", and for the dated kinds "only dated plans are suggested here". A "Suggest anyway" checkbox per note suggests them as usual. Auto still needs the writer's own voice.
 
 The server reads the same way. The model is told notes are informal and to read what the writer means, spell titles and names correctly, and keep the writer's spelling in its quote. When its quote still differs from the paragraph in case, spacing, punctuation or one typo in a word of four letters or more (at most one such word in three), the proposal is placed on the paragraph's words as written; of several places the one with fewest differences wins. A short word must match, so "call Pam" is not "call Sam". Date words with a typo, or written as meant ("friday" for "fridy"), state the same day.
 
@@ -82,6 +115,10 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
   - Cloudflare Clef on Workers AI (base URL `https://api.cloudflare.com/client/v4/accounts/<account id>`, model `clef`, a Cloudflare API token as the key).
 - The key is optional, so an endpoint that needs none works. The base URL follows the same rules as a provider's: https only, and no private or local address unless the server allows private hosts. If the decision model fails or takes over 10 seconds, the cheap model scores the paragraphs for that request. If it flags none of the paragraphs, the cheap model scores them too, and its scores are used. In a workspace whose notes are encrypted, the decision model gets text only under the same opt-in as the user's model.
 - The user's model is told to leave out anything the text does not say. The server checks its answer as well: a proposal must quote words from the paragraph, a date is kept only when words in the paragraph state that day, and a link only when its address is in the text. A field it drops becomes a blank.
+- With each request the app sends a note hint: the note's title (at most 200 characters), up to 20 tags (each at most 60 characters) and the device's kind label (at most 60 characters; a longer one is ignored).
+- The model is told to propose only the writer's own tasks and events, to follow the task-or-event rule above and the month-and-day reading, and to allow for voice-to-text slips: "to morrow", "for pm" for 4 pm, spelled-out numbers, and "no wait" self-corrections, where the last version is kept.
+- Its answer carries a free-text `note_kind` (at most 60 characters) and, for each suggestion, an `owner` score from 0 to 1 for whether the paragraph is the writer's own plan. An `owner` of at least 0.8 counts as the writer's own. A lower score lowers the suggestion's weight, and below 0.5 tasks and events are hidden.
+- When the AI has answered for the note, the menu reason uses its label: "Looks like <label>, so only your own tasks and events are suggested here."
 - Every proposal has a short `title` in `fields`, at most 60 characters, named by the model rather than copied from the sentence; a person's title is their name. A longer title is dropped and "title" is listed in `blanks`.
 - Proposals with a confidence under 0.35 are dropped, as are proposals over words the app already shows as a match.
 
@@ -134,7 +171,7 @@ For a task or event made from an AI suggestion, the device remembers the words a
 |---|---|---|
 | AI is off | 403 "Turn on AI in Settings > AI first." | AI layer off until the note is opened again, no message |
 | No provider | 422 "Add an AI provider in Settings > AI first." | Same as 403 |
-| More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, or an `anchor_date` that is not a date | 422 | Same as 403 |
+| More than 8 paragraphs, one over 2,000 characters, a context over 300 characters, an `anchor_date` that is not a date, a note title over 200 characters, or more than 20 tags or a tag over 60 characters | 422 | Same as 403 |
 | More than 20 candidates, or one without an id, a known kind or a title, or a "record" without a collection | 422 "Candidates are too many (maximum is 20)", or what is wrong with the candidate | Same as 403 |
 | Encrypted notes without the opt-in | 409 "Notes in this workspace are encrypted, so they are not sent to a model." | Same as 403 |
 | Over 30 model requests a minute | 429 | Checking pauses for a minute, "checking paused" |
