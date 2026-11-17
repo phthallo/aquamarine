@@ -411,6 +411,33 @@ describe("page", () => {
     localStorage.clear();
   });
 
+  it("names a day under the AI's task once in the plan label, as the AI's part", async () => {
+    const server = fakeServer({ pages: [{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], tasks: [] });
+    server.me.user.ai_enabled = true;
+    const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
+      if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
+      const body = JSON.parse(String(init.body)) as AiSuggestionRequest;
+      const suggestions = body.paragraphs.filter((p) => p.text.startsWith("Call Sam")).map((p) => ({ paragraph_id: p.id, span: [0, p.text.indexOf(".")], kind: "task", fields: { title: "Call Sam", due_on: "2026-11-20" }, blanks: [], confidence: 0.8, label: "Task · Call Sam" }));
+      return new Response(JSON.stringify({ suggestions }), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    saveAutonomy(store, "task", "suggest");
+    const screen = pageScreen(store, nav, "p1");
+    document.body.append(screen.el);
+    await wait(20);
+    await cycleMode(screen);
+    await cycleMode(screen);
+    const view = source(screen.el);
+    view.focus();
+    const text = "Call Sam on friday. ";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: text.length } });
+    await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 6000 });
+    expect(q<HTMLElement>(screen.el, ".source-host .suggest-plan").title).toBe("Task · Call Sam");
+    screen.dispose!();
+    localStorage.clear();
+  });
+
   it("opens a day's card from its plan label with the missing time ready to fill", async () => {
     const { screen, el } = await open([{ id: "p1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" }], "p1");
     await cycleMode(screen);

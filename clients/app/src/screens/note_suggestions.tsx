@@ -700,7 +700,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     extra.push(...also.filter((x) => placed.has(x.key)));
 
-    let plan = s.on() && input.plan ? { ...input.plan, items: input.plan.items.map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) } : null;
+    // A day under an AI task or event is named once, by the AI's part.
+    const underAi = (key: string) => {
+      const v = input.visible.find((x) => x.key === key);
+      return v?.kind === "date" && shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to);
+    };
+    const own = s.on() && input.plan ? input.plan.items.filter((i) => !(i.key && underAi(i.key))).map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) : [];
+    let plan = own.length ? { ...input.plan!, items: own } : null;
     const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => ({ parts: labelParts(a.suggestion.label), key: a.key, kind: a.suggestion.kind })) : [];
     if (labels.length) plan = { at: plan?.at ?? caretBlock!.from + caretBlock!.text.length, items: [...(plan?.items ?? []), ...labels] };
 
