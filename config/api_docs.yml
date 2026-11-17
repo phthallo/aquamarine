@@ -21,7 +21,10 @@ profiles#create: "Sets up a new identity's profile from `name` and `timezone`, w
 accounts#create: "Creates a workspace named `name` with the caller as owner."
 accounts#destroy: "Deletes a workspace. Owner only. Answers 409 with its live publications unless `confirm_takedown` is true."
 
-me#show: "The signed-in user, the current workspace with every preference, the user's workspaces, the change feed cursor and tag colours."
+invitations#accept: "Joins the workspace of a pending invitation sent to the caller's email address. A scoped token cannot."
+invitations#destroy: "Declines a pending invitation sent to the caller's email address."
+
+me#show: "The signed-in user, the current workspace with every preference, the user's workspaces, pending invitations to other workspaces, the change feed cursor and tag colours."
 me#update: "Writes any of the workspace preferences under `preferences` and answers the same shape as `GET /me`."
 
 changes#index: "Records changed since the `since` cursor, up to 500 at a time. Deleted records come back with `record` null. `more` is true when another page waits."

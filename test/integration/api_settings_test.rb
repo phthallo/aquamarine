@@ -77,10 +77,10 @@ class ApiSettingsTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
 
     other_identity, other_user, = create_workspace("other@aquamarine.test")
-    assert_no_enqueued_emails do
-      post api_v1_settings_invitations_path, headers: @headers, params: { email_address: "other@aquamarine.test" }
-    end
+    post api_v1_settings_invitations_path, headers: @headers, params: { email_address: "other@aquamarine.test" }
     assert_response :created
+    post accept_api_v1_invitation_path(json["invitations"].last["id"]), headers: device_headers(other_identity)
+    get api_v1_settings_members_path, headers: @headers
     assert_equal %w[owner member], json["members"].map { _1["role"] }
     membership_id = json["members"].last["id"]
 
@@ -102,7 +102,7 @@ class ApiSettingsTest < ActionDispatch::IntegrationTest
     delete api_v1_settings_member_path(membership_id), headers: @headers
     assert_response :no_content
     assert_equal false, @account.member?(other_user)
-    assert_empty @account.invitations
+    assert_empty @account.invitations.pending
   end
 
   test "passkeys register against a signed challenge, rename and delete" do

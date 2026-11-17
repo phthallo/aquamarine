@@ -139,6 +139,8 @@ export class Api {
   signOut() { return this.delete("/session"); }
   createProfile(name: string, timezone: string) { return this.post<SignInResult>("/profile", { name, timezone }); }
   createWorkspace(name: string) { return this.post<Me["accounts"][number]>("/accounts", { name }); }
+  acceptInvitation(id: string) { return this.post<Me["accounts"][number]>(`/invitations/${id}/accept`, {}); }
+  declineInvitation(id: string) { return this.send("DELETE", `/invitations/${id}`); }
   // Owner only; every record in the workspace goes with it.
   // Published pages go offline with it, which the caller has confirmed.
   deleteWorkspace(id: string, confirmTakedown = false) {

@@ -68,6 +68,9 @@ Rails.application.routes.draw do
       resource :onboarding, only: %i[show update]
       resource :profile, only: :create
       resources :accounts, only: %i[create destroy]
+      resources :invitations, only: :destroy do
+        member { post :accept }
+      end
       get "me", to: "me#show"
       patch "me", to: "me#update"
       get "changes", to: "changes#index"

@@ -410,6 +410,7 @@ export function Shell(props: { store: Store }) {
           <button class="workspace" onClick={() => setMenuOpen(true)} title="Switch workspace">
             <Logo size={18} />
             <span class="name">{store().workspaceName || "Workspace"}</span>
+            <Show when={store().me?.invitations?.length}><span class="invite-dot" role="img" aria-label="Pending invitation" /></Show>
             <span class="caret">▾</span>
           </button>
           <button class="tool" onClick={() => setPaletteOpen(true)} title={`Search and commands (${keyLabel(paletteKeys())})`} aria-label="Search and commands" {...draggable({ type: "route", route: "search" }, "Search")}><Search size={16} /></button>
@@ -467,6 +468,13 @@ export function Shell(props: { store: Store }) {
               </button>
             )}</For>
           </div>
+          <For each={store().me?.invitations || []}>{(invite) => (
+            <div class="workspace-invitation">
+              <span class="name">{invite.account_name}<span class="hint">Invitation</span></span>
+              <Button size="sm" onClick={() => { setMenuOpen(false); void attempt(() => s.acceptInvitation(invite.id)); }}>Join</Button>
+              <Button size="sm" variant="ghost" onClick={() => void attempt(() => s.declineInvitation(invite.id))}>Decline</Button>
+            </div>
+          )}</For>
           <div class="row">
             <Button variant="outline" onClick={() => { setMenuOpen(false); setNewWorkspaceOpen(true); }}>New workspace</Button>
           </div>
