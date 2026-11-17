@@ -93,10 +93,10 @@ describe("AI", () => {
     expect(ai.at(-1)!.path).toBe("/ai/runs/r1");
     expect(bar.querySelector(".ai-reply")!.textContent!.trim()).toBe("Renamed it.");
 
-    fireEvent.click(bar.querySelector('.ai-item [aria-label="Accept"]')!);
+    fireEvent.click([...bar.querySelectorAll(".ai-item button")].find((b) => b.textContent === "Change")!);
     await wait();
     expect(ai.at(-1)!.path).toBe("/ai/actions/x1/apply");
-    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Done");
+    expect(bar.querySelector(".ai-item .state")!.textContent).toBe("Changed");
     store.stop();
   });
 

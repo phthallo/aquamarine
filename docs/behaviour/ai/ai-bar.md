@@ -6,7 +6,7 @@ The AI bar is a panel over the current screen where the user asks the assistant 
 
 ## The simple case
 
-The user selects a sentence in a note, presses Ctrl+Shift+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Accept" and "Skip". The user accepts it and the note changes.
+The user selects a sentence in a note, presses Ctrl+Shift+J, types "make this shorter" and presses Enter. The bar shows "Working…". A proposed rewrite appears with "Edit" and "Skip". The user clicks "Edit" and the note changes.
 
 ## The interaction, event by event
 
@@ -49,7 +49,16 @@ Enter sends the prompt, the selection and the records to the user's model provid
 
 ### Finishing
 
-The run ends when the assistant gives its answer, which shows as text in the conversation. The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started.
+The run ends when the assistant gives its answer. The answer is a list of blocks, shown in this order:
+
+- **Text**: the reply, one or two sentences. Past three lines it folds behind "More".
+- **Records**: tasks, events and notes the assistant looked up, under a heading such as "Next week · Nov 23–29". Tasks and events are rows with an icon, the title and the date or time; a done task is struck through. A list of only notes shows as chips. Clicking one opens the task, the note, or the calendar for an event. A list with nothing in it is one muted line, such as "Nothing scheduled". A title follows the record as it is now when this device has it; the assistant can only list records of this workspace.
+- **Proposals**: the run's [proposed actions](proposed-actions.md), as one card.
+- **Next steps**: up to three buttons under the latest answer, such as "Add both". A click sends the button's prompt as the next message in the conversation, and leaves whatever is typed in the input.
+
+A block type the app does not know shows its text, if it has any. The answer column is at most 680 px wide. Tab moves through the record rows, the card's fields and buttons, then the next steps, then the input; Enter activates the focused button.
+
+The input is free for a follow-up in the same conversation. "New conversation" starts a fresh one. A failed run shows its error. A run whose job never finished is marked failed 15 minutes after it started.
 
 ## Modifiers
 
@@ -106,7 +115,7 @@ The run ends when the assistant gives its answer, which shows as text in the con
 
 **Notifications and webhooks.** An accepted write fires the webhook for its record.
 
-**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). Until the user saves their own instructions, the server's default ones are shown and sent.
+**Preferences.** The "Use AI" switch in [models and servers](models-and-servers.md). The "Instructions" text under it goes into every request, followed by the body of the workspace's note titled "memory" (its first 2,000 characters). Until the user saves their own instructions, the server's default ones are shown and sent. The default instructions ask for one next action when anything is open; the assistant offers it as a next-step button, not as text.
 
 ## Edge cases
 
@@ -117,6 +126,6 @@ The run ends when the assistant gives its answer, which shows as text in the con
 ## Open questions and verification
 
 - Not confirmed: Escape, click outside, workspace switch and navigation behaviour of the open bar.
-- Kept tests: `clients/app/test/ai.test.tsx` "opens only for a user who turned it on, and sends the selected text and records with the question"; "answers the model's question with one click, in the same conversation, from an extension's screen". Server (`test/integration/ai_runs_test.rb`): "reads run at once, writes wait for the user, and an accepted change can be undone"; "an Anthropic run sends the selection, keeps assistant turns unchanged, and proposes the rewrite"; "on an extension's screen the model asks with options, the answer continues the conversation, and its extension write is proposed"; "another member of the workspace cannot see, accept or undo a user's AI changes"; "a user who has not turned AI on cannot start a run, and no request leaves the server"; "an endpoint that answers something other than a chat completion fails the run instead of leaving it running"; "a reply whose transcript cannot be saved still fails the run"; "an Anthropic endpoint that redirects is not followed"; "a run whose job never finished is failed once it is stale"; "a user's web search API is offered as a tool that runs without asking".
+- Kept tests: `clients/app/test/ai.test.tsx` "opens only for a user who turned it on, and sends the selected text and records with the question"; "answers the model's question with one click, in the same conversation, from an extension's screen"; `clients/app/test/ai_in_place.test.tsx` "answers with record lists, a card of proposals with an editable title, and next-step buttons"; contract case `ai/answer-blocks`. Server (`test/integration/ai_runs_test.rb`): "reads run at once, writes wait for the user, and an accepted change can be undone"; "an Anthropic run sends the selection, keeps assistant turns unchanged, and proposes the rewrite"; "on an extension's screen the model asks with options, the answer continues the conversation, and its extension write is proposed"; "another member of the workspace cannot see, accept or undo a user's AI changes"; "a user who has not turned AI on cannot start a run, and no request leaves the server"; "an endpoint that answers something other than a chat completion fails the run instead of leaving it running"; "a reply whose transcript cannot be saved still fails the run"; "an Anthropic endpoint that redirects is not followed"; "a run whose job never finished is failed once it is stale"; "a user's web search API is offered as a tool that runs without asking".
 
 Verified against Aquamarine commit `ba9253823ccf652c3214136bd6a4aac52cfe8c6c`.

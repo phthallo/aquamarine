@@ -614,7 +614,7 @@ export function fakeServer(options = {}) {
 // apply, reject and undo that change the server's records the way the
 // tools do. Actions whose id is in `fail` are refused on apply.
 // `saved`: the proposals were made before the app started.
-export function fakeAi(server, actions, { reply = "", fail = {}, saved = false } = {}) {
+export function fakeAi(server, actions, { reply = "", fail = {}, saved = false, blocks = undefined } = {}) {
   const { state, change } = server;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const stored = new Map(actions.map((a) => [a.id, { error: null, remote: false, server: null, undoable: true, result: null, ...a, status: "proposed" }]));
@@ -653,10 +653,10 @@ export function fakeAi(server, actions, { reply = "", fail = {}, saved = false }
     const path = new URL(url).pathname.replace(/^\/api\/v1/, "");
     if (!path.startsWith("/ai/")) return server.fetch(url, init);
     const method = init.method || "GET";
-    requests.push({ method, path });
+    requests.push({ method, path, body: init.body ? JSON.parse(init.body) : null });
     if (path === "/ai/settings") return json({ ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" });
     if (path === "/ai/runs") prompt = JSON.parse(init.body).prompt;
-    const run = (status) => ({ id: "r1", conversation_id: "r1", prompt, reply, status, error: null, question: null, actions: status === "done" ? [...stored.values()] : [] });
+    const run = (status) => ({ id: "r1", conversation_id: "r1", prompt, reply, status, error: null, question: null, ...(blocks && status === "done" ? { blocks } : {}), actions: status === "done" ? [...stored.values()] : [] });
     if (path === "/ai/runs") return json(run("running"), 202);
     if (path === "/ai/runs/r1") { listed = true; return json(run("done")); }
     if (path === "/ai/actions" && new URL(url).searchParams.get("status") === "proposed") {
