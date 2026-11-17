@@ -510,14 +510,21 @@ for or clearly mentions a new record of that kind:
 A paragraph may start with \"(under: ...)\": the headings and lines it sits under. \
 Score the paragraph itself, read in that context, so \"pay rent\" under \"next week i \
 need to:\" is a task. Shorthand counts: \"greg -> send slides\", \"TODO call bank\" and \
-\"[ ] book flights\" are tasks, \"mtg w/ greg tmrw\" an event. Something already done \
-(\"called mum\") is no task or event.
+\"[ ] book flights\" are tasks, \"mtg w/ greg tmrw\" an event. Notes are written fast, \
+with typos, shorthand, missing capitals and punctuation and any word order \
+(\"landlord - call him fridy\" is a task): score what the writer means. Something \
+already done (\"called mum\"), a question or a maybe is no task or event.
 Most paragraphs mention none, so most probabilities are low.";
 
 const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
 new records: task, event, note, person or link.
 
 Rules:
+- Notes are written fast and informally: typos (\"fridy\", \"tomorow\", \"alcie\"), \
+shorthand, fragments, missing capitals and punctuation, and any word order \
+(\"landlord - call him fri\", \"friday: landlord call\", \"need 2 pay rent\"). Read what \
+the writer means. Titles and names are spelled correctly; quote and date_words keep \
+the writer's spelling.
 - quote is the exact words from the paragraph the record comes from, copied character \
 for character.
 - Fill a field only with what the paragraph says. If it does not say it, leave the \
@@ -548,8 +555,9 @@ person.
 as what they do (\"Greg sends slides\"), and the name is also a person.
 - Under a line like \"Attendees:\" or \"Present:\", each name is a person. Under a \
 heading or line like \"Action items:\", \"AIs:\" or \"Next steps:\", each line is a task.
-- Something already done or past (\"met with greg yesterday\", \"called mum\") is no \
-task or event; at most the people in it.
+- Something already done or past (\"met with greg yesterday\", \"called mum\"), a \
+question (\"should i call the bank?\") or a maybe (\"maybe someday learn piano\", \"if \
+it rains friday\") is no task or event; at most the people in it.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
 ends_at. A note uses title. A person uses title and name. A link uses title and url.
 - title is a short name for the record in your own words, at most 60 characters, \
@@ -1151,8 +1159,12 @@ enum Stated {
 fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> Stated {
     let words = params::strip(words);
     let lower = words.to_lowercase();
-    let own = paragraph.text.to_lowercase().contains(&lower);
-    if words.is_empty() || !(own || paragraph.context.to_lowercase().contains(&lower)) {
+    // The model may write the words as meant ("friday") where the note has
+    // a typo ("fridy").
+    let within =
+        |text: &str| text.to_lowercase().contains(&lower) || locate_words(text, words).is_some();
+    let own = within(&paragraph.text);
+    if words.is_empty() || !(own || within(&paragraph.context)) {
         return Stated::None;
     }
     let lower = longhand(&lower);
@@ -1209,7 +1221,8 @@ fn done(text: &str) -> bool {
 }
 
 /// Date words with the shorthand of notes written out, so the quick-add
-/// parser reads them: "fri" is "friday", "tmrw" "tomorrow", "wk" "week".
+/// parser reads them: "fri" is "friday", "tmrw" "tomorrow", "wk" "week",
+/// and a day with a typo ("fridy") the day.
 fn longhand(lower: &str) -> String {
     words_of(lower)
         .map(|w| match w {
@@ -1223,7 +1236,8 @@ fn longhand(lower: &str) -> String {
             "sat" => "saturday",
             "sun" => "sunday",
             "wk" | "wks" => "week",
-            other => other,
+            "nxt" => "next",
+            other => typo_day(other).unwrap_or(other),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1308,17 +1322,146 @@ fn date_value(field: &str, value: &str, stated: Stated) -> Option<String> {
 }
 
 /// Where `quote` is in `text`, in UTF-16 code units: exactly, or else
-/// ignoring ASCII case.
+/// ignoring ASCII case, or else word for word ignoring case, spacing and
+/// punctuation, with a word of four or more letters allowed one typo (at
+/// most one such word in three). Of several places the closest wins.
 fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
     let quote = params::strip(quote);
     if quote.is_empty() {
         return None;
     }
-    let at = text
+    let (at, len) = text
         .find(quote)
-        .or_else(|| text.to_ascii_lowercase().find(&quote.to_ascii_lowercase()))?;
+        .or_else(|| text.to_ascii_lowercase().find(&quote.to_ascii_lowercase()))
+        .map(|at| (at, quote.len()))
+        .or_else(|| locate_words(text, quote))?;
     let start = text[..at].encode_utf16().count();
-    Some((start, start + quote.encode_utf16().count()))
+    Some((start, start + text[at..at + len].encode_utf16().count()))
+}
+
+/// The words of `text` with their byte offsets.
+fn word_spans(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                out.push((s, &text[s..i]));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, &text[s..]));
+    }
+    out
+}
+
+/// The byte offset and length in `text` of the words of `quote`, read
+/// loosely as `locate` says.
+fn locate_words(text: &str, quote: &str) -> Option<(usize, usize)> {
+    let want: Vec<String> = words_of(quote).map(str::to_lowercase).collect();
+    let have = word_spans(text);
+    if want.is_empty() || have.len() < want.len() {
+        return None;
+    }
+    let allowed = (want.len() / 3).max(1);
+    let mut best: Option<(usize, usize, usize)> = None;
+    for window in have.windows(want.len()) {
+        let mut typos = 0;
+        for ((_, word), wanted) in window.iter().zip(&want) {
+            let word = word.to_lowercase();
+            if word == *wanted {
+                continue;
+            }
+            if word.chars().count().min(wanted.chars().count()) < 4
+                || typo_distance(&word, wanted, 1) > 1
+            {
+                typos = usize::MAX;
+                break;
+            }
+            typos += 1;
+        }
+        if typos <= allowed && best.is_none_or(|(_, _, t)| typos < t) {
+            let (first, _) = window[0];
+            let (last, word) = window[window.len() - 1];
+            best = Some((first, last + word.len() - first, typos));
+        }
+    }
+    best.map(|(at, len, _)| (at, len))
+}
+
+/// Edits from `a` to `b`, a swap of two neighbours counting as one; any
+/// value over `max` means "more than `max`".
+fn typo_distance(a: &str, b: &str, max: usize) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > max {
+        return max + 1;
+    }
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// The day or "tomorrow" a word written with a typo stands for, as the app
+/// reads it: "fridy", "firday", "tomorow", "2moro". Not a real word a typo
+/// away ("sundae", "frida"), a plural, or a word as close to two days.
+fn typo_day(word: &str) -> Option<&'static str> {
+    match word {
+        "2moro" | "2morro" | "2morrow" | "2mrw" | "tmrrw" | "tomoz" => return Some("tomorrow"),
+        "wensday" | "wendsday" | "wenesday" => return Some("wednesday"),
+        "sundae" | "sundry" | "sunray" | "sunway" | "sunay" | "sunda" | "monda" | "munday"
+        | "frida" | "thursby" | "thurstan" | "saturnal" | "saturity" | "tomorrower" => {
+            return None;
+        }
+        _ => {}
+    }
+    if word.ends_with('s') {
+        return None;
+    }
+    let mut close: Vec<(usize, &'static str)> = WEEKDAYS
+        .iter()
+        .chain(&["tomorrow"])
+        .filter_map(|&day| {
+            let n = word.chars().count().min(day.len());
+            let allow = if n >= 7 {
+                2
+            } else if n >= 4 {
+                1
+            } else {
+                0
+            };
+            if allow == 0 || word == day || !word.starts_with(&day[..1]) {
+                return None;
+            }
+            let d = typo_distance(word, day, allow);
+            (d <= allow).then_some((d, day))
+        })
+        .collect();
+    close.sort();
+    match close.as_slice() {
+        [(d, day), rest @ ..] if rest.first().is_none_or(|(e, _)| e > d) => Some(day),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1336,6 +1479,39 @@ mod tests {
         assert_eq!(locate("Café 🎉 call Sam", "call Sam"), Some((8, 16)));
         assert_eq!(locate("Call Sam", "call sam"), Some((0, 8)));
         assert_eq!(locate("Call Sam", "email Sam"), None);
+    }
+
+    #[test]
+    fn quotes_with_other_spacing_punctuation_or_a_typo_find_the_words_as_written() {
+        let found = |text: &str, quote: &str| {
+            locate(text, quote)
+                .map(|(a, b)| text.encode_utf16().skip(a).take(b - a).collect::<Vec<_>>())
+                .map(|u| String::from_utf16(&u).unwrap())
+        };
+        // The model fixed the note's typo, case and spacing.
+        assert_eq!(
+            found("gotta  call landlord fridy!", "Call landlord friday").as_deref(),
+            Some("call landlord fridy")
+        );
+        assert_eq!(
+            found("éé lunch w/ alcie, fri", "lunch w alice fri").as_deref(),
+            Some("lunch w/ alcie, fri")
+        );
+        // Of two places, the one with fewer typos.
+        assert_eq!(
+            locate("pay rent fridy, pay rent friday", "Pay rent: friday"),
+            Some((16, 31))
+        );
+        // Short words must match, and at most one word in three may differ.
+        assert_eq!(locate("call Pam about it", "call Sam about it"), None);
+        assert_eq!(
+            locate("Pay the rent and call Sam", "Call Sam about the lease"),
+            None
+        );
+        assert_eq!(
+            locate("send the reprot tomorow", "send the report tomorrow"),
+            None
+        );
     }
 
     fn under(context: &str, text: &str) -> Paragraph {
@@ -1455,6 +1631,13 @@ mod tests {
             ("invoice end of the month", "end of the month", "2026-11-30"),
             ("follow up in 2 days", "in 2 days", "2026-11-18"),
             ("check back in 3 wks", "in 3 wks", "2026-12-07"),
+            // Typos, as written or as the model meant them.
+            ("call landlord fridy", "fridy", "2026-11-20"),
+            ("call landlord fridy", "friday", "2026-11-20"),
+            ("pay rent tomorow", "tomorow", "2026-11-17"),
+            ("drinks 2moro", "2moro", "2026-11-17"),
+            ("standup wensday", "wensday", "2026-11-18"),
+            ("ship it nxt wk", "nxt wk", "2026-11-23"),
         ] {
             let p = under("", text);
             assert_eq!(
