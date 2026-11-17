@@ -374,6 +374,31 @@ export function dayInContext(phrase: Pick<DatePhrase, "date" | "day">, context: 
   return addDays(context.date, (new Date(y, m - 1, d).getDay() + 6) % 7);
 }
 
+// At or above this, a day or time is taken as a task's due date rather
+// than an event.
+export const TASK_AT = 0.5;
+
+// Appointments and occasions, which are events on their day even without a
+// time.
+const OCCASION = /\b(?:appts?|appointments?|dentist|doctors?|dr|gp|vet|physio|therapy|therapist|haircut|class|classes|lecture|seminar|lesson|tutorial|flight|exam|exams|midterm|quiz|party|bday|birthday|wedding|funeral|housewarming|reservation|dinner|concert|gig|conf|conference|offsite|retreat|interview|gym|yoga|rehearsal|standup|stand-up|webinar|visit|visiting|trip|holiday|vacation)\b/i;
+
+// How likely the day at [from, to) in `block`, at `place`, is a task's due
+// day rather than an event's, by the sentence it is in. A to-do is a task,
+// more so in a list or under a lead-in. A question, something done, or a
+// sentence about something ("the landlord comes on friday") is an event,
+// as is one with a clock time or an occasion. Other plans on a day ("meet
+// greg friday", "landlord on friday") are less sure tasks.
+export function taskAt(blocks: Block[], place: Place | undefined, block: Block, from: number, to: number, time: boolean) {
+  const listed = block.level != null || !!place?.chain.some((j) => blocks[j].heading == null && blocks[j].level == null);
+  const [start, end] = sentenceBounds(block.text, from - block.from, to - block.from);
+  const whole = !block.text.slice(0, start).trim() && !block.text.slice(end).trim();
+  const sentence = block.text.slice(start, end);
+  if ((whole && block.task) || isTodo(sentence)) return listed ? 0.85 : 0.75;
+  const plain = plainLine(sentence).toLowerCase().replace(/['’]/g, "");
+  if (unsure(plain) || /^(?:who|what|when|where|why|how|did|do|does|is|are|can|could|will|would|shall)\b/.test(plain) || /^(?:the|a|an|our|his|her|their|my)\s+\p{L}+\s+\p{L}+s\b/u.test(plain)) return 0.1;
+  return time || OCCASION.test(sentence) ? 0.3 : 0.6;
+}
+
 // The blocks of Markdown source text, one per line, without the frontmatter
 // and fenced code, which are never matched.
 // Whether a line reads as something to do: "TODO call the bank", a word of
@@ -439,14 +464,19 @@ export function sourceBlocks(doc: string): Block[] {
 
 export interface Shown extends Suggestion { key: string }
 
-// A plan's parts: text, and null where a value is not known yet.
-export type PlanItem = (string | null)[];
+// A plan item's parts: text, and `{ add }` where a value is not known yet,
+// shown as "add <add>". `key` is the underline the item is about and
+// `kind` what its card makes; an item without a key opens nothing.
+export type PlanPart = string | { add: string };
+export interface PlanItem { parts: PlanPart[]; key?: string; kind?: string }
 export interface Plan { at: number; items: PlanItem[] }
 
 export const BLANK = "___";
 
+export const partText = (part: PlanPart) => (typeof part === "string" ? part : `add ${part.add}`);
+
 export function planText(plan: Plan) {
-  return plan.items.map((item) => item.map((part) => part ?? BLANK).join("")).join(" · ");
+  return plan.items.map((item) => item.parts.map(partText).join("")).join(" · ");
 }
 
 export interface Frame {
@@ -462,7 +492,8 @@ export interface Frame {
 export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" }
 // A quiet line at the end of a paragraph, such as "checking…" or
 // "Added automatically · Undo"; `action` is a button after the text.
-export interface Line { at: number; key: string; text: string; action?: string; title?: string }
+// `fades`: hidden shortly after it shows, until its paragraph is hovered.
+export interface Line { at: number; key: string; text: string; action?: string; title?: string; fades?: boolean }
 
 export interface Result {
   visible: Shown[];
@@ -542,40 +573,41 @@ export class SuggestionTracker {
       .sort((a, b) => a.from - b.from);
 
     const all = shown.filter((s) => s.confidence >= SHOW_AT).map(({ block: _block, ...s }) => s);
-    return { visible: visible.map(({ block: _block, ...s }) => s), all, plan: caretBlock ? this.plan(caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
+    return { visible: visible.map(({ block: _block, ...s }) => s), all, plan: caretBlock ? this.plan(frame.blocks, places[frame.blocks.indexOf(caretBlock)], caretBlock, visible.filter((s) => s.block === caretBlock), today) : null, pending };
   }
 
-  private plan(block: Block, here: Shown[], today: string): Plan | null {
+  private plan(blocks: Block[], place: Place | undefined, block: Block, here: Shown[], today: string): Plan | null {
     if (!block.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s/, "").trim()) return null;
     const items: PlanItem[] = [];
     let dated = false;
     for (const s of here) {
       const ref = s.refs[0];
-      if (ref.kind === "note") items.push([`link ${ref.title}`]);
-      else if (ref.kind === "record") items.push([`link ${ref.name}`]);
-      else if (ref.kind === "tag") items.push([`tag #${ref.name}`]);
+      const key = s.key;
+      if (ref.kind === "note") items.push({ parts: [`link ${ref.title}`], key });
+      else if (ref.kind === "record") items.push({ parts: [`link ${ref.name}`], key });
+      else if (ref.kind === "tag") items.push({ parts: [`tag #${ref.name}`], key });
       else {
         dated = true;
-        const day = ref.date ? dayLabel(ref.date, today) : null;
+        const day = ref.date ? dayLabel(ref.date, today) : { add: "day" };
         const time = ref.time ? timeLabel(ref.time, this.clock.timeFormat?.() ?? "24h") : null;
-        if (block.task) items.push(time ? ["task · ", day ?? null, ` ${time}`] : ["task · due ", day]);
-        else items.push(["event ", day, " ", time]);
+        if (taskAt(blocks, place, block, s.from, s.to, !!ref.time) >= TASK_AT) items.push({ parts: time ? ["task · ", day, ` · ${time}`] : ["task · due ", day], key, kind: "task" });
+        else items.push({ parts: ["event · ", day, " · ", time ?? { add: "time" }], key, kind: "event" });
       }
     }
-    if (block.task && !dated) items.push(["task · due ", null]);
+    if (block.task && !dated) items.push({ parts: ["task · ", { add: "due date" }] });
     return items.length ? { at: block.from + block.text.length, items: items.map(joinParts) } : null;
   }
 }
 
-// Adjacent text parts as one, so a plan reads "event Fri 15:00".
+// Adjacent text parts as one, so a plan reads "event · Fri · 15:00".
 function joinParts(item: PlanItem): PlanItem {
-  const out: PlanItem = [];
-  for (const part of item) {
-    const last = out.length - 1;
-    if (part != null && last >= 0 && out[last] != null) out[last] = out[last] + part;
+  const out: PlanPart[] = [];
+  for (const part of item.parts) {
+    const last = out.at(-1);
+    if (typeof part === "string" && typeof last === "string") out[out.length - 1] = last + part;
     else out.push(part);
   }
-  return out;
+  return { ...item, parts: out };
 }
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

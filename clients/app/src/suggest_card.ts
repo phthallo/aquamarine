@@ -65,6 +65,7 @@ export function sentenceTitle(text: string, from: number, to: number) {
   return title[0].toUpperCase() + title.slice(1);
 }
 
+
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);
 
 // The words of a title worth comparing.

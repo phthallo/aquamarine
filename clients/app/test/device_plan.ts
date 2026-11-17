@@ -1,6 +1,6 @@
-import { sourceBlocks, SuggestionTracker, Vocabulary, type Known, type SuggestionRef } from "../src/suggestions";
+import { noteStructure, sourceBlocks, SuggestionTracker, TASK_AT, taskAt, Vocabulary, type Known, type SuggestionRef } from "../src/suggestions";
 import { contextAt, noteContext } from "../src/note_context";
-import { planKind, todoLines } from "../src/todo_lines";
+import { todoLines } from "../src/todo_lines";
 import { decide } from "../src/suggest_policy";
 import { sentenceBounds, sentenceTitle } from "../src/suggest_card";
 
@@ -23,12 +23,13 @@ export interface DevicePlan {
 
 type DateRef = Extract<SuggestionRef, { kind: "date" }>;
 
-// What the device offers for a whole note, with tasks on Auto and events
-// on Suggest, the way note_suggestions.tsx layers it: a day underline on a
-// line (shown, never applied on its own) and a task for a line that reads
-// as a to-do (applied on Auto), both weighed by the note's context.
+// What the device offers for a whole note written line by line, with tasks
+// on Auto and events on Suggest, the way note_suggestions.tsx layers it: a
+// day underline on a line and a task for a line that reads as a to-do, both
+// weighed by the note's context.
 export function devicePlan(known: Known, today: string, title: string, body: string): DevicePlan {
   const blocks = sourceBlocks(body);
+  const places = noteStructure(blocks);
   // A daily note's own day; a time alone is on it, or today.
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(title) ? title : null;
   const result = new SuggestionTracker(() => new Vocabulary(known), { today: () => today, anchor: () => anchor }).update({ blocks, caret: null, changed: false });
@@ -48,24 +49,23 @@ export function devicePlan(known: Known, today: string, title: string, body: str
     };
     const ctx = contextAt(context, b.text);
     const todo = todos.get(i);
-    if (todo != null) {
-      const day = days[0];
-      const ref = day?.refs[0] as DateRef | undefined;
-      const kind = at(ref) && !b.task ? planKind(b.text, !!ref!.time) : "task";
-      const p = Math.max(todo, day?.confidence ?? 0);
-      const decision = decide({ kind, p, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: ctx });
+    if (todo != null && !days.length) {
+      const decision = decide({ kind: "task", p: todo, autonomy: "auto", moment: "settle", context: ctx });
       const start = b.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
-      const title = day ? sentenceTitle(b.text, day.from - b.from, day.to - b.from) : sentenceTitle(b.text, start, start);
-      if (decision !== "hide" && title) offers.push({ line: b.text, kind, decision, title, when: at(ref) });
+      const title = sentenceTitle(b.text, start, start);
+      if (decision !== "hide" && title) offers.push({ line: b.text, kind: "task", decision, title, when: null });
       return;
     }
     for (const day of days) {
       const ref = day.refs[0] as DateRef;
-      const kind = b.task ? "task" : planKind(b.text, !!ref.time);
-      const decision = decide({ kind, p: day.confidence, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: ref.date && ref.date < today ? 0 : ctx });
+      const t = taskAt(blocks, places[i], b, day.from, day.to, !!ref.time);
+      const kind = t >= TASK_AT ? "task" : "event";
+      const p = kind === "task" ? Math.min(t, day.confidence + 0.15) : day.confidence;
+      const decision = decide({ kind, p, autonomy: kind === "task" ? "auto" : "suggest", moment: "settle", context: ref.date && ref.date < today ? 0 : ctx });
       if (decision === "hide") continue;
       const [start, end] = sentenceBounds(b.text, day.from - b.from, day.to - b.from);
-      offers.push({ line: b.text.slice(start, end), kind, decision: "show", title: sentenceTitle(b.text, day.from - b.from, day.to - b.from), when: at(ref) });
+      // Auto makes a task from a day only on a to-do line and with a date.
+      offers.push({ line: b.text.slice(start, end), kind, decision: decision === "auto" && todo != null && ref.date ? "auto" : "show", title: sentenceTitle(b.text, day.from - b.from, day.to - b.from), when: at(ref) });
     }
   });
   return { kind: context.kind, offers, entries };

@@ -641,6 +641,11 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] POST /api/v1/ask (calls Anthropic through `NoteQuery`)
 - [x] POST /api/v1/ai/suggestions (Rust only, no Rails counterpart)
 
+The request may carry `note: {title, tags, kind}`, which the extract prompt
+reads as one "About this note" line. Each suggestion may carry `owner`, how
+likely it is the writer's own plan, and the answer carries `note_kind`, the
+model's label for the note or null.
+
 `ai/suggestions-from-a-local-model` points an Anthropic kind provider at a
 listener on 127.0.0.1:3993 and checks both stages, the cache and the blanks;
 `ai/suggestion-refusals` covers AI off, no provider, the limits, scoped

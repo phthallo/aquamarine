@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
-import { MASK, isTodo, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
+import { MASK, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -24,11 +24,15 @@ export interface SuggestHooks {
   onPick: (key: string, anchor: DOMRect) => void;
   // A line's button was clicked.
   onLine?: (key: string) => void;
+  // A plan item about the underline `key` was clicked.
+  onPlan?: (key: string, anchor: DOMRect) => void;
 }
 
 const EMPTY: Result = { visible: [], plan: null };
 
-function planElement(plan: Plan) {
+// The plan label; an item with a key opens its underline's menu or card.
+// Hidden from screen readers: Alt+Enter on the underline does the same.
+function planElement(plan: Plan, hooks: SuggestHooks) {
   const el = document.createElement("span");
   el.className = "suggest-plan";
   el.contentEditable = "false";
@@ -36,19 +40,48 @@ function planElement(plan: Plan) {
   el.title = planText(plan);
   plan.items.forEach((item, i) => {
     if (i > 0) el.append(" · ");
-    for (const part of item) {
-      if (part != null) { el.append(part); continue; }
-      const blank = document.createElement("span");
-      blank.className = "blank";
-      el.append(blank);
+    const span = document.createElement("span");
+    for (const part of item.parts) {
+      if (typeof part === "string") { span.append(part); continue; }
+      const add = document.createElement("span");
+      add.className = "suggest-add";
+      add.textContent = partText(part);
+      span.append(add);
     }
+    const key = item.key;
+    if (key && hooks.onPlan) {
+      span.dataset.plan = key;
+      span.addEventListener("mousedown", (e) => e.preventDefault());
+      span.addEventListener("click", (e) => { e.preventDefault(); hooks.onPlan?.(key, span.getBoundingClientRect()); });
+    }
+    el.append(span);
   });
   return el;
 }
 
+const planId = (plan: Plan) => plan.items.map((i) => `${i.key ?? ""}=${i.parts.map(partText).join("")}`).join("\n");
+
+// When each fading line was first drawn. Its element is redrawn whenever the
+// plan label beside it changes, and the fade must not start over. The delay
+// matches .suggest-line-fades in app.css.
+const FADE_DELAY_MS = 2000;
+const firstShown = new Map<string, number>();
+
+function fadeDelay(line: Line) {
+  const now = Date.now();
+  const id = lineId(line);
+  let at = firstShown.get(id);
+  if (at === undefined) {
+    if (firstShown.size >= 100) firstShown.delete(firstShown.keys().next().value!);
+    firstShown.set(id, (at = now));
+  }
+  return `${FADE_DELAY_MS - (now - at)}ms`;
+}
+
 function lineElement(line: Line, hooks: SuggestHooks) {
   const el = document.createElement("span");
-  el.className = "suggest-line";
+  el.className = line.fades ? "suggest-line suggest-line-fades" : "suggest-line";
+  if (line.fades) el.style.animationDelay = fadeDelay(line);
   el.contentEditable = "false";
   el.dataset.line = line.key;
   el.append(line.text);
@@ -69,6 +102,33 @@ function lineElement(line: Line, hooks: SuggestHooks) {
 }
 
 const lineId = (line: Line) => `${line.key} ${line.text} ${line.action ?? ""} ${line.title ?? ""}`;
+
+// The plan label and lines after one paragraph, in one element so that on
+// a wide page they can stand together in the margin beside it.
+interface Pills { at: number; plan: Plan | null; lines: Line[] }
+
+function pillsOf(result: Result): Pills[] {
+  const out = new Map<number, Pills>();
+  const at = (pos: number) => {
+    let p = out.get(pos);
+    if (!p) out.set(pos, (p = { at: pos, plan: null, lines: [] }));
+    return p;
+  };
+  if (result.plan) at(result.plan.at).plan = result.plan;
+  for (const line of result.lines ?? []) at(line.at).lines.push(line);
+  return [...out.values()];
+}
+
+function pillsElement(pills: Pills, hooks: SuggestHooks) {
+  const el = document.createElement("span");
+  el.className = "suggest-pills";
+  el.contentEditable = "false";
+  if (pills.plan) el.append(planElement(pills.plan, hooks));
+  for (const line of pills.lines) el.append(lineElement(line, hooks));
+  return el;
+}
+
+const pillsId = (pills: Pills) => [pills.plan ? planId(pills.plan) : "", ...pills.lines.map(lineId)].join("\n");
 
 function picked(event: Event, hooks: SuggestHooks) {
   const e = event as MouseEvent;
@@ -125,11 +185,9 @@ function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean
   const sel = state.selection;
   const result = resultFor(hooks, { blocks: richBlocks(state.doc), caret: hooks.focused() ? sel.head : null, changed });
   hooks.onResult(result);
-  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key }));
-  for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key }));
-  const plan = result.plan;
-  if (plan) decos.push(RichDecoration.widget(plan.at, () => planElement(plan), { side: 1, key: `plan ${planText(plan)}`, ignoreSelection: true }));
-  for (const line of result.lines ?? []) decos.push(RichDecoration.widget(line.at, () => lineElement(line, hooks), { side: 2, key: `line ${lineId(line)}`, ignoreSelection: true, stopEvent: () => true }));
+  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }));
+  for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key, spellcheck: "false" }));
+  for (const pills of pillsOf(result)) decos.push(RichDecoration.widget(pills.at, () => pillsElement(pills, hooks), { side: 1, key: `pills ${pillsId(pills)}`, ignoreSelection: true, stopEvent: () => true }));
   return RichDecorations.create(state.doc, decos);
 }
 
@@ -161,17 +219,10 @@ export function richSuggestions(hooks: SuggestHooks) {
   });
 }
 
-class PlanWidget extends WidgetType {
-  constructor(readonly plan: Plan) { super(); }
-  eq(other: PlanWidget) { return planText(other.plan) === planText(this.plan); }
-  toDOM() { return planElement(this.plan); }
-  ignoreEvent() { return true; }
-}
-
-class LineWidget extends WidgetType {
-  constructor(readonly line: Line, readonly hooks: SuggestHooks) { super(); }
-  eq(other: LineWidget) { return lineId(other.line) === lineId(this.line); }
-  toDOM() { return lineElement(this.line, this.hooks); }
+class PillsWidget extends WidgetType {
+  constructor(readonly pills: Pills, readonly hooks: SuggestHooks) { super(); }
+  eq(other: PillsWidget) { return pillsId(other.pills) === pillsId(this.pills); }
+  toDOM() { return pillsElement(this.pills, this.hooks); }
   ignoreEvent() { return true; }
 }
 
@@ -187,10 +238,9 @@ export function sourceSuggestions(hooks: SuggestHooks) {
     if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.none; }
     const result = resultFor(hooks, { blocks: sourceBlocks(doc), caret: hooks.focused() ? head : null, changed });
     hooks.onResult(result);
-    const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key } }).range(s.from, s.to));
-    for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key } }).range(x.from, x.to));
-    if (result.plan) ranges.push(Decoration.widget({ widget: new PlanWidget(result.plan), side: 1 }).range(result.plan.at));
-    for (const line of result.lines ?? []) ranges.push(Decoration.widget({ widget: new LineWidget(line, hooks), side: 2 }).range(line.at));
+    const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to));
+    for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key, spellcheck: "false" } }).range(x.from, x.to));
+    for (const pills of pillsOf(result)) ranges.push(Decoration.widget({ widget: new PillsWidget(pills, hooks), side: 1 }).range(pills.at));
     return Decoration.set(ranges, true);
   };
   const field = StateField.define<DecorationSet>({

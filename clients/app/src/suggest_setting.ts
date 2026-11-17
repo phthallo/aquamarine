@@ -135,8 +135,10 @@ const AUTONOMY_KEY = "aquamarine.suggest-autonomy";
 
 export function savedAutonomy(store: Store): Record<PolicyKind, Autonomy> {
   const saved = readJson<Record<string, string>>(AUTONOMY_KEY, store, {});
-  return Object.fromEntries(POLICY_KINDS.map((k) => [k, saved[k] === "off" || saved[k] === "auto" ? saved[k] : "suggest"])) as Record<PolicyKind, Autonomy>;
+  return Object.fromEntries(POLICY_KINDS.map((k) => [k, saved[k] === "off" || saved[k] === "auto" || saved[k] === "suggest" ? saved[k] : AUTONOMY_DEFAULT[k]])) as Record<PolicyKind, Autonomy>;
 }
+
+const AUTONOMY_DEFAULT: Record<PolicyKind, Autonomy> = { link: "suggest", task: "auto", event: "suggest", note: "suggest", person: "suggest" };
 
 export function saveAutonomy(store: Store, kind: PolicyKind, value: Autonomy) {
   writeJson(AUTONOMY_KEY, store, { ...savedAutonomy(store), [kind]: value });

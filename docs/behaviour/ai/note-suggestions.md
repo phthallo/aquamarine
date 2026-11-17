@@ -6,7 +6,15 @@ While the user writes a note, the app sends the paragraphs that changed to the s
 
 ## The simple case
 
-The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. The plan label after the paragraph reads "task · due ___". Clicking the underline opens a menu with "Create task…" and "Add to People".
+The user types "Call Sam about the lease". The server answers with a task over the whole sentence, titled "Call Sam about the lease", with the due date blank and the label "task · due ___", and a person "Sam" over the name. The editor underlines the words with a dashed, lighter line. Underlined words are left out of the browser's spell check, so a name has one underline, not two. The plan label after the paragraph reads "task · add due date": the app shows each ___ in the server's label as "add" and the missing field. Clicking the underline opens a menu with "Create task…" and "Add to People".
+
+The plan label is shown while the caret is in the paragraph. Each part names one underline, for example "event · Fri · add time" for "on friday", or "link Ada Lovelace". A day inside the AI's task or event is named once, by the AI's part. Clicking a task or event part opens the same card as "Create task…" or "Create event…" on its underline, with When or Due already open for input when the part says "add" a day, time or date. Clicking any other part opens the underline's menu. The label is hidden from screen readers; Alt+Enter on the underline opens the same menu.
+
+Where the plan label and the lines after a paragraph ("checking…", "Added automatically · Undo", "Added 3 tasks · Undo") appear depends on the width of the editor's pane, not the window:
+- 1,000 pixels or wider, which leaves at least 180 pixels beside the 720-pixel page: in the empty margin to the left of the text, right-aligned against it and level with the paragraph's first line, one under another when a paragraph has several. They move with the paragraph when it scrolls or reflows, and the text column keeps its width.
+- Narrower, including phones: inline after the paragraph's text.
+
+They work the same in both places, in the rich and the source editor.
 
 ## The interaction, event by event
 
@@ -132,7 +140,7 @@ In a workspace whose notes are encrypted, "Check with AI" is off by default and 
 
 - A paragraph the server has already read today with the same context, note day, provider, model, decision model and candidates is answered from memory, without asking a model. A restart forgets these answers.
 - A user can make 30 requests that reach a model per minute. Past that the server answers "Too many suggestion requests. Try again in a minute."
-- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
+- A quiet status after the paragraph says "checking…", "nothing found" or "checking paused". "nothing found" fades out 2 seconds after it appears (it disappears at once when the system asks for reduced motion) and shows again while the pointer is over its paragraph. Hovering "nothing found" shows which model sorted the paragraphs and how many were flagged, proposed and kept, or "Answered from memory". It never shows note text.
 - Suggestions about the same thing (one group) collapse to one proposal. Every mention is underlined and opens the same menu. A day or time named twice in one paragraph, in sentences that give the same title, opens the first one's menu. Suggestions said to be the same existing record collapse across paragraphs too.
 
 ### Ending at once
@@ -141,8 +149,9 @@ Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates
 
 ## The menu on an underline
 
-- Task or event: "Create task…" or "Create event…" opens a small card under the underline, not the full sheet. It has an editable title, When (event) or Due (task), With (people matched or already linked in that paragraph, linked to the record; a task or event made by Auto gets the same people) and Note (this note, linked). A field that is not known shows ___, which can be clicked to fill. Add creates the record directly. More… opens the full task or event sheet prefilled. Esc closes the card.
+- Task or event: "Create task…" or "Create event…" opens a small card under the underline, not the full sheet. It has an editable title, When (event) or Due (task), With (people matched or already linked in that paragraph, linked to the record; a task or event made by Auto gets the same people) and Note (this note, linked). A field that is not known shows ___, which can be clicked to fill. Add creates the record directly and, once the server has the record, replaces the clause the title came from with a link to it, as Link does for an existing record (below). The words are left as they are when they changed in the meantime, or when the server does not have the record within 10 seconds (for example while offline). More… opens the full task or event sheet prefilled. Esc closes the card.
 - Several at once: when the AI proposes two or more new tasks or events for the lines under one line ending in ":" (or under one heading), each of their menus also has "Create 4 tasks for next week…", naming the counts and the day that line gives ("Create 3 tasks and 1 event for friday…"), or the line's own words when it gives no day ("Create 2 tasks from Groceries…"). It opens one card with the summary, a row per record with a checkbox, its title and its day, and "Add 4", counting the checked rows. Only records that could be added on their own are listed: a task needs a title, an event a title and a time. Add makes each checked record as Add on its own card would. Esc closes the card.
+- After Add, Link, Tag or "Link to …", a line after the paragraph reads "Added · Undo", "Linked · Undo" or "Tagged · Undo" for 8 seconds, or until the paragraph is edited again. Undo puts the original words back, takes off the record any people the link moved onto it and, after Add, removes the record.
 - Title: the AI's short title when it has one. Otherwise the sentence around the day or time phrase, with the phrase and the word tying it in ("for", "on", "at") removed, list markers and a leading "so", "and" or "then" dropped, cut near 60 characters at a word. If nothing sensible is left, the title is blank, not a guess.
 - Same as an existing record: the card and menu say "Same as: <title> · <day and time>". Link replaces the whole clause the title came from with a link to that task or event, named by its title, and is the primary action when linking is worth more than creating. "Link to <title>" also appears at the top of the menu. People and other collection entries linked in those words are added to the record's linked records (a task's With people) instead: "meet with [@Alice](aquamarine:people/<id>) on friday" becomes "[Meet Alice](aquamarine:aquamarine/task-<id>)", and the task is linked to Alice. Other links in the words, such as a [[wikilink]], stay after the task's link. Undo after Auto puts the words back and takes the added people off the record. Words already linked to a task or event are not offered as a new one.
 - A name inside a task's words: "meet with alice on friday" gets two underlines, the task over the whole line and the person over "alice". When the server names the People entry, its underline replaces the device's own on the same words, and with links set to Auto the name is linked first while the task underline stays. Linking the task then moves Alice onto it. With no Alice in People, the person underline offers "Add to People".
@@ -153,17 +162,29 @@ Dismiss hides a proposal. Ignoring one changes nothing. A proposal never creates
 
 ## Autonomy
 
-Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Suggest. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
+Settings > AI > Suggestions has Off, Suggest or Auto for each kind: links, tasks, events, notes and people. The default is Auto for tasks and Suggest for the others. A note's … menu in its toolbar has "Suggestions in this note": As in Settings, Suggest only (never automatic), or Off. Off also hides the device's own underlines of that kind. The user's setting always wins.
 
 A suggestion is shown only when how likely it is to be wanted, times what it is worth, outweighs the cost of interrupting. That cost is higher mid-sentence than at a settle point. Auto applies a suggestion only when the same value also outweighs the cost of undoing it. Undoing costs rise in this order: link, note, person, task, event. Accepts and skips per kind on this device move the likelihood.
 
 Auto links words to a collection entry only when the server named that entry. Auto adds a new person to People only when the server's confidence is at least 0.85, and never while someone in People may be them.
 
-Auto applies only away from the paragraph being typed, and only with the fields it needs. While an edited paragraph waits for its new answer it keeps the earlier underlines that still fit its words, but Auto makes no record from them. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record.
+Auto applies only away from the paragraph being typed, and only with the fields it needs. While an edited paragraph waits for its new answer it keeps the earlier underlines that still fit its words, but Auto makes no record from them. A task or event made on Auto replaces its words with a link to it, under the same rule as Add. The record shows "Added automatically · Undo" after its paragraph until that paragraph is edited again, which keeps the record. Undo removes the record and puts the original words back in place of its link.
+
+Tasks are also made on Auto from the device's own underlines, so this works with AI off and in an encrypted workspace. A day the device finds is a task's due date, not an event, when its sentence reads as a to-do:
+- an open checkbox;
+- a sentence that starts with an instruction ("call the landlord on friday", "I need to renew the lease on friday"), more so in a list item or under a line ending in ":".
+
+A question, a sentence in the past tense ("called the landlord on friday") or other prose stays an event suggestion. The task is made only with a title and a day, in a paragraph written since the note opened, once the caret has left it, and not while text is being composed. Its title is the sentence without the day phrase; the day is the due date and a time, when given, is the scheduled time. It gets the people underlined or linked in its paragraph, as a task the AI proposes does. When the AI has a task or event over the same words, the AI's decides. When an existing task or event is more likely what the words mean, the underline offers Link instead. After Undo the same title and day are not made again in that note, and Auto makes nothing more from that paragraph while it reads the same, from the device or the AI; the underline stays.
+
+In the plan label the day of such a sentence reads "task · due Fri" rather than "event · Fri · add time".
+
+Under a line ending in ":" (or a heading) with several to-dos, such as "next week i need to:" and three list items, the kind's setting decides:
+- Auto: each item Auto would make on its own is made, due on the day the line names when the item names none. Instead of a line after each item, one line after the last of them reads "Added 3 tasks · Undo" ("Added 2 tasks and 1 event"), and its Undo removes them all and puts their words back. The grouped card is offered only for the items left over.
+- Suggest: nothing is made; each item's menu offers the grouped card ("Create 3 tasks for next week…") above "Create task…", and clicking an item's task or event part in the plan label opens the grouped card.
 
 ## Changed after accepting
 
-For a task or event made from an AI suggestion, the device remembers the words and what the record held. If the words are edited later and the AI proposes different fields, the underline gets a dot ("outdated"). Its menu shows "Update task" or "Update event" with each change as "field: old → new", or "Keep as is". A field the user changed by hand on the record is never overwritten. In an encrypted workspace this memory is kept only until the app reloads.
+For a task or event made from an AI suggestion, the device remembers the words and what the record held. Words that became a link are no longer read by the AI, so this applies only where the words stayed text. If the words are edited later and the AI proposes different fields, the underline gets a dot ("outdated"). Its menu shows "Update task" or "Update event" with each change as "field: old → new", or "Keep as is". A field the user changed by hand on the record is never overwritten. In an encrypted workspace this memory is kept only until the app reloads.
 
 ## Refusals
 

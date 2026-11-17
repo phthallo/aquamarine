@@ -23,6 +23,8 @@ export function todoLines(blocks: Block[]): Map<number, number> {
     const marked = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[ \]\s|TODO\b|todo\b)/.test(b.text) || (!!b.task && !written);
     if (!marked && !written) return;
     if (!marked && b.level == null && plain.length > MAX_LINE) return;
+    // A lead-in ("before the move i need to:") introduces to-dos.
+    if (!marked && /:\s*$/.test(plain)) return;
     out.set(i, marked ? TODO_P.marked : TODO_P.written);
   });
   // A list where most items are to-dos: its other short items are too.
@@ -39,15 +41,6 @@ export function todoLines(blocks: Block[]): Map<number, number> {
     }
   }
   return out;
-}
-
-// Appointments and occasions, which are events on their day even without a
-// time. Meeting someone on a day is a task due that day.
-const OCCASION = /\b(?:appts?|appointments?|dentist|doctors?|dr|gp|vet|physio|therapy|therapist|haircut|class|classes|lecture|seminar|lesson|tutorial|flight|exam|exams|midterm|quiz|party|bday|birthday|wedding|funeral|housewarming|reservation|dinner|concert|gig|conf|conference|offsite|retreat|interview|gym|yoga|rehearsal|standup|stand-up|webinar|visit|visiting|trip|holiday|vacation)\b/i;
-
-// Whether a line with a day is an event or a task due that day.
-export function planKind(text: string, time: boolean): "task" | "event" {
-  return time || OCCASION.test(text) ? "event" : "task";
 }
 
 // Runs of list items at one level, broken by any other line.

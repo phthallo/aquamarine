@@ -1,18 +1,18 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown } from "../references";
-import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanItem, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
-import type { Store } from "../store";
+import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
 import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
-import { planKind, todoLines } from "../todo_lines";
+import { todoLines } from "../todo_lines";
 import { derivedFields } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
@@ -52,6 +52,10 @@ export interface SuggestSource {
   addRefs: (record: AiCandidate, refs: string[]) => string[];
   removeRefs: (record: AiCandidate, refs: string[]) => void;
   remove: (made: Made) => Promise<void>;
+  // The server's id of a task or event made here, once its create is sent,
+  // or null when that takes too long. A link holding the id the device
+  // gave it would break once the record has the server's.
+  settled: (made: Made) => Promise<string | null>;
   current: (made: Made) => Fields | null;
   update: (made: Made, patch: Fields) => Promise<void>;
   note: (title: string) => { id: string; title: string } | null;
@@ -152,6 +156,7 @@ function peopleNamed(records: Entry[], name: string): Entry[] {
 const entryRef = (r: Entry): Extract<SuggestionRef, { kind: "record" }> => ({ kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person });
 const entryId = (r: { extensionId: string; recordId: string }) => `${r.extensionId}/${r.recordId}`;
 const RELATED_LIMIT = 5;
+const SETTLE_MS = 10_000;
 
 type Names = Known["notes"];
 const sameNames = (a: Names, b: Names) => a.length === b.length && a.every((n, i) => n.id === b[i].id && n.title === b[i].title && n.aliases.join("\n") === b[i].aliases.join("\n"));
@@ -276,6 +281,15 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     addRefs: (r, refs) => addRefs(store, r, refs),
     removeRefs: (r, refs) => removeRefs(store, r, refs),
     remove: (m) => removeMade(store, m),
+    settled: (m) => new Promise((done) => {
+      const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
+      if (sent()) { done(sent()); return; }
+      const timer = setTimeout(() => { stop(); done(null); }, SETTLE_MS);
+      const stop = store.subscribe(() => {
+        const id = sent();
+        if (id) { stop(); clearTimeout(timer); done(id); }
+      });
+    }),
     current: (m) => currentFields(store, m),
     update: (m, patch) => updateMade(store, m, patch),
     note: noteRef,
@@ -328,7 +342,8 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   };
 }
 
-interface Action { label: string; run: () => void }
+// `card`: the kind of record the action opens the card for.
+interface Action { label: string; run: () => void; card?: CardKind; batch?: true }
 interface Group { head: string; notes?: string[]; actions: Action[] }
 interface Open { key: string; below: number; above: number; left: number }
 
@@ -337,10 +352,23 @@ type Placed =
   | { type: "ai"; item: AiShown }
   | { type: "outdated"; item: AiShown; entry: Accepted; patch: Fields };
 
-// A record Auto made, until it is undone or its paragraph is edited.
-// `linked` is the existing record a link went to and the entries it then
-// linked, which undo takes back.
-interface Auto { key: string; kind: PolicyKind; block: number; pass: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] } }
+// A record made or words linked, with its Undo line after the paragraph,
+// until it is undone or its paragraph is edited, or after UNDO_MS when the
+// person did it. `kind` is counted as kept or undone; null when the person
+// did it and it was counted then. `linked` is the record a link went to and
+// the entries it then linked, which undo takes back. Records Auto made share
+// one line: those under one lead-in or heading (`lead`), else those made in
+// one frame (`pass`).
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; pass?: number }
+type Undoable = Pick<Auto, "link" | "linked">;
+const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.pass != null ? `pass|${a.pass}` : null);
+
+// "Added 3 tasks", "Added 2 tasks and 1 event".
+function addedText(entries: Auto[]) {
+  const n = (kind: string) => entries.filter((a) => a.made?.type === kind).length;
+  const parts = [[n("task"), "task"], [n("event"), "event"]].filter(([c]) => c).map(([c, w]) => `${c} ${w}${c === 1 ? "" : "s"}`);
+  return `Added ${parts.join(" and ")}`;
+}
 
 export type CardKind = "task" | "event";
 type DateRef = Extract<SuggestionRef, { kind: "date" }>;
@@ -434,22 +462,34 @@ function batchSummary(rows: Pick<Draft, "kind">[], day: string | null, lead: str
 // Matches `.suggest-menu` in app.css.
 const MENU_WIDTH = 260;
 const MAX_REFS = 3;
+const UNDO_MS = 8000;
 const SENTENCE_END = /[.!?;:](?:\s|$)/;
 
 const KIND_NAME: Record<string, string> = { note: "Note", person: "Person", tag: "Tag", date: "Date", task: "Task", event: "Event", link: "Link" };
 
 // The kind of the action a match on the device leads to.
-function localKind(s: Shown, block: Block | undefined): PolicyKind {
-  if (s.kind === "date") return block?.task ? "task" : planKind(block?.text ?? s.text, !!(s.refs[0] as DateRef).time);
+function localKind(s: Shown, block: Block | undefined, blocks: Block[], places: Place[]): PolicyKind {
+  if (s.kind === "date") return block && taskAt(blocks, places[blocks.indexOf(block)], block, s.from, s.to, !!(s.refs[0] as DateRef).time) >= TASK_AT ? "task" : "event";
   return "link";
 }
 
-// The server's plan label, with ___ as a blank.
-function labelParts(label: string): PlanItem {
-  const parts: PlanItem = [];
-  label.split(BLANK).forEach((text, i) => {
-    if (i > 0) parts.push(null);
-    if (text) parts.push(text);
+// A task Auto makes from a day the device found, the words its link
+// replaces, the people it is with and the lead-in it sits under.
+interface LocalAuto { id: string; v: Shown; block: Block; title: string; fields: Fields; words: { from: number; to: number; text: string }; who: string[]; lead: number | null }
+
+// What the server's label calls a blank field ("due ___"), as the device's
+// plan says it.
+const ADD: Record<string, string> = { due: "due date", at: "date", name: "name", url: "link", title: "title" };
+
+// The server's plan label, "task · due ___", as "task · add due date".
+function labelParts(label: string): PlanPart[] {
+  const parts: PlanPart[] = [];
+  label.split(BLANK).forEach((text, i, all) => {
+    if (i === all.length - 1) { if (text) parts.push(text); return; }
+    const word = text.match(/(\p{L}+)\s*$/u);
+    const before = word ? text.slice(0, word.index) : text;
+    if (before) parts.push(before);
+    parts.push({ add: word ? ADD[word[1].toLowerCase()] ?? word[1] : "value" });
   });
   return parts;
 }
@@ -516,6 +556,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let base: Result = { visible: [], plan: null };
   let blocks: Block[] = [];
   let places: Place[] = [];
+  let todoMap = new Map<number, number>();
   // Read once per frame; null until a frame needs them.
   let frameRecords: AiCandidate[] | null = null;
   // A day or time named again in its sentence's words opens the first
@@ -526,6 +567,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const applied = new Set<string>();
   let autos: Auto[] = [];
   let passes = 0;
+  let writing = false;
+  // Paragraphs as the note opened: Auto leaves their days alone.
+  let opened: Set<string> | null = null;
+  // Paragraphs as they read after an Undo: Auto makes nothing more there.
+  const declined = new Set<string>();
+  let done = 0;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  onCleanup(() => timers.forEach(clearTimeout));
   const [open, setOpen] = createSignal<Open | null>(null);
   const [index, setIndex] = createSignal(0);
   const [related, setRelated] = createSignal<string | null>(null);
@@ -570,14 +619,26 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, block.text) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
     };
+    places = noteStructure(frame.blocks);
+    todoMap = todoLines(frame.blocks);
+    opened ??= new Set(frame.blocks.map((b) => b.text));
+    const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
       const block = blockAt(v.from);
-      const kind = localKind(v, block);
+      const kind = localKind(v, block, frame.blocks, places);
+      const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
       const at = block ? moment(v.from, v.to, block, caret, caretBlock) : "settle";
       // A day gone by is a record of what happened, not a plan.
       const day = v.kind === "date" ? (v.refs[0] as DateRef).date : null;
       const context = day && day < today ? 0 : contextOf(block);
-      if (decide({ kind, p: v.confidence, autonomy: autonomy[kind], moment: at, counts: counts[kind], context }) !== "hide") return true;
+      const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
+      // Only on a line that reads as a to-do: a day in a paragraph of prose
+      // stays a suggestion.
+      if (d === "auto" && kind === "task" && block && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !edit.composing()) {
+        const auto = localAuto(s, v, block, p);
+        if (auto) { localAutos.push(auto); return false; }
+      }
+      if (d !== "hide") return true;
       // A day or time not worth a new record may still be worth linking
       // to one that exists, in the writer's own lines.
       const same = v.kind === "date" && block && context >= QUIET_BELOW ? sameFor(s, block, v.from, v.to, (v.refs[0] as DateRef).date, null) : null;
@@ -601,7 +662,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     ai.observe(frame, known, !!base.pending);
 
     placed.clear();
-    places = noteStructure(frame.blocks);
     const accepted = s.ai().on ? s.accepted.load() : [];
     const present = (quote: string) => frame.blocks.some((b) => b.text.includes(quote));
     let shownAi: AiShown[] = [];
@@ -612,6 +672,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const grouped = new Map<string, string>();
     const also: Extra[] = [];
     batches.clear();
+    const aiRecords: AiShown[] = [];
     const answered = s.ai().on ? ai.items(frame.blocks) : [];
     const pass = ++passes;
     for (const item of [...answered, ...(s.on() ? todos(frame.blocks, caretBlock, answered) : [])]) {
@@ -623,6 +684,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if ((sug.kind === "task" || sug.kind === "event") && accepted.some((a) => a.quote !== item.text && item.block.text.includes(a.quote) && (a.quote.includes(item.text) || item.text.includes(a.quote)))) continue;
       // An answer from before the line had a list under it.
       if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
+      if (sug.kind === "task" || sug.kind === "event") aiRecords.push(item);
       // A group holds within one answer; the same existing record holds
       // across answers.
       const ids = [sug.group, sug.same_as ? `same:${sug.same_as.id}` : null].filter((x): x is string => !!x);
@@ -670,16 +732,27 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       taken.push(...under);
       // A record is made without asking only from an answer to the words as
       // they are now.
-      if (d === "auto" && item.block !== caretBlock && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      // A device to-do leaves lines from when the note opened alone, as a day does.
+      const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
+      if (d === "auto" && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
-        queueMicrotask(() => void applyAuto(item, block, viaLink ? target!.to : null, pass));
+        const plan = autoPlan(item);
+        queueMicrotask(() => void applyAuto(item, block, viaLink ? target!.to : null, plan, pass));
         continue;
       }
       shownAi.push(item);
       const lead = (kind === "task" || kind === "event") && !viaLink ? leadOf(frame.blocks.indexOf(item.block)) : null;
       if (lead != null) batches.set(lead, [...(batches.get(lead) ?? []), item]);
     }
+    // The AI's answer about the same words decides instead.
+    for (const a of localAutos) {
+      if (aiRecords.some((x) => x.from < a.v.to && a.v.from < x.to)) { visible.push(a.v); continue; }
+      applied.add(a.id);
+      const block = frame.blocks.indexOf(a.block);
+      queueMicrotask(() => void applyLocal(a, block, pass));
+    }
+    visible.sort((a, b) => a.from - b.from);
     // A day or time under an AI task or event is underlined once, as the AI's.
     visible = visible.filter((v) => !taken.includes(v) && (v.kind !== "date" || !shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to)));
 
@@ -696,59 +769,67 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     extra.push(...also.filter((x) => placed.has(x.key)));
 
-    let plan = s.on() ? input.plan : null;
-    const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => labelParts(a.suggestion.label)) : [];
+    // A day under an AI task or event is named once, by the AI's part.
+    const underAi = (key: string) => {
+      const v = input.visible.find((x) => x.key === key);
+      return v?.kind === "date" && shownAi.some((a) => (a.suggestion.kind === "task" || a.suggestion.kind === "event") && a.from < v.to && v.from < a.to);
+    };
+    const own = s.on() && input.plan ? input.plan.items.filter((i) => !(i.key && underAi(i.key))).map((i) => (i.key && !visible.some((v) => v.key === i.key) ? { parts: i.parts } : i)) : [];
+    let plan = own.length ? { ...input.plan!, items: own } : null;
+    const labels = caretBlock ? shownAi.filter((a) => a.block === caretBlock).map((a) => ({ parts: labelParts(a.suggestion.label), key: a.key, kind: a.suggestion.kind })) : [];
     if (labels.length) plan = { at: plan?.at ?? caretBlock!.from + caretBlock!.text.length, items: [...(plan?.items ?? []), ...labels] };
 
     const lines: Line[] = [];
     const status = s.ai().on ? ai.status(frame.blocks) : null;
-    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}) });
+    if (status) lines.push({ at: status.at, key: "status", text: AI_STATUS_TEXT[status.status], ...(status.detail ? { title: status.detail } : {}), ...(status.status === "nothing" ? { fades: true } : {}) });
     // An Auto line goes once its paragraph is written in again: the record
     // was kept.
     autos = autos.filter((a) => {
       const block = frame.blocks[a.block];
-      if (frame.changed && block && block === caretBlock) { s.count(a.kind, true); return false; }
+      if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, true); return false; }
       return true;
     });
-    // Records added in one pass, such as a list's tasks, share one line
-    // after the last of them.
-    const groups = new Map<number, Auto[]>();
-    for (const a of autos) groups.set(a.pass, [...(groups.get(a.pass) ?? []), a]);
-    for (const [at, group] of groups) {
-      const last = frame.blocks[Math.max(...group.map((a) => a.block))];
-      if (!last) continue;
-      const kinds = new Set(group.map((a) => a.kind));
-      const word = kinds.size === 1 && (kinds.has("task") || kinds.has("event")) ? [...kinds][0] : "record";
-      const text = group.length > 1 ? `Added ${counted(group.length, word)}` : "Added automatically";
-      lines.push({ at: last.from + last.text.length, key: group.length > 1 ? `pass|${at}` : group[0].key, text, action: "Undo" });
+    const byShare = new Map<string, Auto[]>();
+    for (const a of autos) {
+      const k = shareKey(a);
+      if (k) byShare.set(k, [...(byShare.get(k) ?? []), a]);
+    }
+    for (const a of autos) {
+      const k = shareKey(a);
+      const shared = k ? byShare.get(k)! : [];
+      if (shared.length > 1) {
+        // Once, after the last of them.
+        const last = Math.max(...shared.map((x) => x.block));
+        const block = frame.blocks[last];
+        if (a === shared.find((x) => x.block === last) && block) lines.push({ at: block.from + block.text.length, key: k!, text: addedText(shared), action: "Undo" });
+        continue;
+      }
+      const block = frame.blocks[a.block];
+      if (block) lines.push({ at: block.from + block.text.length, key: a.key, text: a.text, action: "Undo" });
     }
     return { ...input, visible, plan, extra, lines };
   }
 
-  // The device's tasks for lines that read as to-dos, with or without a
-  // day, in the same shape as the AI's so both are shown and applied the
-  // same way. Only lines written since the note opened, once the line is
-  // left and the AI has answered for it, and not where it proposed a task
-  // or event itself.
+  // The device's tasks for lines that read as to-dos without a day, in the
+  // same shape as the AI's so both are shown and applied the same way. A
+  // day's underline offers the task for a line with one. Only once the line
+  // is left and the AI has answered for it, and not where it proposed a
+  // task or event itself.
   function todos(list: Block[], caretBlock: Block | null, answered: AiShown[]): AiShown[] {
     const out: AiShown[] = [];
     const seen = new Map<string, number>();
-    for (const [i, p] of todoLines(list)) {
+    for (const [i, p] of todoMap) {
       const block = list[i];
       if (block === caretBlock || ai.answer(block, list) !== "answered") continue;
       if (answered.some((a) => a.block === block && (a.suggestion.kind === "task" || a.suggestion.kind === "event"))) continue;
+      if ((base.all ?? base.visible).some((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length)) continue;
       const start = block.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
       const end = block.text.trimEnd().length;
       if (end <= start) continue;
-      const day = (base.all ?? base.visible).find((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length);
-      const ref = day && (day.refs[0] as DateRef);
-      const title = day ? sentenceTitle(block.text, day.from - block.from, day.to - block.from) : sentenceTitle(block.text, start, start);
+      const title = sentenceTitle(block.text, start, start);
       if (!title) continue;
-      // A time alone is on the note's own day, or today.
-      const date = ref?.date ?? (ref?.time ? source()?.anchor() ?? isoDate(new Date()) : null);
-      const at = date ? (ref!.time ? `${date}T${ref!.time}` : date) : null;
-      const kind = at && !block.task ? planKind(block.text, !!ref!.time) : "task";
-      const fields: Fields = kind === "event" ? { title, starts_at: at! } : { title, ...(at ? (ref!.time ? { scheduled_at: at } : { due_on: at }) : {}) };
+      const kind = "task";
+      const fields: Fields = { title };
       const text = block.text.slice(start, end);
       const id = `todo|${text.toLowerCase()}`;
       const n = seen.get(id) ?? 0;
@@ -849,11 +930,64 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return out.slice(0, MAX_REFS);
   }
 
-  // Writes a link over `item` when its words are still there.
+  // Writes a link over the words at [from, to) when they are still `text`.
+  // The edit is not the person writing in the paragraph again, so it keeps
+  // the paragraph's Undo line.
+  function writeLink(from: number, to: number, text: string, link: Link | null) {
+    if (!link || edit.text(from, to) !== text) return null;
+    writing = true;
+    try { edit.link(from, to, link); } finally { writing = false; }
+    return { markdown: link.markdown, text };
+  }
+
   function linkOver(item: AiShown, link: Link | null) {
-    if (!link || edit.text(item.from, item.to) !== item.text) return null;
-    edit.link(item.from, item.to, link);
-    return { markdown: link.markdown, text: item.text };
+    return writeLink(item.from, item.to, item.text, link);
+  }
+
+  // Shows "<text> · Undo" after the paragraph `block` for UNDO_MS, for
+  // something the person did from a menu or card.
+  function remember(block: number, text: string, undoable: Undoable | null, made: Made | null = null) {
+    if (block < 0 || (!undoable?.link && !made)) return undefined;
+    const entry: Auto = { key: `done|${++done}`, kind: null, block, made, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text };
+    autos.push(entry);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!autos.includes(entry)) return;
+      autos = autos.filter((x) => x !== entry);
+      edit.refresh();
+    }, UNDO_MS);
+    timers.add(timer);
+    edit.refresh();
+    return entry;
+  }
+
+  const blockIndex = (pos: number) => { const b = blockAt(pos); return b ? blocks.indexOf(b) : -1; };
+
+  // Links the words to the task or event `made` once it has the server's
+  // id, unless `entry` was undone first. Its Undo then takes the link back
+  // too.
+  async function linkMade(src: SuggestSource, made: Made, title: string, words: { from: number; to: number; text: string }, entry?: Auto) {
+    if (made.type !== "task" && made.type !== "event") return;
+    const id = await src.settled(made);
+    if (!id || entry?.undone) return;
+    const at = wordsNow(words, entry?.block);
+    const done = at != null ? linkTo(at, at + words.text.length, words.text, { kind: made.type, id, title }) : null;
+    if (entry && done) Object.assign(entry, done);
+  }
+
+  // Where `words` start now: where they were, else where they are in
+  // paragraph `block` after links written before them in it moved them.
+  function wordsNow(words: { from: number; to: number; text: string }, block?: number) {
+    if (edit.text(words.from, words.to) === words.text) return words.from;
+    const b = block != null ? blocks[block] : undefined;
+    const i = b ? b.text.indexOf(words.text) : -1;
+    return b && i >= 0 && b.text.indexOf(words.text, i + 1) < 0 ? b.from + i : null;
+  }
+
+  // linkRecord, as what its Undo takes back.
+  function linkTo(from: number, to: number, words: string, record: AiCandidate): Undoable | null {
+    const done = linkRecord(from, to, words, record);
+    return done && { link: { markdown: done.markdown, text: done.text }, linked: { record, refs: done.refs } };
   }
 
   // The links written in `words`, which start at `from`: Markdown in the
@@ -889,20 +1023,30 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // From the end, so earlier offsets hold: the words between kept links
     // go, and the record's link takes the words before the first.
     const removed: Link = { kind: "text", markdown: "" };
-    kept.forEach((k, i) => {
-      const at = kept.length - 1 - i;
-      const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
-      edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });
-    });
-    if (kept.length) {
-      edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
-      edit.link(from, from + kept[0].start, link);
-    } else edit.link(from, to, link);
+    writing = true;
+    try {
+      kept.forEach((k, i) => {
+        const at = kept.length - 1 - i;
+        const next = at + 1 < kept.length ? kept[at + 1].start : words.length;
+        edit.link(from + kept[at].end, from + next, next === words.length ? removed : { kind: "text", markdown: " " });
+      });
+      if (kept.length) {
+        edit.link(from + kept[0].start, from + kept[0].start, { kind: "text", markdown: " " });
+        edit.link(from, from + kept[0].start, link);
+      } else edit.link(from, to, link);
+    } finally { writing = false; }
     const added = refs.length ? s.addRefs(record, refs) : [];
     return { markdown: link.markdown, text, refs: added };
   }
 
-  async function applyAuto(item: AiShown, block: number, same: SameTarget | null, pass: number) {
+  // What a record Auto makes from `item` needs from the frame it was found
+  // in; an earlier Auto in that frame may change the note before it runs.
+  function autoPlan(item: AiShown) {
+    const record = item.suggestion.kind === "task" || item.suggestion.kind === "event";
+    return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(blocks.indexOf(item.block)) : null };
+  }
+
+  async function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>, pass: number) {
     const s = source();
     if (!s) return;
     const sug = item.suggestion;
@@ -910,11 +1054,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     let link: Auto["link"] = null;
     let linked: Auto["linked"];
     if (same) {
-      if ("record" in same) {
-        const done = linkRecord(item.from, item.to, item.text, same.record);
-        if (done) linked = { record: same.record, refs: done.refs };
-        link = done && { markdown: done.markdown, text: done.text };
-      } else link = linkOver(item, same.link);
+      if ("record" in same) ({ link, linked } = linkTo(item.from, item.to, item.text, same.record) ?? { link: null });
+      else link = linkOver(item, same.link);
       if (!link) return;
     } else if (sug.kind === "link") {
       const note = s.note(sug.fields.title);
@@ -926,29 +1067,62 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       made = { type: "person", id: ref.recordId, extensionId: ref.extensionId };
       link = linkOver(item, linkFor(ref, item.text));
     } else {
-      const who = sug.kind === "task" || sug.kind === "event" ? whoNear(item.from).map((w) => w.ref) : [];
-      made = await s.make(sug.kind, taskFields(item), who).catch(() => null);
+      made = await s.make(sug.kind, plan.fields, plan.who).catch(() => null);
       if (!made) return;
       const written = made.type === "task" || made.type === "event" ? s.current(made) : null;
       if (written) s.accepted.save([...s.accepted.load(), { quote: item.text, made, written }]);
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
-    autos.push({ key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, pass, made, link, ...(linked ? { linked } : {}) });
+    const lead = same ? null : plan.lead;
+    const record = made?.type === "task" || made?.type === "event";
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : record ? { pass } : {}) };
+    autos.push(entry);
     edit.refresh();
+    if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
   }
 
+  // A task Auto makes from the day at `v`: only with a title and the day,
+  // once per title and day in this note, and not when an existing record is
+  // more likely what the words mean.
+  function localAuto(s: SuggestSource, v: Shown, block: Block, p: number): LocalAuto | null {
+    const when = v.refs[0] as DateRef;
+    if (!when.date) return null;
+    const title = sentenceTitle(block.text, v.from - block.from, v.to - block.from);
+    const id = `local|${title.toLowerCase()}|${when.date}`;
+    if (!title || applied.has(id)) return null;
+    const same = sameFor(s, block, v.from, v.to, when.date, null);
+    if (same && linkWins("task", p, same.p)) return null;
+    const [start, end] = titleBounds(block.text, v.from - block.from, v.to - block.from);
+    const fields: Fields = { title, due_on: when.date, ...(when.time ? { scheduled_at: `${when.date}T${when.time}` } : {}) };
+    return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)) };
+  }
+
+  async function applyLocal(a: LocalAuto, block: number, pass: number) {
+    const s = source();
+    if (!s) return;
+    const made = await s.make("task", a.fields, a.who).catch(() => null);
+    if (!made) return;
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : { pass }) };
+    autos.push(entry);
+    edit.refresh();
+    await linkMade(s, made, a.title, a.words, entry);
+  }
+
+  // Undoes the entry `key`, or every entry on one combined line.
   async function undo(key: string) {
     const s = source();
-    const pass = key.startsWith("pass|") ? Number(key.slice(5)) : null;
-    const undone = autos.filter((x) => (pass != null ? x.pass === pass : x.key === key));
+    const undone = autos.filter((x) => x.key === key || shareKey(x) === key);
     if (!s || !undone.length) return;
     autos = autos.filter((x) => !undone.includes(x));
     for (const a of undone) {
-      s.count(a.kind, false);
+      a.undone = true;
+      if (a.kind) s.count(a.kind, false);
       if (a.link) edit.unlink(a.link.markdown, a.link.text);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
-      if (a.made) await s.remove(a.made).catch(() => {});
     }
+    // With the words back, the paragraph reads as before Auto.
+    for (const a of undone) if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
+    await Promise.all(undone.map((a) => (a.made ? s.remove(a.made).catch(() => {}) : undefined)));
     edit.refresh();
   }
 
@@ -974,7 +1148,20 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setCard(null);
       setOpen({ key, below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)) });
     },
-    onLine: (key) => void undo(key)
+    onLine: (key) => void undo(key),
+    // The plan item of a task or event opens the grouped card of its
+    // lead-in, else its own card, with the day or time ready to fill when
+    // the item lacks one.
+    onPlan(key, anchor) {
+      const item = latest.plan?.items.find((i) => i.key === key);
+      hooks.onPick(key, anchor);
+      const group = item?.kind ? actions().find((a) => a.batch) : undefined;
+      if (group) { group.run(); return; }
+      const make = item?.kind ? actions().find((a) => a.card === item.kind) : undefined;
+      if (!item || !make) return;
+      make.run();
+      if (item.parts.some((p) => typeof p !== "string" && p.add !== "title")) patchCard({ editing: true });
+    }
   };
 
   const shown = (): Shown | null => latest.visible.find((s) => s.key === open()?.key) ?? null;
@@ -1030,14 +1217,25 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function linkSame(c: Card) {
     const same = c.same;
     close();
-    if (same && linkRecord(c.from, c.to, c.text, same.record)) c.linked();
+    if (!same) return;
+    const block = blockIndex(c.from);
+    const done = linkTo(c.from, c.to, c.text, same.record);
+    if (!done) return;
+    c.linked();
+    remember(block, "Linked", done);
   }
 
   function addCard(c: Card) {
     const src = source();
     if (!src || !canAdd(c)) return;
     close();
-    void src.make(c.kind, cardFields(c), c.who.map((w) => w.ref)).then((made) => { if (made) c.done(made); }).catch(() => {});
+    const fields = cardFields(c);
+    const block = blockIndex(c.from);
+    void src.make(c.kind, fields, c.who.map((w) => w.ref)).then((made) => {
+      if (!made) return;
+      c.done(made);
+      return linkMade(src, made, fields.title!, c, remember(block, "Added", null, made));
+    }).catch(() => {});
   }
 
   function moreCard(c: Card) {
@@ -1048,6 +1246,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   }
 
   function localGroups(s: Shown, src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
+    // The block index is read before the link, which may run a frame.
+    const linked = (at: number, write: () => Undoable | null, text = "Linked") => {
+      const block = blockIndex(at);
+      const done = write();
+      if (!done) return;
+      src.count("link", true);
+      remember(block, text, done);
+    };
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
       const today = isoDate(new Date());
@@ -1073,10 +1279,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         linked: () => src.count("link", true)
       }, s.confidence);
       const actions: Action[] = [];
-      if (same && linkWins(localKind(s, block), s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (linkRecord(from, to, words, same.record)) src.count("link", true); }) });
-      const event = { label: "Create event…", run: open("event") };
-      const task = { label: "Create task…", run: open("task") };
-      actions.push(...(localKind(s, block) === "task" ? [task, event] : [event, task]));
+      const kind = localKind(s, block, blocks, places);
+      if (same && linkWins(kind, s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linked(from, () => linkTo(from, to, words, same.record))) });
+      const event: Action = { label: "Create event…", run: open("event"), card: "event" };
+      const task: Action = { label: "Create task…", run: open("task"), card: "task" };
+      actions.push(...(kind === "task" ? [task, event] : [event, task]));
       return [{ head, actions }];
     }
     // One group for the words. A lone note or tag keeps its short menu;
@@ -1088,7 +1295,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const link = linkFor(ref, s.text);
       if (!link) continue;
       const label = ref.kind === "tag" ? (single ? "Tag" : `Tag #${ref.name}`) : single ? "Link" : ref.kind === "record" ? `Link to ${ref.name} (${ref.collection})` : `Link to ${ref.kind === "note" ? ref.title : ""} (Note)`;
-      actions.push({ label, run: run(() => { src.count("link", true); edit.link(s.from, s.to, link); }) });
+      actions.push({ label, run: run(() => linked(s.from, () => { const done = writeLink(s.from, s.to, edit.text(s.from, s.to), link); return done && { link: done }; }, ref.kind === "tag" ? "Tagged" : "Linked")) });
     }
     if (refs.length === 1) actions.push({ label: "Open", run: run(() => src.open(refs[0])) });
     const ref = refs[0];
@@ -1115,6 +1322,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const name = f.title || f.name || item.text;
     const actions: Action[] = [];
     const accepted = (kind: PolicyKind) => { applied.add(item.key); src.count(kind, true); edit.refresh(); };
+    const linkItem = (write: () => Undoable | null, kind: PolicyKind) => {
+      const block = blockIndex(item.from);
+      const done = write();
+      if (!done) return;
+      accepted(kind);
+      remember(block, "Linked", done);
+    };
+    const linkWords = (link: Link | null, kind: PolicyKind) => linkItem(() => { const done = linkOver(item, link); return done && { link: done }; }, kind);
     if (sug.kind === "task" || sug.kind === "event") {
       const kind = sug.kind;
       const tf = taskFields(item);
@@ -1123,10 +1338,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const same = sameFor(src, item.block, item.from, item.to, day, sug.same_as ?? null);
       const blank = (field: string) => sug.blanks.includes(field);
       const linked = () => accepted("link");
-      if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => { if (linkRecord(item.from, item.to, item.text, same.record)) linked(); }) });
+      if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linkItem(() => linkTo(item.from, item.to, item.text, same.record), "link")) });
       const all = batchFor(item);
-      if (all) actions.push({ label: `${all.summary}…`, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
-      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", run: () => showCard({
+      if (all) actions.push({ label: `${all.summary}…`, batch: true, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
+      actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
         kind,
         title: blank("title") ? "" : f.title || localTitle(item.from, item.to),
         when: kind === "event" ? (blank("starts_at") ? "" : f.starts_at || "") : tf.scheduled_at || tf.due_on || "",
@@ -1145,14 +1360,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     } else {
       // Linking to what the user has comes before making something new.
       const entries = entriesFor(src, sug);
-      for (const entry of entries) actions.push({ label: `Link to ${entry.name} (${entry.collection})`, run: run(() => { accepted("link"); linkOver(item, linkFor(entryRef(entry), item.text)); }) });
+      for (const entry of entries) actions.push({ label: `Link to ${entry.name} (${entry.collection})`, run: run(() => linkWords(linkFor(entryRef(entry), item.text), "link")) });
       const person = src.person;
       if (sug.kind === "person") {
         if (person) actions.push({ label: `Add to ${person.collection}`, run: run(() => { void person.add(f.name).then((ref) => { if (!ref) return; accepted("person"); linkOver(item, linkFor(ref, item.text)); }); }) });
       } else {
         const title = f.title;
         const note = src.note(title);
-        if (note) actions.push({ label: `Link to ${note.title}`, run: run(() => { accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...note }, item.text)); }) });
+        if (note) actions.push({ label: `Link to ${note.title}`, run: run(() => linkWords(linkFor({ kind: "note", ...note }, item.text), sug.kind)) });
         else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }

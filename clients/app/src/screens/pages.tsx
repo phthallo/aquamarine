@@ -1,5 +1,5 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
-import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Underline } from "lucide-solid";
+import { createSignal, createEffect, createMemo, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { Copy, Archive, ArchiveRestore, BookOpen, CalendarDays, Ellipsis, FileCode, FilePlus, Folder, FolderPlus, Globe, Link, Pencil, Plus, Rows3, Star, Tag, Underline } from "lucide-solid";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
@@ -9,7 +9,8 @@ import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
-import { fmtRelative, isoDate } from "../format";
+import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
+import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
 import { aiNoteKind, suggestSource } from "./note_suggestions";
@@ -483,10 +484,10 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   }
   return (
     <>
-      <div class="props-editor">
-        <TagsField store={props.store} prefix="page" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} />
-        <CategoryField store={props.store} prefix="page" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
-        <DateField prefix="page" value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
+      <div class="props-editor" classList={{ empty: !tags() && !category() && !date() }}>
+        <TagsField store={props.store} prefix="page" icon={<Tag />} placeholder="Add tags" value={tags()} onInput={(v) => { setTags(v); setProps({ tags: splitTags(v) }); }} />
+        <CategoryField store={props.store} prefix="page" icon={<Folder />} placeholder="Category" value={category()} onInput={(v) => { setCategory(v); setProps({ category: v.trim() }); }} />
+        <DateField prefix="page" icon={<CalendarDays />} placeholder="Date" shown={propDate(date())} value={date()} onInput={(v) => { setDate(v); setProps({ date: v }); }} />
       </div>
       <Suspense>
         <Show
@@ -500,9 +501,23 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
   );
 }
 
+const PROPERTY_ICONS: Record<string, [string, () => JSX.Element]> = {
+  tags: ["Tags", () => <Tag />],
+  category: ["Category", () => <Folder />],
+  date: ["Date", () => <CalendarDays />]
+};
+
+// A frontmatter date as the app shows dates elsewhere; any other text as written.
+function propDate(value: string) {
+  const ymd = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!ymd) return value;
+  const d = new Date(+ymd[1], +ymd[2] - 1, +ymd[3]);
+  return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
+}
+
 function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void }) {
   const store = useStore(props.store);
-  const props_ = () => Object.entries(properties(props.body));
+  const props_ = () => Object.entries(properties(props.body)).filter(([, v]) => v.trim());
   const html = () => { const target = store().linkResolver(); return render(props.body, { exists: (t: string) => target(t) != null }); };
   const heads = () => outline(props.body) as { level: number; text: string }[];
   let prose: HTMLDivElement | undefined;
@@ -535,7 +550,21 @@ function Reader(props: { store: Store; body: string; backlinks: Page[]; onEdit: 
   return (
     <>
       <Show when={props_().length}>
-        <dl class="properties"><For each={props_()}>{([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>}</For></dl>
+        <dl class="properties">
+          <For each={props_()}>{([k, v]) => {
+            const known = PROPERTY_ICONS[k];
+            return (
+              <div>
+                <dt title={known?.[0]}>{known ? <>{known[1]()}<span class="sr-only">{known[0]}</span></> : k}</dt>
+                <dd>
+                  {k === "tags"
+                    ? <For each={splitTags(v)}>{(t) => <span class={tagChipClass(store().tagColors[t])} data-tag-menu={t}>{t}</span>}</For>
+                    : k === "date" ? propDate(v) : v}
+                </dd>
+              </div>
+            );
+          }}</For>
+        </dl>
       </Show>
       <Show when={props.body.trim()} fallback={<div class="empty-body" onClick={props.onEdit}>Empty page. Click to write.</div>}>
         <div class="prose" innerHTML={html()} onClick={click} ref={prose} />

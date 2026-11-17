@@ -1577,6 +1577,23 @@ describe("note references", () => {
     localStorage.clear();
   }, 15000);
 
+  it("adds a task the device finds on Auto with the people its paragraph names, without AI", async () => {
+    const { host, server, store } = await community("people", () => []);
+    const alice = (await host.viewAction("people", "people", "save", { full_name: "Alice" }, "new")).path;
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    const { screen, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    typeAtEnd("call alice on friday\n");
+
+    const task = await vi.waitFor(() => {
+      expect(server.state.tasks.map((x: { title: string }) => x.title)).toContain("Call alice");
+      return server.state.tasks.find((x: { title: string }) => x.title === "Call alice");
+    }, { timeout: 5000 });
+    expect(task.record_refs).toEqual([`people/${alice}`]);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
   it("offers a lower-case name inside a task's words as a new person when no one in People has it", async () => {
     const { server, store } = await community("people", (path, body) => {
       if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
@@ -1591,6 +1608,7 @@ describe("note references", () => {
     server.me.user.ai_enabled = true;
     server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
     await store.refresh();
+    saveAutonomy(store, "task", "suggest");
     const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
     typeAtEnd("meet with alice on friday\n");
 
