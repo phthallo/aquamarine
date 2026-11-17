@@ -48,7 +48,7 @@ pub fn router() -> Router<AppState> {
 
 /// The collection a sealed decision is sealed under.
 const SEALED: &str = "pages";
-const KINDS: &[&str] = &["link", "task", "event", "note", "person"];
+const KINDS: &[&str] = &["link", "task", "event", "note", "person", "check"];
 const DECISIONS: &[&str] = &["accepted", "dismissed", "auto", "kept", "undone"];
 /// What counts as taken or skipped; `auto` is later followed by `kept` or
 /// `undone`, so it counts as neither.

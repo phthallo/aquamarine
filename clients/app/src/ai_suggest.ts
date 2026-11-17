@@ -1,7 +1,7 @@
 import { ApiError } from "./api";
-import type { AnswerStore } from "./ai_answers";
+import type { AnswerStore, Kept } from "./ai_answers";
 import { contextText, MASK, noteStructure, type Block } from "./suggestions";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
+import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
@@ -14,6 +14,9 @@ export const MAX_PARAGRAPHS = 8;
 export const MAX_CHARS = 2000;
 // A pause this long is a settle point when no match is still being typed.
 export const PAUSE_MS = 4000;
+// A paragraph is checked for mistakes once the caret leaves it, or after
+// this long without typing, so half-written sentences are not checked.
+export const CHECK_PAUSE_MS = 10_000;
 // Shorter paragraphs say too little to propose a record from, unless the
 // lines they sit under say the rest ("pay rent" under "next week:").
 const MIN_TEXT = 12;
@@ -118,8 +121,14 @@ export interface AiDeps {
   note?: () => AiSuggestionRequest["note"] | null;
   // Answers kept on the device; null where they may not be kept.
   answers?: () => AnswerStore | null;
+  // Whether paragraphs are also checked for mistakes.
+  checks?: () => boolean;
   now?: () => number;
 }
+
+// A mistake placed in the editor. `dismissKey` stays the same when its
+// words move.
+export interface CheckShown { from: number; to: number; key: string; dismissKey: string; block: Block; check: AiCheck }
 
 interface FrameIn { blocks: Block[]; caret: number | null; changed: boolean }
 
@@ -129,7 +138,11 @@ export class AiSuggester {
   noteKind: string | null = null;
   private baseline: Set<string> | null = null;
   private cache = new Map<string, AiSuggestion[]>();
+  private checked = new Map<string, AiCheck[]>();
   private inflight = new Set<string>();
+  private checking = new Set<string>();
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
+  private caretAt: number | null = null;
   private off = false;
   private pausedUntil = 0;
   private state: { hash: string; status: AiStatus; detail?: string } | null = null;
@@ -165,21 +178,30 @@ export class AiSuggester {
     }
     const grew = frame.blocks.length > this.count;
     this.count = frame.blocks.length;
+    const block = this.caretBlock();
+    const at = block ? frame.blocks.indexOf(block) : null;
+    const left = this.caretAt != null && at !== this.caretAt;
+    this.caretAt = at;
+    if (this.deps.checks?.()) {
+      if (frame.changed) { clearTimeout(this.checkTimer); this.checkTimer = setTimeout(() => void this.check(true), CHECK_PAUSE_MS); }
+      if (left) queueMicrotask(() => void this.check(false));
+    }
     if (!frame.changed) return;
     if (this.state?.status === "nothing") this.state = null;
     clearTimeout(this.timer);
-    const block = this.caretBlock();
     const before = block && this.caret != null ? block.text.slice(0, this.caret - block.from) : "";
     if (grew || SENTENCE_DONE.test(before)) { void this.send(); return; }
     this.timer = setTimeout(() => { if (!this.pending) void this.send(); }, PAUSE_MS);
   }
 
-  dispose() { clearTimeout(this.timer); }
+  dispose() { clearTimeout(this.timer); clearTimeout(this.checkTimer); }
 
   // Forgets the answers, as when the layer is turned off and on again.
   reset() {
     clearTimeout(this.timer);
+    clearTimeout(this.checkTimer);
     this.cache.clear();
+    this.checked.clear();
     this.previous.clear();
     this.state = null;
     this.off = false;
@@ -197,8 +219,22 @@ export class AiSuggester {
     const missing = hashes.filter((h) => !this.cache.has(h));
     if (!store || !missing.length) return 0;
     const found = await store.get(missing);
-    for (const [h, items] of found) this.cache.set(h, items);
+    for (const [h, kept] of found) {
+      this.cache.set(h, kept.items);
+      if (kept.checks) this.checked.set(h, kept.checks);
+    }
     return found.size;
+  }
+
+  // Sends the changed paragraphs not yet checked for mistakes, except the
+  // one at the caret unless the writer has paused.
+  async check(paused: boolean) {
+    if (!this.deps.checks?.()) return;
+    const caretBlock = paused ? null : this.caretBlock();
+    const baseline = this.baseline ?? new Set<string>();
+    const wanted = this.sendable(this.blocks)
+      .filter((s) => asked(s) && s.block !== caretBlock && !baseline.has(s.hash) && !this.checked.has(s.hash) && !this.checking.has(s.hash) && !this.inflight.has(s.hash));
+    if (wanted.length) await this.send(wanted.slice(0, MAX_PARAGRAPHS));
   }
 
   private caretBlock() {
@@ -206,11 +242,14 @@ export class AiSuggester {
     return caret == null ? null : this.blocks.find((b) => caret >= b.from && caret <= b.from + b.text.length) ?? null;
   }
 
-  async send() {
+  // Sends the changed paragraphs not yet answered, or, given `toCheck`,
+  // those paragraphs with a check for mistakes.
+  async send(toCheck?: Sent[]) {
     const blocks = this.blocks;
     const caret = this.caret ?? 0;
     if (this.off) return;
     if (this.now() < this.pausedUntil) {
+      if (toCheck) return;
       const block = this.caretBlock();
       const at = block ? this.sendable(blocks).find((s) => s.block === block) : null;
       if (at) { this.state = { hash: at.hash, status: "paused" }; this.deps.changed(); }
@@ -221,9 +260,9 @@ export class AiSuggester {
     const baseline = this.baseline ?? new Set<string>();
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
-    const unanswered = () => this.sendable(blocks).filter((s) => asked(s) && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash));
+    const unanswered = () => (toCheck ?? this.sendable(blocks)).filter((s) => asked(s) && !baseline.has(s.hash) && !this.inflight.has(s.hash) && !this.checking.has(s.hash) && (toCheck ? !this.checked.has(s.hash) : !this.cache.has(s.hash)));
     if (this.deps.answers?.()) {
-      const first = unanswered();
+      const first = unanswered().filter((s) => !this.cache.has(s.hash));
       for (const s of first) this.inflight.add(s.hash);
       const restored = await this.kept(first.map((s) => s.hash)).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
       if (restored) this.deps.changed();
@@ -232,6 +271,10 @@ export class AiSuggester {
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
+    // Paragraphs the caret has left are checked in the same request.
+    const caretBlock = this.caretBlock();
+    const checks = !!this.deps.checks?.() && (!!toCheck || wanted.every((w) => w.block !== caretBlock));
+    const pending = toCheck ? this.checking : this.inflight;
     const paragraphs = wanted.map(({ block, hash, context }, i) => ({ id: String(i), text: block.text, hash, ...(context ? { context } : {}) }));
     const candidates = this.deps.candidates?.(wanted.map((w) => w.block)) ?? [];
     // A match on an entry sent as a candidate is left for the server to
@@ -240,16 +283,18 @@ export class AiSuggester {
     const known = wanted.flatMap(({ block }, i) => this.known
       .filter((k) => k.from >= block.from && k.to <= block.from + block.text.length && !(k.ref && confirmable.has(k.ref)))
       .map((k) => ({ paragraph_id: String(i), span: [k.from - block.from, k.to - block.from] as [number, number], kind: k.kind, ...(k.ref ? { ref: k.ref } : {}) })));
-    for (const w of wanted) this.inflight.add(w.hash);
-    this.state = { hash: wanted[0].hash, status: "checking" };
-    this.deps.changed();
+    for (const w of wanted) pending.add(w.hash);
+    if (!toCheck) {
+      this.state = { hash: wanted[0].hash, status: "checking" };
+      this.deps.changed();
+    }
     const sent = ++this.sent;
     let answer: AiSuggestionAnswer;
     try {
       const note = this.deps.note?.() ?? null;
-      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(note ? { note } : {}), ...(anchor ? { anchor_date: anchor } : {}), ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
+      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(note ? { note } : {}), ...(anchor ? { anchor_date: anchor } : {}), ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}), ...(checks ? { checks: true } : {}), ...(toCheck ? { checks_only: true } : {}) });
     } catch (e) {
-      for (const w of wanted) this.inflight.delete(w.hash);
+      for (const w of wanted) pending.delete(w.hash);
       const status = e instanceof ApiError ? e.status : 0;
       // AI off, no provider, or encrypted notes without the opt-in: the
       // layer stays quiet until the note is opened again.
@@ -267,18 +312,41 @@ export class AiSuggester {
     // A group names the same thing only within one answer, and kept answers
     // from earlier sessions sit beside this one.
     const tag = `${this.now().toString(36)}.${sent}`;
-    const answered: [string, AiSuggestion[]][] = wanted.map(({ hash }, i) => {
-      this.inflight.delete(hash);
-      const mine = (answer.suggestions ?? []).filter((s) => s.paragraph_id === String(i)).map((s) => (s.group ? { ...s, group: `${tag}:${s.group}` } : s));
+    const unchecked = new Set(answer.unchecked ?? []);
+    const answered: [string, Kept][] = wanted.map(({ hash }, i) => {
+      pending.delete(hash);
+      const id = String(i);
+      if (checks && !unchecked.has(id)) this.checked.set(hash, (answer.checks ?? []).filter((c) => c.paragraph_id === id));
+      const found = this.checked.get(hash);
+      // A checks-only answer has no suggestions; the paragraph keeps any it has.
+      const mine = toCheck ? this.cache.get(hash) : (answer.suggestions ?? []).filter((s) => s.paragraph_id === id).map((s) => (s.group ? { ...s, group: `${tag}:${s.group}` } : s));
+      if (!mine) return null;
       shown += mine.length;
       this.cache.set(hash, mine);
-      return [hash, mine];
-    });
+      return [hash, { items: mine, ...(found ? { checks: found } : {}) }] as [string, Kept];
+    }).filter((x): x is [string, Kept] => !!x);
     this.deps.answers?.()?.put(answered);
     while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
+    while (this.checked.size > CACHE_LIMIT) this.checked.delete(this.checked.keys().next().value!);
     if (answer.note_kind !== undefined) this.noteKind = answer.note_kind?.trim().slice(0, 60) || null;
-    this.state = shown ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
+    if (!toCheck) this.state = shown ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
     this.deps.changed();
+  }
+
+  // The mistakes found in `blocks` whose words are still as written.
+  checks(blocks: Block[]): CheckShown[] {
+    const out: CheckShown[] = [];
+    const seen = new Map<string, number>();
+    for (const { block, hash } of this.sendable(blocks)) {
+      for (const check of this.checked.get(hash) ?? []) {
+        if (block.text.slice(check.span[0], check.span[1]) !== check.quote) continue;
+        const base = `check|${check.quote.toLowerCase()}`;
+        const n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        out.push({ from: block.from + check.span[0], to: block.from + check.span[1], key: `${base}|${n}`, dismissKey: `${base}|${check.message.toLowerCase()}`, block, check });
+      }
+    }
+    return out;
   }
 
   // The answers placed in `blocks`, in document order.

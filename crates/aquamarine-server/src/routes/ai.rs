@@ -15,6 +15,7 @@ pub mod actions;
 pub(crate) mod agent;
 pub mod ask;
 mod blocks;
+mod checks;
 mod decision;
 pub mod endpoint;
 mod executor;

@@ -146,7 +146,7 @@ function resultFor(hooks: SuggestHooks, frame: Frame) {
   return hooks.layer ? hooks.layer(frame, result) : result;
 }
 
-const extraClass = (x: Extra) => (x.style === "ai" ? "suggest-ai" : "suggest-outdated");
+const extraClass = (x: Extra) => `suggest-${x.style}`;
 
 // The text blocks of a rich document, without code blocks. Linked and code
 // text and inline nodes (wikilinks, references, breaks) are masked.

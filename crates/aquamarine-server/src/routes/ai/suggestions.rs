@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::checks::{self, Check};
 use super::decision::{Decision, Saved};
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::references::{
@@ -59,6 +60,14 @@ const CLASSIFY_TOKENS: u32 = 2_048;
 const FLAG_AT: f64 = 0.5;
 const EXTRACT_TOKENS: u32 = 4_096;
 pub(super) const KINDS: [&str; 5] = ["task", "event", "note", "person", "link"];
+/// A label that only picks paragraphs to check for mistakes.
+const CLAIM: &str = "claim";
+const KINDS_AND_CLAIM: [&str; 6] = ["task", "event", "note", "person", "link", CLAIM];
+/// Shorter paragraphs are never checked for mistakes.
+const MIN_CHECK_WORDS: usize = 6;
+const CLAIM_LINE: &str = "- claim: states a fact that could be wrong: a definition, \
+formula, number, date, name of a concept or what some code does. Plans, opinions, \
+questions and the writer's own life are not claims.";
 const CANDIDATE_KINDS: [&str; 6] = ["task", "event", "note", "person", "link", RECORD];
 /// A title longer than this is left blank.
 const MAX_TITLE: usize = 60;
@@ -172,6 +181,10 @@ type Key = [u8; 32];
 struct Read {
     found: Vec<Found>,
     note_kind: Option<String>,
+    checks: Vec<Check>,
+    /// Whether `checks` was asked for; a paragraph read without it is
+    /// checked later without reading its records again.
+    checked: bool,
 }
 
 /// Suggestions by paragraph with when each was last used, in memory and
@@ -241,9 +254,9 @@ fn cache_key(
 /// A paragraph, and the headings, lead-in line and parent bullets it sits
 /// under, which are read with it but never quoted.
 #[derive(Clone)]
-struct Paragraph {
+pub(super) struct Paragraph {
     id: String,
-    text: String,
+    pub(super) text: String,
     context: String,
 }
 
@@ -492,6 +505,7 @@ async fn create(
         anchor: anchor.unwrap_or(today),
         order,
     };
+    let want_checks = params.get("checks").and_then(params::boolean) == Some(true);
     let request = format!(
         "{}\n{}\n{}\n{}",
         order.unwrap_or_default(),
@@ -526,23 +540,53 @@ async fn create(
             }
         })
         .collect();
+    // A checks-only request never reads records: a paragraph not in memory
+    // is only checked, and nothing is kept for it.
+    let checks_only = want_checks && params.get("checks_only").and_then(params::boolean) == Some(true);
+    let unread: Vec<bool> = found.iter().map(Option::is_none).collect();
+    if checks_only {
+        for each in found.iter_mut().filter(|f| f.is_none()) {
+            *each = Some(Read::default());
+        }
+    }
     let missing: Vec<usize> = (0..paragraphs.len())
         .filter(|&i| found[i].is_none())
         .collect();
+    let unchecked: Vec<usize> = (0..paragraphs.len())
+        .filter(|&i| want_checks && found[i].as_ref().is_some_and(|r| !r.checked && !params::blank(&paragraphs[i].text)))
+        .collect();
     let mut trace = None;
-    if !missing.is_empty() {
-        if state.rate_limits.exceeded_for(
+    if !(missing.is_empty() && unchecked.is_empty())
+        && state.rate_limits.exceeded_for(
             "ai/suggestions",
             None,
             Some(ctx.user.id),
             RATE,
             RATE_WINDOW,
-        ) {
-            return Err(refused(
-                StatusCode::TOO_MANY_REQUESTS,
-                "Too many suggestion requests. Try again in a minute.",
-            ));
+        )
+    {
+        return Err(refused(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many suggestion requests. Try again in a minute.",
+        ));
+    }
+    if !unchecked.is_empty() {
+        let asked: Vec<Paragraph> = unchecked.iter().map(|&i| paragraphs[i].clone()).collect();
+        let (provider, about) = (provider.clone(), about.clone());
+        let checked = tokio::task::spawn_blocking(move || check_only(&provider, &asked, about.as_deref()))
+            .await
+            .map_err(|_| internal("the mistake check panicked"))?;
+        for (&i, found_checks) in unchecked.iter().zip(checked.into_iter().flatten()) {
+            if let Some(read) = &mut found[i] {
+                read.checks = found_checks;
+                read.checked = true;
+                if !unread[i] {
+                    state.suggestions.put(keys[i], read.clone());
+                }
+            }
         }
+    }
+    if !missing.is_empty() {
         // Known matches stay out of the prompt: the cache key does not cover
         // them, so they are filtered below instead.
         let asked: Vec<Paragraph> = missing.iter().map(|&i| paragraphs[i].clone()).collect();
@@ -556,6 +600,7 @@ async fn create(
                 about.as_deref(),
                 days,
                 zone,
+                want_checks,
             )
         })
         .await
@@ -567,6 +612,22 @@ async fn create(
             found[i] = Some(each);
         }
     }
+    let unchecked_ids: Vec<&str> = paragraphs
+        .iter()
+        .zip(&found)
+        .filter(|(p, each)| want_checks && !params::blank(&p.text) && each.as_ref().is_none_or(|r| !r.checked))
+        .map(|(p, _)| p.id.as_str())
+        .collect();
+    let checks: Vec<Value> = paragraphs
+        .iter()
+        .zip(&found)
+        .flat_map(|(p, each)| {
+            each.iter()
+                .flat_map(|r| r.checks.iter())
+                .map(|c| c.json(&p.id))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     // A request answered partly or wholly from memory keeps the label its
     // paragraphs were read with.
     let note_kind = found
@@ -598,6 +659,9 @@ async fn create(
     Ok(Json(json!({
         "suggestions": suggestions,
         "note_kind": note_kind,
+        "checks": checks,
+        // Paragraphs whose check failed, asked for again later.
+        "unchecked": unchecked_ids,
         "trace": trace.as_ref().map(Trace::json),
     })))
 }
@@ -785,7 +849,7 @@ fn extract_schema(candidates: &[Candidate]) -> Value {
     })
 }
 
-fn tagged(id: usize, paragraph: &Paragraph) -> String {
+pub(super) fn tagged(id: usize, paragraph: &Paragraph) -> String {
     let text = &paragraph.text;
     if paragraph.context.is_empty() {
         format!("<paragraph id=\"{}\">\n{text}\n</paragraph>", id + 1)
@@ -836,20 +900,14 @@ fn suggest(
     about: Option<&str>,
     days: Days,
     zone: Tz,
+    want_checks: bool,
 ) -> Result<(Vec<Read>, Trace), String> {
-    // The classifiers read a paragraph with the lines it sits under.
-    let texts: Vec<String> = paragraphs
-        .iter()
-        .map(|p| {
-            if p.context.is_empty() {
-                p.text.clone()
-            } else {
-                format!("(under: {})\n{}", p.context.replace('\n', " / "), p.text)
-            }
-        })
-        .collect();
+    let texts = labelled(paragraphs);
     let texts = texts.as_slice();
-    let default = || ModelClassifier { provider }.classify(texts, &KINDS);
+    // The cheap labels also say which paragraphs state facts, so only those
+    // are checked for mistakes.
+    let choices: &[&'static str] = if want_checks { &KINDS_AND_CLAIM } else { &KINDS };
+    let default = || ModelClassifier { provider }.classify(texts, choices);
     let mut trace = Trace {
         labelled_by: if decision.is_some() {
             "decision"
@@ -876,9 +934,111 @@ fn suggest(
         trace.labelled_by = "default after the decision model flagged nothing";
     }
     trace.flagged = flagged.len();
-    let mut out = vec![Vec::new(); texts.len()];
+    let (read, checked) = std::thread::scope(|s| {
+        let checking = want_checks.then(|| {
+            s.spawn(|| check_claims(provider, paragraphs, texts, Some(&scores), about))
+        });
+        let read = propose(provider, decision, paragraphs, candidates, about, days, zone, &flagged, &mut trace);
+        let checked = checking.map(|h| h.join().unwrap_or_else(|_| Err("the mistake check panicked".into())));
+        (read, checked)
+    });
+    let mut read = read?;
+    if let Some(found) = checked.and_then(logged) {
+        for (each, found) in read.iter_mut().zip(found) {
+            each.checks = found;
+            each.checked = true;
+        }
+    }
+    Ok((read, trace))
+}
+
+/// The mistakes in paragraphs whose records were read earlier without a
+/// check; `None` when the check failed.
+fn check_only(provider: &Provider, paragraphs: &[Paragraph], about: Option<&str>) -> Option<Vec<Vec<Check>>> {
+    let texts = labelled(paragraphs);
+    logged(check_claims(provider, paragraphs, &texts, None, about))
+}
+
+fn logged(checked: Result<Vec<Vec<Check>>, String>) -> Option<Vec<Vec<Check>>> {
+    checked
+        .inspect_err(|error| tracing::warn!(stage = "checks", %error, "the mistake check failed"))
+        .ok()
+}
+
+/// A paragraph as the classifiers read it: with the lines it sits under.
+fn labelled(paragraphs: &[Paragraph]) -> Vec<String> {
+    paragraphs
+        .iter()
+        .map(|p| {
+            if p.context.is_empty() {
+                p.text.clone()
+            } else {
+                format!("(under: {})\n{}", p.context.replace('\n', " / "), p.text)
+            }
+        })
+        .collect()
+}
+
+/// Mistakes by paragraph, checking only the paragraphs labelled as stating
+/// facts. Labels without a claim score (a decision model's, or none) are
+/// asked for again from the cheap model, for that score alone.
+fn check_claims(
+    provider: &Provider,
+    paragraphs: &[Paragraph],
+    texts: &[String],
+    scores: Option<&[Vec<Score>]>,
+    about: Option<&str>,
+) -> Result<Vec<Vec<Check>>, String> {
+    let scored = scores.filter(|s| s.iter().flatten().any(|s| s.choice == CLAIM));
+    let asked;
+    let scores = match scored {
+        Some(scores) => scores,
+        None => {
+            asked = ModelClassifier { provider }.classify(texts, &[CLAIM])?;
+            &asked[..]
+        }
+    };
+    let claimed = claims(scores, paragraphs);
+    let mut out = vec![Vec::new(); paragraphs.len()];
+    if claimed.is_empty() {
+        return Ok(out);
+    }
+    let asked: Vec<Paragraph> = claimed.iter().map(|&i| paragraphs[i].clone()).collect();
+    for (&i, each) in claimed.iter().zip(checks::check(provider, &asked, about)?) {
+        out[i] = each;
+    }
+    Ok(out)
+}
+
+/// The paragraphs worth checking for mistakes: those of a few words the
+/// labels say state facts.
+fn claims(scores: &[Vec<Score>], paragraphs: &[Paragraph]) -> Vec<usize> {
+    (0..paragraphs.len())
+        .filter(|&i| words_of(&paragraphs[i].text).count() >= MIN_CHECK_WORDS)
+        .filter(|&i| {
+            scores
+                .get(i)
+                .is_some_and(|s| s.iter().any(|s| s.choice == CLAIM && s.p >= FLAG_AT))
+        })
+        .collect()
+}
+
+/// The records proposed for the `flagged` paragraphs.
+#[allow(clippy::too_many_arguments)]
+fn propose(
+    provider: &Provider,
+    decision: Option<&Decision>,
+    paragraphs: &[Paragraph],
+    candidates: &[Candidate],
+    about: Option<&str>,
+    days: Days,
+    zone: Tz,
+    flagged: &[(usize, Vec<&'static str>)],
+    trace: &mut Trace,
+) -> Result<Vec<Read>, String> {
+    let mut out = vec![Vec::new(); paragraphs.len()];
     if flagged.is_empty() {
-        return Ok((vec![Read::default(); texts.len()], trace));
+        return Ok(vec![Read::default(); paragraphs.len()]);
     }
     let mut prompt = format!(
         "Today is {} in the time zone {}.\n",
@@ -908,7 +1068,7 @@ fn suggest(
         }
         prompt.push('\n');
     }
-    for (i, kinds) in &flagged {
+    for (i, kinds) in flagged {
         prompt.push_str(&tagged(*i, &paragraphs[*i]));
         prompt.push_str(&format!("\nKinds seen: {}.\n\n", kinds.join(", ")));
     }
@@ -998,9 +1158,11 @@ fn suggest(
         .map(|found| Read {
             found,
             note_kind: note_kind.clone(),
+            checks: Vec::new(),
+            checked: false,
         })
         .collect();
-    Ok((read, trace))
+    Ok(read)
 }
 
 fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
@@ -1010,7 +1172,7 @@ fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
         .filter_map(|(i, scores)| {
             let kinds: Vec<&'static str> = scores
                 .iter()
-                .filter(|s| s.p >= FLAG_AT)
+                .filter(|s| s.p >= FLAG_AT && s.choice != CLAIM)
                 .map(|s| s.choice)
                 .collect();
             (!kinds.is_empty()).then_some((i, kinds))
@@ -1075,10 +1237,15 @@ impl SuggestionClassifier for ModelClassifier<'_> {
             .map(|(i, t)| format!("<paragraph id=\"{}\">\n{t}\n</paragraph>", i + 1))
             .collect::<Vec<_>>()
             .join("\n\n");
+        let system = if choices.contains(&CLAIM) {
+            format!("{CLASSIFY_SYSTEM}\nAlso score:\n{CLAIM_LINE}")
+        } else {
+            CLASSIFY_SYSTEM.to_string()
+        };
         let ask = |p: &Provider, cheap: bool| {
             structured(
                 p,
-                CLASSIFY_SYSTEM,
+                &system,
                 all.clone(),
                 "score_paragraphs",
                 classify_schema(choices),
@@ -1149,7 +1316,7 @@ fn scores(answer: &Value, count: usize, choices: &[&'static str]) -> Vec<Vec<Sco
 /// One request whose answer must match `schema`: Anthropic's structured
 /// output, or a required function call elsewhere. `cheap` asks for little
 /// thinking, which only the labelling model is known to accept.
-fn structured(
+pub(super) fn structured(
     provider: &Provider,
     system: &str,
     user: String,
@@ -1522,7 +1689,7 @@ fn date_value(field: &str, value: &str, stated: Stated) -> Option<String> {
 /// ignoring ASCII case, or else word for word ignoring case, spacing and
 /// punctuation, with a word of four or more letters allowed one typo (at
 /// most one such word in three). Of several places the closest wins.
-fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
+pub(super) fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
     let quote = params::strip(quote);
     if quote.is_empty() {
         return None;

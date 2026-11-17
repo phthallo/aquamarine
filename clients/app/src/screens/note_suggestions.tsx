@@ -10,7 +10,7 @@ import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
-import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
+import { aiSuggestionsOn, mistakeChecksOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn, syncSuggestionCounts } from "../suggest_setting";
 import { dismissedKeys, noteDecisions, recordDecision } from "../suggest_decisions";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
 import { note as notify } from "../notify";
@@ -18,21 +18,21 @@ import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../
 import { todoLines } from "../todo_lines";
 import { derivedFields } from "../markdown";
 import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
-import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
+import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import { answerStore, forgetAnswers, type AnswerStore } from "../ai_answers";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
-import { CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, Square, UserRound, type LucideProps } from "lucide-solid";
+import { CalendarDays, FileText, Hash, Link2, ListChecks, MessageCircle, RefreshCw, SpellCheck, Square, UserRound, type LucideProps } from "lucide-solid";
 import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
 import type { Component } from "solid-js";
 
 // The margin key of a kept answer.
 const ANSWER = "answer|";
 const QUOTE_SHOWN = 160;
-const ICONS: Record<string, Component<LucideProps>> = { answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
+const ICONS: Record<string, Component<LucideProps>> = { check: SpellCheck, answer: MessageCircle, task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
 const iconFor = (kind: string) => ICONS[kind] ?? Link2;
 
 // What a note editor needs to offer suggestions while writing: the records
@@ -89,6 +89,9 @@ export interface SuggestSource {
   // The note's kept answers, oldest first, and dismissing one.
   comments: () => NoteComment[];
   dismissComment: (id: string) => void;
+  // Whether the AI also points out mistakes, and dismissing one for good.
+  checks: () => boolean;
+  dismissCheck: (key: string, text: string) => void;
   related: (term: string) => { label: string; open: () => void }[];
   // Whether the note's tasks and events are the writer's own, and whether
   // the person chose "Suggest anyway" for it.
@@ -206,6 +209,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const [ai, setAi] = createSignal({ on: false, sealed: true });
   const [autonomy, setAutonomy] = createSignal(autonomyIn(store, page.pageId()));
   const [sealed, setSealed] = createSignal(true);
+  const checksOn = createMemo(() => (suggestionSaves(), mistakeChecksOn(store)));
   let asked = 0;
   createEffect(on([suggestionSaves, page.pageId, () => watched().aiEnabled], () => {
     const current = ++asked;
@@ -373,6 +377,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     },
     comments: () => noteComments(store, page.pageId()),
     dismissComment: (id) => { const p = page.pageId(); if (p) dismissComment(store, p, id); },
+    checks: () => ai().on && checksOn(),
+    dismissCheck(key, text) {
+      const id = page.pageId();
+      if (id) recordDecision(store, id, "check", "dismissed", { key, text: text.slice(0, 500) });
+    },
     related(term) {
       const found = store.localSearch(term);
       const self = page.pageId();
@@ -586,6 +595,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     anchor: () => source()?.anchor() ?? null,
     note: () => source()?.hint() ?? null,
     answers: () => source()?.answers() ?? null,
+    checks: () => source()?.checks() ?? false,
     // Titles of an encrypted workspace's records stay on the device; there
     // "same as" is the device's guess alone.
     candidates: (blocks) => {
@@ -626,6 +636,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Dismissed suggestions, by what they were and the words they were about,
   // so one stays dismissed when its text moves.
   const dismissed = new Set<string>();
+  // The mistakes underlined in the last frame, by key.
+  const checksShown = new Map<string, CheckShown>();
   const aiQuote = (item: AiShown) => `ai|${item.suggestion.kind}|${item.text.toLowerCase()}`;
   const localQuote = (v: Shown) => `local|${v.kind}|${v.text.toLowerCase()}`;
   const applied = new Set<string>();
@@ -700,6 +712,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       out.push({ key: v.key, from: v.from, to: v.to, label, kind, question: false, quiet: true });
     }
     for (const x of r.extra ?? []) {
+      const c = checksShown.get(x.key);
+      if (c) { out.push({ key: x.key, from: c.from, to: c.to, label: c.check.message, kind: "check", question: false, quiet: false }); continue; }
       const p = placed.get(x.key);
       if (!p || seen.has(x.key)) continue;
       seen.add(x.key);
@@ -920,6 +934,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       extra.push({ from: item.from, to: item.to, key: item.key, style: "ai" });
     }
     extra.push(...also.filter((x) => placed.has(x.key)));
+    checksShown.clear();
+    if (s.ai().on && s.checks()) {
+      for (const c of ai.checks(frame.blocks)) {
+        if (gone(c.dismissKey) || extra.some((x) => x.from < c.to && c.from < x.to)) continue;
+        checksShown.set(c.key, c);
+        extra.push({ from: c.from, to: c.to, key: c.key, style: "check" });
+      }
+    }
 
     // A day under an AI task or event is named once, by the AI's part.
     const underAi = (key: string) => {
@@ -1289,7 +1311,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const o = open();
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
-      if (o && !card() && !o.key.startsWith(ANSWER) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      if (o && !card() && !o.key.startsWith(ANSWER) && !checksShown.has(o.key) && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
       measureSoon();
     },
     // A day or an AI task or event opens its card at once, or the grouped
@@ -1684,6 +1706,33 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     );
   };
 
+  const checkOpen = () => checksShown.get(open()?.key ?? "") ?? null;
+
+  // A mistake: what is wrong, and the words to write instead when there are any.
+  const checkView = (c: Accessor<CheckShown>) => {
+    const fix = () => c().check.fix;
+    const apply = () => {
+      const { from, to, check } = c();
+      close();
+      if (edit.text(from, to) === check.quote) edit.link(from, to, { kind: "text", markdown: check.fix });
+    };
+    const dismiss = () => {
+      const { dismissKey, check } = c();
+      close();
+      dismissed.add(dismissKey);
+      source()?.dismissCheck(dismissKey, check.quote);
+      edit.refresh();
+    };
+    return (
+      <SuggestCard label="Check" icon={SpellCheck} head={<SuggestText title={c().check.quote}>“{c().check.quote}”</SuggestText>}
+        primary={fix() ? { label: `Change to “${fix()}”`, run: apply } : null}
+        dismiss={{ label: "Dismiss", run: dismiss }}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } }}>
+        <SuggestNote>{c().check.message}</SuggestNote>
+      </SuggestCard>
+    );
+  };
+
   // The menu of a match with several ways to act: one way is the primary
   // button, more are listed.
   const menuView = () => {
@@ -1788,7 +1837,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
       onFocusOut={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
       ref={(el) => { menuEl = el; place(el, o()); }}>
-      <Show when={answerOpen()} fallback={<Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>}>{answerView}</Show>
+      <Show when={checkOpen()} fallback={<Show when={answerOpen()} fallback={<Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>}>{answerView}</Show>}>{checkView}</Show>
     </div>
   );
 
@@ -1802,7 +1851,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
                 onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
             )}</For>
           </div>
-          <Show when={open()?.dock && (answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
+          <Show when={open()?.dock && (checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>{(o) => (
             <>
               <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
               {panel(o)}
@@ -1810,7 +1859,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
           )}</Show>
         </Portal>
       )}</Show>
-      <Show when={open() && !open()!.dock && (answerOpen() || card() || batch() || menu().length) ? open() : null}>
+      <Show when={open() && !open()!.dock && (checkOpen() || answerOpen() || card() || batch() || menu().length) ? open() : null}>
         {(o) => <Portal>{panel(o)}</Portal>}
       </Show>
     </>

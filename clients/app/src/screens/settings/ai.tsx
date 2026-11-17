@@ -7,7 +7,7 @@ import { openExternal } from "../../platform";
 import { confirm } from "../confirm";
 import { LoadState, Row, useLoad } from "./row";
 import { AiHistory } from "./ai_history";
-import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn } from "../../suggest_setting";
+import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, saveSuggestions, suggestionsOn, mistakeChecksOn, saveMistakeChecks } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
 
 const SERVER_STATUS: Record<AiServer["status"], string> = {
@@ -43,6 +43,7 @@ export function AiSettingsPanel(props: { store: Store }) {
           </Row>
           <WritingSuggestions store={props.store} />
           <AiWritingSuggestions store={props.store} enabled={s().ai_enabled} settings={s()} />
+          <MistakeChecks store={props.store} enabled={s().ai_enabled} />
           <SuggestionKinds store={props.store} />
           <Row label="Instructions" hint="Sent with every request, followed by the note titled “memory”." block>
             <textarea rows={12} aria-label="Instructions" value={s().ai_instructions} onChange={(e) => saveInstructions(e.currentTarget.value)} />
@@ -114,6 +115,15 @@ function AiWritingSuggestions(props: { store: Store; enabled: boolean; settings:
   return (
     <Row label="Check with AI" hint={hint()}>
       <input type="checkbox" role="switch" aria-label="Check with AI" disabled={!props.enabled} checked={props.enabled && on() && !changed()} onChange={(e) => toggle(e.currentTarget, e.currentTarget.checked)} />
+    </Row>
+  );
+}
+
+function MistakeChecks(props: { store: Store; enabled: boolean }) {
+  const [on, setOn] = createSignal(mistakeChecksOn(props.store));
+  return (
+    <Row label="Point out mistakes">
+      <input type="checkbox" role="switch" aria-label="Point out mistakes" disabled={!props.enabled} checked={props.enabled && on()} onChange={(e) => { saveMistakeChecks(props.store, e.currentTarget.checked); setOn(e.currentTarget.checked); }} />
     </Row>
   );
 }

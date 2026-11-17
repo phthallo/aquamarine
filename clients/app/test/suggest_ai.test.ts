@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { decide, linkWins } from "../src/suggest_policy";
 import { localSameAs, pickCandidates, sentenceTitle, titleBounds } from "../src/suggest_card";
 import { updateProposal } from "../src/screens/suggest_records";
-import { AiSuggester, PAUSE_MS } from "../src/ai_suggest";
+import { AiSuggester, CHECK_PAUSE_MS, PAUSE_MS } from "../src/ai_suggest";
 import { ApiError } from "../src/api";
 import { answerStore, type AnswerStore } from "../src/ai_answers";
 import type { AiCandidate, AiSuggestion, AiSuggestionRequest } from "../src/types";
@@ -162,6 +162,36 @@ describe("AiSuggester", () => {
     ai.observe({ blocks: [b], caret: b.text.length, changed: true }, [], false);
     vi.advanceTimersByTime(PAUSE_MS + 10);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks a paragraph for mistakes once, after the caret leaves it or the writer pauses", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async (body: AiSuggestionRequest) => ({
+      suggestions: [],
+      checks: body.checks ? body.paragraphs.filter((p) => p.text.includes("1066")).map((p) => ({ paragraph_id: p.id, span: [p.text.indexOf("1066"), p.text.indexOf("1066") + 4] as [number, number], quote: "1066", message: "The Magna Carta was sealed in 1215.", fix: "1215" })) : []
+    }));
+    const ai = new AiSuggester({ request, allowed: () => ({ allowSealed: false }), pageId: () => "p1", changed: () => {}, checks: () => true });
+    const checked = () => request.mock.calls.filter(([b]) => b.checks).map(([b]) => b.paragraphs.map((p) => p.text));
+    const fact = block("The Magna Carta was sealed in 1066 by King John");
+    ai.observe({ blocks: [block("")], caret: 0, changed: false }, [], false);
+    ai.observe({ blocks: [fact], caret: fact.text.length, changed: true }, [], false);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS + 10);
+    // Answered for records while still being written, but not checked.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(checked()).toEqual([]);
+    const next = block("then", fact.text.length + 1);
+    ai.observe({ blocks: [fact, next], caret: next.from + next.text.length, changed: true }, [], false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(checked()).toEqual([[fact.text]]);
+    expect(ai.checks([fact, next]).map((c) => [c.check.quote, c.check.fix])).toEqual([["1066", "1215"]]);
+    // A long pause in the next paragraph checks it, and nothing twice.
+    await vi.advanceTimersByTimeAsync(CHECK_PAUSE_MS + 10);
+    ai.observe({ blocks: [fact, next], caret: 0, changed: false }, [], false);
+    await vi.advanceTimersByTimeAsync(CHECK_PAUSE_MS + 10);
+    expect(checked()).toEqual([[fact.text]]);
+    // Words changed under a mistake: it is not shown on the new words.
+    const fixed = block("The Magna Carta was sealed in 1215 by King John");
+    expect(ai.checks([fixed])).toEqual([]);
   });
 
   it.each([

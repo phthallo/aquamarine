@@ -549,14 +549,18 @@ export interface AiSuggestionTrace { labelled_by: string; flagged: number; propo
 
 // `note_kind` is what the model reads the note as ("fiction draft"), null
 // for the writer's own notes.
-export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null }
+export interface AiSuggestionAnswer { suggestions: AiSuggestion[]; trace?: AiSuggestionTrace | null; note_kind?: string | null; checks?: AiCheck[]; unchecked?: string[] }
+
+// A factual mistake the model points out, at `span` (UTF-16, within the
+// paragraph) where `quote` is written; `fix` is empty when it has none.
+export interface AiCheck { paragraph_id: string; span: [number, number]; quote: string; message: string; fix: string }
 
 // What the person did with one suggestion on a note. `data` is null on a
 // sealed one this device has no key for (`locked`).
 export type SuggestionVerdict = "accepted" | "dismissed" | "auto" | "kept" | "undone";
 export interface SuggestionDecision {
   id: string;
-  kind: "link" | "task" | "event" | "note" | "person";
+  kind: "link" | "task" | "event" | "note" | "person" | "check";
   decision: SuggestionVerdict;
   // `key` keeps a dismissed suggestion dismissed when its words move.
   data: { key: string; text: string } | null;
@@ -603,6 +607,10 @@ export interface AiSuggestionRequest {
   // Records the text may be about, for `same_as`. Times are local
   // "YYYY-MM-DDTHH:MM", `due` a day.
   candidates?: (AiCandidate | AiEntryCandidate)[];
+  // Also point out factual mistakes in the paragraphs.
+  checks?: boolean;
+  // Only check: no records are read, and no suggestions come back.
+  checks_only?: boolean;
 }
 
 export interface AiCandidate { id: string; kind: "task" | "event"; title: string; start?: string; end?: string; due?: string }

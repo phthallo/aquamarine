@@ -495,7 +495,7 @@ export interface Frame {
 
 // Underlines from outside the tracker: the AI's proposals ("ai") and
 // accepted proposals whose words changed since ("outdated").
-export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" }
+export interface Extra { from: number; to: number; key: string; style: "ai" | "outdated" | "check" }
 // A quiet line at the end of a paragraph, such as "checking…" or
 // "Added automatically · Undo"; `action` is a button after the text.
 // `fades`: hidden shortly after it shows, until its paragraph is hovered.

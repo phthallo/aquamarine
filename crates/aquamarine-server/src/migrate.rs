@@ -50,6 +50,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "20261116190000",
         include_str!("../migrations/20261116190000_create_page_ai_comments.sql"),
     ),
+    (
+        "20261117070000",
+        include_str!("../migrations/20261117070000_allow_check_suggestion_decisions.sql"),
+    ),
 ];
 
 /// Rails' last migration, the schema the baseline equals.

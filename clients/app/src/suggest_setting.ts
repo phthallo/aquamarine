@@ -30,6 +30,19 @@ export function saveSuggestions(store: Store, on: boolean) {
   setSaves((n) => n + 1);
 }
 
+// "Point out mistakes", kept on this device per workspace; on unless
+// turned off. It only applies while "Check with AI" is on.
+const CHECKS_KEY = "aquamarine.mistake-checks";
+
+export function mistakeChecksOn(store: Store) {
+  try { return localStorage.getItem(`${CHECKS_KEY}.${store.accountId ?? ""}`) !== "off"; } catch { return true; }
+}
+
+export function saveMistakeChecks(store: Store, on: boolean) {
+  try { localStorage.setItem(`${CHECKS_KEY}.${store.accountId ?? ""}`, on ? "on" : "off"); } catch { /* storage unavailable */ }
+  setSaves((n) => n + 1);
+}
+
 // Whether the notes are sealed. Until the keys answer this counts as sealed,
 // so nothing is underlined before it is known.
 export async function notesSealed(store: Store) {

@@ -34,7 +34,7 @@ export function noteDecisions(store: Store, pageId: string): Accessor<Suggestion
   return entry(store, pageId).list;
 }
 
-export function recordDecision(store: Store, pageId: string, kind: PolicyKind, decision: SuggestionVerdict, data: { key: string; text: string }) {
+export function recordDecision(store: Store, pageId: string, kind: PolicyKind | "check", decision: SuggestionVerdict, data: { key: string; text: string }) {
   const row: SuggestionDecision = { id: crypto.randomUUID(), kind, decision, data, created_at: new Date().toISOString() };
   const e = entry(store, pageId);
   e.set((now) => [row, ...now].slice(0, LIMIT));

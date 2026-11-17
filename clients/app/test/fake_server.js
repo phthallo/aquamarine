@@ -36,7 +36,8 @@ export function fakeServer(options = {}) {
     unauthorized: false,
     down: false,
     onboardingStep: /** @type {string | null} */ (null),
-    onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null })
+    onboardingAnswers: /** @type {{ uses: string[], hours: string | null }} */ ({ uses: [], hours: null }),
+    comments: /** @type {any[]} */ ([])
   };
   const me = {
     user: { id: "u1", name: "Ada", ai_enabled: false },
