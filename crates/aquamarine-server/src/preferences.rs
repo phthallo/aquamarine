@@ -351,7 +351,7 @@ mod tests {
             "custom_css": null
         });
         let prefs = all(&stored);
-        assert_eq!(prefs.len(), 35);
+        assert_eq!(prefs.len(), 36);
         assert_eq!(prefs["theme"], "dark");
         assert_eq!(prefs["accent"], "blue");
         assert_eq!(prefs["focus_minutes"], 40);
