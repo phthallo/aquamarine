@@ -196,6 +196,16 @@ fn refused(env: &Env) -> Outcome {
         422,
         "Declaration tool notes_list is already taken in this workspace",
     )?;
+    // The AI's own tools are taken too, though MCP clients never see them.
+    ws.put(
+        "/extensions/notes",
+        json!({ "name": "Notes", "version": "1.0.0", "collections": items,
+                "tools": [{ "name": "archive", "description": "Archives", "collection": "items", "action": "delete" }] }),
+    )?
+    .refused(
+        422,
+        "Declaration tool notes_archive is already taken in this workspace",
+    )?;
     ws.put(
         "/extensions/notes",
         json!({ "name": "Notes", "version": "1.0.0", "collections": items,

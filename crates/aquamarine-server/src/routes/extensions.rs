@@ -41,31 +41,6 @@ const MAX_COLLECTIONS: usize = 5;
 const MAX_TOOLS: usize = 20;
 const MAX_SCHEMA_BYTES: usize = 32 * 1024;
 
-/// `McpWorkspace::TOOLS`, whose names an extension's tools may not take.
-const MCP_TOOLS: &[&str] = &[
-    "notes_list",
-    "notes_get",
-    "notes_create",
-    "notes_update",
-    "notes_publication_get",
-    "notes_publish",
-    "notes_unpublish",
-    "tasks_list",
-    "tasks_get",
-    "tasks_create",
-    "tasks_update",
-    "tasks_complete",
-    "tasks_reopen",
-    "routines_list",
-    "routines_get",
-    "routines_start",
-    "events_list",
-    "events_create",
-    "events_update",
-    "events_delete",
-    "search",
-];
-
 /// The route constraint on `:extension_id`; a path that breaks it matches
 /// no route.
 pub(crate) fn routable(id: &str) -> bool {
@@ -468,7 +443,10 @@ async fn validate(
     .bind(id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut taken: Vec<String> = MCP_TOOLS.iter().map(|t| t.to_string()).collect();
+    let mut taken: Vec<String> = super::ai::agent_tool_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     for (other, other_id) in others.iter().zip(&other_ids) {
         if let Some(tools) = other.get("tools").and_then(Value::as_array) {
             taken.extend(tools.iter().map(|t| tool_name(other_id, t)));
