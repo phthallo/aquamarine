@@ -72,7 +72,7 @@ class ApiExtensionRecordsTest < ActionDispatch::IntegrationTest
   test "an extension's files are ciphertext its own token reaches and no other extension's does" do
     own = token([], kind: "extension", extension_id: "people")
     id = SecureRandom.uuid
-    ciphertext = CollectionCrypto.encrypt(SecureRandom.bytes(32),"image/png\nbytes", "file|people|#{id}")
+    ciphertext = CollectionCrypto.encrypt(SecureRandom.bytes(32), "image/png\nbytes", "file|people|#{id}")
     post "/api/v1/extensions/people/files", params: { id: id, ciphertext: ciphertext }.to_json, headers: own
     assert_response :created
     post "/api/v1/extensions/people/files", params: { id: SecureRandom.uuid, ciphertext: "a plain photo" }.to_json, headers: own
