@@ -271,6 +271,12 @@ export function findSuggestions(text: string, vocab: Vocabulary, today = isoDate
   return found.sort((a, b) => a.from - b.from);
 }
 
+// Every day or time phrase read in `blocks`, suggested or not, in editor
+// positions. Spell checkers flag some of them ("december", "tmrw", "fridy").
+export function dateSpans(blocks: Block[]): { from: number; to: number }[] {
+  return blocks.flatMap((b) => datePhrases(maskText(b.text)).map((p) => ({ from: b.from + p.from, to: b.from + p.to })));
+}
+
 // A line or text block of the note: `from` is where its text starts in the
 // editor, `task` that it is an open task list item. `level` is set on list
 // items, larger when nested deeper; `heading` is a heading's level. `done`
