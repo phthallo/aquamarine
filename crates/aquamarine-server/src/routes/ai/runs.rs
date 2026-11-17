@@ -99,7 +99,12 @@ impl AiRun {
         out.insert("question".into(), json!(question));
         out.insert(
             "blocks".into(),
-            blocks::answer(self.reply.as_deref(), &self.blocks, proposed),
+            blocks::answer(
+                self.reply.as_deref(),
+                &self.blocks,
+                proposed,
+                question.as_ref(),
+            ),
         );
         out.insert(
             "created_at".into(),

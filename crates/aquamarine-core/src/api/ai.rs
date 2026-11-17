@@ -292,8 +292,56 @@ pub struct Run {
     pub error: Option<String>,
     /// A question the assistant asks before it goes on.
     pub question: Option<Question>,
+    /// The answer in display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
     pub actions: Vec<Action>,
     pub created_at: String,
+}
+
+/// One part of a run's answer. A client shows the `text` of a type it does
+/// not know.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Block {
+    Text {
+        text: String,
+    },
+    Records {
+        title: String,
+        empty: Option<String>,
+        items: Vec<RecordItem>,
+    },
+    Proposals,
+    Question {
+        text: String,
+        options: Vec<String>,
+    },
+    Actions {
+        items: Vec<NextStep>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// A task, event or note the assistant showed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RecordItem {
+    /// "task", "event" or "note".
+    pub kind: String,
+    pub id: String,
+    pub title: Option<String>,
+    /// A task's scheduled time or due date, an event's start.
+    pub when: Option<String>,
+    pub all_day: bool,
+    pub status: Option<String>,
+}
+
+/// A follow-up button: its label and the prompt it sends.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct NextStep {
+    pub label: String,
+    pub prompt: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -313,6 +361,8 @@ pub struct Conversation {
     pub status: String,
     pub error: Option<String>,
     pub question: Option<Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
     pub created_at: String,
     /// How many runs the conversation has.
     pub runs: i64,

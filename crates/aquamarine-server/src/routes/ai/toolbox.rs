@@ -97,12 +97,12 @@ pub(super) fn argument_problem(schema: &Value, args: &Map<String, Value>) -> Opt
 fn ask_definition() -> Value {
     json!({
         "name": ASK,
-        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. Give 2 to 5 short options they can pick with one click; they can also type their own answer.",
+        "description": "Ask the user a question and stop until they answer. Use it when the request could mean more than one thing, such as which kind of record it concerns, instead of guessing. It is the only place to ask the user anything: never ask in your reply or in a page you write. Give 2 to 4 short options they can pick with one click, such as \"7022 Computer Science\"; they can also type their own answer.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "question": { "type": "string", "description": "One short question" },
-                "options": { "type": "array", "maxItems": 5, "items": { "type": "string", "maxLength": 60 }, "description": "Answers the user can pick" },
+                "options": { "type": "array", "maxItems": 4, "items": { "type": "string", "maxLength": 60 }, "description": "Answers the user can pick" },
             },
             "required": ["question"],
         },
@@ -583,11 +583,38 @@ pub(super) async fn summary(
             };
             format!("Create page {}{parent}", quoted(&arg("title")))
         }
-        "notes_update" => format!(
-            "Edit page {}: {}",
-            page(conn, account, &arg("id")).await?,
-            fields(args)
-        ),
+        "notes_update" => {
+            let before = match Uuid::parse_str(&arg("id")) {
+                Ok(id) if has("body") => sqlx::query_scalar::<_, String>(
+                    "SELECT body FROM pages WHERE account_id = $1 AND id = $2",
+                )
+                .bind(account)
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?
+                .unwrap_or_default(),
+                _ => String::new(),
+            };
+            let mut parts = Vec::new();
+            if has("title") {
+                parts.push(format!("rename to {}", quoted(&arg("title"))));
+            }
+            if has("body") {
+                parts.push(body_change(&before, &arg("body")));
+            }
+            if has("parent_id") {
+                parts.push("move".into());
+            }
+            if args.contains_key("tags") {
+                parts.push("tags".into());
+            }
+            let name = page(conn, account, &arg("id")).await?;
+            if parts.is_empty() {
+                format!("Edit {name}")
+            } else {
+                format!("Edit {name}: {}", parts.join(", "))
+            }
+        }
         "notes_move" => {
             let to = if has("parent_id") {
                 format!("into {}", page(conn, account, &arg("parent_id")).await?)
@@ -708,6 +735,46 @@ fn fields(args: &Map<String, Value>) -> String {
     }
 }
 
+/// What a new page body adds and removes, line by line: "+ 2 sections,
+/// + 1 link, − 3 lines".
+fn body_change(before: &str, after: &str) -> String {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    let (had, has): (HashSet<&String>, HashSet<&String>) =
+        (old.iter().collect(), new.iter().collect());
+    let added: Vec<&String> = new.iter().filter(|l| !had.contains(l)).collect();
+    let removed = old.iter().filter(|l| !has.contains(l)).count();
+    let sections = added.iter().filter(|l| l.starts_with('#')).count();
+    let links = added.iter().map(|l| l.matches("](").count()).sum::<usize>();
+    let other = added.len() - sections;
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut parts = Vec::new();
+    if sections > 0 {
+        parts.push(format!("+ {}", count(sections, "section", "sections")));
+    }
+    if links > 0 {
+        parts.push(format!("+ {}", count(links, "link", "links")));
+    }
+    if other > 0 && sections == 0 {
+        parts.push(format!("+ {}", count(other, "line", "lines")));
+    }
+    if removed > 0 {
+        parts.push(format!("− {}", count(removed, "line", "lines")));
+    }
+    if parts.is_empty() {
+        "no text changes".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
 /// `time`: a time the model gave, in the workspace's zone.
 fn moment(text: &str, zone: Tz) -> String {
     match time::parse_time(text, zone) {
@@ -784,6 +851,18 @@ mod tests {
             fields(json!({ "id": "x" }).as_object().unwrap()),
             "no changes"
         );
+    }
+
+    #[test]
+    fn body_change_counts_added_sections_links_and_removed_lines() {
+        let before = "# Semester plan\n\n## Courses\n\n## Weekly rhythm\n";
+        let after = "# Semester plan\n\n## Courses\n\n- COMP1511\n- MATH1131\n\n## Source\n\n[UNSW 2026 T1 progression plan (PDF)](https://example.edu/plan.pdf)\n";
+        assert_eq!(
+            body_change(before, after),
+            "+ 1 section, + 1 link, − 1 line"
+        );
+        assert_eq!(body_change("", "one\ntwo"), "+ 2 lines");
+        assert_eq!(body_change("same", "same"), "no text changes");
     }
 
     #[test]

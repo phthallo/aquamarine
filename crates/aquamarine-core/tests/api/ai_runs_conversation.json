@@ -37,11 +37,15 @@
       },
       "blocks": [
         {
-          "type": "text",
-          "text": "Which days?"
+          "type": "proposals"
         },
         {
-          "type": "proposals"
+          "type": "question",
+          "text": "Which days?",
+          "options": [
+            "Mon",
+            "Thu"
+          ]
         }
       ],
       "actions": [

@@ -1639,6 +1639,9 @@ fn answer_blocks(env: &Env) -> Outcome {
                 ] }).to_string() } },
             ] } }] }),
             json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "" } }] }),
+            json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+                { "id": "call_again", "type": "function", "function": { "name": "tasks_create", "arguments": "{\"title\":\"Pay rent\",\"due_on\":\"2026-11-23\"}" } },
+            ] } }] }),
             json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "OK" } }] }),
         ]
         .into_iter()
@@ -1683,14 +1686,19 @@ fn answer_blocks(env: &Env) -> Outcome {
             json!({ "prompt": "Add the landlord call and rent to next week", "conversation_id": run }),
         )?;
         let reply = aquamarine_contract::id_of(&reply.body)?;
-        finished(&ws, &reply)?.same("/reply", json!("OK"))?;
+        let replied_run = finished(&ws, &reply)?;
+        replied_run.same("/reply", json!("OK"))?;
+        replied_run.same("/actions/0/status", json!("proposed"))?;
+        // The same task proposed again replaces the one still waiting.
+        ws.get(&format!("/ai/runs/{run}"))?
+            .same("/actions/0/status", json!("replaced"))?;
 
         let requests = requests.lock().unwrap();
         let bodies: Vec<Value> = requests
             .iter()
             .map(|r| serde_json::from_str(&r.body).unwrap_or(Value::Null))
             .collect();
-        let [first, listed, _, replied] = bodies.as_slice() else {
+        let [first, listed, _, replied, _] = bodies.as_slice() else {
             return Err(format!("the model took {} requests", bodies.len()));
         };
         let tools = tool_names(first);

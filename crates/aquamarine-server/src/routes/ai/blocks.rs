@@ -250,13 +250,25 @@ pub(super) fn is_display(name: &str) -> bool {
 
 /// The answer in order: the reply, the record lists, the proposed changes
 /// (shown from the run's actions), then the follow-up buttons.
-pub(super) fn answer(reply: Option<&str>, stored: &Value, proposed: bool) -> Value {
+pub(super) fn answer(
+    reply: Option<&str>,
+    stored: &Value,
+    proposed: bool,
+    question: Option<&Value>,
+) -> Value {
     let stored = stored.as_array().cloned().unwrap_or_default();
     let of = |kind: &'static str| {
         stored
             .iter()
             .filter(move |b| b["type"] == json!(kind))
             .cloned()
+    };
+    let asked = question.and_then(|q| q["text"].as_str());
+    // The stored reply ends with the question, for history; the block shows
+    // it instead.
+    let reply = match (reply, asked) {
+        (Some(reply), Some(asked)) => Some(reply.strip_suffix(asked).unwrap_or(reply).trim_end()),
+        (reply, _) => reply,
     };
     let mut out = Vec::new();
     if let Some(reply) = reply.filter(|r| !params::blank(r)) {
@@ -265,6 +277,9 @@ pub(super) fn answer(reply: Option<&str>, stored: &Value, proposed: bool) -> Val
     out.extend(of("records"));
     if proposed {
         out.push(json!({ "type": "proposals" }));
+    }
+    if let (Some(question), Some(asked)) = (question, asked) {
+        out.push(json!({ "type": "question", "text": asked, "options": question["options"] }));
     }
     out.extend(of("actions"));
     Value::Array(out)
@@ -309,5 +324,25 @@ mod tests {
         );
         assert!(told.starts_with("Shown as 3 buttons"));
         assert_eq!(actions(&json!({ "actions": "nope" })).0, None);
+    }
+
+    #[test]
+    fn a_question_moves_out_of_the_reply_into_its_own_block() {
+        let question = json!({ "text": "Which program are you in?", "options": ["7022 Computer Science", "3778 COMPA1"] });
+        let got = answer(
+            Some("I drafted the plan.\n\nWhich program are you in?"),
+            &json!([{ "type": "actions", "items": [] }]),
+            true,
+            Some(&question),
+        );
+        assert_eq!(
+            got,
+            json!([
+                { "type": "text", "text": "I drafted the plan." },
+                { "type": "proposals" },
+                { "type": "question", "text": "Which program are you in?", "options": ["7022 Computer Science", "3778 COMPA1"] },
+                { "type": "actions", "items": [] },
+            ])
+        );
     }
 }
