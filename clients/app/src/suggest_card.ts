@@ -51,7 +51,9 @@ export function sentenceTitle(text: string, from: number, to: number) {
   let cut = 0;
   for (const m of before.matchAll(CLAUSE_BREAK)) cut = m.index! + m[0].length;
   before = before.slice(cut).replace(MARKERS, "").replace(/\s+$/, "").replace(DANGLING, "");
+  // U+FFFC stands in for a link node, which has no words to keep.
   let title = `${before} ${text.slice(to, end)}`
+    .replaceAll("￼", "")
     .replace(/\s+/g, " ")
     .trim()
     .replace(LEADING_FILLER, "")

@@ -21,6 +21,12 @@ import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
 import type { SuggestHooks } from "../editor/suggest";
+import { CalendarDays, FileText, Hash, Link2, ListChecks, RefreshCw, Square, UserRound, type LucideProps } from "lucide-solid";
+import { SuggestCard, SuggestChip, SuggestItem, SuggestNote, SuggestRow, SuggestText, SuggestTitle, type CardAction } from "../ui/suggest-card";
+import type { Component } from "solid-js";
+
+const ICONS: Record<string, Component<LucideProps>> = { task: Square, event: CalendarDays, date: CalendarDays, person: UserRound, note: FileText, tag: Hash, link: Link2, record: Link2, outdated: RefreshCw, batch: ListChecks };
+const iconFor = (kind: string) => ICONS[kind] ?? Link2;
 
 // What a note editor needs to offer suggestions while writing: the records
 // to match, and what the menu's actions do outside the editor.
@@ -88,6 +94,8 @@ export interface SuggestEdit {
   refresh: () => void;
   composing: () => boolean;
   focused: () => boolean;
+  // The page column (`.doc`) the margin rows are placed beside.
+  host: () => HTMLElement | null;
 }
 
 // What "Link" writes, as Markdown and as the rich editor's node.
@@ -342,10 +350,27 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   };
 }
 
-// `card`: the kind of record the action opens the card for.
-interface Action { label: string; run: () => void; card?: CardKind; batch?: true }
-interface Group { head: string; notes?: string[]; actions: Action[] }
-interface Open { key: string; below: number; above: number; left: number }
+// `card`: the kind of record the action opens the card for. `same` links
+// to the record the card already offers. `slot` puts it beside the
+// primary action ("dismiss") or behind "More options" ("more").
+interface Action { label: string; run: () => void; card?: CardKind; batch?: true; same?: true; slot?: "dismiss" | "more" }
+interface Group { head: string; icon?: Component<LucideProps>; notes?: string[]; actions: Action[] }
+// `dock`: where the card stands in the margin beside its line, when the
+// pane has room for it.
+// `sheet`: shown along the bottom of a phone-sized window.
+interface Open { key: string; below: number; above: number; left: number; dock: { top: number; left: number } | null; sheet: boolean }
+
+// A margin row: the suggestion `key` beside its line, `top` from the top
+// of the page column.
+interface Row { key: string; from: number; to: number; label: string; kind: string; question: boolean; quiet: boolean; top: number }
+// Room right of the text column: rows with labels from ROWS_AT, the card
+// docked beside its line from DOCK_AT, and only dots below ROWS_AT.
+const ROWS_AT = 180;
+const DOCK_AT = 296;
+const ROW_GAP = 24;
+const ROW_HEIGHT = 28;
+const ROW_WIDTH = 220;
+const SHEET_BELOW = 640;
 
 // An AI proposal on screen, or an accepted one whose words changed since.
 type Placed =
@@ -563,7 +588,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // one's menu.
   const alias = new Map<string, string>();
   const placed = new Map<string, Placed>();
+  // Dismissed suggestions, by what they were and the words they were about,
+  // so one stays dismissed when its text moves.
   const dismissed = new Set<string>();
+  const aiQuote = (item: AiShown) => `ai|${item.suggestion.kind}|${item.text.toLowerCase()}`;
+  const localQuote = (v: Shown) => `local|${v.kind}|${v.text.toLowerCase()}`;
   const applied = new Set<string>();
   let autos: Auto[] = [];
   let passes = 0;
@@ -577,6 +606,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   onCleanup(() => timers.forEach(clearTimeout));
   const [open, setOpen] = createSignal<Open | null>(null);
   const [index, setIndex] = createSignal(0);
+  // Whether the arrow keys moved the highlight since the menu opened.
+  const [keyed, setKeyed] = createSignal(false);
+  createEffect(on(open, () => setKeyed(false)));
   const [related, setRelated] = createSignal<string | null>(null);
   const [question, setQuestion] = createSignal("");
   const [card, setCard] = createSignal<Card | null>(null);
@@ -587,6 +619,72 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // heading their lines sit under.
   const batches = new Map<number, AiShown[]>();
   createEffect(on(open, (o) => { if (!o) { setCard(null); setBatch(null); } }));
+
+  // The margin: the page column, where its text ends (from the column's
+  // left) and the room from there to the pane's right edge.
+  const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
+  const [geom, setGeom] = createSignal({ left: 0, free: 0 }, { equals: (a, b) => a.left === b.left && a.free === b.free });
+  const [rows, setRows] = createSignal<Row[]>([]);
+  const mode = () => (geom().free >= ROWS_AT ? "rows" : "dots");
+  const resized = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureSoon()) : null;
+  onCleanup(() => resized?.disconnect());
+  let frameId = 0;
+  onCleanup(() => cancelAnimationFrame(frameId));
+  const measureSoon = () => { cancelAnimationFrame(frameId); frameId = requestAnimationFrame(measure); };
+
+  function measure() {
+    const host = edit.host();
+    if (host !== hostEl()) {
+      resized?.disconnect();
+      if (host && resized) { resized.observe(host); resized.observe(host.closest(".main") ?? host.parentElement ?? host); }
+      setHostEl(host);
+    }
+    if (!host || !host.isConnected) { setRows([]); return; }
+    const box = host.getBoundingClientRect();
+    const left = box.width - (parseFloat(getComputedStyle(host).paddingRight) || 0);
+    const pane = (host.closest(".main") ?? host.parentElement ?? host).getBoundingClientRect();
+    setGeom({ left, free: Math.round(pane.right - box.left - left) });
+    let last = -Infinity;
+    const gap = mode() === "rows" ? ROW_HEIGHT + 4 : 12;
+    setRows(rowItems(latest)
+      .map((r) => ({ ...r, top: edit.anchor(r.from).top - box.top }))
+      .sort((a, b) => a.top - b.top)
+      .map((r) => { const top = Math.max(r.top, last + gap); last = top; return { ...r, top }; }));
+  }
+
+  // One row per suggestion shown: the device's matches, then the AI's.
+  function rowItems(r: Result): Omit<Row, "top">[] {
+    const out: Omit<Row, "top">[] = [];
+    const seen = new Set<string>();
+    for (const v of r.visible) {
+      if (seen.has(v.key)) continue;
+      seen.add(v.key);
+      const ref = v.refs[0];
+      const kind = v.kind === "date" ? "date" : ref.kind === "record" && ref.person ? "person" : ref.kind;
+      const label = ref.kind === "note" ? ref.title : ref.kind === "record" ? ref.saved ?? ref.name : ref.kind === "tag" ? `#${ref.name}` : v.text;
+      out.push({ key: v.key, from: v.from, to: v.to, label, kind, question: false, quiet: true });
+    }
+    for (const x of r.extra ?? []) {
+      const p = placed.get(x.key);
+      if (!p || seen.has(x.key)) continue;
+      seen.add(x.key);
+      const { item } = p;
+      const sug = item.suggestion;
+      if (p.type === "outdated") { out.push({ key: x.key, from: item.from, to: item.to, label: `Update ${KIND_NAME[p.entry.made.type].toLowerCase()}`, kind: "outdated", question: false, quiet: false }); continue; }
+      out.push({ key: x.key, from: item.from, to: item.to, label: sug.fields.title || sug.fields.name || item.text, kind: sug.kind, question: sug.blanks.length > 0, quiet: false });
+    }
+    return out;
+  }
+
+  // Docked beside its line when the margin has room, else under the
+  // underline; along the bottom on a phone.
+  function placeAt(anchor: DOMRect): Omit<Open, "key"> {
+    const sheet = window.innerWidth < SHEET_BELOW;
+    const popover = { below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)), dock: null, sheet };
+    const host = hostEl();
+    if (sheet || !host || geom().free < DOCK_AT) return popover;
+    return { ...popover, dock: { top: anchor.top - host.getBoundingClientRect().top, left: geom().left + ROW_GAP } };
+  }
 
   const anyOn = () => { const s = source(); return !!s && (s.on() || s.ai().on); };
   createEffect(on(vocab, () => edit.refresh(), { defer: true }));
@@ -624,6 +722,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     opened ??= new Set(frame.blocks.map((b) => b.text));
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
+      if (dismissed.has(localQuote(v))) return false;
       const block = blockAt(v.from);
       const kind = localKind(v, block, frame.blocks, places);
       const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
@@ -691,7 +790,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const group = ids.map((id) => grouped.get(id)).find(Boolean);
       if (group) { also.push({ from: item.from, to: item.to, key: group, style: "ai" }); continue; }
       for (const id of ids) grouped.set(id, item.key);
-      if (dismissed.has(item.key) || applied.has(item.key)) continue;
+      if (dismissed.has(aiQuote(item)) || applied.has(item.key)) continue;
       if ((sug.kind === "task" || sug.kind === "event") && accepted.length) {
         if (accepted.some((a) => a.quote === item.text)) continue;
         const entry = accepted.find((a) => (a.made.type === sug.kind) && !present(a.quote) && sameSentence(a.quote, item.text));
@@ -1138,7 +1237,10 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // The card holds what it needs, so an answer that replaces its
       // underline leaves it open.
       if (o && !card() && !result.visible.some((s) => s.key === o.key) && !placed.has(o.key)) setOpen(null);
+      measureSoon();
     },
+    // A day or an AI task or event opens its card at once, or the grouped
+    // card of its lead-in; the rest open their menu.
     onPick(picked, anchor) {
       const first = alias.get(picked);
       const key = first && latest.visible.some((v) => v.key === first) ? first : picked;
@@ -1146,7 +1248,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       setRelated(null);
       setQuestion("");
       setCard(null);
-      setOpen({ key, below: anchor.bottom + 4, above: anchor.top - 4, left: Math.max(8, Math.min(window.innerWidth - MENU_WIDTH - 8, anchor.left)) });
+      setBatch(null);
+      setOpen({ key, ...placeAt(anchor) });
+      actions().find((a) => a.batch || a.card)?.run();
     },
     onLine: (key) => void undo(key),
     // The plan item of a task or event opens the grouped card of its
@@ -1208,6 +1312,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   function showCard(c: Omit<Card, "editing" | "who" | "linkFirst">, p: number) {
     setIndex(0);
+    setBatch(null);
     setCard({ ...c, editing: false, who: whoNear(c.from), linkFirst: !!c.same && linkWins(c.kind, p, c.same.p) });
     const o = open();
     if (menuEl && o) place(menuEl, o);
@@ -1280,11 +1385,12 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       }, s.confidence);
       const actions: Action[] = [];
       const kind = localKind(s, block, blocks, places);
-      if (same && linkWins(kind, s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linked(from, () => linkTo(from, to, words, same.record))) });
+      if (same && linkWins(kind, s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, same: true, run: run(() => linked(from, () => linkTo(from, to, words, same.record))) });
       const event: Action = { label: "Create event…", run: open("event"), card: "event" };
       const task: Action = { label: "Create task…", run: open("task"), card: "task" };
       actions.push(...(kind === "task" ? [task, event] : [event, task]));
-      return [{ head, actions }];
+      actions.push(dismissLocal(s, kind, src, run));
+      return [{ head, icon: iconFor("date"), actions }];
     }
     // One group for the words. A lone note or tag keeps its short menu;
     // otherwise each action names its record and where it is.
@@ -1297,9 +1403,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const label = ref.kind === "tag" ? (single ? "Tag" : `Tag #${ref.name}`) : single ? "Link" : ref.kind === "record" ? `Link to ${ref.name} (${ref.collection})` : `Link to ${ref.kind === "note" ? ref.title : ""} (Note)`;
       actions.push({ label, run: run(() => linked(s.from, () => { const done = writeLink(s.from, s.to, edit.text(s.from, s.to), link); return done && { link: done }; }, ref.kind === "tag" ? "Tagged" : "Linked")) });
     }
-    if (refs.length === 1) actions.push({ label: "Open", run: run(() => src.open(refs[0])) });
+    if (refs.length === 1) actions.push({ label: "Open", slot: "more", run: run(() => src.open(refs[0])) });
+    actions.push(dismissLocal(s, "link", src, run));
     const ref = refs[0];
-    return [{ head: single ? `${KIND_NAME[ref.kind]} · ${ref.kind === "note" ? ref.title : ref.kind === "tag" ? `#${ref.name}` : ""}` : "", actions }];
+    const kind = ref.kind === "record" && ref.person ? "person" : ref.kind;
+    return [{ head: single ? (ref.kind === "note" ? ref.title : ref.kind === "tag" ? `#${ref.name}` : "") : s.text, icon: iconFor(kind), actions }];
+  }
+
+  function dismissLocal(s: Shown, kind: PolicyKind, src: SuggestSource, run: (fn: () => void) => () => void): Action {
+    return { label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(localQuote(s)); src.count(kind, false); edit.refresh(); }) };
   }
 
   function aiGroups(p: Placed, src: SuggestSource, run: (fn: () => void) => () => void): Group[] {
@@ -1312,10 +1424,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const reanchor = (written: Fields) => src.accepted.save(src.accepted.load().map((a) => (a === p.entry || (a.quote === p.entry.quote && a.made.id === p.entry.made.id) ? { ...a, quote: item.text, written } : a)));
       return [{
         head: `${what} changed in the note`,
+        icon: RefreshCw,
         notes: Object.entries(p.patch).map(([field, value]) => `${fieldName(field)}: ${shownValue(now[field])} → ${shownValue(value)}`),
         actions: [
           { label: `Update ${what.toLowerCase()}`, run: run(() => { void src.update(p.entry.made, p.patch).then(() => reanchor({ ...p.entry.written, ...p.patch })); }) },
-          { label: "Keep as is", run: run(() => reanchor(p.entry.written)) }
+          { label: "Keep as is", slot: "dismiss", run: run(() => reanchor(p.entry.written)) }
         ]
       }];
     }
@@ -1338,7 +1451,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const same = sameFor(src, item.block, item.from, item.to, day, sug.same_as ?? null);
       const blank = (field: string) => sug.blanks.includes(field);
       const linked = () => accepted("link");
-      if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linkItem(() => linkTo(item.from, item.to, item.text, same.record), "link")) });
+      if (same && linkWins(kind, sug.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, same: true, run: run(() => linkItem(() => linkTo(item.from, item.to, item.text, same.record), "link")) });
       const all = batchFor(item);
       if (all) actions.push({ label: `${all.summary}…`, batch: true, run: () => { setIndex(0); setSkipped(new Set<BatchRow>()); setBatch(all); const o = open(); if (menuEl && o) place(menuEl, o); } });
       actions.push({ label: kind === "task" ? "Create task…" : "Create event…", card: kind, run: () => showCard({
@@ -1371,8 +1484,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         else if (!entries.length) actions.push({ label: "Create note", run: run(() => { const made = src.createNote(title); accepted(sug.kind); linkOver(item, linkFor({ kind: "note", ...made }, item.text)); }) });
       }
     }
-    actions.push({ label: "Dismiss", run: run(() => { dismissed.add(item.key); src.count(sug.kind, false); edit.refresh(); }) });
-    return [{ head: `${KIND_NAME[sug.kind]} · ${name}`, actions }];
+    actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => { dismissed.add(aiQuote(item)); src.count(sug.kind, false); edit.refresh(); }) });
+    return [{ head: name, icon: iconFor(sug.kind), actions }];
   }
 
   const menu = createMemo(() => {
@@ -1386,15 +1499,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!groups.length) return [];
     const words = related();
     if (words == null) {
-      groups.push({ head: "", actions: [{ label: "Find related", run: () => { setIndex(0); setRelated(term()); } }] });
+      groups[0].actions.push({ label: "Find related", slot: "more", run: () => { setIndex(0); setRelated(term()); } });
     } else {
       const found = src.related(words);
       groups.push({ head: "Related", notes: found.length ? undefined : ["Nothing related on this device"], actions: found.map((r) => ({ label: r.label, run: run(r.open) })) });
     }
     let start = 0;
-    return groups.map((g) => { const at = start; start += g.actions.length; return { ...g, start: at }; });
+    return groups.map((g) => { const main = g.actions.filter((a) => !a.slot); const at = start; start += main.length; return { ...g, main, start: at }; });
   });
-  const actions = () => menu().flatMap((g) => g.actions);
+  const all = () => menu().flatMap((g) => g.actions);
+  // What the arrow keys move through: the menu's items, then Dismiss.
+  const actions = () => [...menu().flatMap((g) => g.main), ...all().filter((a) => a.slot === "dismiss")];
+  const slotted = (slot: "dismiss" | "more") => all().filter((a) => a.slot === slot);
 
   // The words the open menu is about, for the ask box.
   function menuText() {
@@ -1431,8 +1547,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     const n = actions().length;
     if (e.key === "Escape") close();
-    else if (e.key === "ArrowDown" && n) setIndex((index() + 1) % n);
-    else if (e.key === "ArrowUp" && n) setIndex((index() - 1 + n) % n);
+    else if (e.key === "ArrowDown" && n) { setKeyed(true); setIndex((index() + 1) % n); }
+    else if (e.key === "ArrowUp" && n) { setKeyed(true); setIndex((index() - 1 + n) % n); }
     else if (e.key === "Enter" && n) actions()[index()]?.run();
     else { setOpen(null); return false; }
     e.preventDefault();
@@ -1476,111 +1592,157 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   // Below the underline, or above it when the window has no room below.
   function place(el: HTMLElement, o: Open) {
+    if (o.dock || o.sheet) return;
     queueMicrotask(() => {
       const height = el.getBoundingClientRect().height;
       if (o.below + height > window.innerHeight - 8 && o.above - height > 8) el.style.top = `${o.above - height}px`;
     });
   }
 
-  let menuEl: HTMLDivElement | undefined;
-  const view = (
-    <Show when={open() && (card() || menu().length) ? open() : null}>
-      {(o) => (
-        <Portal>
-          <div class="suggest-menu" role={card() || batch() ? "dialog" : "menu"} aria-label={batch() ? batch()!.summary : card() ? (card()!.kind === "event" ? "New event" : "New task") : "Suggestion"} style={{ top: `${o().below}px`, left: `${o().left}px` }} onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }} ref={(el) => { menuEl = el; place(el, o()); }}>
-            <Show when={!batch()} fallback={(() => {
-              const fmt = () => source()?.timeFormat() ?? "24h";
-              const leaving = (e: FocusEvent) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); };
-              const checked = () => (batch()?.rows.length ?? 0) - skipped().size;
-              const toggle = (row: BatchRow) => setSkipped((s) => { const next = new Set(s); if (!next.delete(row)) next.add(row); return next; });
-              return (
-                <div class="suggest-card" onKeyDown={batchKey}>
-                  <div class="suggest-batch-summary">{batch()!.summary}</div>
-                  <ul class="suggest-batch">
-                    <For each={batch()!.rows}>{(row, i) => (
-                      <li>
-                        <label>
-                          <input type="checkbox" checked={!skipped().has(row)} onChange={() => toggle(row)} onBlur={leaving} ref={(el) => { if (i() === 0) queueMicrotask(() => el.focus()); }} />
-                          <span class="suggest-batch-title" title={row.title}>{row.title}</span>
-                          <Show when={row.when}><span class="suggest-batch-when">{whenText(row.when, fmt())}</span></Show>
-                        </label>
-                      </li>
-                    )}</For>
-                  </ul>
-                  <div class="suggest-card-actions">
-                    <button type="button" class="primary" disabled={!checked()} onClick={() => void addBatch(batch()!)} onBlur={leaving}>Add {checked()}</button>
-                  </div>
-                </div>
-              );
-            })()}>
-            <Show when={card()} fallback={<>
-            <For each={menu()}>{(g) => (
-              <div class="suggest-group">
-                <Show when={g.head}><div class="suggest-head">{g.head}</div></Show>
-                <For each={g.notes ?? []}>{(note) => <div class="suggest-note">{note}</div>}</For>
-                <For each={g.actions}>{(a, i) => (
-                  <button type="button" role="menuitem" class="suggest-item" data-active={g.start + i() === index() ? "" : undefined} onMouseEnter={() => setIndex(g.start + i())} onClick={a.run}>{a.label}</button>
-                )}</For>
-              </div>
-            )}</For>
-            <Show when={source()?.ask}>
-              <input
-                class="suggest-ask"
-                type="text"
-                placeholder="Ask about this…"
-                aria-label="Ask AI about this"
-                value={question()}
-                onInput={(e) => setQuestion(e.currentTarget.value)}
-                onKeyDown={askKey}
-                onBlur={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
-              />
-            </Show>
-            </>}>
-              {(c) => {
-                const fmt = () => source()?.timeFormat() ?? "24h";
-                const noteTitle = () => source()?.self()[0] ?? null;
-                const leaving = (e: FocusEvent) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); };
-                const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
-                return (
-                  <div class="suggest-card" onKeyDown={cardKey}>
-                    <Show when={c().same}>{(same) => (
-                      <div class="suggest-same">Same as: {same().record.title}{same().record.start || same().record.due ? ` · ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</div>
-                    )}</Show>
-                    <input class="suggest-card-title" type="text" aria-label="Title" placeholder={BLANK} value={c().title} onInput={(e) => patchCard({ title: e.currentTarget.value })} onBlur={leaving} ref={focus} />
-                    <dl class="suggest-card-fields">
-                      <dt>{c().kind === "event" ? "When" : "Due"}</dt>
-                      <dd>
-                        <Show when={c().editing} fallback={
-                          <button type="button" class={c().when ? "suggest-card-value" : "suggest-blank"} aria-label={c().when ? undefined : c().kind === "event" ? "Set when" : "Set due"} onClick={() => patchCard({ editing: true })} onBlur={leaving}>{c().when ? whenText(c().when, fmt()) : BLANK}</button>
-                        }>
-                          <input type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} onBlur={leaving} ref={focus} />
-                        </Show>
-                      </dd>
-                      <Show when={c().who.length}>
-                        <dt>With</dt>
-                        <dd>{c().who.map((w) => w.name).join(", ")}</dd>
-                      </Show>
-                      <Show when={noteTitle()}>
-                        <dt>Note</dt>
-                        <dd>{noteTitle()}</dd>
-                      </Show>
-                    </dl>
-                    <div class="suggest-card-actions">
-                      <Show when={c().same}>
-                        <button type="button" class={c().linkFirst ? "primary" : undefined} onClick={() => linkSame(c())} onBlur={leaving}>Link</button>
-                      </Show>
-                      <button type="button" class={c().same && c().linkFirst ? undefined : "primary"} disabled={!canAdd(c())} onClick={() => addCard(c())} onBlur={leaving}>Add</button>
-                      <button type="button" onClick={() => moreCard(c())} onBlur={leaving}>More…</button>
-                    </div>
-                  </div>
-                );
-              }}
-            </Show>
-            </Show>
-          </div>
-        </Portal>
-      )}
+  // The words the open card or menu is about.
+  function openSpan() {
+    const key = open()?.key;
+    const s = latest.visible.find((v) => v.key === key);
+    return s ?? placed.get(key ?? "")?.item ?? null;
+  }
+
+  const askBox = () => (
+    <Show when={source()?.ask}>
+      <input class="sg-ask" type="text" placeholder="Ask about this…" aria-label="Ask AI about this" value={question()} onInput={(e) => setQuestion(e.currentTarget.value)} onKeyDown={askKey} />
     </Show>
+  );
+  const asCard = (a: Action | undefined, active = false): CardAction | null => (a ? { label: a.label, run: a.run, active } : null);
+
+  // The menu of a match with several ways to act: one way is the primary
+  // button, more are listed.
+  const menuView = () => {
+    const main = () => menu().flatMap((g) => g.main);
+    const lone = () => (menu().length === 1 && main().length === 1 ? main()[0] : undefined);
+    const dismiss = () => slotted("dismiss")[0];
+    const first = () => menu()[0];
+    return (
+      <SuggestCard label={first()?.head || "Suggestion"} icon={first()?.icon ?? Link2} head={<SuggestText title={first()?.head}>{first()?.head || openSpan()?.text}</SuggestText>}
+        primary={asCard(lone(), keyed() && index() === 0)} dismiss={asCard(dismiss(), keyed() && index() === main().length)} more={slotted("more").map((a) => asCard(a)!)} extra={askBox()}>
+        <Show when={!lone()}>
+          <For each={menu()}>{(g, gi) => (
+            <div class="sg-group" role="menu" aria-label={g.head || "Suggestion"}>
+              <Show when={gi() > 0 && g.head}><div class="sg-subhead">{g.head}</div></Show>
+              <For each={g.notes ?? []}>{(note) => <SuggestNote>{note}</SuggestNote>}</For>
+              <For each={g.main}>{(a, i) => <SuggestItem label={a.label} active={g.start + i() === index()} onHover={() => setIndex(g.start + i())} onClick={a.run} />}</For>
+            </div>
+          )}</For>
+        </Show>
+      </SuggestCard>
+    );
+  };
+
+  const cardView = (c: Accessor<Card>) => {
+    const fmt = () => source()?.timeFormat() ?? "24h";
+    const noteTitle = () => source()?.self()[0] ?? null;
+    const focus = (el: HTMLElement) => queueMicrotask(() => el.focus());
+    const add = (): CardAction => ({ label: c().kind === "event" ? "Add event" : "Add task", run: () => addCard(c()), disabled: !canAdd(c()) });
+    const link = (): CardAction | null => {
+      const same = c().same;
+      return same ? { label: c().linkFirst ? "Link" : `Link to ${same.record.title}`, run: () => linkSame(c()) } : null;
+    };
+    const primary = () => (c().same && c().linkFirst ? link() : add());
+    // The other kind of record, the grouped card, then the full form.
+    const more = (): CardAction[] => [
+      ...(c().same && c().linkFirst ? [add()] : c().same ? [link()!] : []),
+      ...all().filter((a) => !a.slot && !a.same && (a.batch || (a.card && a.card !== c().kind))).map((a) => asCard(a)!),
+      { label: "More…", run: () => moreCard(c()) }
+    ];
+    const dismiss = (): CardAction => asCard(slotted("dismiss")[0]) ?? { label: "Dismiss", run: () => close() };
+    return (
+      <SuggestCard label={c().kind === "event" ? "New event" : "New task"} icon={iconFor(c().kind)} role="dialog" onKeyDown={cardKey}
+        head={<SuggestTitle value={c().title} placeholder="Title" onInput={(title) => patchCard({ title })} ref={focus} />}
+        primary={primary()} dismiss={dismiss()} more={more()} extra={askBox()}>
+        <Show when={c().same}>{(same) => (
+          <SuggestNote>Same as {same().record.title}{same().record.start || same().record.due ? ` · ${whenText((same().record.start || same().record.due)!, fmt())}` : ""}</SuggestNote>
+        )}</Show>
+        <div class="sg-chips">
+          <Show when={c().editing} fallback={
+            <SuggestChip icon={CalendarDays} blank={!c().when} label={c().when ? `Change ${c().kind === "event" ? "time" : "due date"}` : undefined} onClick={() => patchCard({ editing: true })}>
+              {c().when ? whenText(c().when, fmt()) : c().kind === "event" ? "Add time" : "Add due date"}
+            </SuggestChip>
+          }>
+            <input class="sg-chip-input" type={c().kind === "event" || c().when.includes("T") ? "datetime-local" : "date"} aria-label={c().kind === "event" ? "When" : "Due"} value={c().kind === "event" && c().when && !c().when.includes("T") ? `${c().when}T09:00` : c().when} onChange={(e) => patchCard({ when: e.currentTarget.value })} ref={focus} />
+          </Show>
+          <For each={c().who}>{(w) => <SuggestChip icon={UserRound}>{w.name}</SuggestChip>}</For>
+          <Show when={noteTitle()}>{(t) => <SuggestChip icon={FileText}>{t()}</SuggestChip>}</Show>
+        </div>
+      </SuggestCard>
+    );
+  };
+
+  const batchView = (b: Accessor<Batch>) => {
+    const fmt = () => source()?.timeFormat() ?? "24h";
+    const checked = () => b().rows.length - skipped().size;
+    const toggle = (row: BatchRow) => setSkipped((s) => { const next = new Set(s); if (!next.delete(row)) next.add(row); return next; });
+    return (
+      <SuggestCard label={b().summary} icon={ListChecks} role="dialog" onKeyDown={batchKey} head={<SuggestText>{b().summary}</SuggestText>}
+        primary={{ label: `Add ${checked()}`, run: () => void addBatch(b()), disabled: !checked() }} dismiss={{ label: "Dismiss", run: () => close() }}
+        more={all().filter((a) => a.card).map((a) => asCard(a)!)}>
+        <ul class="sg-batch">
+          <For each={b().rows}>{(row, i) => (
+            <li>
+              <label>
+                <input type="checkbox" checked={!skipped().has(row)} onChange={() => toggle(row)} ref={(el) => { if (i() === 0) queueMicrotask(() => el.focus()); }} />
+                <span class="sg-batch-title" title={row.title}>{row.title}</span>
+                <Show when={row.when}><span class="sg-batch-when">{whenText(row.when, fmt())}</span></Show>
+              </label>
+            </li>
+          )}</For>
+        </ul>
+      </SuggestCard>
+    );
+  };
+
+  // A line from the end of the words to the docked card, level with them.
+  const connector = (o: Open) => {
+    rows();
+    const host = hostEl();
+    const span = openSpan();
+    if (!o.dock || !host || !span) return null;
+    const box = host.getBoundingClientRect();
+    const end = edit.anchor(span.to);
+    const left = end.left - box.left + 2;
+    return { top: end.bottom - box.top - 2, left, width: Math.max(0, o.dock.left - left) };
+  };
+
+  let menuEl: HTMLDivElement | undefined;
+  const panel = (o: Accessor<Open>) => (
+    <div class="suggest-menu" data-dock={o().dock ? "" : undefined} data-sheet={o().sheet ? "" : undefined}
+      style={o().dock ? { top: `${o().dock!.top}px`, left: `${o().dock!.left}px` } : o().sheet ? {} : { top: `${o().below}px`, left: `${o().left}px` }}
+      onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input")) e.preventDefault(); }}
+      onFocusOut={(e) => { if (!menuEl?.contains(e.relatedTarget as Node)) close(false); }}
+      ref={(el) => { menuEl = el; place(el, o()); }}>
+      <Show when={batch()} fallback={<Show when={card()} fallback={menuView()}>{cardView}</Show>}>{batchView}</Show>
+    </div>
+  );
+
+  const view = (
+    <>
+      <Show when={hostEl()}>{(host) => (
+        <Portal mount={host()}>
+          <div class="sg-rows" data-mode={mode()} style={{ left: `${mode() === "rows" ? geom().left + ROW_GAP : geom().left + 6}px`, width: `${mode() === "rows" ? Math.min(ROW_WIDTH, geom().free - ROW_GAP - 16) : 16}px` }}>
+            <For each={rows()}>{(r) => (
+              <SuggestRow label={r.label} top={r.top} icon={iconFor(r.kind)} question={r.question} quiet={r.quiet} compact={mode() === "dots"} open={open()?.key === r.key}
+                onPick={() => hooks.onPick(r.key, edit.anchor(r.from))} />
+            )}</For>
+          </div>
+          <Show when={open()?.dock && (card() || batch() || menu().length) ? open() : null}>{(o) => (
+            <>
+              <Show when={connector(o())}>{(line) => <div class="sg-connector" aria-hidden="true" style={{ top: `${line().top}px`, left: `${line().left}px`, width: `${line().width}px` }} />}</Show>
+              {panel(o)}
+            </>
+          )}</Show>
+        </Portal>
+      )}</Show>
+      <Show when={open() && !open()!.dock && (card() || batch() || menu().length) ? open() : null}>
+        {(o) => <Portal>{panel(o)}</Portal>}
+      </Show>
+    </>
   );
 
   // Whether focus moving to `target` stays in the menu, so the editor's

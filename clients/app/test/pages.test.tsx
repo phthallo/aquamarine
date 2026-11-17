@@ -17,6 +17,15 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const nav = { page: vi.fn(), newPage: vi.fn(), replace: vi.fn() } as unknown as Nav;
+// The open suggestion panel, the labels of the buttons it shows, and a
+// click on one by its label, opening More options first when it is there.
+const panel = () => q<HTMLElement>(document.body, ".suggest-menu");
+const shownButtons = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent || b.getAttribute("aria-label"));
+const choose = (label: string) => {
+  const find = () => [...panel().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
+  if (!find()) q<HTMLButtonElement>(panel(), "[aria-label='More options']").click();
+  find()!.click();
+};
 // The editors load lazily, so a switch into edit or source mode waits for one.
 const cycleMode = async (screen: { el: Element; shortcut?: (e: KeyboardEvent) => boolean }) => {
   screen.shortcut!(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }));
@@ -140,7 +149,7 @@ describe("page", () => {
     const unchecked = (host: string) => [...el.querySelectorAll(`${host} [spellcheck="false"]`)].map((s) => s.textContent);
     const pick = (host: string) => {
       q<HTMLElement>(el, `${host} .suggest`).click();
-      q<HTMLButtonElement>(document.body, ".suggest-menu .suggest-item").click();
+      choose("Link");
     };
 
     await cycleMode(screen);
@@ -150,8 +159,10 @@ describe("page", () => {
     // A day phrase is left out of spell checking without a suggestion on it.
     expect(unchecked(".rich-host")).toEqual(["Ada Lovelace", "december 4th"]);
     q<HTMLElement>(el, ".rich-host .suggest").click();
-    const menu = q<HTMLElement>(document.body, ".suggest-menu");
-    expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open", "Find related"]);
+    expect(q<HTMLElement>(panel(), "[role=group]").getAttribute("aria-label")).toBe("Ada Lovelace");
+    expect(shownButtons()).toEqual(["Link", "Dismiss", "More options"]);
+    q<HTMLButtonElement>(panel(), "[aria-label='More options']").click();
+    expect(shownButtons().slice(3)).toEqual(["Open", "Find related"]);
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     q<HTMLElement>(el, ".rich-host .ProseMirror").dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
@@ -167,7 +178,7 @@ describe("page", () => {
     const press = (key: string, altKey = false) => source(el).contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true }));
     source(el).dispatch({ selection: { anchor: 6 } });
     press("Enter", true);
-    expect(document.querySelectorAll(".suggest-menu .suggest-item")).toHaveLength(3);
+    expect(shownButtons()[0]).toBe("Link");
     press("Enter");
     expect(source(el).state.doc.toString()).toBe("See [[Ada Lovelace]] again.\n");
     screen.dispose!();
@@ -187,23 +198,27 @@ describe("page", () => {
     saveSuggestions(store, true);
     await vi.waitFor(() => expect([...screen.el.querySelectorAll(".rich-host .suggest")].map((s) => s.textContent)).toEqual(["Bob", "on Friday 3pm"]));
 
-    const card = (label: string) => {
+    // A day's underline opens its card straight away; the other kind is
+    // under More options.
+    const card = (kind: "event" | "task") => {
       [...screen.el.querySelectorAll<HTMLElement>(".rich-host .suggest")].at(-1)!.click();
-      [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === label)!.click();
-      const el = q<HTMLElement>(document.body, ".suggest-card");
-      expect(q<HTMLInputElement>(el, ".suggest-card-title").value).toBe("Ask Bob about it");
+      const label = `New ${kind}`;
+      if (!panel().querySelector(`[aria-label='${label}']`)) choose(kind === "event" ? "Create event…" : "Create task…");
+      const el = q<HTMLElement>(panel(), `[aria-label='${label}']`);
+      expect(q<HTMLInputElement>(el, "input[aria-label=Title]").value).toBe("Ask Bob about it");
       return el;
     };
-    const button = (el: HTMLElement, label: string) => [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
 
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    q(card("Create event…"), ".suggest-card-title").dispatchEvent(escape);
+    q(card("event"), "input[aria-label=Title]").dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
     expect(document.querySelector(".suggest-menu")).toBeNull();
     expect(document.querySelector(".event-editor")).toBeNull();
 
-    button(card("Create event…"), "Add").click();
-    button(card("Create task…"), "More…").click();
+    card("event");
+    choose("Add event");
+    card("task");
+    choose("More…");
     const form = await vi.waitFor(() => {
       const f = document.querySelector<HTMLFormElement>(".task-editor form");
       expect(f).not.toBeNull();
@@ -273,14 +288,11 @@ describe("page", () => {
     expect(asked[0].candidates?.map((c) => c.id)).toContain("t9");
 
     mark.click();
-    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")];
-    expect(items().map((b) => b.textContent).slice(0, 2)).toEqual(["Link to Weekly review", "Create task…"]);
-    items()[1].click();
-    const card = q<HTMLElement>(document.body, ".suggest-card");
-    expect(q<HTMLElement>(card, ".suggest-same").textContent).toBe("Same as: Weekly review");
-    const link = [...card.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Link")!;
-    expect(link.classList.contains("primary")).toBe(true);
-    link.click();
+    const card = q<HTMLElement>(panel(), "[aria-label='New task']");
+    expect(card.textContent).toContain("Same as Weekly review");
+    // Link is the card's primary action.
+    expect(q<HTMLButtonElement>(card, ".sg-actions button").textContent).toBe("Link");
+    choose("Link");
     expect(source(screen.el).state.doc.toString()).toBe("Written before today.\nPrep slides for the [Weekly review](aquamarine:aquamarine/task-t9).\n");
     // Undo after the paragraph puts the words back.
     const undo = await vi.waitFor(() => {
@@ -300,7 +312,7 @@ describe("page", () => {
     const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
       if (!String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
       const p = (JSON.parse(String(init.body)) as AiSuggestionRequest).paragraphs[0];
-      await vi.waitFor(() => expect(document.querySelector(".suggest-card")).not.toBeNull(), { timeout: 8000 });
+      await vi.waitFor(() => expect(document.querySelector(".suggest-menu [role=dialog]")).not.toBeNull(), { timeout: 8000 });
       const suggestion = { paragraph_id: p.id, span: [0, p.text.length], kind: "event", fields: { title: "Call the landlord", starts_at: "2026-11-20" }, blanks: ["time"], confidence: 0.8, label: "Event · Fri" };
       return new Response(JSON.stringify({ suggestions: [suggestion] }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
@@ -319,9 +331,9 @@ describe("page", () => {
       return m!;
     });
     mark.click();
-    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")].find((b) => b.textContent === "Create event…")!.click();
+    if (!panel().querySelector("[aria-label='New event']")) choose("Create event…");
     await vi.waitFor(() => expect(screen.el.querySelector(".source-host .suggest-ai")).not.toBeNull(), { timeout: 8000 });
-    expect(document.querySelector(".suggest-card")).not.toBeNull();
+    expect(document.querySelector(".suggest-menu [aria-label='New event']")).not.toBeNull();
     screen.dispose!();
     localStorage.clear();
   }, 15000);
@@ -380,16 +392,12 @@ describe("page", () => {
       return m;
     });
     marks[0].click();
-    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu .suggest-item")];
-    expect(items()[0].textContent).toBe("Create 3 tasks for next week…");
-    items()[0].click();
-    const card = q<HTMLElement>(document.body, ".suggest-card");
+    const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
     const rows = [...card.querySelectorAll("li")];
-    expect(rows.map((r) => q(r, ".suggest-batch-title").textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    expect(rows.map((r) => q(r, "span[title]").textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
     q<HTMLInputElement>(rows[2], "input").click();
-    const add = q<HTMLButtonElement>(card, ".primary");
-    expect(add.textContent).toBe("Add 2");
-    add.click();
+    expect(shownButtons()).toContain("Add 2");
+    choose("Add 2");
     const created = () => server.state.requests.filter((r: { method: string; path: string }) => r.method === "POST" && r.path === "/tasks") as { body: { title: string; due_on?: string } }[];
     await vi.waitFor(() => expect(created().map((r) => [r.body.title, r.body.due_on])).toEqual([["Pay rent", "2026-11-23"], ["Call the landlord", "2026-11-27"]]));
     await vi.waitFor(() => expect(screen.el.querySelectorAll(".source-host .suggest-ai")).toHaveLength(1));
@@ -409,8 +417,8 @@ describe("page", () => {
       return i!;
     });
     part.click();
-    const card = q<HTMLElement>(document.body, ".suggest-card");
-    expect([...card.querySelectorAll(".suggest-batch-title")].map((r) => r.textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
+    const card = q<HTMLElement>(panel(), "[aria-label='Create 3 tasks for next week']");
+    expect([...card.querySelectorAll("li span[title]")].map((r) => r.textContent)).toEqual(["Pay rent", "Call the landlord", "Book flights"]);
     screen.dispose!();
     localStorage.clear();
   });
@@ -456,8 +464,8 @@ describe("page", () => {
       return i!;
     });
     item.click();
-    const card = q<HTMLElement>(document.body, ".suggest-card");
-    expect(q<HTMLInputElement>(card, ".suggest-card-title").value).toBe("Dinner with the landlord");
+    const card = q<HTMLElement>(panel(), "[aria-label='New event']");
+    expect(q<HTMLInputElement>(card, "input[aria-label=Title]").value).toBe("Dinner with the landlord");
     expect(card.querySelector("input[type=datetime-local]")).not.toBeNull();
     screen.dispose!();
   });
@@ -508,7 +516,7 @@ describe("page", () => {
       return m!;
     });
     mark.click();
-    expect([...document.querySelectorAll(".suggest-menu .suggest-item")].map((b) => b.textContent)[0]).toBe("Update task");
+    expect(shownButtons()[0]).toBe("Update task");
     expect(server.state.tasks).toHaveLength(1);
     screen.dispose!();
     localStorage.clear();

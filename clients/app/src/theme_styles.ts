@@ -77,6 +77,7 @@ ${QUIET}:hover { background: none; color: var(--ink); }
 ${DIALOG}, ${MENU}, ${TOOLTIP} { background: #282828; border: 0; color: var(--ink); box-shadow: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2); }
 ${DIALOG} { border-radius: 8px; }
 ${MENU} { border-radius: 4px; padding: 4px; }
+:root { --sg-surface: #282828; --sg-line: transparent; --sg-radius: 8px; --sg-shadow: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2); }
 ${ITEM} { border-radius: 2px; }
 ${ITEM_ON} { background: #3e3e3e; color: var(--ink); }
 ${TEXT_INPUTS} { background: #242424; border-color: transparent; border-radius: 4px; }
@@ -124,6 +125,7 @@ ${QUIET}:hover { background: none; text-decoration: underline; }
 ${DIALOG} { border: 0; border-radius: 8px; background: var(--bg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15), 0 8px 24px rgba(0, 0, 0, 0.3); }
 ${MENU}, ${TOOLTIP} { border: 0; border-radius: 4px; background: color-mix(in srgb, var(--surface-2) 70%, #000000); color: var(--ink); box-shadow: 0 8px 16px rgba(0, 0, 0, 0.24); }
 ${MENU} { padding: 6px 8px; }
+:root { --sg-surface: color-mix(in srgb, var(--surface-2) 70%, #000000); --sg-line: transparent; --sg-radius: 4px; --sg-shadow: 0 8px 16px rgba(0, 0, 0, 0.24); }
 ${ITEM} { border-radius: 2px; font-weight: 500; }
 ${ITEM_ON} { background: var(--accent); color: var(--accent-ink); }
 ${TEXT_INPUTS} { border: 0; border-radius: 3px; background: var(--surface-2); }
@@ -173,6 +175,7 @@ ${SECONDARY}:hover { background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0
 ${DIALOG} { border: 0; border-radius: 8px; box-shadow: 0 0 0 1px rgba(29, 28, 29, 0.13), 0 18px 48px rgba(0, 0, 0, 0.35); }
 ${DIALOG} h2 { font-size: 22px; font-weight: 900; }
 ${MENU} { border-radius: 6px; padding: 12px 0; box-shadow: 0 0 0 1px rgba(29, 28, 29, 0.13), 0 4px 12px rgba(0, 0, 0, 0.12); }
+:root { --sg-surface: var(--bg); --sg-line: transparent; --sg-radius: 6px; --sg-shadow: 0 0 0 1px rgba(29, 28, 29, 0.13), 0 4px 12px rgba(0, 0, 0, 0.12); }
 ${ITEM} { border-radius: 0; padding-left: 24px; padding-right: 24px; font-size: 15px; }
 ${ITEM_ON} { background: #1264a3; color: #ffffff; }
 ${TOOLTIP} { border: 0; background: #1d1c1d; color: #ffffff; font-weight: 700; }
@@ -229,6 +232,7 @@ ${DANGER}:hover { background: var(--danger); border-color: var(--danger); color:
 ${PRIMARY} { font-weight: 600; border: 1px solid rgba(31, 35, 40, 0.15); box-shadow: 0 1px 0 rgba(31, 35, 40, 0.1); }
 ${DIALOG} { border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 24px 48px rgba(37, 41, 46, 0.24); }
 ${MENU} { border: 0; border-radius: 12px; padding: 8px; box-shadow: 0 0 0 1px var(--line), 0 6px 12px -3px rgba(37, 41, 46, 0.04), 0 6px 18px rgba(37, 41, 46, 0.12); }
+:root { --sg-surface: var(--bg); --sg-line: transparent; --sg-radius: 12px; --sg-shadow: 0 0 0 1px var(--line), 0 6px 12px -3px rgba(37, 41, 46, 0.04), 0 6px 18px rgba(37, 41, 46, 0.12); }
 ${ITEM} { border-radius: 6px; }
 ${ITEM_ON} { background: color-mix(in srgb, var(--ink-2) 12%, transparent); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 6px; background: #25292e; color: #ffffff; font-size: 12px; }
@@ -279,6 +283,7 @@ ${SECONDARY}:hover, ${QUIET}:hover { background: var(--ink); color: var(--bg); }
 ${DIALOG} { border: 3px double var(--ink-2); background: var(--bg); box-shadow: none; }
 ${DIALOG} h2::before { content: "# "; color: var(--accent); }
 ${MENU} { border: 1px solid var(--ink-2); background: var(--bg); box-shadow: none; padding: 0; }
+:root { --sg-surface: var(--bg); --sg-line: var(--ink-2); --sg-shadow: none; --sg-chip-radius: 0; }
 ${ITEM_ON} { background: var(--accent); color: var(--accent-ink); }
 ${TOOLTIP} { border: 0; background: var(--ink); color: var(--bg); box-shadow: none; }
 ${TEXT_INPUTS} { border: 0; border-bottom: 1px dashed var(--ink-2); background: none; }
@@ -349,6 +354,8 @@ ${PRIMARY}:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--
 ${DIALOG}, ${MENU} { border: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 20px 40px rgba(0, 0, 0, 0.22); }
 ${DIALOG} { border-radius: 12px; }
 ${MENU} { border-radius: 8px; padding: 5px; }
+:root { --sg-surface: color-mix(in srgb, var(--bg) 94%, transparent); --sg-line: transparent; --sg-radius: 10px; --sg-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.22), 0 20px 40px rgba(0, 0, 0, 0.22); }
+.sg-card { backdrop-filter: blur(40px) saturate(1.8); }
 ${ITEM} { border-radius: 4px; font-size: 13px; padding-top: 3px; padding-bottom: 3px; }
 ${ITEM_ON} { background: var(--accent); color: #ffffff; }
 ${TOOLTIP} { border: 0; border-radius: 4px; background: var(--bg); color: var(--ink); font-size: 11px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.15); }
@@ -412,6 +419,7 @@ ${QUIET}:hover { box-shadow: ${RAISED}; }
 ${DIALOG} { border: 0; background: #c0c0c0; color: #000000; box-shadow: ${RAISED}, 0 0 0 1px #000000; }
 ${DIALOG} h2 { margin: -24px -24px 8px; padding: 4px 8px; background: linear-gradient(90deg, #000080, #1084d0); color: #ffffff; font-size: 13px; font-weight: 700; text-align: left; }
 ${MENU} { border: 0; background: #c0c0c0; color: #000000; padding: 2px; box-shadow: ${RAISED}; }
+:root { --sg-surface: #c0c0c0; --sg-ink: #000000; --sg-line: transparent; --sg-radius: 0; --sg-chip-radius: 0; --sg-shadow: ${RAISED}; }
 ${ITEM} { padding-left: 20px; }
 ${ITEM_ON} { background: #000080; color: #ffffff; }
 ${TOOLTIP} { border: 1px solid #000000; background: #ffffe1; color: #000000; box-shadow: none; font-size: 12px; }
@@ -471,6 +479,7 @@ ${SECONDARY} { background: var(--bg); border: 0.5px solid var(--line-strong); co
 ${SECONDARY}:hover { background: var(--surface-2); }
 ${DIALOG} { border: 0.5px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }
 ${MENU} { border: 0.5px solid var(--line); border-radius: 12px; padding: 6px; background: var(--surface); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }
+:root { --sg-radius: 12px; --sg-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.06); }
 ${ITEM} { border-radius: 8px; }
 ${ITEM_ON} { background: var(--surface-2); color: var(--ink); }
 ${TOOLTIP} { border: 0; border-radius: 8px; background: var(--ink); color: var(--bg); }

@@ -89,7 +89,8 @@ export function RichEditor(props: { body: string; onBody: (body: string) => void
     focus: () => view?.focus(),
     refresh: () => { if (view) refreshRichSuggestions(view); },
     composing: () => view?.composing ?? false,
-    focused: () => view?.hasFocus() ?? false
+    focused: () => view?.hasFocus() ?? false,
+    host: () => view?.dom.closest<HTMLElement>(".doc") ?? null
   });
 
   props.suggestRef?.(suggestions.openAtCaret);
@@ -283,7 +284,8 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
     focus: () => view?.focus(),
     refresh: () => { if (view) refreshSourceSuggestions(view); },
     composing: () => view?.composing ?? false,
-    focused: () => view?.hasFocus ?? false
+    focused: () => view?.hasFocus ?? false,
+    host: () => host?.closest<HTMLElement>(".doc") ?? null
   });
   props.suggestRef?.(suggestions.openAtCaret);
   const picker = referencePicker(() => props.references ?? null, (from, to, claim, match) => {
