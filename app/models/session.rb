@@ -58,7 +58,13 @@ class Session < ApplicationRecord
     id, encoded = match.captures
     session = find_by(id: id) or return
     return unless session.key_token? && !session.expired?
-    secret = CollectionCrypto.decode(encoded)
+    # The pattern admits a last character whose spare bits are set, which
+    # strict decoding refuses.
+    secret = begin
+      CollectionCrypto.decode(encoded)
+    rescue ArgumentError
+      return
+    end
     return unless ActiveSupport::SecurityUtils.secure_compare(CollectionCrypto.digest(secret), session.secret_digest)
     session.instance_variable_set(:@key_ring, KeyRing.new(session, secret))
     session.mark_used

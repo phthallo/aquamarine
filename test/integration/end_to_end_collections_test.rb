@@ -710,8 +710,10 @@ class EndToEndCollectionsTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(session.token)
     assert_response :unauthorized, "the session's plain token must not sign in without the secret"
-    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/) { _1 == "A" ? "B" : "A" })
+    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/) { _1 == "A" ? "E" : "A" })
     assert_response :unauthorized
+    get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token.sub(/.\z/, "B"))
+    assert_response :unauthorized, "a secret that is not valid base64"
 
     session.update_column(:expires_at, 1.minute.ago)
     get "/api/v1/extensions/recipes/records/recipes", headers: bearer(token)
