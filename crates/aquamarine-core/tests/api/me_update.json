@@ -30,6 +30,7 @@
         "font": "sans",
         "density": "comfortable",
         "panels": "flush",
+        "widget_placement": "panes",
         "start_page": "today",
         "task_view": "list",
         "timezone": "UTC",

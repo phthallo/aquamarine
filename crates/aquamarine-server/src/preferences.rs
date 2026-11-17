@@ -42,13 +42,14 @@ const HASHES: &[(&str, Option<&[&str]>)] = &[
 ];
 
 /// `Account::Preferences::DEFAULTS`, in its order.
-fn defaults() -> [(&'static str, Value); 35] {
+fn defaults() -> [(&'static str, Value); 36] {
     [
         ("theme", json!("system")),
         ("accent", json!("blue")),
         ("font", json!("sans")),
         ("density", json!("comfortable")),
         ("panels", json!("flush")),
+        ("widget_placement", json!("panes")),
         ("start_page", json!("today")),
         ("task_view", json!("list")),
         ("timezone", json!("UTC")),
@@ -180,7 +181,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
     let mut add = |key: &str, message: &str| {
         errors.push(format!("{} {message}", humanize(key)));
     };
-    let inclusions: [(&str, &[&str]); 10] = [
+    let inclusions: [(&str, &[&str]); 11] = [
         ("theme", &["system", "light", "dark"]),
         (
             "accent",
@@ -189,6 +190,7 @@ pub(crate) fn errors(stored: &Value) -> Vec<String> {
         ("font", &["sans", "serif", "mono"]),
         ("density", &["comfortable", "compact"]),
         ("panels", &["flush", "rounded"]),
+        ("widget_placement", &["panes", "inside"]),
         (
             "start_page",
             &["today", "tasks", "calendar", "pages", "routines"],

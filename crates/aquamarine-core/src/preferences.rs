@@ -138,6 +138,12 @@ pub const GROUPS: &[Group] = &[
                 "Rounded draws the sidebar and each pane as a separate panel with rounded corners.",
             ),
             pick(
+                "widget_placement",
+                "Widgets",
+                "segment",
+                &[("panes", "Separate panes"), ("inside", "Inside the main panel")],
+            ),
+            pick(
                 "start_page",
                 "Start page",
                 "select",

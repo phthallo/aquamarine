@@ -12,7 +12,7 @@ import { inTauri } from "./platform";
 import type { PublishedText } from "./api";
 import { AiSession } from "./ai_session";
 
-const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
+const PREFS: Record<string, string> = { theme: "system", accent: "blue", font: "sans", density: "comfortable", panels: "flush", widget_placement: "panes", time_format: "24h", date_format: "day_month", start_page: "today", task_view: "list", week_start: "monday", timezone: "" };
 const SYNC_EVERY = 30000;
 // A snapshot older than this is refetched in full on start; the server
 // prunes the change feed after 90 days, and the page list is capped.

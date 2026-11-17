@@ -14,7 +14,7 @@ import { ExtensionMenu, extensionOf } from "../extensions/menu";
 import { SCREEN_WIDGET } from "./screen_widget";
 import { ROUTE_NAMES } from "./routes";
 import { currentRoute } from "../merged_routes";
-import { observeTile, type TileSize } from "~/ui/responsive";
+import { observeTile, CARD_COLUMN, CARDS_BESIDE_WIDTH, type TileSize } from "~/ui/responsive";
 
 // Lucide "puzzle", for every extension widget in the tray.
 const PUZZLE = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z";
@@ -110,6 +110,10 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   const shownPane = () => Math.min(pane(), panes().length - 1);
   const showMain = () => setPane(Math.max(0, leaves(layout).findIndex((n) => n.type === "main")));
   const shown = (node: LayoutNode) => narrow() && panes()[shownPane()] === node;
+  // The `widget_placement` preference: widgets as cards in a column of the
+  // main panel instead of panes. Only the rendering changes; the saved tree
+  // stays as it is, so switching back brings the same panes.
+  const [inside, setInside] = createSignal(store.pref("widget_placement") === "inside");
 
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   function save() {
@@ -172,13 +176,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     save
   };
 
-  // A header holding a horizontal list of tabs as a drop target: the
-  // insertion point comes from the pointer against each tab's middle and is
-  // marked on that tab.
-  function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void) {
+  // A list of tabs or cards as a drop target: the insertion point comes
+  // from the pointer against each item's middle along `axis` and is marked
+  // on that item.
+  function listTarget(list: HTMLElement, selector: string, accepts: (p: Payload) => boolean, drop: (p: Payload, at: number) => void, axis: "x" | "y" = "x") {
     const indexAt = (e: MouseEvent) => {
       const items = [...list.querySelectorAll(selector)];
-      const i = items.findIndex((t) => { const r = t.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
+      const i = items.findIndex((t) => {
+        const r = t.getBoundingClientRect();
+        return axis === "x" ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;
+      });
       return i < 0 ? items.length : i;
     };
     const clear = () => {
@@ -540,6 +547,109 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // Every widget of every leaf, in reading order: the cards of the main
+  // panel when widgets are shown inside it.
+  const cards = () => leaves(layout).flatMap((n) => (n.type === "leaf" ? n.widgets.map((_, index) => ({ leaf: n, index })) : []));
+
+  // Puts a dropped payload before card `at` of the column, as a widget of
+  // that card's leaf, or after the last card.
+  function placeInColumn(p: Payload, at: number) {
+    const all = cards();
+    if (p.type === "widget") {
+      const self = all.findIndex((c) => c.leaf === p.leaf && c.index === p.index);
+      if (self < 0 || at === self || at === self + 1) return;
+    }
+    const last = all[all.length - 1];
+    const target: Target = at < all.length ? { leaf: all[at].leaf, at: all[at].index }
+      : last ? { leaf: last.leaf, at: last.index + 1 }
+      : { node: layout.root, side: "right" };
+    place(p, target);
+  }
+
+  // The main panel with the widgets as cards in a column on its right, or
+  // under the content when the panel is too narrow for both.
+  function Inside() {
+    const [below, setBelow] = createSignal(false);
+    const watch = (body: HTMLElement) => {
+      if (typeof ResizeObserver !== "function") return;
+      const observer = new ResizeObserver(() => {
+        const width = body.getBoundingClientRect().width;
+        if (width) setBelow(width < CARDS_BESIDE_WIDTH);
+      });
+      observer.observe(body);
+      onCleanup(() => observer.disconnect());
+    };
+    const all = cards();
+    return (
+      <div class="leaf main-leaf inside">
+        <Tabs />
+        <div class="inside-body" classList={{ below: below() }} style={{ "--card-column": `${CARD_COLUMN}px` }} ref={watch}>
+          <div class="leaf-body" ref={(body) => onCleanup(observeTile(body))}>{main}</div>
+          <Show when={all.length}>
+            <div class="wcards" ref={(list) => listTarget(list, ".wcard", (p) => (p.type !== "widget" || leaves(layout).includes(p.leaf)) && !!widgetFor(p), placeInColumn, "y")}>
+              <For each={all}>{(c) => <Card leaf={c.leaf} index={c.index} />}</For>
+            </div>
+          </Show>
+        </div>
+      </div>
+    );
+  }
+
+  function Card(props: { leaf: LeafNode; index: number }) {
+    const { leaf, index } = props;
+    const w = leaf.widgets[index];
+    const def = widgetByKind(w.kind);
+    const s = useStore(store);
+    const [size, setSize] = createSignal<TileSize>("compact");
+    const [head, setHead] = createSignal<HTMLElement>();
+    const title = () => (tick(), s(), widgetTitle(store, w));
+    const remove = () => removeCard(leaf, index);
+    return (
+      <ExtensionMenu extensionId={extensionOf(w.kind === SCREEN_WIDGET.kind ? w.route : w.kind)} go={nav.go}>
+        <section class="wcard" data-kind={w.kind}>
+          <header class="wcard-head" {...draggable({ type: "widget", leaf, index }, title)}>
+            <button
+              type="button"
+              class="handle"
+              aria-label={`Move ${title()}`}
+              title="Drag to move. Shift+Up and Shift+Down move it in the column. Delete removes it."
+              ref={(b) => tabEls.set(w, b)}
+              onKeyDown={(e) => cardKeys(e, leaf, index)}
+            >⠿</button>
+            <span class="title">{title()}</span>
+            <div class="leaf-tools" ref={setHead} />
+            <button type="button" class="close" aria-label={`Remove ${title()}`} title="Remove" onClick={remove}>×</button>
+          </header>
+          <div class="wcard-body" ref={(body) => onCleanup(observeTile(body, setSize))}>
+            {def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <div class="empty">Unknown widget</div>}
+          </div>
+        </section>
+      </ExtensionMenu>
+    );
+  }
+
+  function removeCard(leaf: LeafNode, index: number) {
+    removeWidget(layout, leaf, index);
+    changed({ structure: true });
+  }
+
+  // Shift+Up and Shift+Down move a card one place in the column; Delete removes it.
+  function cardKeys(e: KeyboardEvent, leaf: LeafNode, index: number) {
+    if (e.key === "Delete") {
+      e.preventDefault();
+      removeCard(leaf, index);
+      return;
+    }
+    if (!e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const widget = leaf.widgets[index];
+    const self = cards().findIndex((c) => c.leaf === leaf && c.index === index);
+    const at = e.key === "ArrowUp" ? self - 1 : self + 2;
+    if (at < 0 || at > cards().length) return;
+    placeInColumn({ type: "widget", leaf, index }, at);
+    tabEls.get(widget)?.focus();
+  }
+
   // Arrow keys on a widget tab walk the widget tabs; with Shift they dock
   // the widget to that edge of the screen, as a leaf of its own.
   function widgetKeys(e: KeyboardEvent, leaf: LeafNode, index: number) {
@@ -612,8 +722,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
 
   const dispose = mount(() => {
     // The whole tree is rebuilt when its shape changes, as the saved
-    // layout is plain data without signals of its own.
-    const tree = createMemo(() => { structure(); return <Node node={layout.root} />; });
+    // layout is plain data without signals of its own. Narrow windows show
+    // one pane at a time whatever the placement.
+    const tree = createMemo(() => { structure(); return inside() && !narrow() ? <Inside /> : <Node node={layout.root} />; });
     createEffect(() => { structure(); el.classList.toggle("has-toc", leaves(layout).some((n) => n.type === "leaf" && n.widgets.some((w) => w.kind === "toc"))); });
     createEffect(() => el.classList.toggle("narrow", narrow()));
     return <>{tree()}</>;
@@ -703,6 +814,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
         layout = fromServer;
         setStructure((n) => n + 1);
       }
+      setInside(store.pref("widget_placement") === "inside");
       setTick((n) => n + 1);
     },
     shortcut(e) {

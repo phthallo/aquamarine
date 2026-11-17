@@ -69,6 +69,7 @@ Defaults are the server's. A new workspace may differ where onboarding set a val
 | Font | Segments | Sans, Serif, Mono | Sans | The app's font family. |
 | Density | Segments | Comfortable, Compact | Comfortable | Row and control spacing. |
 | Panels | Segments | Flush, Rounded | Flush | Hint: "Rounded draws the sidebar and each pane as a separate panel with rounded corners." |
+| Widgets | Segments | Separate panes, Inside the main panel | Separate panes | Inside the main panel shows every widget as a card in a column on the main panel's right, in the layout's reading order, or in a row under the content when the panel is under 920px wide. Below 768px the panes are shown one at a time either way. The saved layout is the same in both modes. |
 | Start page | Drop-down | Today, Tasks, Calendar, Pages, Routines | Today | The screen a new tab opens on (Ctrl+T, "+", the palette's "New tab") and the screen at launch when no layout is saved ([navigation](../foundations/navigation.md)). |
 | Task view | Drop-down | List, Kanban, Grid, Planner, Skyline, Stream, Workload, Matrix, Calendar | List | The view the main Tasks screen opens in. Choosing a different view on that screen also writes this setting, so the last view picked there becomes the new default for the workspace. |
 

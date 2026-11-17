@@ -281,10 +281,36 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .workspace.narrow .leaf { flex: 1; }
 .workspace.narrow .leaf:not(.pane-on) { display: none; }
 
+/* Widgets inside the main panel: the content, then a column of cards on the
+   panel's own background, or a row of them under the content when the
+   panel has no room for both. */
+.inside-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) var(--card-column); min-width: 0; min-height: 0; }
+.inside-body.below { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) fit-content(40%); }
+[data-panels="rounded"] .inside-body { overflow: hidden; border-radius: 0 0 calc(var(--panel-radius) - 1px) calc(var(--panel-radius) - 1px); }
+[data-panels="rounded"] .inside-body > .leaf-body { border-radius: 0; }
+.wcards { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 12px 12px 12px 0; overflow-y: auto; }
+.inside-body.below .wcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-column), 1fr)); align-items: start; padding: 12px; border-top: 1px solid var(--line); }
+.wcards.drop-active { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.wcard { position: relative; display: flex; flex-direction: column; flex: none; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); }
+.wcard.drop-before::before, .wcard.drop-after::before { content: ""; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--accent); }
+.wcard.drop-before::before { top: -7px; }
+.wcard.drop-after::before { bottom: -7px; }
+.wcard-head { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 2px 4px 0 2px; font-size: 12px; font-weight: 600; color: var(--ink-2); cursor: grab; touch-action: none; }
+.wcard-head .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wcard-head .handle { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font: inherit; font-size: 14px; cursor: grab; }
+.wcard-head .handle:hover { color: var(--ink); }
+.wcard-head .close { display: inline-flex; width: 24px; height: 24px; padding: 0; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: none; color: var(--ink-3); font: inherit; font-weight: 400; cursor: pointer; visibility: hidden; }
+.wcard-head .close:hover { background: var(--line); color: var(--ink); }
+.wcard:hover .wcard-head .close, .wcard-head:focus-within .close { visibility: visible; }
+.wcard-body { display: flex; flex-direction: column; min-height: 0; max-height: 360px; }
+.wcard-body:has(> .widget-body.screen) { height: 360px; }
+.wcard-body > .widget-body:not(.screen) { padding: 4px 12px 10px; }
+
 /* Touch screens: controls at least 44px across. */
 @media (pointer: coarse) {
   .workspace { --bar: 44px; }
-  .workspace .tabs .icon-btn, .tab-item .close, .wtab-item .close { min-width: 44px; min-height: 44px; }
+  .workspace .tabs .icon-btn, .tab-item .close, .wtab-item .close, .wcard-head :is(.handle, .close) { min-width: 44px; min-height: 44px; }
+  .wcard-head .close { visibility: visible; }
   .tab { min-height: 43px; padding-right: 48px; }
   .wtab { padding-right: 46px; }
   .side .tool { min-width: 44px; min-height: 44px; }
