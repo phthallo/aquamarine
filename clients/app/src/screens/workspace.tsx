@@ -500,6 +500,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     leafActive.set(leaf, setActive);
     const widget = () => leaf.widgets[active()];
     const [size, setSize] = createSignal<TileSize>("full");
+    const [head, setHead] = createSignal<HTMLElement>();
     return (
       <section class={`leaf${leaf.widgets.length > 1 ? " many" : ""}`} classList={{ "pane-on": shown(leaf) }} data-kind={widget().kind}>
         <header class="leaf-head" ref={(head) => listTarget(head, ".wtab", (p) => accepts(leaf, "center", p, true), (p, at) => drop(leaf, "center", p, at))}>
@@ -527,11 +528,12 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               );
             }}</For>
           </div>
+          <div class="leaf-tools" ref={setHead} />
         </header>
         <div class="leaf-body" ref={(body) => { dropBody(leaf, body); onCleanup(observeTile(body, setSize)); }}>
           <Show when={widget()} keyed>{(w) => {
             const def = widgetByKind(w.kind);
-            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} /> : <div class="empty">Unknown widget</div>;
+            return def ? <Dynamic component={def.component} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={head} /> : <div class="empty">Unknown widget</div>;
           }}</Show>
         </div>
       </section>

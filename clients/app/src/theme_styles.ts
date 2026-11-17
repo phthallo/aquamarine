@@ -33,6 +33,25 @@ const CARDS = `:is(.card, .kcard, .vcard)`;
 const ROWS = `:is(.task, .page-row, .project-row)`;
 const SECTION_HEADS = `:is(.page > header h1, .section > h2)`;
 
+const WEEK = `:root .this-week`;
+// The This week widget as one row per day at every tile size, with a
+// `head`-wide column for the day.
+const weekRows = (head: string) => `
+${WEEK} { grid-template-columns: minmax(0, 1fr); }
+${WEEK} .wday { grid-template-columns: ${head} minmax(0, 1fr); min-height: 0; }
+${WEEK} :is(.witem, .witem.wtask > button) { flex-direction: row; gap: 6px; }
+${WEEK} .witem .title { white-space: nowrap; }`;
+// The day as plain "Mon 16" text instead of a name over a round number.
+const WEEK_TEXT_HEAD = `
+${WEEK} .wday-head { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 4px; font: inherit; color: var(--ink); text-align: left; }
+${WEEK} .wday-head .num { display: inline; width: auto; height: auto; border-radius: 0; font-size: inherit; color: inherit; }
+${WEEK} .wday-head:hover .num, ${WEEK} .wday.today .wday-head .num { background: none; color: inherit; }
+${WEEK} .wday-head:hover { text-decoration: underline; }`;
+// Events and tasks as plain lines instead of tinted chips.
+const WEEK_PLAIN_ITEMS = `
+${WEEK} .witem.wevent, ${WEEK} .witem.wtask > button { padding: 0; border-radius: 0; background: none; }
+${WEEK} .witem.wtask > button:hover { background: none; text-decoration: underline; }`;
+
 // Black chrome, a gradient page header, a heavy title, pill tabs and chips.
 export const SPOTIFY_CSS = `
 .app > .side { background: #000000; border-right: 0; ${regionTokens("#000000", "#ffffff", "#b3b3b3")} }
@@ -69,7 +88,15 @@ ${CARDS} { border: 0; background: var(--surface); box-shadow: none; }
 ${CARDS}:hover { background: #282828; }
 ${ROWS} { border-bottom: 0; border-radius: 4px; }
 ${ROWS}:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.task .meta { font-variant-numeric: tabular-nums; }`;
+.task .meta { font-variant-numeric: tabular-nums; }
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK}, ${WEEK}[data-size] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 3px; min-height: 64px; align-content: start; padding: 10px; border-radius: 6px; background: #2a2a2a; color: #ffffff; }
+${WEEK} .wday.today { background: #ffffff; color: #000000; }
+${WEEK} .wday-head { font-size: 14px; font-weight: 800; color: inherit; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button, ${WEEK} .witem .time { font-size: 12px; color: inherit; opacity: 0.85; }
+${WEEK} .witem .time { opacity: 1; }`;
 
 // Channel-style headers with a hairline shadow, quiet square-ish chips and
 // a darker well for the status bar.
@@ -109,7 +136,17 @@ ${SEGMENT_ON} { background: color-mix(in srgb, var(--ink-2) 20%, transparent); c
 ${CARDS} { border: 0; background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
 ${ROWS} { border-bottom: 0; border-radius: 4px; }
 ${ROWS}:hover { background: color-mix(in srgb, var(--ink-2) 8%, transparent); }
-.task .title { font-weight: 500; }`;
+.task .title { font-weight: 500; }
+${weekRows("1fr")}
+${WEEK_TEXT_HEAD}
+${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+${WEEK} .wday-head { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+${WEEK} .wday.today .wday-head { color: #23a55a; }
+${WEEK} .witems { gap: 6px; padding: 0; }
+${WEEK} :is(.witem, .witem.wtask > button) { flex-direction: column; gap: 1px; }
+${WEEK} .witem.wevent, ${WEEK} .witem.wtask > button { padding: 8px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); font-size: 14px; font-weight: 600; color: var(--ink); }
+${WEEK} .witem.wtask > button:hover { background: rgba(0, 0, 0, 0.4); }
+${WEEK} .witem .time { font-size: 12px; }`;
 
 // Slack's sidebar stays its brand colour in both schemes; tabs underline in
 // ink and panel titles are black-weight.
@@ -148,7 +185,21 @@ ${CARDS} { border: 1px solid var(--line); border-radius: 8px; box-shadow: none; 
 .card > header h2 { font-size: 15px; font-weight: 900; color: var(--ink); }
 ${ROWS} { border-bottom: 0; }
 ${ROWS}:hover { background: var(--surface); }
-.task .title { font-weight: 700; }`;
+.task .title { font-weight: 700; }
+${weekRows("1fr")}
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 4px; }
+${WEEK} .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+${WEEK} .wday-head { align-items: center; gap: 0; font-size: 13px; font-weight: 700; }
+${WEEK} .wday-head::before, ${WEEK} .wday-head::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+${WEEK} .wday-head .dow { padding: 2px 4px 2px 14px; border: 1px solid var(--line); border-right: 0; border-radius: 24px 0 0 24px; background: var(--bg); }
+${WEEK} .wday-head .num { padding: 2px 14px 2px 0; border: 1px solid var(--line); border-left: 0; border-radius: 0 24px 24px 0; }
+${WEEK} .wday .wday-head .num, ${WEEK} .wday.today .wday-head .num, ${WEEK} .wday .wday-head:hover .num { background: var(--bg); }
+${WEEK} .wday-head:hover { text-decoration: none; }
+${WEEK} .wday-head:hover :is(.dow, .num) { border-color: var(--ink-3); }
+${WEEK} :is(.witem.wevent, .witem.wtask > button) { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; font-size: 14px; color: var(--ink); }
+${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; padding-top: 2px; font-size: 12px; text-align: right; }`;
 
 // Primer: underlined tabs, the note in a bordered box with a grey header
 // and footer, grey-headed panels and mono counters. `tab` is the underline
@@ -193,7 +244,16 @@ ${CARDS} { border: 1px solid var(--line); border-radius: 6px; box-shadow: none; 
 .card > header h2 { color: var(--ink); }
 .card > :not(header) { margin-left: 16px; margin-right: 16px; }
 ${ROWS} { border-radius: 0; border-bottom: 1px solid var(--line); }
-.task .title { font-weight: 600; }`;
+.task .title { font-weight: 600; }
+${weekRows("64px")}
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 0; }
+${WEEK} .wday { gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+${WEEK} .wday-head { justify-self: start; padding: 0 4px; border-radius: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
+${WEEK} .wday.today .wday-head { background: color-mix(in srgb, ${link} 15%, transparent); font-weight: 600; }
+${WEEK} .witems { padding: 0; gap: 2px; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button { font-size: 14px; color: var(--ink-2); }`;
 
 // A terminal: monospace everywhere, square corners, inverse-video
 // selection, bracketed buttons and chips, Markdown-style heading marks.
@@ -248,7 +308,18 @@ ${HEADINGS} li::marker { content: "- "; color: var(--accent); }
 .chip::after { content: "]"; color: var(--ink-3); }
 .chip.tag::before { opacity: 1; }
 .task:hover { background: var(--surface); }
-::selection { background: var(--accent); color: var(--accent-ink); }`;
+::selection { background: var(--accent); color: var(--accent-ink); }
+${weekRows("8ch")}
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 0; }
+${WEEK} .wday { gap: 12px; padding: 3px 0; }
+${WEEK} .wday-head { white-space: nowrap; }
+${WEEK} .wday.today .wday-head { color: var(--accent); }
+${WEEK} .witems { padding: 0; gap: 0; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button { gap: 12px; font-size: inherit; color: var(--ink); }
+${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; flex: 0 0 7ch; white-space: nowrap; }
+${WEEK} .witem.wtask .title::before { content: "[ ] "; color: var(--ink-2); }`;
 
 // A Mac source list: tinted sidebar, Safari-style equal tabs with a raised
 // current one, Reminders-style ring checkboxes and soft rounded panels.
@@ -295,7 +366,20 @@ ${CARDS} { border: 0; border-radius: 12px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0,
 .check-btn { width: 18px; height: 18px; border-color: color-mix(in srgb, var(--ink) 22%, transparent); }
 ${ROWS} { border-radius: 0; border-bottom: 0.5px solid color-mix(in srgb, var(--line) 80%, transparent); }
 ${ROWS}:hover { background: none; }
-.task .title { font-size: 14px; }`;
+.task .title { font-size: 14px; }
+${weekRows("44px")}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 10px; }
+${WEEK} .wday-head { line-height: 1.1; font-weight: 600; color: var(--ink-3); }
+${WEEK} .wday.today .wday-head { color: var(--accent); }
+${WEEK} .wday-head .num { width: 30px; height: 30px; font-size: 17px; font-weight: 500; }
+${WEEK} .wday.today .wday-head .num { background: var(--accent); color: #ffffff; }
+${WEEK} .witems { padding-top: 14px; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button { align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+${WEEK} .witem .time { order: 2; margin-left: auto; }
+${WEEK} .witem .title { flex: 1; }
+${WEEK} .witem.wevent::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+${WEEK} .witem.wtask > button::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }`;
 
 // Classic 90s desktop: bevelled grey controls, navy title bars on the tab
 // strip and every panel, sunken white wells and status panes.
@@ -348,7 +432,18 @@ ${SECTION_HEADS} { font-weight: 700; letter-spacing: 0; }
 .chip { background: #c0c0c0; color: #000000; box-shadow: ${RAISED}; }
 ${ROWS} { border-bottom: 0; }
 ${ROWS}:hover { background: #000080; color: #ffffff; }
-${ROWS}:hover :is(.title, .meta, a, .count) { color: #ffffff; }`;
+${ROWS}:hover :is(.title, .meta, a, .count) { color: #ffffff; }
+${weekRows("80px")}
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 0; padding: 2px; background: #ffffff; box-shadow: ${SUNKEN}; }
+${WEEK} .wday { gap: 0; }
+${WEEK} .wday-head { padding: 2px 6px; color: #000000; }
+${WEEK} .wday.today, ${WEEK} .wday.today :is(.wday-head, .witem, .witem.wtask > button, .time) { background: #000080; color: #ffffff; }
+${WEEK} .witems { padding: 0; gap: 0; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button { gap: 0; padding: 2px 0; font-size: inherit; color: #000000; }
+${WEEK} .witem .time, ${WEEK} .witem .time:empty { display: block; flex: 0 0 56px; padding: 0 6px; color: inherit; }
+${WEEK} .witem .title { padding: 0 6px; }`;
 
 // Claude.ai: warm paper, serif headings and prose, white rounded panels
 // with a soft shadow, and a quiet pill for the open tab.
@@ -387,4 +482,15 @@ ${SEGMENT_ON} { background: var(--surface); color: var(--ink); box-shadow: 0 1px
 ${CARDS} { border: 0.5px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.035); }
 .card > header h2 { font-size: 17px; color: var(--ink); }
 .chip { border-radius: 6px; }
-${ROWS} { border-bottom: 0; border-radius: 8px; }`;
+${ROWS} { border-bottom: 0; border-radius: 8px; }
+${weekRows("76px")}
+${WEEK_TEXT_HEAD}
+${WEEK_PLAIN_ITEMS}
+${WEEK} { gap: 0; }
+${WEEK} .wday { gap: 10px; padding: 8px 0; border-top: 0.5px solid var(--line); }
+${WEEK} .wday:first-child { border-top: 0; }
+${WEEK} .wday-head { font-family: var(--font-serif); font-size: 15px; }
+${WEEK} .wday.today .wday-head { color: var(--accent); }
+${WEEK} .witems { gap: 2px; }
+${WEEK} .witem, ${WEEK} .witem.wtask > button { font-size: 13px; color: var(--ink); }
+${WEEK} .witem .time { order: 2; color: var(--ink-3); }`;

@@ -155,6 +155,10 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 /* A widget leaf: its widgets as tabs in the header, the active one below. */
 .leaf-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 6px; height: var(--bar); box-sizing: border-box; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--surface-2); border-bottom: 1px solid var(--line); }
 .leaf-head .wtabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
+.leaf-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+.leaf-tools:empty { display: none; }
+.leaf-tools .icon-btn { color: var(--ink-3); }
+.leaf-tools .icon-btn:hover { color: var(--ink); }
 .wtab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 0 26px 0 6px; border: 0; background: none; color: inherit; font: inherit; cursor: grab; white-space: nowrap; border-bottom: 2px solid transparent; }
 .wtab .title { overflow: hidden; text-overflow: ellipsis; }
 .wtab-item:hover .close, .leaf-head:focus-within .close { visibility: visible; }
@@ -201,6 +205,28 @@ input, textarea, .prose, .doc, [contenteditable] { user-select: text; -webkit-us
 .widget-body .cal-grid button:hover { background: var(--surface-2); }
 .widget-body .cal-grid button.today { background: var(--accent); color: var(--accent-ink); }
 .widget-body .cal-grid button.busy::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: currentColor; opacity: 0.6; }
+.simple-tasks { padding: 6px 8px; }
+.simple-tasks .task { margin: 0; padding: 4px 8px; }
+.simple-tasks .task .when { flex: none; color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.simple-tasks .task .when.overdue { color: var(--ink); font-weight: 600; }
+.this-week { display: grid; gap: 8px; }
+.this-week .wday { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; }
+.this-week .wday-head { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; padding: 0; cursor: pointer; color: var(--ink-3); font-size: 11px; }
+.this-week .wday-head .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.this-week .wday-head:hover .num { background: var(--surface-2); }
+.this-week .wday.today .wday-head .num { background: var(--ink); color: var(--bg); }
+.this-week .witems { list-style: none; margin: 0; padding: 3px 0 0; display: grid; gap: 4px; min-width: 0; }
+.this-week .witem { display: flex; gap: 6px; align-items: baseline; min-width: 0; font-size: 12px; line-height: 1.3; }
+.this-week .witem.wevent { padding: 3px 6px; border-radius: 3px; background: var(--surface-2); color: var(--ink); }
+.this-week .witem.wtask > button { display: flex; gap: 6px; align-items: baseline; width: 100%; min-width: 0; border: 0; border-radius: 3px; background: none; padding: 3px 6px; font: inherit; text-align: left; color: var(--ink-2); cursor: pointer; }
+.this-week .witem.wtask > button:hover { background: var(--surface-2); color: var(--ink); }
+.this-week .witem .time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.this-week .witem .time:empty { display: none; }
+.this-week .witem .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.this-week[data-size="full"] { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.this-week[data-size="full"] .wday { grid-template-columns: minmax(0, 1fr); gap: 4px; min-height: 120px; align-content: start; }
+.this-week[data-size="full"] :is(.witem, .witem.wtask > button) { flex-direction: column; gap: 0; }
+.this-week[data-size="full"] .witem .title { white-space: normal; }
 .widget-body .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 6px; }
 .widget-body .counts .count { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 8px; text-align: left; cursor: pointer; font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px; }
 .widget-body .counts .count b { font-size: 20px; font-weight: 600; color: var(--ink); }

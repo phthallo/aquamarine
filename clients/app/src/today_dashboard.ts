@@ -24,7 +24,8 @@ export const TODAY_CARDS = [
 ] as const;
 
 // Pane widgets that follow the open note have nothing to show here.
-export const EXCLUDED_WIDGETS = new Set(["toc", "links", "screen"]);
+// "agenda" shares its name with Today's own This week card.
+export const EXCLUDED_WIDGETS = new Set(["toc", "links", "screen", "agenda"]);
 
 export function defaultDashboard(): Dashboard {
   return {

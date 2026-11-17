@@ -15,6 +15,8 @@ export interface Widget {
   route?: string;
   view?: string;
   filter?: unknown;
+  // The task list widget shows its filters and views.
+  detailed?: boolean;
 }
 
 export interface Tab {

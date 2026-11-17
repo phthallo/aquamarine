@@ -1,15 +1,18 @@
-import { createSignal, createEffect, createMemo, For, Show, type Component } from "solid-js";
-import { render as mount } from "solid-js/web";
+import { createSignal, createEffect, createMemo, For, Show, on, onCleanup, type Component } from "solid-js";
+import { Portal, render as mount } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
-import type { Page, Task } from "../types";
+import type { CalendarEvent, Page, Task } from "../types";
+import { addDays } from "../calendar";
 import type { Widget } from "../layout";
 import { attempt } from "../notify";
 import { draggable } from "../dnd";
-import { fmtRelative, isoDate } from "../format";
+import { fmtFullDate, fmtRelative, fmtTime, fmtWeekday, isoDate } from "../format";
 import { render, outline } from "../markdown";
-import { TaskRow } from "./tasks";
+import { TaskRow, byDue } from "./tasks";
+import { filterTasks } from "../views/task_filters";
+import { List as ListIcon, SlidersHorizontal } from "lucide-solid";
 import { projectEditor, projectTasks } from "./projects";
 import { TaskViews } from "./views";
 import { tagRoute } from "./tag";
@@ -36,6 +39,8 @@ export interface WidgetProps {
   tools: WidgetTools;
   // The size class of the pane the widget sits in.
   size: () => TileSize;
+  // The pane's header, for the widget's own controls.
+  head: () => HTMLElement | undefined;
 }
 
 export interface WidgetDef {
@@ -56,6 +61,7 @@ export const WIDGETS: WidgetDef[] = [
   { kind: "links", name: "Links", icon: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", component: LinksWidget },
   { kind: "tags", name: "Tags", icon: "M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42zM7.5 7.5h.01", component: TagsWidget },
   { kind: "calendar", name: "Calendar", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", component: CalendarWidget },
+  { kind: "agenda", name: "This week", icon: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01", component: WeekWidget },
   { kind: "tasks", name: "Task list", icon: "M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8", component: TasksWidget },
   { kind: "note", name: "Note", icon: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8", needs: "page", component: NoteWidget },
   { kind: "task", name: "Task", icon: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM9 12l2 2 4-4", needs: "task", component: TaskWidget },
@@ -246,9 +252,139 @@ function CalendarWidget(props: WidgetProps) {
   );
 }
 
+// Today and the six days after it: each day's events, then its open tasks.
+// Tasks come from the store so edits show at once; events are fetched.
+function WeekWidget(props: WidgetProps) {
+  const store = useStore(props.store);
+  const today = () => store().today?.date || isoDate(new Date());
+  const dates = () => Array.from({ length: 7 }, (_, i) => addDays(today(), i));
+  const [events, setEvents] = createSignal(new Map<string, CalendarEvent[]>());
+  const syncedAt = createMemo(() => store().syncedAt?.getTime());
+  let generation = 0;
+  createEffect(on([today, syncedAt], async () => {
+    const mine = ++generation;
+    const days = dates();
+    try {
+      const calendar = await props.store.calendar(days[0], days[6]);
+      if (mine === generation) setEvents(new Map(calendar.days.map((d) => [d.date, d.events])));
+    } catch {
+      // Events stay as last fetched; the status bar reports the sync error.
+    }
+  }));
+  onCleanup(() => { generation++; });
+  const tasks = createMemo(() => {
+    const byDay = new Map<string, Task[]>();
+    for (const t of store().tasks.values() as Iterable<Task>) {
+      if (t.status === "done" || t.parent_id) continue;
+      const d = taskDay(t, store().pref("timezone"));
+      if (d) byDay.set(d, [...(byDay.get(d) || []), t]);
+    }
+    return byDay;
+  });
+  const label = (ymd: string) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return { dow: fmtWeekday(new Date(y, m - 1, d)), date: d };
+  };
+  const taskTime = (t: Task) => (t.scheduled_at && t.scheduled_at.length > 10 ? fmtTime(t.scheduled_at, store().timeFormat) : "");
+  return (
+    <div class="widget-body this-week" data-size={props.size()}>
+      <For each={dates()}>{(ymd) => (
+        <section class="wday" classList={{ today: ymd === today() }}>
+          <button
+            type="button"
+            class="wday-head"
+            aria-label={fmtFullDate(new Date(`${ymd}T00:00`))}
+            onClick={() => props.nav.open("tasks/list", { filter: { from: ymd, to: ymd } })}
+            {...draggable({ type: "route", route: "tasks/list", filter: { from: ymd, to: ymd } }, ymd)}
+          >
+            <span class="dow">{label(ymd).dow}</span>
+            <span class="num">{label(ymd).date}</span>
+          </button>
+          <ul class="witems">
+            <For each={events().get(ymd) || []}>{(e) => (
+              <li class="witem wevent">
+                <span class="time">{e.all_day ? "All day" : fmtTime(e.starts_at, store().timeFormat)}</span>
+                <span class="title">{e.title || "Untitled"}</span>
+              </li>
+            )}</For>
+            <For each={tasks().get(ymd) || []}>{(t) => (
+              <li class="witem wtask">
+                <button type="button" onClick={() => props.nav.task(t.id)} {...draggable({ type: "task", task_id: t.id }, t.title)}>
+                  <span class="time">{taskTime(t)}</span>
+                  <span class="title">{t.title}</span>
+                </button>
+              </li>
+            )}</For>
+          </ul>
+        </section>
+      )}</For>
+    </div>
+  );
+}
+
+// The simple view: open top-level tasks by day, each a check button, its
+// title and its date. The detailed view is the full task views with filters.
 function TasksWidget(props: WidgetProps) {
+  const [detailed, setDetailed] = createSignal(!!props.config.detailed);
+  const toggle = () => {
+    const next = !detailed();
+    setDetailed(next);
+    if (next) props.config.detailed = true; else delete props.config.detailed;
+    props.tools.save();
+  };
   return (
     <div class="widget-body tasks">
+      <Show when={props.head()}>{(el) => (
+        <Portal mount={el()}>
+          <button type="button" class="icon-btn" title={detailed() ? "Simple view" : "Detailed view"} aria-label={detailed() ? "Simple view" : "Detailed view"} onClick={toggle}>
+            {detailed() ? <ListIcon size={14} /> : <SlidersHorizontal size={14} />}
+          </button>
+        </Portal>
+      )}</Show>
+      <Show when={detailed()} fallback={<SimpleTasks store={props.store} nav={props.nav} filter={props.config.filter} />}>
+        <DetailedTasks {...props} />
+      </Show>
+    </div>
+  );
+}
+
+function SimpleTasks(props: { store: Store; nav: Nav; filter?: unknown }) {
+  const store = useStore(props.store);
+  const today = () => store().today?.date || isoDate(new Date());
+  const rows = createMemo(() => {
+    const tz = store().pref("timezone");
+    const open = (store().tasks.values() as unknown as Task[]);
+    return filterTasks([...open].filter((t) => t.status !== "done" && !t.parent_id), props.filter, tz)
+      .map((t) => ({ task: t, day: taskDay(t, tz) }))
+      .sort((a, b) => (a.day || "9999").localeCompare(b.day || "9999") || byDue(a.task, b.task));
+  });
+  const label = (ymd: string | null) => {
+    if (!ymd) return "";
+    const [y, m, d] = ymd.split("-").map(Number);
+    const date = new Date(y, m - 1, d);
+    const sameMonth = ymd.slice(0, 7) === today().slice(0, 7);
+    return `${fmtWeekday(date)} ${d}${sameMonth ? "" : ` ${date.toLocaleDateString(undefined, { month: "short" })}`}`;
+  };
+  const toggle = (e: MouseEvent, t: Task) => {
+    e.stopPropagation();
+    attempt(() => props.store.completeTask(t.id));
+  };
+  return (
+    <div class="simple-tasks">
+      <For each={rows()} fallback={<Empty text="No open tasks" />}>{(r) => (
+        <div class="task" tabIndex={-1} data-task-id={r.task.id} onClick={() => props.nav.task(r.task.id)} {...draggable({ type: "task", task_id: r.task.id }, r.task.title)}>
+          <button class="check-btn" aria-label="Done" onClick={(e) => toggle(e, r.task)} />
+          <div class="body"><button type="button" class="title open-task">{r.task.title}</button></div>
+          <span class="when" classList={{ overdue: !!r.day && r.day < today() }}>{label(r.day)}</span>
+        </div>
+      )}</For>
+    </div>
+  );
+}
+
+function DetailedTasks(props: WidgetProps) {
+  return (
+    <>
       <div class="compact-views">
         <TaskViews
           store={props.store}
@@ -261,7 +397,7 @@ function TasksWidget(props: WidgetProps) {
           onView={(view: ViewId) => { props.config.view = view; props.tools.save(); }}
         />
       </div>
-    </div>
+    </>
   );
 }
 

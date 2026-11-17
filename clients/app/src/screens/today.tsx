@@ -124,6 +124,7 @@ function DashboardCard(props: CardProps & {
     return (props.card.wide ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2) ? "before" : "after";
   };
   const [size, setSize] = createSignal<TileSize>("full");
+  const [head, setHead] = createSignal<HTMLElement>();
   onMount(() => {
     onCleanup(observeTile(el, setSize));
     onCleanup(dropTarget(el, {
@@ -138,7 +139,8 @@ function DashboardCard(props: CardProps & {
     store: props.store, nav: props.nav, config: props.card,
     view: () => ({ route: "today", pageId: null }),
     tools: { save: props.onSave },
-    size
+    size,
+    head
   });
 
   return (
@@ -148,6 +150,7 @@ function DashboardCard(props: CardProps & {
           <button class="icon-btn handle" aria-label="Drag to move" {...draggable(() => ({ type: "card", index: props.index }), () => cardName(store(), props.card))}><GripVertical size={14} /></button>
         </Show>
         <h2>{cardName(store(), props.card)}</h2>
+        <div class="leaf-tools" ref={setHead} />
         <Show when={props.editing}>
           <div class="card-tools">
             <button class="icon-btn" aria-label="Move earlier" disabled={props.index === 0} onClick={() => props.onMove(props.index, props.index - 1)}><ArrowLeft size={14} /></button>
