@@ -71,33 +71,24 @@ describe("workspace", () => {
     expect(ws.el.querySelector('[data-kind="recent"] .recent span').textContent).toBe("Packing");
   });
 
-  it("shows widgets as cards inside the main panel and switches back to the same panes", async () => {
+  it("keeps the same tiled panes with widgets inside the main panel", async () => {
     const saved = { root: { type: "split", dir: "row", children: [leaf({ kind: "tags" }, { kind: "counts" }), { type: "main" }, leaf({ kind: "links" })], sizes: [0.3, 0.4, 0.3] } };
     const { server, store, ws } = await setup(saved);
     ws.setRoute("today");
     const before = JSON.parse(JSON.stringify(store.preferences.layout));
     const place = async (value) => { await store.updatePreferences({ widget_placement: value }); ws.update(); };
-    const cards = () => [...ws.el.querySelectorAll(".main-leaf .wcard .title")].map((t) => t.textContent);
 
     await place("inside");
-    expect(ws.el.querySelectorAll(".leaf")).toHaveLength(1);
-    expect(ws.el.querySelector(".main-leaf .main")).not.toBeNull();
-    expect(cards()).toEqual(["Tags", "Counts", "Links"]);
-    expect(ws.el.querySelector('.wcard[data-kind="counts"] .counts')).not.toBeNull();
+    expect(ws.el.classList.contains("inside")).toBe(true);
+    expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
+    expect(ws.el.querySelectorAll(".divider")).toHaveLength(2);
 
     await place("panes");
+    expect(ws.el.classList.contains("inside")).toBe(false);
     expect(kinds(ws)).toEqual(["tags+counts", "main", "links"]);
-    expect(ws.el.querySelectorAll(".wcard")).toHaveLength(0);
     await wait(450);
     expect(store.preferences.layout).toEqual(before);
     expect(server.state.requests.some((r) => r.method === "PATCH" && r.body.preferences.layout)).toBe(false);
-
-    // Shift+Down moves a card past the next one, into that card's pane.
-    await place("inside");
-    ws.el.querySelector('.wcard[data-kind="counts"] .handle').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
-    expect(cards()).toEqual(["Tags", "Links", "Counts"]);
-    expect(kinds(ws)).toEqual(["tags", "main", "links+counts"]);
-    expect(document.activeElement.getAttribute("aria-label")).toBe("Move Counts");
   });
 
   it("keeps a divider drag when an earlier save lands mid-drag", async () => {

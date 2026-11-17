@@ -11,10 +11,6 @@ export const TILE_WIDTHS = { compact: 420, medium: 640 } as const;
 export const SHORT_HEIGHT = 420;
 // Room for a column beside the content, such as a note's outline.
 export const WIDE_WIDTH = 1100;
-// Widgets shown inside the main panel sit in a column of this width; below
-// room for it plus a full-size content tile, they go under the content.
-export const CARD_COLUMN = 280;
-export const CARDS_BESIDE_WIDTH = CARD_COLUMN + TILE_WIDTHS.medium;
 
 const ORDER: TileSize[] = ["compact", "medium", "full"];
 const EVENT = "tilechange";
