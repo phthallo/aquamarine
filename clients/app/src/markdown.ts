@@ -120,11 +120,38 @@ marked.use({
   }
 });
 
+// What happens to an image from another server: "link" shows a link to it, so
+// opening a note does not tell that server who read it and when; "drop"
+// removes it (model output, where the address itself can carry note text);
+// "keep" loads it (published pages, which are public anyway).
+export type RemoteImages = "link" | "drop" | "keep";
+
+function isRemote(src: string) {
+  return !/^(data:|blob:|\/(?!\/)|\.\.?\/)/i.test(src.trim());
+}
+
 // Safe HTML for a page body. `exists(title)` says whether a wikilink target
 // is a page in this workspace, so missing ones can be styled.
-export function render(source: string, { exists = () => true }: { exists?: (title: string) => boolean } = {}) {
-  const html = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, { ADD_ATTR: ["data-wiki", "data-callout", "data-ref"] });
-  return html.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
+export function render(source: string, { exists = () => true, remoteImages = "link" }: { exists?: (title: string) => boolean; remoteImages?: RemoteImages } = {}) {
+  // <style> would restyle the whole app and <form> could post anywhere.
+  const fragment = DOMPurify.sanitize(marked.parse(toCommonMark(source)) as string, {
+    ADD_ATTR: ["data-wiki", "data-callout", "data-ref"], FORBID_TAGS: ["style", "form"], RETURN_DOM_FRAGMENT: true
+  });
+  if (remoteImages !== "keep") {
+    for (const img of fragment.querySelectorAll("img")) {
+      const src = img.getAttribute("src") || "";
+      if (!isRemote(src)) continue;
+      if (remoteImages === "drop" || !/^https?:/i.test(src)) { img.remove(); continue; }
+      const link = document.createElement("a");
+      link.href = src;
+      link.className = "remote-image";
+      link.textContent = `Image: ${img.getAttribute("alt") || src}`;
+      img.replaceWith(link);
+    }
+  }
+  const holder = document.createElement("div");
+  holder.append(fragment);
+  return holder.innerHTML.replace(/<a href="#" class="wikilink" data-wiki="([^"]*)"/g, (m, title: string) =>
     exists(unescapeAttr(title)) ? m : `<a href="#" class="wikilink missing" data-wiki="${title}"`);
 }
 
