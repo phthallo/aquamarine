@@ -82,11 +82,12 @@ export function localFs(): LocalFs | null {
     },
     pickFolder: async (title = "Choose the workspace folder") => {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      return open({ directory: true, multiple: false, title });
+      // The pick grants the app this folder and everything in it; nothing else on disk.
+      return open({ directory: true, multiple: false, recursive: true, title });
     },
     openFolder: async (path) => {
-      const { openPath } = await import("@tauri-apps/plugin-opener");
-      await openPath(path);
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_workspace_folder", { path });
     },
     homeDir: async () => (await import("@tauri-apps/api/path")).homeDir()
   };

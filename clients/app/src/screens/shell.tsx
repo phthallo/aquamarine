@@ -20,7 +20,7 @@ import { SETTINGS_TABS, confirmSignOut } from "./settings";
 import { checkServerVersion, copyDiagnostics, updateAvailable, versionsTitle } from "./settings/about";
 import { Bug } from "lucide-solid";
 import { confirmLeave } from "./confirm";
-import { reloadApp } from "../platform";
+import { inTauri, openExternal, reloadApp } from "../platform";
 import { screenFor } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { projectEditor } from "./projects";
@@ -283,7 +283,20 @@ export function Shell(props: { store: Store }) {
     if (opener.open({ path: link.getAttribute("href")!.slice(2) }, () => {})) e.preventDefault();
   }
 
+  // The desktop webview refuses to leave the app, so a link elsewhere (in a
+  // note, a model's reply or a published page's preview) opens in the
+  // system browser. Runs last, after handlers that take a click themselves.
+  function externalClick(e: MouseEvent) {
+    const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!link || e.defaultPrevented || !inTauri()) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin === location.origin || !/^(https?|mailto):$/.test(url.protocol)) return;
+    e.preventDefault();
+    void attempt(() => openExternal(url.href));
+  }
+
   const onHashChange = () => navigate();
+  document.addEventListener("click", externalClick);
   window.addEventListener("mousedown", pressStart, true);
   window.addEventListener("click", clickStart, true);
   window.addEventListener("click", clickEnd);
@@ -307,6 +320,7 @@ export function Shell(props: { store: Store }) {
     window.removeEventListener("click", clickStart, true);
     window.removeEventListener("click", clickEnd);
     document.removeEventListener("click", linkClick, true);
+    document.removeEventListener("click", externalClick);
     window.removeEventListener("hashchange", onHashChange);
     document.removeEventListener("keydown", keydown);
     document.removeEventListener("click", tagClick, true);
