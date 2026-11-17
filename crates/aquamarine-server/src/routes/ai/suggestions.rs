@@ -100,6 +100,8 @@ struct Found {
     confidence: f64,
     /// The candidate this is, with its probability.
     same_as: Option<(String, f64)>,
+    /// How likely this is the writer's own plan, when the model said.
+    owner: Option<f64>,
 }
 
 impl Found {
@@ -115,6 +117,9 @@ impl Found {
         });
         if let Some((id, p)) = &self.same_as {
             out["same_as"] = json!({ "id": id, "p": p });
+        }
+        if let Some(owner) = self.owner {
+            out["owner"] = json!(owner);
         }
         if let Some(group) = group {
             out["group"] = json!(group);
@@ -162,18 +167,25 @@ fn label(kind: &str, fields: &Map<String, Value>, blanks: &[String]) -> String {
 
 type Key = [u8; 32];
 
+/// One paragraph's suggestions, and what the model read its note as.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Read {
+    found: Vec<Found>,
+    note_kind: Option<String>,
+}
+
 /// Suggestions by paragraph with when each was last used, in memory and
 /// bounded. A restart empties it.
 #[derive(Default)]
 pub struct Cache {
-    entries: Mutex<HashMap<Key, (Vec<Found>, u64)>>,
+    entries: Mutex<HashMap<Key, (Read, u64)>>,
     tick: AtomicU64,
 }
 
 impl Cache {
     const LIMIT: usize = 4_096;
 
-    fn get(&self, key: &[u8; 32]) -> Option<Vec<Found>> {
+    fn get(&self, key: &[u8; 32]) -> Option<Read> {
         let tick = self.tick.fetch_add(1, Ordering::Relaxed);
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let (found, used) = entries.get_mut(key)?;
@@ -181,7 +193,7 @@ impl Cache {
         Some(found.clone())
     }
 
-    fn put(&self, key: [u8; 32], found: Vec<Found>) {
+    fn put(&self, key: [u8; 32], found: Read) {
         let tick = self.tick.fetch_add(1, Ordering::Relaxed);
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if entries.len() >= Self::LIMIT && !entries.contains_key(&key) {
@@ -346,6 +358,86 @@ fn anchor_date(params: &Params) -> Result<Option<NaiveDate>, ApiError> {
     }
 }
 
+const MAX_NOTE_TITLE: usize = 200;
+const MAX_TAGS: usize = 20;
+/// The longest tag, app-guessed note kind and model-given note kind.
+const MAX_LABEL: usize = 60;
+
+/// `note`: the note's title, tags and the kind the app guessed, as the
+/// one line the extract prompt reads, or `None` when it says nothing.
+fn about_note(params: &Params) -> Result<Option<String>, ApiError> {
+    let Some(Value::Object(note)) = params.get("note") else {
+        return Ok(None);
+    };
+    let title = note
+        .get("title")
+        .filter(|t| !t.is_null())
+        .map(params::to_s)
+        .unwrap_or_default();
+    if title.chars().count() > MAX_NOTE_TITLE {
+        return Err(params::invalid(&[format!(
+            "Note title is too long (maximum is {MAX_NOTE_TITLE} characters)"
+        )]));
+    }
+    let mut tags = Vec::new();
+    if let Some(Value::Array(sent)) = note.get("tags") {
+        if sent.len() > MAX_TAGS {
+            return Err(params::invalid(&[format!(
+                "Note tags are too many (maximum is {MAX_TAGS})"
+            )]));
+        }
+        for tag in sent.iter().filter_map(Value::as_str) {
+            if tag.chars().count() > MAX_LABEL {
+                return Err(params::invalid(&[format!(
+                    "Note tag is too long (maximum is {MAX_LABEL} characters)"
+                )]));
+            }
+            let tag = params::strip(params::strip(tag).trim_start_matches('#'));
+            if !tag.is_empty() {
+                tags.push(Value::from(tag).to_string());
+            }
+        }
+    }
+    let kind = note
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(params::strip)
+        .filter(|k| {
+            !k.is_empty() && k.chars().count() <= MAX_LABEL && !k.chars().any(char::is_control)
+        });
+    let title = params::strip(&title);
+    let mut parts = Vec::new();
+    if !title.is_empty() {
+        parts.push(format!("titled {}", Value::from(title)));
+    }
+    if !tags.is_empty() {
+        parts.push(format!("tagged {}", tags.join(", ")));
+    }
+    let mut line = parts.join(", ");
+    if let Some(kind) = kind {
+        if !line.is_empty() {
+            line.push_str("; ");
+        }
+        line.push_str(&format!("the app reads it as {kind}"));
+    }
+    Ok((!line.is_empty()).then(|| format!("About this note: {line}.")))
+}
+
+/// The model's label for the note: trimmed, at most `MAX_LABEL`
+/// characters, and `None` for an ordinary note.
+fn note_kind(answer: &Value) -> Option<String> {
+    let kind: String = answer
+        .get("note_kind")
+        .and_then(Value::as_str)
+        .map(params::strip)?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_LABEL)
+        .collect();
+    let kind = params::strip(&kind);
+    (!kind.is_empty()).then(|| kind.to_string())
+}
+
 /// `POST /ai/suggestions`.
 async fn create(
     ctx: Ctx<SuggestionsController>,
@@ -355,6 +447,7 @@ async fn create(
     require_ai_enabled(&ctx.user)?;
     let paragraphs = paragraphs(&params)?;
     let anchor = anchor_date(&params)?;
+    let about = about_note(&params)?;
     let candidates = references::candidates(&params, &CANDIDATE_KINDS)?;
     let known = known(&params);
     let mut conn = state.pool.acquire().await?;
@@ -400,13 +493,14 @@ async fn create(
         order,
     };
     let request = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         order.unwrap_or_default(),
         decision
             .as_ref()
             .map(Decision::cache_tag)
             .unwrap_or_default(),
-        Value::Array(candidates.iter().map(Candidate::json).collect())
+        Value::Array(candidates.iter().map(Candidate::json).collect()),
+        about.as_deref().unwrap_or_default()
     );
     let keys: Vec<[u8; 32]> = paragraphs
         .iter()
@@ -421,12 +515,12 @@ async fn create(
             )
         })
         .collect();
-    let mut found: Vec<Option<Vec<Found>>> = paragraphs
+    let mut found: Vec<Option<Read>> = paragraphs
         .iter()
         .zip(&keys)
         .map(|(p, key)| {
             if params::blank(&p.text) {
-                Some(Vec::new())
+                Some(Read::default())
             } else {
                 state.suggestions.get(key)
             }
@@ -459,6 +553,7 @@ async fn create(
                 decision.as_ref(),
                 &asked,
                 &candidates,
+                about.as_deref(),
                 days,
                 zone,
             )
@@ -472,6 +567,12 @@ async fn create(
             found[i] = Some(each);
         }
     }
+    // A request answered partly or wholly from memory keeps the label its
+    // paragraphs were read with.
+    let note_kind = found
+        .iter()
+        .flatten()
+        .find_map(|each| each.note_kind.clone());
 
     let only = paragraphs.len() == 1;
     let kept: Vec<(&str, Found)> = paragraphs
@@ -480,6 +581,7 @@ async fn create(
         .flat_map(|(p, each)| {
             let covering = known_for(&known, &p.id, only);
             each.unwrap_or_default()
+                .found
                 .into_iter()
                 .filter(|f| !covering.iter().any(|k| k.covers(f)))
                 .map(|f| (p.id.as_str(), f))
@@ -495,6 +597,7 @@ async fn create(
         .collect();
     Ok(Json(json!({
         "suggestions": suggestions,
+        "note_kind": note_kind,
         "trace": trace.as_ref().map(Trace::json),
     })))
 }
@@ -510,22 +613,34 @@ for or clearly mentions a new record of that kind:
 A paragraph may start with \"(under: ...)\": the headings and lines it sits under. \
 Score the paragraph itself, read in that context, so \"pay rent\" under \"next week i \
 need to:\" is a task. Shorthand counts: \"greg -> send slides\", \"TODO call bank\" and \
-\"[ ] book flights\" are tasks, \"mtg w/ greg tmrw\" an event. Something already done \
-(\"called mum\") is no task or event.
+\"[ ] book flights\" are tasks, \"mtg w/ greg tmrw 3pm\" an event. Notes are written fast, \
+with typos, shorthand, missing capitals and punctuation and any word order \
+(\"landlord - call him fridy\" is a task): score what the writer means. Something \
+already done (\"called mum\"), a question or a maybe is no task or event. Only the \
+writer's own plans are tasks or events: a character's plan in a story, a step in an \
+example, recipe or how-to, or the sender's own plans in a pasted email are not.
 Most paragraphs mention none, so most probabilities are low.";
 
 const EXTRACT_SYSTEM: &str = "You read paragraphs from a person's own notes and propose \
 new records: task, event, note, person or link.
 
 Rules:
+- Notes are written fast and informally: typos (\"fridy\", \"tomorow\", \"alcie\"), \
+shorthand, fragments, missing capitals and punctuation, and any word order \
+(\"landlord - call him fri\", \"friday: landlord call\", \"need 2 pay rent\"). Read what \
+the writer means. Titles and names are spelled correctly; quote and date_words keep \
+the writer's spelling.
 - quote is the exact words from the paragraph the record comes from, copied character \
 for character.
 - Fill a field only with what the paragraph says. If it does not say it, leave the \
 field as an empty string and put its name in blanks. Never guess a date, time, name \
 or address.
 - Dates: due_on is YYYY-MM-DD. scheduled_at, starts_at and ends_at are local times as \
-YYYY-MM-DDTHH:MM. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
+YYYY-MM-DDTHH:MM; an event with no clock time is all day, and its starts_at is \
+YYYY-MM-DD. Resolve words like \"tomorrow\" or \"Friday\" from the date given. \
 date_words is the exact words that state the date or time, or an empty string.
+- Month-day dates like \"december 4th\", \"dec 4\" or \"4th of dec\" are the next \
+such day. \"by <date>\" is a deadline: the task is due that date.
 - Notes use shorthand for dates and times: tmrw, tmr or tom (tomorrow), tdy (today), \
 mon, tue, weds, thu, thurs, fri, sat, sun, next wk, eod (end of today), eow (Friday this \
 week), eom (last day of the month), \"in 2 days\", \"in 3 wks\", \"fri am\", noon, \
@@ -540,22 +655,52 @@ names applies to it, and date_words are then those words from the context. When 
 context says \"next week\", a weekday in the paragraph is that day of next week.
 - Notes use shorthand words: w/ (with), re or re: (about), b4 (before), asap, mtg \
 (meeting), appt (appointment), fu or f/u (follow up). Write titles out in full words.
+- Dictated notes have no punctuation, spell numbers out (\"three thirty\" is 15:30 or \
+3:30 by context, \"the fourth\" is the 4th), use words that sound alike (\"for pm\" is \
+4pm, \"to\" for 2) and correct themselves (\"tuesday no wait wednesday\", \"at 3 \
+actually 4\"): use the correction, and date_words are only the corrected words.
 - A paragraph about several things gets one proposal for each, each quoting its own \
-words: \"meeting next week, cooking wings with Greg on Saturday\" is two events and a \
-person.
+words: \"meeting at 10 next tue, cooking wings with Greg on Saturday at 6\" is two \
+events and a person.
+- Tasks and events are only the writer's own plans. A character's plan in a story or \
+book, a step in an example, test case, how-to or recipe, code, lyrics, quotes, the \
+sender's own plans in a pasted email or message, and template or checklist items meant \
+for reuse are not: \"Nick must decide whether to tell Tom on Friday\", \"Given the user \
+clicks submit on Monday\" and \"stir for 5 minutes\" are no task or event. Lines in the \
+writer's own voice, such as \"- finish essay draft by fri\", and action items the \
+writer notes for others, such as \"greg -> send slides\", still are. A request to the \
+writer in a pasted email (\"please send me the guest list by thursday\") is a task with \
+owner about 0.6. An itinerary or schedule with concrete upcoming dates is the writer's \
+own events.
+- Task or event: an event has a clock time (\"at 3\", \"2:30\", \"noon\") or is an \
+appointment or occasion (dentist, doctor, appt, class, flight, exam, party, dinner \
+reservation). Meeting, seeing or catching up with someone on a day with no clock time \
+is a task due that day. Calling, paying, sending, booking or finishing something is a \
+task, due on a day if one is given. A to-do with no day is still a task, with due_on \
+blank.
 - A line starting with TODO, todo or [ ] is a task. \"greg -> send slides\", \
 \"greg → send slides\" and \"greg to send deck by fri\" are tasks for that person, titled \
 as what they do (\"Greg sends slides\"), and the name is also a person.
 - Under a line like \"Attendees:\" or \"Present:\", each name is a person. Under a \
 heading or line like \"Action items:\", \"AIs:\" or \"Next steps:\", each line is a task.
-- Something already done or past (\"met with greg yesterday\", \"called mum\") is no \
-task or event; at most the people in it.
+- Something already done or past (\"met with greg yesterday\", \"called mum\"), a \
+question (\"should i call the bank?\") or a maybe (\"maybe someday learn piano\", \"if \
+it rains friday\") is no task or event; at most the people in it.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
 ends_at. A note uses title. A person uses title and name. A link uses title and url.
 - title is a short name for the record in your own words, at most 60 characters, \
 not the whole sentence. A person's title is their name.
 - Fields a kind does not use are empty strings.
 - confidence is how sure you are the writer wants this record, from 0 to 1.
+- owner is the probability, from 0 to 1, that the record is an action or plan of the \
+writer themself rather than something the note describes: a character's plan, a step \
+in an example, test case, recipe or how-to, the sender's own plan in a pasted email, \
+or an answer in an interview.
+- note_kind is a short label, at most 60 characters, for what the note is, such as \
+\"D&D session notes\", \"fiction draft\", \"packing list template\", \"pasted email\" or \
+\"meeting notes\", or an empty string for an ordinary personal note or to-do list. A \
+line \"About this note:\" gives the note's title, tags and what the app reads it as; \
+use it to judge what the note is and whose plans its lines are, but never quote it.
 - same_as is the id of the existing record the proposal is about, from the list of \
 existing records, or \"new\". same_as_p is the probability, from 0 to 1, that it is \
 that record. A link can be about an existing note.
@@ -619,10 +764,12 @@ fn extract_schema(candidates: &[Candidate]) -> Value {
         json!({ "type": "string", "enum": same_as }),
     );
     properties.insert("same_as_p".into(), json!({ "type": "number" }));
+    properties.insert("owner".into(), json!({ "type": "number" }));
     let required: Vec<&String> = properties.keys().collect();
     json!({
         "type": "object",
         "properties": {
+            "note_kind": { "type": "string" },
             "suggestions": {
                 "type": "array",
                 "items": {
@@ -633,7 +780,7 @@ fn extract_schema(candidates: &[Candidate]) -> Value {
                 },
             },
         },
-        "required": ["suggestions"],
+        "required": ["note_kind", "suggestions"],
         "additionalProperties": false,
     })
 }
@@ -679,15 +826,17 @@ fn decision_or<T>(
 }
 
 /// Both stages for the paragraphs not in the cache: each one's validated
-/// suggestions, in order, or the message the user sees.
+/// suggestions, in order, and the model's label for the note, or the
+/// message the user sees.
 fn suggest(
     provider: &Provider,
     decision: Option<&Decision>,
     paragraphs: &[Paragraph],
     candidates: &[Candidate],
+    about: Option<&str>,
     days: Days,
     zone: Tz,
-) -> Result<(Vec<Vec<Found>>, Trace), String> {
+) -> Result<(Vec<Read>, Trace), String> {
     // The classifiers read a paragraph with the lines it sits under.
     let texts: Vec<String> = paragraphs
         .iter()
@@ -729,7 +878,7 @@ fn suggest(
     trace.flagged = flagged.len();
     let mut out = vec![Vec::new(); texts.len()];
     if flagged.is_empty() {
-        return Ok((out, trace));
+        return Ok((vec![Read::default(); texts.len()], trace));
     }
     let mut prompt = format!(
         "Today is {} in the time zone {}.\n",
@@ -744,6 +893,10 @@ fn suggest(
     }
     if let Some(order) = days.order {
         prompt.push_str(&format!("The user writes numeric dates as {order}.\n"));
+    }
+    if let Some(about) = about {
+        prompt.push_str(about);
+        prompt.push('\n');
     }
     prompt.push('\n');
     if candidates.is_empty() {
@@ -839,7 +992,15 @@ fn suggest(
         out[i].push(found);
         trace.kept += 1;
     }
-    Ok((out, trace))
+    let note_kind = note_kind(&extracted);
+    let read = out
+        .into_iter()
+        .map(|found| Read {
+            found,
+            note_kind: note_kind.clone(),
+        })
+        .collect();
+    Ok((read, trace))
 }
 
 fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
@@ -1131,6 +1292,10 @@ fn validate(raw: &Value, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> 
         blanks,
         confidence,
         same_as: None,
+        owner: raw
+            .get("owner")
+            .and_then(Value::as_f64)
+            .map(|o| o.clamp(0.0, 1.0)),
     })
 }
 
@@ -1151,8 +1316,12 @@ enum Stated {
 fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) -> Stated {
     let words = params::strip(words);
     let lower = words.to_lowercase();
-    let own = paragraph.text.to_lowercase().contains(&lower);
-    if words.is_empty() || !(own || paragraph.context.to_lowercase().contains(&lower)) {
+    // The model may write the words as meant ("friday") where the note has
+    // a typo ("fridy").
+    let within =
+        |text: &str| text.to_lowercase().contains(&lower) || locate_words(text, words).is_some();
+    let own = within(&paragraph.text);
+    if words.is_empty() || !(own || within(&paragraph.context)) {
         return Stated::None;
     }
     let lower = longhand(&lower);
@@ -1172,8 +1341,10 @@ fn date_stated(words: &str, paragraph: &Paragraph, anchor: NaiveDate, zone: Tz) 
     let month = lower
         .split(|c: char| !c.is_ascii_alphabetic())
         .any(|w| w.len() >= 3 && MONTHS.iter().any(|m| w.starts_with(m)));
-    let clock = words_of(&lower).any(|w| matches!(w, "noon" | "midday" | "midnight"));
-    if month || clock || lower.chars().any(|c| c.is_ascii_digit()) {
+    let clock = words_of(&lower).any(|w| matches!(w, "noon" | "midday" | "midnight" | "am" | "pm"));
+    // Dictated notes spell numbers out: "three thirty", "the fourth".
+    let spelled = words_of(&lower).any(number_word);
+    if month || clock || spelled || lower.chars().any(|c| c.is_ascii_digit()) {
         Stated::Unparsed
     } else {
         Stated::None
@@ -1189,6 +1360,43 @@ const WEEKDAYS: [&str; 7] = [
     "saturday",
     "sunday",
 ];
+
+fn number_word(word: &str) -> bool {
+    matches!(
+        word,
+        "one"
+            | "two"
+            | "three"
+            | "four"
+            | "five"
+            | "six"
+            | "seven"
+            | "eight"
+            | "nine"
+            | "ten"
+            | "eleven"
+            | "twelve"
+            | "twenty"
+            | "thirty"
+            | "forty"
+            | "fifty"
+            | "first"
+            | "second"
+            | "third"
+            | "fourth"
+            | "fifth"
+            | "sixth"
+            | "seventh"
+            | "eighth"
+            | "ninth"
+            | "tenth"
+            | "eleventh"
+            | "twelfth"
+            | "twentieth"
+            | "thirtieth"
+    ) || word.ends_with("teen")
+        || word.ends_with("teenth")
+}
 
 fn words_of(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -1209,7 +1417,8 @@ fn done(text: &str) -> bool {
 }
 
 /// Date words with the shorthand of notes written out, so the quick-add
-/// parser reads them: "fri" is "friday", "tmrw" "tomorrow", "wk" "week".
+/// parser reads them: "fri" is "friday", "tmrw" "tomorrow", "wk" "week",
+/// and a day with a typo ("fridy") the day.
 fn longhand(lower: &str) -> String {
     words_of(lower)
         .map(|w| match w {
@@ -1223,7 +1432,8 @@ fn longhand(lower: &str) -> String {
             "sat" => "saturday",
             "sun" => "sunday",
             "wk" | "wks" => "week",
-            other => other,
+            "nxt" => "next",
+            other => typo_day(other).unwrap_or(other),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -1291,7 +1501,8 @@ fn context_day(context: &str, anchor: NaiveDate, zone: Tz) -> Option<(NaiveDate,
 /// A date field in its form, kept only when the paragraph states a date
 /// and, where the parser read a day, it is that day.
 fn date_value(field: &str, value: &str, stated: Stated) -> Option<String> {
-    let (day, out) = if field == "due_on" {
+    let all_day = matches!(field, "starts_at" | "ends_at") && value.len() == 10;
+    let (day, out) = if field == "due_on" || all_day {
         let day = NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?;
         (day, day.format("%Y-%m-%d").to_string())
     } else {
@@ -1308,17 +1519,146 @@ fn date_value(field: &str, value: &str, stated: Stated) -> Option<String> {
 }
 
 /// Where `quote` is in `text`, in UTF-16 code units: exactly, or else
-/// ignoring ASCII case.
+/// ignoring ASCII case, or else word for word ignoring case, spacing and
+/// punctuation, with a word of four or more letters allowed one typo (at
+/// most one such word in three). Of several places the closest wins.
 fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
     let quote = params::strip(quote);
     if quote.is_empty() {
         return None;
     }
-    let at = text
+    let (at, len) = text
         .find(quote)
-        .or_else(|| text.to_ascii_lowercase().find(&quote.to_ascii_lowercase()))?;
+        .or_else(|| text.to_ascii_lowercase().find(&quote.to_ascii_lowercase()))
+        .map(|at| (at, quote.len()))
+        .or_else(|| locate_words(text, quote))?;
     let start = text[..at].encode_utf16().count();
-    Some((start, start + quote.encode_utf16().count()))
+    Some((start, start + text[at..at + len].encode_utf16().count()))
+}
+
+/// The words of `text` with their byte offsets.
+fn word_spans(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        match (c.is_alphanumeric(), start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                out.push((s, &text[s..i]));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, &text[s..]));
+    }
+    out
+}
+
+/// The byte offset and length in `text` of the words of `quote`, read
+/// loosely as `locate` says.
+fn locate_words(text: &str, quote: &str) -> Option<(usize, usize)> {
+    let want: Vec<String> = words_of(quote).map(str::to_lowercase).collect();
+    let have = word_spans(text);
+    if want.is_empty() || have.len() < want.len() {
+        return None;
+    }
+    let allowed = (want.len() / 3).max(1);
+    let mut best: Option<(usize, usize, usize)> = None;
+    for window in have.windows(want.len()) {
+        let mut typos = 0;
+        for ((_, word), wanted) in window.iter().zip(&want) {
+            let word = word.to_lowercase();
+            if word == *wanted {
+                continue;
+            }
+            if word.chars().count().min(wanted.chars().count()) < 4
+                || typo_distance(&word, wanted, 1) > 1
+            {
+                typos = usize::MAX;
+                break;
+            }
+            typos += 1;
+        }
+        if typos <= allowed && best.is_none_or(|(_, _, t)| typos < t) {
+            let (first, _) = window[0];
+            let (last, word) = window[window.len() - 1];
+            best = Some((first, last + word.len() - first, typos));
+        }
+    }
+    best.map(|(at, len, _)| (at, len))
+}
+
+/// Edits from `a` to `b`, a swap of two neighbours counting as one; any
+/// value over `max` means "more than `max`".
+fn typo_distance(a: &str, b: &str, max: usize) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > max {
+        return max + 1;
+    }
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1)
+                .min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// The day or "tomorrow" a word written with a typo stands for, as the app
+/// reads it: "fridy", "firday", "tomorow", "2moro". Not a real word a typo
+/// away ("sundae", "frida"), a plural, or a word as close to two days.
+fn typo_day(word: &str) -> Option<&'static str> {
+    match word {
+        "2moro" | "2morro" | "2morrow" | "2mrw" | "tmrrw" | "tomoz" => return Some("tomorrow"),
+        "wensday" | "wendsday" | "wenesday" => return Some("wednesday"),
+        "sundae" | "sundry" | "sunray" | "sunway" | "sunay" | "sunda" | "monda" | "munday"
+        | "frida" | "thursby" | "thurstan" | "saturnal" | "saturity" | "tomorrower" => {
+            return None;
+        }
+        _ => {}
+    }
+    if word.ends_with('s') {
+        return None;
+    }
+    let mut close: Vec<(usize, &'static str)> = WEEKDAYS
+        .iter()
+        .chain(&["tomorrow"])
+        .filter_map(|&day| {
+            let n = word.chars().count().min(day.len());
+            let allow = if n >= 7 {
+                2
+            } else if n >= 4 {
+                1
+            } else {
+                0
+            };
+            if allow == 0 || word == day || !word.starts_with(&day[..1]) {
+                return None;
+            }
+            let d = typo_distance(word, day, allow);
+            (d <= allow).then_some((d, day))
+        })
+        .collect();
+    close.sort();
+    match close.as_slice() {
+        [(d, day), rest @ ..] if rest.first().is_none_or(|(e, _)| e > d) => Some(day),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1336,6 +1676,39 @@ mod tests {
         assert_eq!(locate("Café 🎉 call Sam", "call Sam"), Some((8, 16)));
         assert_eq!(locate("Call Sam", "call sam"), Some((0, 8)));
         assert_eq!(locate("Call Sam", "email Sam"), None);
+    }
+
+    #[test]
+    fn quotes_with_other_spacing_punctuation_or_a_typo_find_the_words_as_written() {
+        let found = |text: &str, quote: &str| {
+            locate(text, quote)
+                .map(|(a, b)| text.encode_utf16().skip(a).take(b - a).collect::<Vec<_>>())
+                .map(|u| String::from_utf16(&u).unwrap())
+        };
+        // The model fixed the note's typo, case and spacing.
+        assert_eq!(
+            found("gotta  call landlord fridy!", "Call landlord friday").as_deref(),
+            Some("call landlord fridy")
+        );
+        assert_eq!(
+            found("éé lunch w/ alcie, fri", "lunch w alice fri").as_deref(),
+            Some("lunch w/ alcie, fri")
+        );
+        // Of two places, the one with fewer typos.
+        assert_eq!(
+            locate("pay rent fridy, pay rent friday", "Pay rent: friday"),
+            Some((16, 31))
+        );
+        // Short words must match, and at most one word in three may differ.
+        assert_eq!(locate("call Pam about it", "call Sam about it"), None);
+        assert_eq!(
+            locate("Pay the rent and call Sam", "Call Sam about the lease"),
+            None
+        );
+        assert_eq!(
+            locate("send the reprot tomorow", "send the report tomorrow"),
+            None
+        );
     }
 
     fn under(context: &str, text: &str) -> Paragraph {
@@ -1400,6 +1773,22 @@ mod tests {
             Some("2026-11-17T15:00".into())
         );
         assert_eq!(date_value("due_on", "Friday", Stated::Unparsed), None);
+        // An event with no clock time is all day; a task's time needs one.
+        let friday = Stated::Day(NaiveDate::from_ymd_opt(2026, 11, 20).unwrap());
+        assert_eq!(
+            date_value("starts_at", "2026-11-20", friday),
+            Some("2026-11-20".into())
+        );
+        assert_eq!(date_value("scheduled_at", "2026-11-20", friday), None);
+        // Dictated numbers and clock words count as stating a date or time.
+        let dictated = &under("", "dentist the fourth at three thirty for pm");
+        for words in ["the fourth", "three thirty", "for pm"] {
+            assert_eq!(
+                date_stated(words, dictated, today(), tz),
+                Stated::Unparsed,
+                "{words}"
+            );
+        }
     }
 
     /// The model's task for `paragraph`, with `quote`, `date_words` and
@@ -1455,6 +1844,13 @@ mod tests {
             ("invoice end of the month", "end of the month", "2026-11-30"),
             ("follow up in 2 days", "in 2 days", "2026-11-18"),
             ("check back in 3 wks", "in 3 wks", "2026-12-07"),
+            // Typos, as written or as the model meant them.
+            ("call landlord fridy", "fridy", "2026-11-20"),
+            ("call landlord fridy", "friday", "2026-11-20"),
+            ("pay rent tomorow", "tomorow", "2026-11-17"),
+            ("drinks 2moro", "2moro", "2026-11-17"),
+            ("standup wensday", "wensday", "2026-11-18"),
+            ("ship it nxt wk", "nxt wk", "2026-11-23"),
         ] {
             let p = under("", text);
             assert_eq!(
@@ -1596,10 +1992,10 @@ mod tests {
             k
         };
         for n in 0..Cache::LIMIT {
-            cache.put(key(n), Vec::new());
+            cache.put(key(n), Read::default());
         }
         assert!(cache.get(&key(0)).is_some());
-        cache.put(key(Cache::LIMIT), Vec::new());
+        cache.put(key(Cache::LIMIT), Read::default());
         assert!(cache.get(&key(0)).is_some());
         assert!(cache.get(&key(1)).is_none());
         assert!(cache.get(&key(Cache::LIMIT)).is_some());

@@ -4,13 +4,17 @@ import { referenceHref, referenceLabel, referenceMarkdown } from "../references"
 import { BLANK, contextDay, dayLabel, MASK, MAX_VISIBLE, noteStructure, plainLine, refKey, taskAt, TASK_AT, timeLabel, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Line, type Place, type PlanPart, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDayMonth, isoDate } from "../format";
 import { dateOrder, type DateOrder } from "../date_phrases";
+import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import { hostFor } from "../extensions/host";
 import { CORE, coreRef, savedName } from "../links";
 import { localSameAs, MAX_CANDIDATES, pickCandidates, sentenceBounds, sentenceTitle, titleBounds } from "../suggest_card";
-import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
-import { decide, linkWins, POLICY_KINDS, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
+import { aiSuggestionsOn, autonomyIn, countSuggestion, notesSealed, suggestAnyway, suggestionCounts, suggestionSaves, suggestionsOn } from "../suggest_setting";
+import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
+import { todoLines } from "../todo_lines";
+import { derivedFields } from "../markdown";
+import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts, type Moment, type PolicyKind } from "../suggest_policy";
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type KnownSpan } from "../ai_suggest";
 import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest } from "../types";
 import { addRefs, currentFields, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
@@ -63,6 +67,12 @@ export interface SuggestSource {
   // Asks the AI bar about the words; null when they may not be sent.
   ask: ((question: string, text: string) => void) | null;
   related: (term: string) => { label: string; open: () => void }[];
+  // Whether the note's tasks and events are the writer's own, and whether
+  // the person chose "Suggest anyway" for it.
+  context: Accessor<NoteContext>;
+  anyway: Accessor<boolean>;
+  // What the AI is told about the note.
+  hint: () => AiSuggestionRequest["note"] | null;
 }
 
 // How the editor puts a link where the match was, and reads its line.
@@ -133,13 +143,14 @@ function namedIn(text: string, name: string) {
 
 // People entries a suggested name may be, the closest first: the same
 // name or alias in any case, then names it is part of ("Greg" in "Greg
-// Smith").
+// Smith"), then names one typo away ("Alcie" for Alice).
 function peopleNamed(records: Entry[], name: string): Entry[] {
   const want = name.trim().toLowerCase();
   if (!want) return [];
   const people = records.filter((r) => r.person);
   const exact = people.filter((r) => [r.name, ...(r.aliases ?? [])].some((n) => n.trim().toLowerCase() === want));
-  return [...exact, ...people.filter((r) => !exact.includes(r) && namedIn(r.name, want))];
+  const part = people.filter((r) => !exact.includes(r) && namedIn(r.name, want));
+  return [...exact, ...part, ...people.filter((r) => !exact.includes(r) && !part.includes(r) && [r.name, ...(r.aliases ?? [])].some((n) => typoName(want, n)))];
 }
 
 const entryRef = (r: Entry): Extract<SuggestionRef, { kind: "record" }> => ({ kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person });
@@ -151,9 +162,16 @@ type Names = Known["notes"];
 const sameNames = (a: Names, b: Names) => a.length === b.length && a.every((n, i) => n.id === b[i].id && n.title === b[i].title && n.aliases.join("\n") === b[i].aliases.join("\n"));
 const sameList = (a: string[], b: string[]) => a.join("\n") === b.join("\n");
 
+// From this owner score up the model's proposal counts as the writer's own.
+const OWNER_AT = 0.8;
+
+// What the model last read each open note as, for the note's menu.
+const [aiNoteKinds, setAiNoteKinds] = createSignal(new Map<string, string | null>());
+export const aiNoteKind = (pageId: string) => aiNoteKinds().get(pageId) ?? null;
+
 // The source of a note's suggestions from the store: its notes, tags and
 // People records, the settings, and the create flows.
-export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
+export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai?: () => void }, page: { pageId: Accessor<string | null>; self: Accessor<string[]>; anchor?: () => string | null; note?: Accessor<{ title: string; body: string }>; open: (link: { wiki?: string; href?: string; text?: string }) => void }): SuggestSource {
   const watched = useStore(store);
   const [enabled, setEnabled] = createSignal(false);
   const [ai, setAi] = createSignal({ on: false, sealed: true });
@@ -192,6 +210,11 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     if (current === request) setRecords(lists.flat());
   }));
   const known = createMemo<Known>(() => ({ notes: notes(), records: records(), tags: tags() }));
+  const context = createMemo(() => {
+    const note = page.note?.();
+    return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: isoDate(new Date()) }) : { kind: null, score: 1, lines: new Map<string, number>() };
+  });
+  const anyway = createMemo(() => (suggestionSaves(), suggestAnyway(store, page.pageId())));
   const noteRef = (title: string) => {
     const lower = title.trim().toLowerCase();
     const found = notes().find((n) => n.title.toLowerCase() === lower || n.aliases.some((a) => a.toLowerCase() === lower));
@@ -286,6 +309,20 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       };
     },
     accepted,
+    context,
+    anyway,
+    hint() {
+      const note = page.note?.();
+      if (!note) return null;
+      // An encrypted note's title and tags stay on the device; its
+      // paragraphs go only under the opt-in.
+      const open = !ai().sealed;
+      const title = open ? note.title.trim().slice(0, 200) : "";
+      const tags = open ? derivedFields(note.body).tags.slice(0, 20).map((t) => t.slice(0, 60)) : [];
+      const found = anyway() ? null : context().kind;
+      const kind = found ? KINDS[found].label : null;
+      return title || tags.length || kind ? { ...(title ? { title } : {}), ...(tags.length ? { tags } : {}), ...(kind ? { kind } : {}) } : null;
+    },
     get ask() {
       const model = ai();
       if (!watched().aiEnabled || (model.sealed && !model.on)) return null;
@@ -319,11 +356,12 @@ type Placed =
 // until it is undone or its paragraph is edited, or after UNDO_MS when the
 // person did it. `kind` is counted as kept or undone; null when the person
 // did it and it was counted then. `linked` is the record a link went to and
-// the entries it then linked, which undo takes back. `lead` is the lead-in
-// or heading a record Auto made sits under; two or more there share one line.
-interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number }
+// the entries it then linked, which undo takes back. Records Auto made share
+// one line: those under one lead-in or heading (`lead`), else those made in
+// one frame (`pass`).
+interface Auto { key: string; kind: PolicyKind | null; block: number; made: Made | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; undone?: boolean; lead?: number; pass?: number }
 type Undoable = Pick<Auto, "link" | "linked">;
-const leadKey = (lead: number) => `lead|${lead}`;
+const shareKey = (a: Auto) => (a.lead != null ? `lead|${a.lead}` : a.pass != null ? `pass|${a.pass}` : null);
 
 // "Added 3 tasks", "Added 2 tasks and 1 event".
 function addedText(entries: Auto[]) {
@@ -431,7 +469,7 @@ const KIND_NAME: Record<string, string> = { note: "Note", person: "Person", tag:
 
 // The kind of the action a match on the device leads to.
 function localKind(s: Shown, block: Block | undefined, blocks: Block[], places: Place[]): PolicyKind {
-  if (s.kind === "date") return block && taskAt(blocks, places[blocks.indexOf(block)], block, s.from, s.to) >= TASK_AT ? "task" : "event";
+  if (s.kind === "date") return block && taskAt(blocks, places[blocks.indexOf(block)], block, s.from, s.to, !!(s.refs[0] as DateRef).time) >= TASK_AT ? "task" : "event";
   return "link";
 }
 
@@ -487,6 +525,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     },
     pageId: () => source()?.pageId() ?? null,
     anchor: () => source()?.anchor() ?? null,
+    note: () => source()?.hint() ?? null,
     // Titles of an encrypted workspace's records stay on the device; there
     // "same as" is the device's guess alone.
     candidates: (blocks) => {
@@ -503,7 +542,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         .map((r) => ({ id: entryId(r), kind: r.person ? "person" : "record", title: r.name, collection: r.collection }));
       return [...entries, ...pickCandidates(s.records(), days, text).slice(0, MAX_CANDIDATES - entries.length)];
     },
-    changed: () => edit.refresh()
+    changed: () => {
+      const page = source()?.pageId();
+      if (page && aiNoteKinds().get(page) !== ai.noteKind) setAiNoteKinds((m) => new Map(m).set(page, ai.noteKind));
+      edit.refresh();
+    }
   });
   onCleanup(() => ai.dispose());
 
@@ -513,6 +556,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   let base: Result = { visible: [], plan: null };
   let blocks: Block[] = [];
   let places: Place[] = [];
+  let todoMap = new Map<number, number>();
   // Read once per frame; null until a frame needs them.
   let frameRecords: AiCandidate[] | null = null;
   // A day or time named again in its sentence's words opens the first
@@ -522,6 +566,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const dismissed = new Set<string>();
   const applied = new Set<string>();
   let autos: Auto[] = [];
+  let passes = 0;
   let writing = false;
   // Paragraphs as the note opened: Auto leaves their days alone.
   let opened: Set<string> | null = null;
@@ -565,24 +610,39 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const autonomy = s.autonomy();
     const counts = s.counts();
 
+    const ctx = s.context();
+    const today = isoDate(new Date());
+    // The model's word on whether a proposal is the writer's own outranks
+    // the device's reading of the note. Questions and cancellations stay
+    // quiet even with Suggest anyway.
+    const contextOf = (block: Block | undefined, owner?: number) => {
+      const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, block.text) : ctx.score;
+      return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
+    };
     places = noteStructure(frame.blocks);
+    todoMap = todoLines(frame.blocks);
     opened ??= new Set(frame.blocks.map((b) => b.text));
     const localAutos: LocalAuto[] = [];
     let visible = s.on() ? input.visible.filter((v) => {
       const block = blockAt(v.from);
       const kind = localKind(v, block, frame.blocks, places);
-      const p = kind === "task" ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block!)], block!, v.from, v.to), v.confidence + 0.15) : v.confidence;
+      const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time), v.confidence + 0.15) : v.confidence;
       const at = block ? moment(v.from, v.to, block, caret, caretBlock) : "settle";
-      const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind] });
-      if (d === "auto" && kind === "task" && block && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !edit.composing()) {
+      // A day gone by is a record of what happened, not a plan.
+      const day = v.kind === "date" ? (v.refs[0] as DateRef).date : null;
+      const context = day && day < today ? 0 : contextOf(block);
+      const d = decide({ kind, p, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
+      // Only on a line that reads as a to-do: a day in a paragraph of prose
+      // stays a suggestion.
+      if (d === "auto" && kind === "task" && block && todoMap.has(frame.blocks.indexOf(block)) && block !== caretBlock && !opened!.has(block.text) && !declined.has(block.text) && !edit.composing()) {
         const auto = localAuto(s, v, block, p);
         if (auto) { localAutos.push(auto); return false; }
       }
       if (d !== "hide") return true;
       // A day or time not worth a new record may still be worth linking
-      // to one that exists.
-      const same = v.kind === "date" && block ? sameFor(s, block, v.from, v.to, (v.refs[0] as DateRef).date, null) : null;
-      return !!same && linkWins(kind, v.confidence, same.p) && decide({ kind: "link", p: same.p, autonomy: autonomy.link, moment: at, counts: counts.link }) !== "hide";
+      // to one that exists, in the writer's own lines.
+      const same = v.kind === "date" && block && context >= QUIET_BELOW ? sameFor(s, block, v.from, v.to, (v.refs[0] as DateRef).date, null) : null;
+      return !!same && linkWins(kind, v.confidence, same.p) && decide({ kind: "link", p: same.p, autonomy: autonomy.link, moment: at, counts: counts.link, context }) !== "hide";
     }) : [];
     alias.clear();
     const first = new Map<string, string>();
@@ -597,7 +657,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (key) alias.set(v.key, key);
       else first.set(id, v.key);
     }
-    const known: KnownSpan[] = visible.map((v) => ({ from: v.from, to: v.to, kind: v.kind, ref: v.kind === "date" ? undefined : refKey(v.refs[0]) }));
+    // A name read through a typo may be wrong, so the server still reads those words.
+    const known: KnownSpan[] = visible.filter((v) => !v.fuzzy).map((v) => ({ from: v.from, to: v.to, kind: v.kind, ref: v.kind === "date" ? undefined : refKey(v.refs[0]) }));
     ai.observe(frame, known, !!base.pending);
 
     placed.clear();
@@ -612,10 +673,15 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const also: Extra[] = [];
     batches.clear();
     const aiRecords: AiShown[] = [];
-    for (const item of s.ai().on ? ai.items(frame.blocks) : []) {
+    const answered = s.ai().on ? ai.items(frame.blocks) : [];
+    const pass = ++passes;
+    for (const item of [...answered, ...(s.on() ? todos(frame.blocks, caretBlock, answered) : [])]) {
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
       if (item.block.done) continue;
+      // A line already made into a task or event, by the device or an
+      // earlier answer, gets no second one.
+      if ((sug.kind === "task" || sug.kind === "event") && accepted.some((a) => a.quote !== item.text && item.block.text.includes(a.quote) && (a.quote.includes(item.text) || item.text.includes(a.quote)))) continue;
       // An answer from before the line had a list under it.
       if ((sug.kind === "task" || sug.kind === "event") && places[frame.blocks.indexOf(item.block)]?.leadIn) continue;
       if (sug.kind === "task" || sug.kind === "event") aiRecords.push(item);
@@ -655,8 +721,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const day = (sug.fields.starts_at || sug.fields.due_on || sug.fields.scheduled_at || "").slice(0, 10) || null;
       const same = kind === "task" || kind === "event" ? sameFor(s, item.block, item.from, item.to, day, sug.same_as ?? null) : null;
       const target: { to: SameTarget; p: number } | null = same ? { to: { record: same.record }, p: same.p } : named ? { to: { link: named }, p: sug.same_as!.p } : null;
-      const own = decide({ kind, p: sug.confidence, autonomy: autonomy[kind], moment: at, counts: counts[kind] });
-      let linked = target && linkWins(kind, sug.confidence, target.p) ? decide({ kind: "link", p: target.p, autonomy: autonomy.link, moment: at, counts: counts.link }) : "hide";
+      const context = contextOf(item.block, sug.owner);
+      const own = decide({ kind, p: sug.confidence, autonomy: autonomy[kind], moment: at, counts: counts[kind], context });
+      let linked = target && linkWins(kind, sug.confidence, target.p) && ((kind !== "task" && kind !== "event") || context >= QUIET_BELOW) ? decide({ kind: "link", p: target.p, autonomy: autonomy.link, moment: at, counts: counts.link, context }) : "hide";
       // Linking without asking only on the server's word, not the device's guess.
       if (linked === "auto" && !sug.same_as) linked = "show";
       const viaLink = linked !== "hide";
@@ -665,11 +732,13 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       taken.push(...under);
       // A record is made without asking only from an answer to the words as
       // they are now.
-      if (d === "auto" && item.block !== caretBlock && !declined.has(item.block.text) && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
+      // A device to-do leaves lines from when the note opened alone, as a day does.
+      const kept = item.key.startsWith("todo|") && opened!.has(item.block.text);
+      if (d === "auto" && item.block !== caretBlock && !declined.has(item.block.text) && !kept && !edit.composing() && (viaLink || (!item.carried && complete(sug, s)))) {
         applied.add(item.key);
         const block = frame.blocks.indexOf(item.block);
         const plan = autoPlan(item);
-        queueMicrotask(() => void applyAuto(item, block, viaLink ? target!.to : null, plan));
+        queueMicrotask(() => void applyAuto(item, block, viaLink ? target!.to : null, plan, pass));
         continue;
       }
       shownAi.push(item);
@@ -681,7 +750,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (aiRecords.some((x) => x.from < a.v.to && a.v.from < x.to)) { visible.push(a.v); continue; }
       applied.add(a.id);
       const block = frame.blocks.indexOf(a.block);
-      queueMicrotask(() => void applyLocal(a, block));
+      queueMicrotask(() => void applyLocal(a, block, pass));
     }
     visible.sort((a, b) => a.from - b.from);
     // A day or time under an AI task or event is underlined once, as the AI's.
@@ -720,21 +789,54 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (frame.changed && !writing && block && block === caretBlock) { if (a.kind) s.count(a.kind, true); return false; }
       return true;
     });
-    const byLead = new Map<number, Auto[]>();
-    for (const a of autos) if (a.lead != null) byLead.set(a.lead, [...(byLead.get(a.lead) ?? []), a]);
+    const byShare = new Map<string, Auto[]>();
     for (const a of autos) {
-      const shared = a.lead != null ? byLead.get(a.lead)! : [];
+      const k = shareKey(a);
+      if (k) byShare.set(k, [...(byShare.get(k) ?? []), a]);
+    }
+    for (const a of autos) {
+      const k = shareKey(a);
+      const shared = k ? byShare.get(k)! : [];
       if (shared.length > 1) {
         // Once, after the last of them.
         const last = Math.max(...shared.map((x) => x.block));
         const block = frame.blocks[last];
-        if (a.block === last && a === shared.find((x) => x.block === last) && block) lines.push({ at: block.from + block.text.length, key: leadKey(a.lead!), text: addedText(shared), action: "Undo" });
+        if (a === shared.find((x) => x.block === last) && block) lines.push({ at: block.from + block.text.length, key: k!, text: addedText(shared), action: "Undo" });
         continue;
       }
       const block = frame.blocks[a.block];
       if (block) lines.push({ at: block.from + block.text.length, key: a.key, text: a.text, action: "Undo" });
     }
     return { ...input, visible, plan, extra, lines };
+  }
+
+  // The device's tasks for lines that read as to-dos without a day, in the
+  // same shape as the AI's so both are shown and applied the same way. A
+  // day's underline offers the task for a line with one. Only once the line
+  // is left and the AI has answered for it, and not where it proposed a
+  // task or event itself.
+  function todos(list: Block[], caretBlock: Block | null, answered: AiShown[]): AiShown[] {
+    const out: AiShown[] = [];
+    const seen = new Map<string, number>();
+    for (const [i, p] of todoMap) {
+      const block = list[i];
+      if (block === caretBlock || ai.answer(block, list) !== "answered") continue;
+      if (answered.some((a) => a.block === block && (a.suggestion.kind === "task" || a.suggestion.kind === "event"))) continue;
+      if ((base.all ?? base.visible).some((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length)) continue;
+      const start = block.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
+      const end = block.text.trimEnd().length;
+      if (end <= start) continue;
+      const title = sentenceTitle(block.text, start, start);
+      if (!title) continue;
+      const kind = "task";
+      const fields: Fields = { title };
+      const text = block.text.slice(start, end);
+      const id = `todo|${text.toLowerCase()}`;
+      const n = seen.get(id) ?? 0;
+      seen.set(id, n + 1);
+      out.push({ from: block.from + start, to: block.from + end, text, key: `${id}|${n}`, block, suggestion: { paragraph_id: "", span: [start, end], kind, fields, blanks: [], confidence: p, label: title, same_as: null, group: null } });
+    }
+    return out;
   }
 
   function blockAt(pos: number) {
@@ -944,7 +1046,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return { fields: taskFields(item), who: record ? whoNear(item.from).map((w) => w.ref) : [], lead: record ? leadOf(blocks.indexOf(item.block)) : null };
   }
 
-  async function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>) {
+  async function applyAuto(item: AiShown, block: number, same: SameTarget | null, plan: ReturnType<typeof autoPlan>, pass: number) {
     const s = source();
     if (!s) return;
     const sug = item.suggestion;
@@ -972,7 +1074,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (made.type === "note") link = linkOver(item, linkFor({ kind: "note", id: made.id, title: sug.fields.title }, item.text));
     }
     const lead = same ? null : plan.lead;
-    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : {}) };
+    const record = made?.type === "task" || made?.type === "event";
+    const entry: Auto = { key: `auto|${item.key}`, kind: same ? "link" : sug.kind, block, made, link, ...(linked ? { linked } : {}), text: "Added automatically", ...(lead != null ? { lead } : record ? { pass } : {}) };
     autos.push(entry);
     edit.refresh();
     if (made && !link) await linkMade(s, made, sug.fields.title || item.text, item, entry);
@@ -994,22 +1097,21 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return { id, v, block, title, fields, words: { from: block.from + start, to: block.from + end, text: block.text.slice(start, end) }, who: whoNear(v.from).map((w) => w.ref), lead: leadOf(blocks.indexOf(block)) };
   }
 
-  async function applyLocal(a: LocalAuto, block: number) {
+  async function applyLocal(a: LocalAuto, block: number, pass: number) {
     const s = source();
     if (!s) return;
     const made = await s.make("task", a.fields, a.who).catch(() => null);
     if (!made) return;
-    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : {}) };
+    const entry: Auto = { key: `auto|${a.id}`, kind: "task", block, made, link: null, text: "Added automatically", ...(a.lead != null ? { lead: a.lead } : { pass }) };
     autos.push(entry);
     edit.refresh();
     await linkMade(s, made, a.title, a.words, entry);
   }
 
-  // Undoes the entry `key`, or every entry under one lead-in for its
-  // combined line.
+  // Undoes the entry `key`, or every entry on one combined line.
   async function undo(key: string) {
     const s = source();
-    const undone = autos.filter((x) => x.key === key || (x.lead != null && leadKey(x.lead) === key));
+    const undone = autos.filter((x) => x.key === key || shareKey(x) === key);
     if (!s || !undone.length) return;
     autos = autos.filter((x) => !undone.includes(x));
     for (const a of undone) {
@@ -1092,7 +1194,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const out = new Map<string, string>();
     for (const v of base.visible) {
       const ref = v.refs[0];
-      if (ref.kind === "record" && ref.person && v.from >= block.from && v.to <= block.from + block.text.length) out.set(`${ref.extensionId}/${ref.recordId}`, ref.saved ?? ref.name);
+      if (ref.kind === "record" && ref.person && !v.fuzzy && v.from >= block.from && v.to <= block.from + block.text.length) out.set(`${ref.extensionId}/${ref.recordId}`, ref.saved ?? ref.name);
     }
     // People already linked in the paragraph.
     const people = source()?.known().records.filter((r) => r.person) ?? [];
@@ -1177,8 +1279,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         linked: () => src.count("link", true)
       }, s.confidence);
       const actions: Action[] = [];
-      if (same && linkWins(localKind(s, block, blocks, places), s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linked(from, () => linkTo(from, to, words, same.record))) });
-      actions.push({ label: "Create event…", run: open("event"), card: "event" }, { label: "Create task…", run: open("task"), card: "task" });
+      const kind = localKind(s, block, blocks, places);
+      if (same && linkWins(kind, s.confidence, same.p)) actions.push({ label: `Link to ${same.record.title}`, run: run(() => linked(from, () => linkTo(from, to, words, same.record))) });
+      const event: Action = { label: "Create event…", run: open("event"), card: "event" };
+      const task: Action = { label: "Create task…", run: open("task"), card: "task" };
+      actions.push(...(kind === "task" ? [task, event] : [event, task]));
       return [{ head, actions }];
     }
     // One group for the words. A lone note or tag keeps its short menu;

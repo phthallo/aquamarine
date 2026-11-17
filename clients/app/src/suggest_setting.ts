@@ -164,6 +164,22 @@ export function saveNoteOverride(store: Store, pageId: string, value: NoteOverri
   setSaves((n) => n + 1);
 }
 
+// Notes where tasks and events are suggested although the note reads as
+// study notes, code or a recipe ("Suggest anyway").
+const CONTEXT_KEY = "aquamarine.suggest-anyway";
+
+export function suggestAnyway(store: Store, pageId: string | null): boolean {
+  return !!pageId && readJson<Record<string, boolean>>(CONTEXT_KEY, store, {})[pageId] === true;
+}
+
+export function saveSuggestAnyway(store: Store, pageId: string, on: boolean) {
+  const all = readJson<Record<string, boolean>>(CONTEXT_KEY, store, {});
+  if (on) all[pageId] = true;
+  else delete all[pageId];
+  writeJson(CONTEXT_KEY, store, all);
+  setSaves((n) => n + 1);
+}
+
 // The person's choice for `kind` in one note.
 export function autonomyIn(store: Store, pageId: string | null): Record<PolicyKind, Autonomy> {
   const all = savedAutonomy(store);

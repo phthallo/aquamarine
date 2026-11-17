@@ -128,7 +128,7 @@ describe("page", () => {
   });
 
   it("underlines a known note's name outside code and links in both editors, and its menu writes the link", async () => {
-    const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n";
+    const body = "Met Ada Lovelace. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n";
     const { screen, el } = await open([
       { id: "p1", title: "Trip", body, updated_at: "2026-11-01T10:00:00Z" },
       { id: "p2", title: "Ada Lovelace", body: "", updated_at: "2026-11-01T10:00:00Z" }
@@ -137,6 +137,7 @@ describe("page", () => {
     Range.prototype.getClientRects ??= () => [new DOMRect(10, 10, 1, 16)] as unknown as DOMRectList;
     Range.prototype.getBoundingClientRect ??= () => new DOMRect(10, 10, 1, 16);
     const marks = (host: string) => [...el.querySelectorAll(`${host} .suggest`)].map((s) => s.textContent);
+    const unchecked = (host: string) => [...el.querySelectorAll(`${host} [spellcheck="false"]`)].map((s) => s.textContent);
     const pick = (host: string) => {
       q<HTMLElement>(el, `${host} .suggest`).click();
       q<HTMLButtonElement>(document.body, ".suggest-menu .suggest-item").click();
@@ -146,6 +147,8 @@ describe("page", () => {
     await vi.waitFor(() => expect(marks(".rich-host")).toEqual(["Ada Lovelace"]));
     // The underline is the only mark on the words, not the spell checker's too.
     expect(q<HTMLElement>(el, ".rich-host .suggest").getAttribute("spellcheck")).toBe("false");
+    // A day phrase is left out of spell checking without a suggestion on it.
+    expect(unchecked(".rich-host")).toEqual(["Ada Lovelace", "december 4th"]);
     q<HTMLElement>(el, ".rich-host .suggest").click();
     const menu = q<HTMLElement>(document.body, ".suggest-menu");
     expect([...menu.querySelectorAll(".suggest-head, .suggest-item")].map((n) => n.textContent)).toEqual(["Note · Ada Lovelace", "Link", "Open", "Find related"]);
@@ -156,7 +159,8 @@ describe("page", () => {
     pick(".rich-host");
 
     await cycleMode(screen);
-    expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n");
+    expect(source(el).state.doc.toString()).toBe("Met [[Ada Lovelace]]. See `Ada Lovelace` and [[Ada Lovelace]].\n\nThe party was on december 4th last year.\n");
+    await vi.waitFor(() => expect(unchecked(".source-host")).toContain("december 4th"));
     typeSource(el, "See Ada Lovelace again.\n");
     await vi.waitFor(() => expect(marks(".source-host")).toEqual(["Ada Lovelace"]));
     expect(q<HTMLElement>(el, ".source-host .suggest").getAttribute("spellcheck")).toBe("false");

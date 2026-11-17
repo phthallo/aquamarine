@@ -4,7 +4,7 @@ import type { Node } from "prosemirror-model";
 import { StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { schema } from "./markdown_doc";
-import { MASK, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
+import { MASK, dateSpans, isTodo, partText, planText, sourceBlocks, type Block, type Extra, type Frame, type Line, type Plan, type Result, type SuggestionTracker } from "../suggestions";
 
 // Underlines and the plan label of suggestions while writing, for the rich
 // editor (ProseMirror) and the source editor (CodeMirror). Both only add
@@ -180,12 +180,16 @@ export function richBlocks(doc: Node): Block[] {
 
 export const richSuggestKey = new PluginKey<RichDecorations>("suggest");
 
+const unchecked = { spellcheck: "false" };
+
 function richDecorations(state: RichState, hooks: SuggestHooks, changed: boolean) {
-  if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.empty; }
+  const blocks = richBlocks(state.doc);
+  const days = dateSpans(blocks).map((d) => RichDecoration.inline(d.from, d.to, unchecked));
+  if (!hooks.on()) { hooks.onResult(EMPTY); return RichDecorations.create(state.doc, days); }
   const sel = state.selection;
-  const result = resultFor(hooks, { blocks: richBlocks(state.doc), caret: hooks.focused() ? sel.head : null, changed });
+  const result = resultFor(hooks, { blocks, caret: hooks.focused() ? sel.head : null, changed });
   hooks.onResult(result);
-  const decos = result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }));
+  const decos = [...days, ...result.visible.map((s) => RichDecoration.inline(s.from, s.to, { class: "suggest", "data-suggest": s.key, spellcheck: "false" }))];
   for (const x of result.extra ?? []) decos.push(RichDecoration.inline(x.from, x.to, { class: extraClass(x), "data-suggest-extra": x.key, spellcheck: "false" }));
   for (const pills of pillsOf(result)) decos.push(RichDecoration.widget(pills.at, () => pillsElement(pills, hooks), { side: 1, key: `pills ${pillsId(pills)}`, ignoreSelection: true, stopEvent: () => true }));
   return RichDecorations.create(state.doc, decos);
@@ -235,10 +239,12 @@ export function refreshSourceSuggestions(view: EditorView) {
 // The source editor's version; dispatch `refreshSource` to recompute it.
 export function sourceSuggestions(hooks: SuggestHooks) {
   const compute = (doc: string, head: number, changed: boolean): DecorationSet => {
-    if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.none; }
-    const result = resultFor(hooks, { blocks: sourceBlocks(doc), caret: hooks.focused() ? head : null, changed });
+    const blocks = sourceBlocks(doc);
+    const days = dateSpans(blocks).map((d) => Decoration.mark({ attributes: unchecked }).range(d.from, d.to));
+    if (!hooks.on()) { hooks.onResult(EMPTY); return Decoration.set(days, true); }
+    const result = resultFor(hooks, { blocks, caret: hooks.focused() ? head : null, changed });
     hooks.onResult(result);
-    const ranges: Range<Decoration>[] = result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to));
+    const ranges: Range<Decoration>[] = [...days, ...result.visible.map((s) => Decoration.mark({ class: "suggest", attributes: { "data-suggest": s.key, spellcheck: "false" } }).range(s.from, s.to))];
     for (const x of result.extra ?? []) ranges.push(Decoration.mark({ class: extraClass(x), attributes: { "data-suggest-extra": x.key, spellcheck: "false" } }).range(x.from, x.to));
     for (const pills of pillsOf(result)) ranges.push(Decoration.widget({ widget: new PillsWidget(pills, hooks), side: 1 }).range(pills.at));
     return Decoration.set(ranges, true);

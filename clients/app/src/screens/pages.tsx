@@ -9,14 +9,16 @@ import { TaskRow } from "./tasks";
 import { NoteProposal, PendingTasks } from "./ai_inline";
 import { Button } from "~/ui/button";
 import { attempt, note } from "../notify";
-import { fmtDate, fmtFullDate, fmtRelative } from "../format";
+import { fmtDate, fmtFullDate, fmtRelative, isoDate } from "../format";
 import { tagChipClass } from "../views/task_views";
 import { PageTree } from "./page_tree";
 import { render, properties, setProperties, outline, wordCount, derivedFields } from "../markdown";
-import { suggestSource } from "./note_suggestions";
+import { aiNoteKind, suggestSource } from "./note_suggestions";
 import { noteDay } from "../suggestions";
-import { noteOverride, saveNoteOverride, suggestionSaves } from "../suggest_setting";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { noteOverride, saveNoteOverride, saveSuggestAnyway, suggestAnyway, suggestionSaves } from "../suggest_setting";
+import { KINDS, noteContext, type Kind } from "../note_context";
+import { QUIET_BELOW } from "../suggest_policy";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { TagsField, CategoryField, DateField, splitTags } from "./shared_fields";
 import { openExternal } from "../platform";
 import { confirmArchive } from "./takedown";
@@ -349,7 +351,7 @@ function PageEditor(props: PageViewProps) {
               <Show when={p().archived_at}>
                 <button type="button" aria-label="Restore" title="Restore" onClick={() => attempt(() => props.store.restorePage(p().id))}><ArchiveRestore size={14} /></button>
               </Show>
-              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} /></Show>
+              <Show when={!p().archived_at}><NoteMenu store={props.store} pageId={p().id} title={title()} body={body()} /></Show>
             </span>
           )}
         </Show>
@@ -402,8 +404,20 @@ function PageEditor(props: PageViewProps) {
 
 // The note's … menu: how suggestions while writing behave in this note,
 // over the per-kind choices in Settings.
-function NoteMenu(props: { store: Store; pageId: string }) {
+function NoteMenu(props: { store: Store; pageId: string; title: string; body: string }) {
   const value = () => (suggestionSaves(), noteOverride(props.store, props.pageId) ?? "default");
+  const anyway = () => (suggestionSaves(), suggestAnyway(props.store, props.pageId));
+  // Read when the menu opens, not on every keystroke. The model's reading,
+  // when it has answered for this note, comes first.
+  const reason = () => {
+    const model = aiNoteKind(props.pageId);
+    if (model) return `Looks like ${model}, so only your own tasks and events are suggested here.`;
+    const kind = noteContext({ title: props.title, body: props.body, today: isoDate(new Date()) }).kind;
+    if (!kind) return null;
+    const k: Kind = KINDS[kind];
+    const so = (k.score ?? 0) >= QUIET_BELOW ? "tasks and events are only suggested here, never added on their own" : k.dated ? "only dated plans are suggested here" : "tasks and events aren't suggested here";
+    return `Looks like ${k.label}, so ${so}.`;
+  };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger as="button" type="button" aria-label="Note options" title="Note options"><Ellipsis size={14} /></DropdownMenuTrigger>
@@ -415,6 +429,12 @@ function NoteMenu(props: { store: Store; pageId: string }) {
             <DropdownMenuRadioItem value="suggest">Suggest only, never automatic</DropdownMenuRadioItem>
             <DropdownMenuRadioItem value="off">Off</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
+          <Show when={value() !== "off" && reason()}>{(text) => (
+            <>
+              <p class="max-w-64 px-2 py-1.5 text-xs text-muted-foreground">{text()}</p>
+              <DropdownMenuCheckboxItem checked={anyway()} onChange={(on: boolean) => saveSuggestAnyway(props.store, props.pageId, on)}>Suggest anyway</DropdownMenuCheckboxItem>
+            </>
+          )}</Show>
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -432,6 +452,7 @@ function Editor(props: { store: Store; nav: Pick<Nav, "go" | "task" | "ai">; tit
     pageId: () => props.pageId,
     self: () => [props.title, ...derivedFields(props.body).aliases],
     anchor: () => noteDay(props.title, derivedFields(props.body).date),
+    note: () => ({ title: props.title, body: props.body }),
     open: props.onOpen
   });
   const references: ReferenceSource = {

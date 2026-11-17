@@ -68,6 +68,11 @@ function sendable(blocks: Block[], anchor: string | null): Sent[] {
   });
 }
 
+// Whether a paragraph goes to the model once changed.
+function asked({ block, context, leadIn }: Sent) {
+  return !leadIn && !block.done && block.text.length <= MAX_CHARS && block.text.replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
+}
+
 // The hover text of "nothing found": which model sorted the paragraphs and
 // how many survived each step.
 function traceText(trace: AiSuggestionTrace | null | undefined) {
@@ -105,12 +110,17 @@ export interface AiDeps {
   candidates?: (blocks: Block[]) => (AiCandidate | AiEntryCandidate)[];
   // An answer or a status changed; the editor draws again.
   changed: () => void;
+  // The note's title, tags and what it looks like, sent with the paragraphs.
+  note?: () => AiSuggestionRequest["note"] | null;
   now?: () => number;
 }
 
 interface FrameIn { blocks: Block[]; caret: number | null; changed: boolean }
 
 export class AiSuggester {
+  // What the model last said the note is ("D&D session notes"); null for
+  // the writer's own notes.
+  noteKind: string | null = null;
   private baseline: Set<string> | null = null;
   private cache = new Map<string, AiSuggestion[]>();
   private inflight = new Set<string>();
@@ -189,9 +199,8 @@ export class AiSuggester {
     const baseline = this.baseline ?? new Set<string>();
     const anchor = this.deps.anchor?.() ?? null;
     const distance = (b: Block) => (caret < b.from ? b.from - caret : Math.max(0, caret - b.from - b.text.length));
-    const long = ({ block, context }: Sent) => block.text.replaceAll(MASK, "").trim().length >= (context ? MIN_WITH_CONTEXT : MIN_TEXT);
     const wanted = this.sendable(blocks)
-      .filter((s) => !s.leadIn && !s.block.done && long(s) && s.block.text.length <= MAX_CHARS && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
+      .filter((s) => asked(s) && !baseline.has(s.hash) && !this.cache.has(s.hash) && !this.inflight.has(s.hash))
       .sort((a, b) => distance(a.block) - distance(b.block))
       .slice(0, MAX_PARAGRAPHS);
     if (!wanted.length) return;
@@ -209,7 +218,8 @@ export class AiSuggester {
     const sent = ++this.sent;
     let answer: AiSuggestionAnswer;
     try {
-      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(anchor ? { anchor_date: anchor } : {}), ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
+      const note = this.deps.note?.() ?? null;
+      answer = await this.deps.request({ page_id: this.deps.pageId(), paragraphs, known, ...(note ? { note } : {}), ...(anchor ? { anchor_date: anchor } : {}), ...(candidates.length ? { candidates } : {}), ...(allowed.allowSealed ? { allow_sealed: true } : {}) });
     } catch (e) {
       for (const w of wanted) this.inflight.delete(w.hash);
       const status = e instanceof ApiError ? e.status : 0;
@@ -234,6 +244,7 @@ export class AiSuggester {
       this.cache.set(hash, mine);
     });
     while (this.cache.size > CACHE_LIMIT) this.cache.delete(this.cache.keys().next().value!);
+    if (answer.note_kind !== undefined) this.noteKind = answer.note_kind?.trim().slice(0, 60) || null;
     this.state = found ? null : { hash: wanted[0].hash, status: "nothing", detail: traceText(answer.trace) };
     this.deps.changed();
   }
@@ -260,6 +271,16 @@ export class AiSuggester {
       }
     });
     return out;
+  }
+
+  // "old" for a paragraph unchanged since the note opened, which is never
+  // sent; "waiting" while an answer for its text may still come.
+  answer(block: Block, blocks: Block[]): "old" | "waiting" | "answered" {
+    const s = this.sendable(blocks).find((x) => x.block === block);
+    if (!s || this.baseline?.has(s.hash) !== false) return "old";
+    if (this.cache.has(s.hash)) return "answered";
+    const waiting = !this.off && this.now() >= this.pausedUntil && !!this.deps.allowed() && asked(s);
+    return waiting ? "waiting" : "answered";
   }
 
   // The quiet status line and the end of the paragraph it belongs to.
