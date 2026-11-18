@@ -19,7 +19,7 @@ flate2 = "1.1.11"
 form_urlencoded = "1"
 getrandom = "0.2.17"
 hmac = "0.12.1"
-lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 regex = "1.13.1"
 rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = "1"

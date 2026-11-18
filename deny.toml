@@ -9,6 +9,8 @@ yanked = "deny"
 # Keep in step with .cargo/audit.toml.
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa via webauthn-rs-core: no release builds on rsa 0.10.0, and the server only verifies RSA signatures with public keys" },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained with no known vulnerability, and has no maintained drop-in replacement" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained with no known vulnerability, and has no maintained drop-in replacement" },
 ]
 
 [licenses]

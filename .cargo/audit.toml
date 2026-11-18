@@ -7,4 +7,7 @@ ignore = [
   "RUSTSEC-2023-0071",
   # libsqlite3-sys via sqlx-sqlite: in Cargo.lock only, sqlx is built with postgres alone.
   "RUSTSEC-2026-0459",
+  # chrono and chrono-tz: unmaintained with no known vulnerability, and no maintained drop-in replacement.
+  "RUSTSEC-2026-0543",
+  "RUSTSEC-2026-0555",
 ]
